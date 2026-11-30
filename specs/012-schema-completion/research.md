@@ -61,9 +61,10 @@ rule, including names containing quotes, spaces, reserved words, or mixed case.
 
 Automatic completion opens only when enabled and a two-or-more-character typed
 prefix has matching candidates. It stays out of the way when the prefix already
-is one exact, unambiguous candidate. `Ctrl+Space` explicitly opens the list even
-with an empty prefix, while the catalogue is loading, or while automatic
-completion is off.
+is one exact, unambiguous candidate. `Ctrl+K` followed by `Space` explicitly
+opens the list even with an empty prefix, while the catalogue is loading, or
+while automatic completion is off. The command palette provides the same
+action while disconnected, and `Ctrl+Space` works when the terminal forwards it.
 The menu is a normal reducer mode: printable keys edit and refresh it, arrows
 move selection, Enter accepts the selected candidate, and Esc dismisses it.
 No candidate is pre-inserted and no key not mapped to acceptance causes an
@@ -80,9 +81,8 @@ replacement function are used by both modes.
 ## Configuration decision
 
 `[ui] completion = true` controls automatic menus only. It is additive and can
-be omitted from existing files because serde defaults it to true. Explicit
-`Ctrl+Space` remains available when false, so a person who disables popups does
-not lose the discoverable feature entirely.
+be omitted from existing files because serde defaults it to true. The chord,
+palette and direct binding can open completion with `completion = false`.
 
 ## Verification decision
 

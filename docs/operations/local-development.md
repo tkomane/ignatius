@@ -68,19 +68,24 @@ If you would rather not use xtask:
 ```bash
 docker compose -f docker/compose.yaml up -d
 export IGNATIUS_TEST_PG_URI="postgres://ignatius_test:not-a-real-password-disposable-container@127.0.0.1:55432/ignatius_demo"
-cargo run -- connect "$IGNATIUS_TEST_PG_URI"
+cargo run -- --no-setup connect "$IGNATIUS_TEST_PG_URI"
 cargo test
 ```
+
+To exercise first-run setup, omit `--no-setup`, leave `IGNATIUS_NO_SETUP` unset,
+and point `--config-dir` at an empty directory. To reopen the tuner against a
+chosen configuration without connecting, run `cargo run -- --config-dir PATH setup`.
 
 ## Trying schema completion
 
 The full-screen client loads one schema snapshot alongside the object tree and
 bounds only the visible candidate list. In the editor, type a partial table or
-column name and press `Ctrl+Space`;
-the same menu is also available from the command palette. `Enter` accepts the
-visible candidate, `Esc` dismisses it, and `Ctrl+Z` undoes an accepted
-replacement in one step. Automatic popups can be disabled without removing
-explicit completion:
+column name, press and release `Ctrl+K`, then press `Space`. `Ctrl+Space` also
+works when the terminal forwards it. **Show schema completion** in the
+command palette also offers local suggestions while disconnected. `Enter`
+accepts the visible candidate, `Esc` dismisses it, and `Ctrl+Z` undoes an
+accepted replacement in one step. Automatic popups can be disabled without
+removing explicit completion:
 
 ```toml
 [ui]

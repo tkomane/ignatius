@@ -690,8 +690,13 @@ ignatius config validate
 
 The first run may have no configuration file and should report built-in
 defaults. `ignatius config init` is optional and writes a starter file; it does
-not create a connection, store a password or contact a server. If a database
-check is needed, use a target with no password in the command text:
+not create a connection, store a password or contact a server. That file counts
+as an existing configuration, so leave it absent in the isolated directory
+when rehearsing the automatic Studio Preference Tuner. Use `ignatius setup`
+to reopen the tuner with an existing configuration.
+[First-run preferences and offline fonts](../support/compatibility.md#first-run-preferences-and-offline-fonts)
+
+If a database check is needed, use a target with no password in the command text:
 
 ```text
 ignatius connect --check "postgres://user@host:5432/database"

@@ -221,7 +221,9 @@ through the terminal display sanitiser to strip escape sequences before renderin
 | Configuration | `~/.config/ignatius/config.toml` or `%APPDATA%\ignatius\config.toml` | `0600` on Unix; profile ACL on Windows | Until deleted |
 | Migration backups | Beside the configuration, timestamped | Same | Until deleted |
 | Logs | `~/.local/share/ignatius/logs/ignatius.log` | `0600` on Unix | Rotated at 5 MB, one previous file kept |
-| Saved queries | `~/.config/ignatius/queries/*.sql` | `0600` for newly saved/replaced files on Unix; profile ACL on Windows | Until deleted. Written only when the user names one |
+| Saved queries | `queries/` under the resolved configuration directory, including named collections | `0600` for newly saved/replaced files on Unix; profile ACL on Windows | Written explicitly and kept until removed from disk |
+| User snippets | `snippets/` under the resolved configuration directory | `0600` for new captures from the full-screen editor on Unix; profile ACL on Windows | Written explicitly and kept until removed from disk |
+| Removed saved queries and user snippets | Beside the original file, with `.removed` appended | Inherited from the original file | Kept until recovered or removed from disk |
 | Statement history | `~/.local/share/ignatius/history.jsonl` | `0600` on Unix, set at creation and kept when the file is trimmed | Last 1000 entries by default; `ignatius history clear` removes it |
 | Session recovery journal | `~/.local/share/ignatius/recovery/session_journal.json` (Windows: `%LOCALAPPDATA%\ignatius\recovery\session_journal.json`) | `0600` on Unix; recovery directory `0700` | Flagged clean on a normal exit and deleted at the next launch; `ignatius recovery discard` removes it immediately. 1 MiB per buffer, 24 MiB total |
 
@@ -240,9 +242,9 @@ Explicit discard removes it immediately. A clean exit marks it for removal
 at the next launch. Two clients sharing one data directory share one recovery
 slot. Use different `IGNATIUS_DATA_DIR` values for independent sessions.
 
-Configuration writes, saved-query replacements, history trimming and session
-recovery checkpoints reserve new sibling temporary files exclusively, with Unix
-mode `0600` from creation.
+Configuration writes, saved-query replacements, full-screen snippet captures,
+history trimming and session recovery checkpoints reserve new sibling temporary
+files exclusively, with Unix mode `0600` from creation.
 Their contents are flushed and synced before rename; an existing temporary is
 never reopened, followed or removed. A failed replacement preserves the prior
 destination and removes only this attempt's temporary. Stale files from an
@@ -263,8 +265,15 @@ listings omit them. A regular file replaced through a hard link is replaced as
 a directory entry, leaving its other names unchanged. The configured library
 root is trusted; same-user path replacement races are outside this boundary.
 
-`ignatius config paths` prints all of these. Deleting the configuration directory
-returns the program to a first-run state and loses nothing else.
+Reviewed removal leaves the saved SQL or snippet contents in the `.removed`
+file. The file remains readable with its existing permissions. To recover it,
+rename it to its original filename once that name is available. An occupied
+`.removed` destination is preserved, along with the source file.
+
+Use `ignatius config paths` to locate the configuration and data directories.
+To repeat first-run setup and keep saved SQL, rename only `config.toml`. The
+configuration directory also holds queries, user snippets and their recovery
+copies, so removing that directory removes those files.
 
 ## Release evidence handling
 

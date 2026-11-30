@@ -58,6 +58,10 @@ terminals send both press and release. Only presses are acted on, so a statement
 runs once. Everything else is standard terminal behaviour, and richer input is
 treated as progressive enhancement rather than assumed.
 
+If Warp handles `Ctrl+Space` as its own shortcut, press and release `Ctrl+K`,
+then press `Space` in the SQL editor. **Show schema completion** in the
+command palette reaches the same action. [Completion keys](keymap.md#editing-keys)
+
 ## Detection, and overriding it
 
 Detection is deliberately shallow, because confident wrong answers are worse than

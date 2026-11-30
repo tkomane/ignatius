@@ -3,20 +3,21 @@
 ## First run, local database, target under two minutes
 
 1. The user runs `ignatius` with a connection target.
-2. The interface draws immediately from frame 1 as a complete full-screen shell,
-   rendering the bounded boot reveal wordmark, sanitized target, elapsed
-   connecting time, and named connecting steps (`resolving profile`, `acquiring credential`,
-   `TLS handshake`, `server handshake`, `loading catalogue`) rather than a blank screen
-   or an unexplained spinner.
+2. With no configuration file or pending recovery, the Studio Preference Tuner
+   previews icons, theme, density, mouse support, and motion in the workbench.
+   The user reviews the destination and settings, then saves, or presses `Esc`
+   to choose defaults. The tuner reports whether the write succeeded.
 3. The first connected frame lands in the editor with the first schema expanded
    in the object tree, while quiet chrome capsules display environment
-   classification, read/write posture, target, transport state, and status.
+   classification, read/write posture, target, transport state, and status. If
+   the connection is still in progress when the tuner closes, the workbench
+   shows the sanitized target, elapsed time, and current connection step.
 4. The editor already contains a safe starter query and a comment naming the run
    key. There is nothing to type to see something happen.
-5. Ctrl+R runs it. The results pane shows columns, values, row count, the
+5. `Ctrl+R` runs it. The results pane shows columns, values, row count, the
    results range line (`rows M-N of Total retained`), and elapsed time, and
    the status reads `Completed`.
-6. Ctrl+Q. The terminal is exactly as it was.
+6. `Ctrl+Q` exits and restores the terminal.
 
 Nothing in that path asks for an account, offers a tutorial, requires a profile,
 or asks about telemetry.
@@ -74,6 +75,16 @@ states that prerequisite instead of silently doing nothing.
    left untouched and names the next action. No query, metadata load, history
    write, file write or network operation occurs; plain mode keeps the formatted
    SQL pending until the user enters a terminator.
+
+## When a psql command needs preparing or removing
+
+1. Open the command palette and choose **Prepare psql command**. Select a
+   supported directive to edit in an empty scratch tab or a new tab. Run it
+   explicitly when ready.
+2. With a compatible read statement in the editor, choose **Append to editor
+   SQL** to add `\watch` to that statement.
+3. Choose **Remove psql command** to review a standalone directive or trailing
+   watch directive. Confirm to remove it in one edit. `Ctrl+Z` restores it.
 
 ## When one template needs rerunning
 

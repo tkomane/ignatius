@@ -260,6 +260,27 @@ as `@name` or `--profile name`. A profile carries `host`, `port`, `dbname`,
 `idle-in-transaction-session-timeout`, and `search-path`, and nothing else. It
 never carries a password.
 
+## First-run preferences and offline fonts
+
+The Studio Preference Tuner opens in a full-screen session when Ignatius is
+using built-in defaults because `config.toml` is missing and no crash recovery
+is pending. `--no-setup` or `IGNATIUS_NO_SETUP=1` bypasses automatic setup
+without writing a configuration file. Run `ignatius setup` to open it without
+a database target, or choose **Tune preferences** in the command palette.
+
+The tuner previews icons, theme, density, mouse support and motion. The review
+shows the destination and the complete `[ui]` patch. Save reports whether
+the settings were written. `Esc` chooses built-in defaults on first run and
+shows whether that write succeeded. On later visits, `Esc` cancels the preview.
+
+The install option under **Icons & Symbols** and `ignatius setup --install-font`
+use the bundled Nerd Fonts Symbols Only 3.5.1 font offline. Installation targets
+the current user's font directory, reuses a byte-identical file, and preserves
+an occupied destination when its bytes differ. Choose the `nerd-font` glyph tier
+explicitly in the tuner or in `[ui]`.
+[Font locations and license](../../assets/fonts/README.md) and
+[object icons by kind](../design/icons-and-motion.md#object-symbolism).
+
 ## Interactive connection picker
 
 When profiles exist and the interactive client was started without a target,
@@ -323,6 +344,12 @@ Deliberate differences:
   the editor caret and focus. The first execution of literal companion SQL
   can point into its original editor draft. Scheduled runs wait while a
   named-parameter prompt or run confirmation is open.
+- **Guided full-screen editing (Feature 076).** Choose **Prepare psql command**
+  in the command palette to put a supported directive into an empty scratch tab
+  or a new tab for review and explicit execution. **Append to editor SQL** adds
+  `\watch` to a compatible read statement. **Remove psql command** previews a
+  standalone command or trailing watch directive and removes it as one undoable
+  editor change. [Guided command walkthrough](../product/journeys.md#when-a-psql-command-needs-preparing-or-removing)
 
 ## SQL buffer formatting
 
@@ -433,9 +460,15 @@ In the TUI (`Ctrl+K o`), Saved Queries searches across query name, collection,
 (up to 24 lines / 2048 bytes). Offline CLI parity is available through
 `ignatius queries list [--collection <NAME>] [--tag <TAG>] [--format text|json]`
 and `ignatius queries show <NAME>`, respecting `--config-dir` with zero
-database or network calls. In the full-screen client, **Remove saved query**
-moves a reviewed file to its `.removed` sibling. An existing sibling is
-preserved. Rename the moved file to its original name to recover it.
+database or network calls. In the full-screen client, opening a saved query
+preserves an existing draft by using a new tab when needed.
+
+**Remove saved query** shows the exact relative filename, including its
+collection, and defaults to **Keep**. When the complete filename fits and
+removal is confirmed, the file moves to its `.removed` sibling. An existing
+sibling is preserved. Rename the moved file to its original name to recover it.
+User snippets have the same reviewed removal and recovery in the snippet
+library (`Ctrl+K ;`). [Keymap](../design/keymap.md#chords)
 
 ## Adaptive chord guide and buffer tabs
 
@@ -444,6 +477,12 @@ balanced columns selected dynamically from chord count, terminal width, and
 terminal height (`area.width >= 114` uses 3 columns when 2 columns exceed
 available inner height), truncating only overlong descriptions with ellipses
 and preserving layout parity in both Unicode and ASCII modes.
+
+In the editor, press and release `Ctrl+K`, then press `Space` for completion.
+`Ctrl+Space` also works when the terminal forwards it. The palette's **Show
+schema completion** offers local suggestions while disconnected. The active
+prefix is set by `keys.begin-prefix`, and custom direct bindings from
+`keys.complete` take precedence in shortcut hints.
 
 Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
 and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an

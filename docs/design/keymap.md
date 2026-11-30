@@ -25,9 +25,10 @@ Opening help or resizing starts at the top. Space bindings are written as
 Choose **Tune preferences** from the command palette to reopen the Studio
 Tuner. Use `1` through `4` to jump to a step, `Tab` to cycle steps, and the
 arrow keys to review choices. On the Review step, `Enter` saves the displayed
-`[ui]` patch when it fits. `Esc` saves built-in defaults on first run and cancels
-the preview on later visits. The tuner shows the active bindings for these
-actions and keeps Quit available while a save is pending.
+`[ui]` patch when it fits. `Esc` selects built-in defaults on first run and
+reports whether they were saved. On later visits, `Esc` cancels the preview.
+The tuner shows the active bindings for these actions and keeps Quit
+available while a save is pending.
 
 | Key | Action | Advertised |
 | --- | --- | --- |
@@ -368,7 +369,8 @@ With the workbench active, buffer chords manage the multi-tab and split SQL edit
 - `Ctrl+K 9` (`pin-buffer`) pins or unpins the active buffer; pinned tabs render a pin marker and cannot be closed until unpinned.
 - `Ctrl+K 0` (`rename-buffer`) opens a single-line in-TUI prompt to rename the active buffer tab for the session without writing to disk.
 
-With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent scratchpad and snippet library cockpit:
+With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent
+scratchpad and snippet library:
 - `Enter` inserts the selected snippet directly into the active editor buffer at the cursor.
 - `n` opens the selected snippet into a new editor buffer tab.
 - `Tab` cycles the category filter (`ALL`, `ADMIN`, `PERFORMANCE`, `PATTERNS`, `USER`).
@@ -378,7 +380,8 @@ With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent s
   moved file back to recover it.
 - `j`, `k`, `Up`, `Down` navigate the snippet list.
 - `Esc` closes the overlay without side effects.
-The scriptable `ignatius snippet` CLI subcommand provides non-interactive parity.
+
+The `ignatius snippet` CLI subcommand supports `list`, `show`, and `add`.
 
 With the workbench active, `Ctrl+K !` (`lint-sql`) opens the offline SQL lint findings overlay without opening a network connection or executing SQL:
 - `Up`, `Down`, `k`, `j`, `PageUp`, and `PageDown` move across findings.
