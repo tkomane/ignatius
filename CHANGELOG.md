@@ -23,6 +23,9 @@ source can generate user-facing notes.
 - Fixed: Saved-query previews and loads identify the same file. Saves enforce
   the read limit and acknowledge the initiating editor tab. A PostgreSQL
   backend-ending response now reports connection loss and retains SQLSTATE.
+- Fixed: Snippet capture uses an unused filename, respects the resolved
+  configuration directory, and reports the storage result. Removal asks for
+  confirmation and keeps a recoverable copy.
 - New: Structured result-grid filtering (`MAX_FILTER_TERMS = 16`, column
   predicates, `col:null` vs text `"null"`, `!negation`, numeric ordering,
   unknown-column indicator, `filter-by-cell`) and pure quoted Object-Tree quick

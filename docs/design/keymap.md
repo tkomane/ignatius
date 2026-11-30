@@ -370,8 +370,9 @@ With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent s
 - `Enter` inserts the selected snippet directly into the active editor buffer at the cursor.
 - `n` opens the selected snippet into a new editor buffer tab.
 - `Tab` cycles the category filter (`ALL`, `ADMIN`, `PERFORMANCE`, `PATTERNS`, `USER`).
-- `a` captures the current editor buffer and saves it as a reusable user snippet.
-- `d` deletes the selected user snippet from disk with confirmation.
+- `a` captures the current editor buffer under an unused name in the configured snippet library.
+- `d` reviews removal of the selected user snippet. `Enter` moves it to its
+  `.removed` sibling and `Esc` keeps it. Rename the moved file back to recover it.
 - `j`, `k`, `Up`, `Down` navigate the snippet list.
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius snippet` CLI subcommand provides non-interactive parity.

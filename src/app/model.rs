@@ -1918,8 +1918,10 @@ impl SyntheticSeedState {
 pub struct SnippetLibraryState {
     /// Pure snippet library holding built-in and user-loaded snippets.
     pub library: crate::snippet::SnippetLibrary,
-    /// Optional directory where user snippets are persisted.
-    pub directory: Option<std::path::PathBuf>,
+    /// Exact snippet ID and path selected for removal.
+    pub pending_remove: Option<(String, std::path::PathBuf)>,
+    /// Pending filesystem request owned by this overlay.
+    pub pending_io: Option<u64>,
     /// Status or notification message shown in footer.
     pub status_message: Option<String>,
 }
@@ -1936,19 +1938,8 @@ impl SnippetLibraryState {
     pub fn new() -> Self {
         Self {
             library: crate::snippet::SnippetLibrary::new(),
-            directory: None,
-            status_message: None,
-        }
-    }
-
-    /// Creates a new snippet library state loaded from a user snippets directory.
-    #[must_use]
-    pub fn with_directory(dir: std::path::PathBuf) -> Self {
-        let mut lib = crate::snippet::SnippetLibrary::new();
-        lib.load_user_directory(&dir);
-        Self {
-            library: lib,
-            directory: Some(dir),
+            pending_remove: None,
+            pending_io: None,
             status_message: None,
         }
     }
@@ -4332,6 +4323,8 @@ pub struct Model {
     pub synthetic_seed_request: u64,
     /// Interactive snippet and scratchpad library overlay state.
     pub snippet_library: Option<SnippetLibraryState>,
+    /// Most recent local snippet request.
+    pub snippet_request: u64,
     /// Active crash recovery notification banner, if unrecovered session found at startup.
     pub recovery_banner: Option<SessionRecoveryBanner>,
     /// Active offline lint findings overlay, when one is open.

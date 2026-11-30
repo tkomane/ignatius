@@ -679,6 +679,43 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             saved_queries::finish_removal(model, *result);
             Vec::new()
         }
+        Message::SnippetsListed { request, library } => {
+            if let Some(state) = finish_snippet_request(model, request) {
+                state.library = *library;
+                state.status_message = None;
+            }
+            Vec::new()
+        }
+        Message::SnippetCaptured { request, result } => {
+            if let Some(state) = finish_snippet_request(model, request) {
+                state.status_message = Some(match *result {
+                    Ok(snippet) => {
+                        let notice = format!("Saved buffer as snippet '{}'", snippet.id);
+                        state.library.snippets.push(snippet);
+                        notice
+                    }
+                    Err(error) => error.headline,
+                });
+            }
+            Vec::new()
+        }
+        Message::SnippetRemoved {
+            request,
+            id,
+            result,
+        } => {
+            if let Some(state) = finish_snippet_request(model, request) {
+                state.status_message = Some(match *result {
+                    Ok(_) => {
+                        state.library.snippets.retain(|snippet| snippet.id != id);
+                        state.library.move_selection(0);
+                        format!("Moved '{id}' to recovery. Rename its .removed sibling to restore.")
+                    }
+                    Err(error) => error.headline,
+                });
+            }
+            Vec::new()
+        }
         Message::DependenciesLoaded { request, result } => {
             // The palette is only filled when it is still the answer to what was
             // asked, so a slow lookup cannot replace a list the user has moved on
@@ -6119,14 +6156,32 @@ fn synthetic_seed_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Opens the persistent scratchpad and snippet library overlay.
 fn snippet_library_open(model: &mut Model) -> Vec<Effect> {
-    if model.snippet_library.is_none() {
-        let config_dir = crate::config::Paths::resolve().config_dir;
-        let snippets_dir = config_dir.join("snippets");
-        model.snippet_library = Some(crate::app::model::SnippetLibraryState::with_directory(
-            snippets_dir,
-        ));
+    if model.snippet_library.is_some() {
+        return Vec::new();
     }
-    Vec::new()
+    let request = next_snippet_request(model);
+    let mut state = crate::app::model::SnippetLibraryState::new();
+    state.pending_io = Some(request);
+    state.status_message = Some("Reading saved snippets".to_owned());
+    model.snippet_library = Some(state);
+    vec![Effect::ListSnippets(request)]
+}
+
+fn next_snippet_request(model: &mut Model) -> u64 {
+    model.snippet_request = model.snippet_request.wrapping_add(1);
+    model.snippet_request
+}
+
+fn finish_snippet_request(
+    model: &mut Model,
+    request: u64,
+) -> Option<&mut crate::app::model::SnippetLibraryState> {
+    let state = model.snippet_library.as_mut()?;
+    if state.pending_io != Some(request) {
+        return None;
+    }
+    state.pending_io = None;
+    Some(state)
 }
 
 /// Restores crash-recovered buffers for the runtime to checkpoint atomically.
@@ -6268,15 +6323,38 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
     let Some(mut state) = model.snippet_library.take() else {
         return Vec::new();
     };
+    if action == Action::Quit {
+        return quit(model);
+    }
+    if state.pending_io.is_some() {
+        model.snippet_library = Some(state);
+        return Vec::new();
+    }
+    if let Some((id, path)) = state.pending_remove.take() {
+        let effects = match action {
+            Action::Activate if model.size.0 >= crate::ui::USABLE_COLUMNS && model.size.1 >= 12 => {
+                let request = next_snippet_request(model);
+                state.pending_io = Some(request);
+                state.status_message = Some("Moving snippet to recovery".to_owned());
+                vec![Effect::RemoveSnippet { request, id, path }]
+            }
+            Action::Dismiss => {
+                state.status_message = Some(format!("Kept snippet '{id}'"));
+                Vec::new()
+            }
+            _ => {
+                state.pending_remove = Some((id, path));
+                Vec::new()
+            }
+        };
+        model.snippet_library = Some(state);
+        return effects;
+    }
 
     match action {
         Action::Dismiss | Action::SnippetLibrary => {
             model.snippet_library = None;
             return Vec::new();
-        }
-        Action::Quit => {
-            model.should_quit = true;
-            return vec![Effect::Quit];
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
             state.library.move_selection(-1);
@@ -6326,34 +6404,29 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('a' | 'A') => {
-            let text = model.editor.text().trim().to_string();
-            if !text.is_empty() {
-                let count = state.library.total_count() + 1;
-                let name = format!("user-snippet-{count}");
-                let _ = state.library.add_user_snippet(
-                    &name,
-                    &name,
-                    "Saved from active editor buffer.",
-                    crate::snippet::SnippetCategory::User,
-                    &text,
-                    state.directory.as_deref(),
-                );
-                state.status_message = Some(format!("Saved buffer as snippet '{name}'"));
-            } else {
+            if model.editor.text().trim().is_empty() {
                 state.status_message = Some("Active editor buffer is empty".into());
+            } else {
+                let request = next_snippet_request(model);
+                state.pending_io = Some(request);
+                state.status_message = Some("Saving editor as a new snippet".to_owned());
+                model.snippet_library = Some(state);
+                return vec![Effect::CaptureSnippet {
+                    request,
+                    sql: model.editor.text().to_owned(),
+                }];
             }
         }
         Action::Insert('d' | 'D') => {
             if let Some(selected) = state.library.selected_snippet() {
-                if !selected.is_builtin {
-                    let id = selected.id.clone();
-                    if let Some(path) = &selected.path {
-                        let _ = std::fs::remove_file(path);
-                    }
-                    state.library.snippets.retain(|s| s.id != id);
-                    state.status_message = Some(format!("Deleted user snippet '{id}'"));
-                } else {
+                if selected.is_builtin {
                     state.status_message = Some("Cannot delete built-in snippet".into());
+                } else if let Some(path) = &selected.path {
+                    let id = selected.id.clone();
+                    state.status_message = Some(format!("Review removal of '{id}'"));
+                    state.pending_remove = Some((id, path.clone()));
+                } else {
+                    state.status_message = Some("This snippet has no saved file".into());
                 }
             }
         }

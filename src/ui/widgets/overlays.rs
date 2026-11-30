@@ -7496,7 +7496,21 @@ pub(crate) fn render_snippet_library(
         .render(status_area, buf);
     }
 
-    // Hotkey footer
+    if state.pending_remove.is_some() {
+        let controls = if area.height >= 12 {
+            " [Enter] Move to recovery  [Esc] Keep "
+        } else {
+            " Resize to review removal  [Esc] Keep "
+        };
+        Paragraph::new(controls)
+            .style(theme.style(Token::Focus))
+            .render(footer_area, buf);
+        return;
+    }
+    if state.pending_io.is_some() {
+        return;
+    }
+
     let footer_spans = vec![
         Span::styled(
             " [Enter] ",
@@ -7522,7 +7536,7 @@ pub(crate) fn render_snippet_library(
             "[d] ",
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("Delete User  ", theme.style(Token::Muted)),
+        Span::styled("Review Removal  ", theme.style(Token::Muted)),
         Span::styled(
             "[Esc] ",
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),

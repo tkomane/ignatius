@@ -1561,6 +1561,19 @@ async fn event_loop(
                         library.remove_reviewed(&name, &path),
                     )));
                 }
+                Effect::ListSnippets(request) => {
+                    let mut library = crate::snippet::SnippetLibrary::new();
+                    library.load_user_directory(&paths.config_dir.join("snippets"));
+                    let _ = tx.send(Message::SnippetsListed { request, library: Box::new(library) });
+                }
+                Effect::CaptureSnippet { request, sql } => {
+                    let result = crate::snippet::capture_editor(&paths.config_dir.join("snippets"), &sql);
+                    let _ = tx.send(Message::SnippetCaptured { request, result: Box::new(result) });
+                }
+                Effect::RemoveSnippet { request, id, path } => {
+                    let result = crate::snippet::remove_reviewed(&paths.config_dir.join("snippets"), &id, &path);
+                    let _ = tx.send(Message::SnippetRemoved { request, id, result: Box::new(result) });
+                }
                 Effect::LoadHistory => {
                     let _ = tx.send(Message::HistoryLoaded(
                         history

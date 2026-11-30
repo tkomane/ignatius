@@ -717,6 +717,29 @@ pub enum Message {
     },
     /// Outcome of moving a confirmed saved query to its recovery sibling.
     QueryRemoved(Box<Result<std::path::PathBuf, Diagnostic>>),
+    /// The snippet library was read for this overlay.
+    SnippetsListed {
+        /// Overlay request.
+        request: u64,
+        /// Built-in and persisted snippets.
+        library: Box<crate::snippet::SnippetLibrary>,
+    },
+    /// A captured snippet was saved, or storage refused it.
+    SnippetCaptured {
+        /// Overlay request.
+        request: u64,
+        /// The created snippet or save failure.
+        result: Box<Result<crate::snippet::Snippet, Diagnostic>>,
+    },
+    /// A reviewed snippet was moved to a recovery sibling, or the move failed.
+    SnippetRemoved {
+        /// Overlay request.
+        request: u64,
+        /// Identity of the reviewed snippet.
+        id: String,
+        /// The recovery file or the failure.
+        result: Box<Result<std::path::PathBuf, Diagnostic>>,
+    },
     /// An object's dependencies finished loading.
     DependenciesLoaded {
         /// Which request this answers.
@@ -1113,6 +1136,24 @@ pub enum Effect {
         /// Library name that was reviewed.
         name: String,
         /// Exact reviewed path associated with that name.
+        path: std::path::PathBuf,
+    },
+    /// Read snippets from the configured library for this request.
+    ListSnippets(u64),
+    /// Persist a new snippet from the editor.
+    CaptureSnippet {
+        /// Overlay request.
+        request: u64,
+        /// Editor SQL to capture.
+        sql: String,
+    },
+    /// Move one reviewed user snippet out of the configured library.
+    RemoveSnippet {
+        /// Overlay request.
+        request: u64,
+        /// Identity of the reviewed snippet.
+        id: String,
+        /// Exact reviewed source path.
         path: std::path::PathBuf,
     },
     /// Read what an object depends on and what depends on it.
