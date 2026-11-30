@@ -1,8 +1,19 @@
 # Status
 
-**Updated: 2026-11-30.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-01.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## README workbench showcase - 1 December 2026
+
+- The showcase renders the first-run tuner review, a `\d` command prepared in
+  the editor, and the Complete popup reached through `Ctrl+K` then `Space` with
+  automatic completion off. The Atelier tree shows schema braces and the
+  numbered-list glyph beside the sequence group and entry.
+  [Workbench tour](../README.md#workbench-tour)
+- Regenerated 16 stills, six animations and their reduced-motion posters
+  from synthetic Ratatui buffers. Reviewed the stills and sample animation
+  frames at README scale and checked that all 28 referenced assets decode.
 
 ## Objects tree glyphs - 30 November 2026
 

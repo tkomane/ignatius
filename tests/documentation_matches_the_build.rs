@@ -601,8 +601,10 @@ fn gui_grade_experience_documentation_matches_the_build_and_quickstart() {
 fn readme_showcase_and_workflow_guide_matches_the_build() {
     let expected_screenshots = [
         "docs/assets/screenshots/workbench-overview.png",
+        "docs/assets/screenshots/studio-preference-tuner.png",
         "docs/assets/screenshots/completion-menu.png",
         "docs/assets/screenshots/palette-preview.png",
+        "docs/assets/screenshots/guided-psql-command.png",
         "docs/assets/screenshots/plan-explorer.png",
         "docs/assets/screenshots/error-diagnostics.png",
         "docs/assets/screenshots/reviewed-update.png",

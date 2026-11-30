@@ -1545,6 +1545,7 @@ fn showcase_base_model(theme_choice: ThemeChoice) -> Model {
             counts: BTreeMap::from([
                 (ObjectKind::Table, 4 + extra_tables.len() as i64),
                 (ObjectKind::View, 1),
+                (ObjectKind::Sequence, 1),
                 (ObjectKind::Function, 2),
             ]),
         },
@@ -1600,7 +1601,46 @@ fn showcase_base_model(theme_choice: ThemeChoice) -> Model {
             }],
         },
     );
-    model.tree.selected = 3;
+
+    // Keep one real sequence in the hero tree so the corrected schema/sequence
+    // glyph mappings are visible in the same buffer as the workbench state.
+    let sequence_row = model
+        .tree
+        .rows()
+        .iter()
+        .position(|row| row.label == "sequences (1)")
+        .expect("sequence group in showcase tree");
+    model.tree.selected = sequence_row;
+    let (req_sequences, path_sequences, _) =
+        model.tree.expand_selected().expect("expand sequence group");
+    model.tree.apply(
+        req_sequences,
+        &path_sequences,
+        crate::app::tree::MetadataPayload::Objects(vec![ObjectSummary {
+            schema: "public".into(),
+            name: "orders_order_id_seq".into(),
+            kind: ObjectKind::Sequence,
+            readable: true,
+            detail: Some("orders.id default".into()),
+        }]),
+    );
+    // The expanded order columns otherwise push the sequence below the fixed
+    // showcase viewport. Collapse only that relation so the populated table
+    // group, real table names, and both sequence rows remain visible.
+    let orders_row = model
+        .tree
+        .rows()
+        .iter()
+        .position(|row| row.label == "orders")
+        .expect("orders table in showcase tree");
+    model.tree.selected = orders_row;
+    model.tree.collapse_selected();
+    model.tree.selected = model
+        .tree
+        .rows()
+        .iter()
+        .position(|row| row.label == "orders_order_id_seq")
+        .expect("sequence entry in showcase tree");
 
     // The completion snapshot is loaded with the tree, so neither the
     // completion menu nor a diagnostic says it is missing.
@@ -2073,6 +2113,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
     use crate::app::palette::{Palette, PaletteCommand, PaletteEntry};
     use crate::postgres::ObjectKind;
     use crate::query::completion::CompletionScope;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     let capture_path =
         std::env::var_os("IGNATIUS_SHOWCASE_CAPTURE_DIR").map(std::path::PathBuf::from);
@@ -2088,13 +2129,20 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         )
     });
 
-    // 1. "workbench-overview"
+    // "workbench-overview"
     let model = showcase_base_model(ThemeChoice::Dark);
     let buf = render_showcase(&model);
     let text = buffer_to_string(&buf);
     assert!(text.contains("Ignatius"), "overview contains product name");
     assert!(text.contains("[PROD]"), "overview contains [PROD]");
     assert!(text.contains("orders"), "overview contains orders");
+    for label in [
+        "\u{ea8b} public",
+        "\u{eb16} sequences (1)",
+        "\u{eb16} orders_order_id_seq",
+    ] {
+        assert!(text.contains(label), "overview renders {label}");
+    }
     assert!(
         text.contains("Ada Lovelace"),
         "overview contains Ada Lovelace"
@@ -2127,10 +2175,11 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         );
     }
 
-    // 2. "completion-menu": production completion at a real cursor, so the
+    // "completion-menu": production completion at a real cursor, so the
     // candidates, their order and their details are exactly what the menu
     // offers after `FROM` in a statement that defines a CTE.
     let mut model = showcase_base_model(ThemeChoice::Dark);
+    model.completion.enabled = false;
     model.editor.set_text(
         "-- Pending orders by customer\n\
          WITH active_orders AS (\n\
@@ -2143,7 +2192,21 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
     );
     let end = model.editor.text().len();
     model.editor.set_cursor(end);
-    assert!(update(&mut model, Message::Action(Action::Complete)).is_empty());
+    // Exercise the portable default chord (`Ctrl+K`, then `Space`) rather than
+    // calling completion directly. Automatic completion stays disabled so the
+    // scene proves the explicit chord is what opened the menu.
+    let keymap = Keymap::new();
+    let prefix = keymap
+        .resolve(&KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL))
+        .expect("Ctrl+K is mapped");
+    let space = keymap
+        .resolve(&KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE))
+        .expect("Space is mapped");
+    assert_eq!(prefix, Action::BeginPrefix);
+    assert_eq!(space, Action::Insert(' '));
+    assert!(update(&mut model, Message::Action(prefix)).is_empty());
+    assert!(model.prefix_pending);
+    assert!(update(&mut model, Message::Action(space)).is_empty());
     let menu = model
         .completion
         .menu
@@ -2183,7 +2246,68 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         );
     }
 
-    // 3. "palette-preview"
+    // "studio-preference-tuner": the real reducer opens the tuner and the
+    // real setup widget renders its review step over the workbench.
+    let mut model = showcase_base_model(ThemeChoice::Atelier);
+    model.config_path = Some("/tmp/ignatius-showcase/config.toml".into());
+    assert!(crate::app::update::open_setup_overlay(&mut model, true).is_empty());
+    model
+        .setup
+        .as_mut()
+        .expect("setup overlay opened")
+        .go_to_step(crate::app::setup::SetupStep::Review);
+    let buf = render_showcase(&model);
+    let text = buffer_to_string(&buf);
+    for expected in [
+        "Tune Ignatius",
+        "4 Save",
+        "/tmp/ignatius-showcase/config.toml",
+        "[ui]",
+        "reduced-motion = false",
+        "Skip & write defaults",
+    ] {
+        assert!(text.contains(expected), "tuner missing {expected}:\n{text}");
+    }
+    if let Some(ref mut w) = writer {
+        capture_showcase_scene(
+            w,
+            &buf,
+            SHOWCASE_AREA,
+            "studio-preference-tuner",
+            "Studio Preference Tuner",
+            "The four-step preference tuner reviewing glyph, theme, density, mouse and motion choices",
+        );
+    }
+
+    // "guided-psql-command": prepare a standalone psql command through
+    // the palette, then render the resulting scratch edit and honest notice.
+    let mut model = showcase_development_model(ThemeChoice::Atelier);
+    model.editor.set_text("");
+    assert!(update(&mut model, Message::Action(Action::PreparePsqlCommand)).is_empty());
+    assert!(model.palette.is_some(), "psql command picker opens");
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let buf = render_showcase(&model);
+    let text = buffer_to_string(&buf);
+    assert!(
+        text.contains(r"\d"),
+        "guided psql edit contains command:\n{text}"
+    );
+    assert!(
+        text.contains("Prepared"),
+        "guided psql edit reports preparation:\n{text}"
+    );
+    if let Some(ref mut w) = writer {
+        capture_showcase_scene(
+            w,
+            &buf,
+            SHOWCASE_AREA,
+            "guided-psql-command",
+            "Guided psql editing",
+            "A psql command prepared into a scratch editor through the command palette",
+        );
+    }
+
+    // "palette-preview"
     let mut model = showcase_base_model(ThemeChoice::Dark);
     let mut entries = vec![
         PaletteEntry {
@@ -2397,7 +2521,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         );
     }
 
-    // 4. "plan-explorer": the editor holds the statement the plan is for,
+    // "plan-explorer": the editor holds the statement the plan is for,
     // and the plan shows exclusive self-time bottleneck detection landing on
     // a non-root child node (`Sort`) alongside an unclipped `[estimate mismatch]`
     // badge and proportional 5-cell micro-bars on every row.
@@ -2461,7 +2585,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         );
     }
 
-    // 5. "error-diagnostics": the statement runs through the reducer and
+    // "error-diagnostics": the statement runs through the reducer and
     // fails the way `postgres::error::from_query_error` reports an undefined
     // column: the server's message, position, SQLSTATE and severity, and the
     // product's own advice for 42703. PostgreSQL attaches no schema, table or
@@ -2525,7 +2649,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         );
     }
 
-    // 6. "reviewed-update"
+    // "reviewed-update"
     let mut model = showcase_development_model(ThemeChoice::Dark);
     model.focus = Focus::Results;
     // The selected cell behind the review is the one being updated: Ada
@@ -2599,7 +2723,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         );
     }
 
-    // 7. "workbench-light"
+    // "workbench-light"
     let model = showcase_base_model(ThemeChoice::Light);
     let buf = render_showcase(&model);
     let text = buffer_to_string(&buf);

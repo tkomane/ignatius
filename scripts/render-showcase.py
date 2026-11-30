@@ -7,7 +7,7 @@ Anthropic/Google-inspired editorial macOS window chrome over theme-matched
 ambient studio mats.
 
 From the repository root, export the actual UI buffers. One test run writes
-`showcase.jsonl` (the fourteen stills) and `motion.jsonl` (the animated
+`showcase.jsonl` (the stills) and `motion.jsonl` (the animated
 sequences, each frame a real buffer at an explicit motion time):
 
     IGNATIUS_SHOWCASE_CAPTURE_DIR=/private/tmp/ignatius-showcase \
