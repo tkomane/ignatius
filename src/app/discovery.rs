@@ -459,6 +459,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SaveQuery,
         Action::ExportRows,
         Action::OpenQuery,
+        Action::PreparePsqlCommand,
+        Action::RemovePsqlCommand,
+        Action::RemoveSavedQuery,
         Action::OpenHistory,
         Action::ToggleHistoryRecording,
         Action::PinResultSnapshot,
@@ -686,7 +689,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.plan.is_visible()
                 && !model.displayed_rows().is_empty()
         }
-        Action::OpenQuery => true,
+        Action::OpenQuery | Action::RemoveSavedQuery | Action::PreparePsqlCommand => true,
+        Action::RemovePsqlCommand => ctx.editor_has_text,
         Action::ShowDefinition | Action::ShowDependencies => {
             ctx.focus == Focus::Objects && ctx.has_selected_object
         }
@@ -911,6 +915,9 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::SaveQuery => "SQL in the editor".to_owned(),
         Action::ExportRows => "retained rows on screen".to_owned(),
         Action::OpenQuery => "a saved query to open".to_owned(),
+        Action::RemoveSavedQuery => "a saved query to remove".to_owned(),
+        Action::PreparePsqlCommand => "an available command picker".to_owned(),
+        Action::RemovePsqlCommand => "a psql command in the editor".to_owned(),
         Action::ShowDefinition | Action::ShowDependencies => {
             "a selected object in the tree".to_owned()
         }
@@ -1061,6 +1068,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::FormatBuffer
         | Action::Complete
         | Action::SaveQuery
+        | Action::PreparePsqlCommand
+        | Action::RemovePsqlCommand
         | Action::NewEditorBuffer
         | Action::CloseEditorBuffer
         | Action::NextEditorBuffer
@@ -1105,6 +1114,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectColumnList
         | Action::SchemaDiagram => "Objects",
         Action::OpenQuery
+        | Action::RemoveSavedQuery
         | Action::OpenHistory
         | Action::ToggleHistoryRecording
         | Action::SnippetLibrary

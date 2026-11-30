@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn list_redacts_a_credential_from_saved_query_metadata_and_preview() {
+    let dir = tempfile::tempdir().expect("temporary query library");
+    let library = Library::new(dir.path());
+    let sql = "-- @description: postgres://fixture:demo-only@localhost/example\n\
+        SELECT 'postgres://fixture:demo-only@localhost/example';\n";
+    library.save("connection-example", sql).expect("save SQL");
+    let entries = library.list().expect("list metadata");
+    let [entry] = entries.as_slice() else {
+        panic!("exactly one saved query");
+    };
+    assert!(!entry.summary.contains("demo-only"));
+    assert!(!entry.preview.contains("demo-only"));
+    assert!(!entry.description.as_deref().unwrap().contains("demo-only"));
+    assert_eq!(
+        library.load("connection-example").expect("open saved SQL"),
+        sql
+    );
+}
+
+#[test]
 fn replacing_a_long_valid_query_name_does_not_lengthen_its_temporary_name() {
     let dir = tempfile::tempdir().expect("temporary root");
     let library = library(&dir);
@@ -45,6 +65,7 @@ fn saved_query_links_cannot_read_or_overwrite_outside_the_library() {
     symlink(&outside, &link).expect("query link");
     assert!(library.save("linked", "SELECT 2").is_err());
     assert!(library.load("linked").is_err());
+    assert!(library.remove_reviewed("linked", &link).is_err());
     assert!(library.list().expect("list").is_empty());
     assert_eq!(
         std::fs::read_to_string(&outside).unwrap(),
@@ -70,6 +91,11 @@ fn collection_directory_symlinks_and_collection_file_symlinks_are_refused() {
     symlink(&outside_dir, &linked_col).expect("collection symlink");
     assert!(library.save("linked_col/secret", "SELECT 2;").is_err());
     assert!(library.load("linked_col/secret").is_err());
+    assert!(
+        library
+            .remove_reviewed("linked_col/secret", &linked_col.join("secret.sql"))
+            .is_err()
+    );
     assert!(library.list().expect("list").is_empty());
     assert_eq!(
         std::fs::read_to_string(outside_dir.join("secret.sql")).unwrap(),
@@ -101,6 +127,7 @@ fn a_non_regular_query_entry_is_refused_without_losing_its_contents() {
     std::fs::write(path.join("keep"), "preserve").expect("original contents");
     assert!(library.save("directory", "SELECT 1").is_err());
     assert!(library.load("directory").is_err());
+    assert!(library.remove_reviewed("directory", &path).is_err());
     assert!(library.list().expect("list").is_empty());
     assert_eq!(
         std::fs::read_to_string(path.join("keep")).unwrap(),
@@ -287,6 +314,83 @@ fn the_listing_is_by_name_and_says_what_each_one_does() {
 }
 
 #[test]
+fn listed_names_open_the_exact_files_they_preview() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let files = [
+        ("billing/report", "SELECT 1;"),
+        ("billing/report.sql.sql", "SELECT 2;"),
+        ("case-sensitive.SqL", "SELECT 3;"),
+    ];
+    for (name, sql) in files {
+        library.save(name, sql).expect("seed exact query");
+    }
+
+    let listed = library.list().expect("list all aliases");
+    assert_eq!(listed.len(), files.len());
+    for (item, (name, sql)) in listed.iter().zip(files) {
+        assert_eq!(item.name, name);
+        assert_eq!(item.preview, sql);
+        assert_eq!(library.path_for(&item.name).unwrap(), item.path);
+        assert_eq!(library.load(&item.name).unwrap(), format!("{sql}\n"));
+    }
+}
+
+#[test]
+fn reviewed_removal_only_moves_the_exact_file_and_keeps_its_bytes() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let original = library.save("billing/report", "SELECT 1;").expect("save");
+    let combined = "billing/report.sql.SQL";
+    let selected = library.path_for(combined).expect("valid name");
+    let bytes = b"-- @tag: recovery\r\nSELECT 2;\r\n";
+    std::fs::write(&selected, bytes).expect("seed original bytes");
+
+    assert!(
+        library
+            .remove_reviewed("billing/report.sql", &selected)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&selected).unwrap(), bytes);
+    let reviewed = library
+        .list()
+        .expect("list before removal")
+        .into_iter()
+        .find(|item| item.name == combined)
+        .expect("exact list entry");
+    let removed = library
+        .remove_reviewed(&reviewed.name, &reviewed.path)
+        .expect("move selected entry");
+    assert_eq!(removed, selected.with_file_name("report.sql.SQL.removed"));
+    assert_eq!(std::fs::read(removed).unwrap(), bytes);
+    assert!(!selected.exists());
+    assert_eq!(std::fs::read_to_string(original).unwrap(), "SELECT 1;\n");
+    assert_eq!(library.list().unwrap()[0].name, "billing/report");
+    assert!(
+        library
+            .remove_reviewed(&reviewed.name, &reviewed.path)
+            .is_err()
+    );
+}
+
+#[test]
+fn reviewed_removal_refuses_to_replace_an_existing_recovery_copy() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let original = library.save("report", "SELECT 2;").expect("save");
+    let prior = original.with_file_name("report.sql.removed");
+    std::fs::write(&prior, "SELECT 1;\n").expect("seed recovery copy");
+
+    let diagnostic = library
+        .remove_reviewed("report", &original)
+        .expect_err("collision");
+    assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+    assert_eq!(std::fs::read_to_string(original).unwrap(), "SELECT 2;\n");
+    assert_eq!(std::fs::read_to_string(prior).unwrap(), "SELECT 1;\n");
+    assert_eq!(library.list().unwrap()[0].name, "report");
+}
+
+#[test]
 fn metadata_header_comments_and_filtered_listing_behave_cleanly() {
     let dir = tempfile::tempdir().expect("temp dir");
     let library = library(&dir);
@@ -354,6 +458,35 @@ fn oversized_query_files_are_bounded_in_load_and_skipped_in_list() {
     let listed = library.list().expect("list succeeds without oversized");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "small");
+}
+
+#[test]
+fn save_bounds_the_persisted_bytes_before_creating_or_replacing_a_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let max = usize::try_from(MAX_QUERY_FILE_BYTES).unwrap();
+    let name = "billing/report";
+    let mut sql = " ".repeat(max);
+
+    let diagnostic = library
+        .save(name, &sql)
+        .expect_err("the final newline exceeds the bound");
+    assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+    assert!(!library.directory().exists());
+
+    sql.pop();
+    let path = library.save(name, &sql).expect("newline fits at the cap");
+    let expected = format!("{sql}\n");
+    let loaded = library.load(name).expect("at-limit query opens");
+    assert_eq!(loaded.len(), max);
+    assert!(loaded == expected);
+    library
+        .save(name, &expected)
+        .expect("at-limit SQL already ending in a newline");
+
+    sql.push('x');
+    assert!(library.save(name, &sql).is_err());
+    assert!(std::fs::read_to_string(path).unwrap() == expected);
 }
 
 #[test]

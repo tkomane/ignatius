@@ -4384,6 +4384,17 @@ fn a_written_file_is_reported_where_the_user_is_looking() {
     assert!(model.error.is_some(), "a refusal is not silent");
 }
 
+fn complete_saved_query_listing(model: &mut Model, entries: Vec<crate::queries::SavedQuery>) {
+    let request = model.saved_queries_request;
+    update(
+        model,
+        Message::QueriesListed {
+            request,
+            result: Box::new(Ok(entries)),
+        },
+    );
+}
+
 #[test]
 fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
     let mut model = connected();
@@ -4408,7 +4419,8 @@ fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
 
     let effects = update(&mut model, Message::Action(Action::Activate));
     match effects.as_slice() {
-        [Effect::SaveQuery { name, sql }] => {
+        [Effect::SaveQuery { name, sql, source }] => {
+            assert_eq!(*source, model.editor_submission(None));
             assert_eq!(name, "monthly");
             assert_eq!(sql, "SELECT count(*) FROM orders;");
         }
@@ -4416,7 +4428,17 @@ fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
     }
     assert!(model.name_prompt.is_none());
 
-    // What was saved is remembered, so saving again suggests the same name.
+    assert!(model.buffers.active_buffer().saved_query_name.is_none());
+    let source = model.editor_submission(None);
+    update(
+        &mut model,
+        Message::QuerySaved {
+            name: "monthly".into(),
+            source,
+            result: Box::new(Ok("/tmp/monthly.sql".into())),
+        },
+    );
+    // Only the acknowledged save becomes the active tab's suggested name.
     update(&mut model, Message::Action(Action::SaveQuery));
     assert_eq!(model.name_prompt.as_ref().expect("prompt").typed, "monthly");
 }
@@ -4449,11 +4471,11 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
     model.editor.set_text("SELECT 1;");
 
     let effects = update(&mut model, Message::Action(Action::OpenQuery));
-    assert!(matches!(effects.as_slice(), [Effect::ListQueries]));
+    assert!(matches!(effects.as_slice(), [Effect::ListQueries(_)]));
 
-    update(
+    complete_saved_query_listing(
         &mut model,
-        Message::QueriesListed(vec![
+        vec![
             crate::queries::SavedQuery {
                 name: "monthly-revenue".into(),
                 collection: None,
@@ -4472,7 +4494,7 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
                 summary: "SELECT * FROM pg_stat_activity;".into(),
                 preview: "SELECT * FROM pg_stat_activity;".into(),
             },
-        ]),
+        ],
     );
     let palette = model.palette.as_ref().expect("open");
     assert_eq!(palette.purpose, crate::app::palette::Purpose::SavedQueries);
@@ -4483,13 +4505,22 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
     }
     let effects = update(&mut model, Message::Action(Action::Activate));
     match effects.as_slice() {
-        [Effect::LoadQuery { name }] => assert_eq!(name, "monthly-revenue"),
+        [Effect::LoadQuery { name, .. }] => assert_eq!(name, "monthly-revenue"),
         other => panic!("expected one load, got {other:?}"),
     }
 
+    let source = model.editor_submission(None);
     update(
         &mut model,
-        Message::QueryLoaded(Box::new(Ok("SELECT sum(total) FROM orders;\n".to_owned()))),
+        Message::QueryLoaded {
+            name: "monthly-revenue".into(),
+            source,
+            result: Box::new(Ok("SELECT sum(total) FROM orders;\n".to_owned())),
+        },
+    );
+    assert_eq!(
+        model.buffers.active_buffer().saved_query_name.as_deref(),
+        Some("monthly-revenue")
     );
     assert_eq!(model.editor.text(), "SELECT sum(total) FROM orders;\n");
     assert_eq!(model.focus, Focus::Editor, "focus follows the text");
@@ -4506,9 +4537,10 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
 #[test]
 fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
     let mut model = connected();
-    update(
+    update(&mut model, Message::Action(Action::OpenQuery));
+    complete_saved_query_listing(
         &mut model,
-        Message::QueriesListed(vec![
+        vec![
             crate::queries::SavedQuery {
                 name: "billing/monthly-revenue".into(),
                 collection: Some("billing".into()),
@@ -4527,7 +4559,7 @@ fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
                 summary: "SELECT pid FROM pg_stat_activity;".into(),
                 preview: "SELECT pid\nFROM pg_stat_activity;".into(),
             },
-        ]),
+        ],
     );
 
     for ch in "#finance".chars() {
@@ -4549,38 +4581,300 @@ fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
     let effects = update(&mut model, Message::Action(Action::Activate));
     assert!(matches!(
         effects.as_slice(),
-        [Effect::LoadQuery { name }] if name == "billing/monthly-revenue"
+        [Effect::LoadQuery { name, .. }] if name == "billing/monthly-revenue"
     ));
 }
 
 #[test]
 fn a_query_that_could_not_be_written_or_read_says_so() {
     let mut model = connected();
+    let source = model.editor_submission(None);
+    model.buffers.active_buffer_mut().saved_query_name = Some("existing".into());
     update(
         &mut model,
-        Message::QuerySaved(Box::new(Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "could not write /queries/x.sql",
-            "saving",
-        )))),
+        Message::QuerySaved {
+            name: "x".into(),
+            source,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "could not write /queries/x.sql",
+                "saving",
+            ))),
+        },
     );
     assert!(model.error.is_some());
+    assert_eq!(
+        model.buffers.active_buffer().saved_query_name.as_deref(),
+        Some("existing")
+    );
 
     model.error = None;
-    model.loaded_query = Some("gone".into());
     update(
         &mut model,
-        Message::QueryLoaded(Box::new(Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "could not read /queries/gone.sql",
-            "opening",
-        )))),
+        Message::QueryLoaded {
+            name: "gone".into(),
+            source,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "could not read /queries/gone.sql",
+                "opening",
+            ))),
+        },
     );
     assert!(model.error.is_some());
-    assert!(
-        model.loaded_query.is_none(),
-        "the buffer did not come from a file that could not be read"
+    assert_eq!(
+        model.buffers.active_buffer().saved_query_name.as_deref(),
+        Some("existing"),
+        "a failed open preserves the current tab's association"
     );
+}
+
+#[test]
+fn a_late_save_marks_only_the_submitted_tab_and_revision_clean() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    model.editor.restore_modified(true);
+    let source = model.editor_submission(None);
+    let first_id = model.buffers.active_buffer().id;
+
+    update(&mut model, Message::Action(Action::NewEditorBuffer));
+    update(&mut model, Message::Action(Action::Insert('a')));
+    update(
+        &mut model,
+        Message::QuerySaved {
+            name: "first".into(),
+            source,
+            result: Box::new(Ok("/tmp/first.sql".into())),
+        },
+    );
+    let first = model
+        .buffers
+        .buffers
+        .iter()
+        .find(|buffer| buffer.id == first_id)
+        .unwrap();
+    assert!(!first.editor.is_modified());
+    assert_eq!(first.saved_query_name.as_deref(), Some("first"));
+    assert!(model.editor.is_modified());
+    assert_eq!(model.editor.text(), "a");
+    update(&mut model, Message::Action(Action::SaveQuery));
+    assert!(model.name_prompt.as_ref().unwrap().typed.is_empty());
+    update(&mut model, Message::Action(Action::Dismiss));
+
+    let earlier_revision = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::Insert('b')));
+    update(
+        &mut model,
+        Message::QuerySaved {
+            name: "earlier".into(),
+            source: earlier_revision,
+            result: Box::new(Ok("/tmp/earlier.sql".into())),
+        },
+    );
+    assert_eq!(model.editor.text(), "ab");
+    assert!(model.editor.is_modified());
+    assert!(model.buffers.active_buffer().saved_query_name.is_none());
+}
+
+#[test]
+fn saved_query_load_keeps_dirty_tabs_and_ignores_a_stale_revision() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    model.editor.restore_modified(true);
+    let source = model.editor_submission(None);
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: "loaded".into(),
+            source,
+            result: Box::new(Ok("SELECT 2;".into())),
+        },
+    );
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(model.buffers.buffers[0].editor.text(), "SELECT 1;");
+    assert!(model.buffers.buffers[0].editor.is_modified());
+    assert_eq!(model.editor.text(), "SELECT 2;");
+    assert_eq!(
+        model.buffers.active_buffer().saved_query_name.as_deref(),
+        Some("loaded")
+    );
+
+    let source = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::Insert(' ')));
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: "stale".into(),
+            source,
+            result: Box::new(Ok("SELECT 3;".into())),
+        },
+    );
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(model.editor.text(), "SELECT 2; ");
+    assert_eq!(
+        model.buffers.active_buffer().saved_query_name.as_deref(),
+        Some("loaded")
+    );
+}
+
+#[test]
+fn a_dismissed_saved_query_listing_cannot_reopen_or_replace_a_picker() {
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::OpenQuery));
+    let request = model.saved_queries_request;
+    update(&mut model, Message::Action(Action::Dismiss));
+    let stale = || Message::QueriesListed {
+        request,
+        result: Box::new(Ok(Vec::new())),
+    };
+    update(&mut model, stale());
+    assert!(model.palette.is_none());
+
+    update(&mut model, Message::Action(Action::RemoveSavedQuery));
+    let request = model.saved_queries_request;
+    update(&mut model, stale());
+    let picker = model.palette.as_ref().unwrap();
+    assert!(picker.loading);
+    assert_eq!(picker.purpose, Purpose::RemoveSavedQueries);
+    update(
+        &mut model,
+        Message::QueriesListed {
+            request,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "permission denied",
+                "listing queries",
+            ))),
+        },
+    );
+    assert!(model.palette.is_none());
+    assert_eq!(
+        model.error.as_ref().map(|error| error.headline.as_str()),
+        Some("permission denied")
+    );
+}
+
+#[test]
+fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path() {
+    use crate::app::palette::PaletteCommand;
+
+    let mut model = connected();
+    let name = "billing/report.sql.SQL";
+    let path = std::path::PathBuf::from("/tmp/ignored/billing/report.sql.SQL");
+    for accept in [false, true] {
+        update(&mut model, Message::Action(Action::RemoveSavedQuery));
+        complete_saved_query_listing(
+            &mut model,
+            vec![crate::queries::SavedQuery {
+                name: name.into(),
+                collection: Some("billing".into()),
+                tags: Vec::new(),
+                description: None,
+                path: path.clone(),
+                summary: "SELECT 1;".into(),
+                preview: "SELECT 1;".into(),
+            }],
+        );
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let review = model.palette.as_ref().unwrap();
+        assert_eq!(review.purpose, Purpose::ConfirmSavedRemoval);
+        assert_eq!(
+            review.selected_entry().unwrap().command,
+            PaletteCommand::KeepSavedQuery
+        );
+        assert!(
+            review
+                .context_note
+                .as_ref()
+                .unwrap()
+                .contains("report.sql.SQL")
+        );
+        if accept {
+            update(&mut model, Message::Action(Action::Move(Direction::Down)));
+            let (columns, rows) = model.size;
+            update(&mut model, Message::Resized(30, 6));
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            assert!(model.palette.is_some());
+            update(&mut model, Message::Resized(columns, rows));
+        }
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        if accept {
+            assert!(
+                matches!(effects.as_slice(), [Effect::RemoveSavedQuery { name: selected, path: reviewed }] if selected == name && reviewed == &path)
+            );
+        } else {
+            assert!(effects.is_empty());
+        }
+        assert!(model.palette.is_none());
+    }
+}
+
+#[test]
+fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
+    let mut model = connected();
+    assert!(update(&mut model, Message::Action(Action::PreparePsqlCommand)).is_empty());
+    assert_eq!(
+        model.palette.as_ref().unwrap().purpose,
+        Purpose::PreparePsql
+    );
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), 1);
+    assert_eq!(model.editor.text(), r"\d");
+    update(&mut model, Message::Action(Action::Undo));
+    assert!(model.editor.text().is_empty());
+
+    model.editor.set_text("SELECT 1;");
+    model.editor.restore_modified(true);
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(model.buffers.buffers[0].editor.text(), "SELECT 1;");
+    assert!(model.buffers.buffers[0].editor.is_modified());
+    assert_eq!(model.editor.text(), r"\d");
+
+    for _ in model.buffers.count()..crate::buffer::MAX_EDITOR_BUFFERS {
+        update(&mut model, Message::Action(Action::NewEditorBuffer));
+    }
+    assert_eq!(model.buffers.count(), crate::buffer::MAX_EDITOR_BUFFERS);
+    model.editor.set_text("local draft");
+    let current = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor_submission(None), current);
+    assert_eq!(model.editor.text(), "local draft");
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .unwrap()
+            .contains("Close a tab")
+    );
+}
+
+#[test]
+fn preparing_and_removing_a_watch_are_each_one_undoable_local_edit() {
+    let mut model = connected();
+    let sql = "SELECT '\\watch' AS label;\r\n";
+    model.editor.set_text(sql);
+    assert!(update(&mut model, Message::Action(Action::RemovePsqlCommand)).is_empty());
+    assert!(model.palette.is_none());
+
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), 1);
+    assert_eq!(model.editor.text(), format!("{sql}\\watch"));
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), sql);
+
+    let watched = format!("{sql}\\watch 2\r\n");
+    model.editor.set_text(&watched);
+    update(&mut model, Message::Action(Action::RemovePsqlCommand));
+    assert_eq!(model.palette.as_ref().unwrap().purpose, Purpose::RemovePsql);
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor.text(), format!("{sql}\r\n"));
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), watched);
 }
 
 #[test]
@@ -8033,10 +8327,10 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
             snapshot: model.notice_state.snapshot(),
             scroll: 3,
         });
-        update(&mut model, Message::Action(Action::OpenPalette));
-        update(
+        saved_queries::open_picker(&mut model, Purpose::SavedQueries);
+        complete_saved_query_listing(
             &mut model,
-            Message::QueriesListed(vec![crate::queries::SavedQuery {
+            vec![crate::queries::SavedQuery {
                 name: "synthetic-saved".into(),
                 collection: None,
                 tags: Vec::new(),
@@ -8044,10 +8338,12 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
                 path: "/unused/synthetic.sql".into(),
                 summary: "SELECT 77".into(),
                 preview: "SELECT 77".into(),
-            }]),
+            }],
         );
         let effects = update(&mut model, Message::Action(Action::Activate));
-        assert!(matches!(effects.as_slice(),[Effect::LoadQuery {name}] if name=="synthetic-saved"));
+        assert!(
+            matches!(effects.as_slice(),[Effect::LoadQuery {name, ..}] if name=="synthetic-saved")
+        );
         assert!(model.notice_details.is_none());
         assert!(
             model.inspector.is_none(),
@@ -8058,9 +8354,14 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
             "saved SQL must not change behind an old definition"
         );
         assert_eq!(model.focus, Focus::Editor);
+        let source = model.editor_submission(None);
         update(
             &mut model,
-            Message::QueryLoaded(Box::new(Ok("SELECT 77".into()))),
+            Message::QueryLoaded {
+                name: "synthetic-saved".into(),
+                source,
+                result: Box::new(Ok("SELECT 77".into())),
+            },
         );
         assert_eq!(model.editor.text(), "SELECT 77");
     }
@@ -8092,9 +8393,10 @@ fn notice_reader_empty_or_cancelled_palette_preserves_snapshot_and_baseline_open
     }
     let mut baseline = connected();
     baseline.focus = Focus::Results;
-    update(
+    update(&mut baseline, Message::Action(Action::OpenQuery));
+    complete_saved_query_listing(
         &mut baseline,
-        Message::QueriesListed(vec![crate::queries::SavedQuery {
+        vec![crate::queries::SavedQuery {
             name: "synthetic-saved".into(),
             collection: None,
             tags: Vec::new(),
@@ -8102,7 +8404,7 @@ fn notice_reader_empty_or_cancelled_palette_preserves_snapshot_and_baseline_open
             path: "/unused/synthetic.sql".into(),
             summary: "SELECT 77".into(),
             preview: "SELECT 77".into(),
-        }]),
+        }],
     );
     assert!(matches!(
         update(&mut baseline, Message::Action(Action::Activate)).as_slice(),
@@ -13904,20 +14206,29 @@ fn motion_notice_settle_tracks_positive_outcomes_not_errors_and_respects_gates()
     assert!(model.motion().notice_settle().is_none());
 
     // Saved query -> starts NoticeSettle; save error -> still.
+    let source = model.editor_submission(None);
     update(
         &mut model,
-        Message::QuerySaved(Box::new(Ok(std::path::PathBuf::from("query.sql")))),
+        Message::QuerySaved {
+            name: "query".into(),
+            source,
+            result: Box::new(Ok("query.sql".into())),
+        },
     );
     assert!(model.motion().notice_settle().is_some());
     motion_frames(&mut model, Duration::from_millis(600));
     assert!(model.motion().notice_settle().is_none());
     update(
         &mut model,
-        Message::QuerySaved(Box::new(Err(Diagnostic::new(
-            DiagnosticKind::Query,
-            "permission denied",
-            "save query",
-        )))),
+        Message::QuerySaved {
+            name: "query".into(),
+            source,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                "permission denied",
+                "save query",
+            ))),
+        },
     );
     assert!(model.motion().notice_settle().is_none());
 

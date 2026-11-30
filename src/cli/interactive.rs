@@ -1542,14 +1542,24 @@ async fn event_loop(
                         &model, &path, format,
                     ))));
                 }
-                Effect::ListQueries => {
-                    let _ = tx.send(Message::QueriesListed(library.list().unwrap_or_default()));
+                Effect::ListQueries(request) => {
+                    let _ = tx.send(Message::QueriesListed {
+                        request,
+                        result: Box::new(library.list()),
+                    });
                 }
-                Effect::SaveQuery { name, sql } => {
-                    let _ = tx.send(Message::QuerySaved(Box::new(library.save(&name, &sql))));
+                Effect::SaveQuery { name, sql, source } => {
+                    let result = Box::new(library.save(&name, &sql));
+                    let _ = tx.send(Message::QuerySaved { name, source, result });
                 }
-                Effect::LoadQuery { name } => {
-                    let _ = tx.send(Message::QueryLoaded(Box::new(library.load(&name))));
+                Effect::LoadQuery { name, source } => {
+                    let result = Box::new(library.load(&name));
+                    let _ = tx.send(Message::QueryLoaded { name, source, result });
+                }
+                Effect::RemoveSavedQuery { name, path } => {
+                    let _ = tx.send(Message::QueryRemoved(Box::new(
+                        library.remove_reviewed(&name, &path),
+                    )));
                 }
                 Effect::LoadHistory => {
                     let _ = tx.send(Message::HistoryLoaded(

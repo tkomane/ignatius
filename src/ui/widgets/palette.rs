@@ -134,7 +134,11 @@ const fn purpose_icon(purpose: crate::app::palette::Purpose) -> Icon {
         Purpose::GoTo => Icon::SearchPath,
         Purpose::History => Icon::Clock,
         Purpose::Dependencies => Icon::Schema,
-        Purpose::SavedQueries => Icon::Editor,
+        Purpose::SavedQueries
+        | Purpose::RemoveSavedQueries
+        | Purpose::ConfirmSavedRemoval
+        | Purpose::PreparePsql
+        | Purpose::RemovePsql => Icon::Editor,
         Purpose::ResultControls | Purpose::ResultColumns | Purpose::ExportFormats => Icon::Rows,
         Purpose::Connections => Icon::Database,
     }
@@ -605,7 +609,7 @@ pub(crate) fn render_palette(
             )));
         } else if matches.is_empty() {
             lines.push(Line::from(Span::styled(
-                palette.purpose.empty_message(),
+                palette.empty_message(),
                 theme.style(Token::Muted),
             )));
         }
@@ -720,7 +724,7 @@ pub(crate) fn render_palette(
         )));
     } else if matches.is_empty() {
         match_lines.push(Line::from(Span::styled(
-            palette.purpose.empty_message(),
+            palette.empty_message(),
             theme.style(Token::Muted),
         )));
     }

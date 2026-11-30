@@ -17,6 +17,12 @@ source can generate user-facing notes.
   output, `--force`, symlink refusal, and defense-in-depth `mentions_a_credential`
   + `redact_text` sanitization) and TUI History Spotlight preview with
   `@db:`/`@env:`/`@status:` inline filters (`Feature 074`, `#211`).
+- New: Prepare psql commands from a searchable picker, append a watch to a
+  compatible statement, and remove an existing directive in one undoable
+  edit. Remove a reviewed saved-query file to a recoverable sibling.
+- Fixed: Saved-query previews and loads identify the same file. Saves enforce
+  the read limit and acknowledge the initiating editor tab. A PostgreSQL
+  backend-ending response now reports connection loss and retains SQLSTATE.
 - New: Structured result-grid filtering (`MAX_FILTER_TERMS = 16`, column
   predicates, `col:null` vs text `"null"`, `!negation`, numeric ordering,
   unknown-column indicator, `filter-by-cell`) and pure quoted Object-Tree quick

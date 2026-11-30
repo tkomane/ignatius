@@ -358,40 +358,49 @@ fn w10_local_input_palette_and_completion_p95_within_100ms_and_state_invariant()
     };
 
     // 4. Populate saved queries
+    update(&mut model, Message::Action(Action::OpenQuery));
+    assert!(model.palette.as_ref().is_some_and(|picker| picker.loading));
+    let request = model.saved_queries_request;
     update(
         &mut model,
-        Message::QueriesListed(vec![
-            SavedQuery {
-                name: "monthly_active_users".into(),
-                collection: None,
-                tags: Vec::new(),
-                description: None,
-                path: PathBuf::from("/tmp/queries/monthly_active_users.sql"),
-                summary: "SELECT user_id, count(*) FROM public.table_0 GROUP BY 1;".into(),
-                preview: "SELECT user_id, count(*) FROM public.table_0 GROUP BY 1;".into(),
-            },
-            SavedQuery {
-                name: "daily_revenue_breakdown".into(),
-                collection: None,
-                tags: Vec::new(),
-                description: None,
-                path: PathBuf::from("/tmp/queries/daily_revenue_breakdown.sql"),
-                summary: "SELECT date, sum(amount) FROM analytics.table_1 GROUP BY 1;".into(),
-                preview: "SELECT date, sum(amount) FROM analytics.table_1 GROUP BY 1;".into(),
-            },
-            SavedQuery {
-                name: "stale_session_cleanup".into(),
-                collection: None,
-                tags: Vec::new(),
-                description: None,
-                path: PathBuf::from("/tmp/queries/stale_session_cleanup.sql"),
-                summary: "DELETE FROM public.table_2 WHERE updated_at < now() - interval '7 days';"
-                    .into(),
-                preview: "DELETE FROM public.table_2 WHERE updated_at < now() - interval '7 days';"
-                    .into(),
-            },
-        ]),
+        Message::QueriesListed {
+            request,
+            result: Box::new(Ok(vec![
+                SavedQuery {
+                    name: "monthly_active_users".into(),
+                    collection: None,
+                    tags: Vec::new(),
+                    description: None,
+                    path: PathBuf::from("/tmp/queries/monthly_active_users.sql"),
+                    summary: "SELECT user_id, count(*) FROM public.table_0 GROUP BY 1;".into(),
+                    preview: "SELECT user_id, count(*) FROM public.table_0 GROUP BY 1;".into(),
+                },
+                SavedQuery {
+                    name: "daily_revenue_breakdown".into(),
+                    collection: None,
+                    tags: Vec::new(),
+                    description: None,
+                    path: PathBuf::from("/tmp/queries/daily_revenue_breakdown.sql"),
+                    summary: "SELECT date, sum(amount) FROM analytics.table_1 GROUP BY 1;".into(),
+                    preview: "SELECT date, sum(amount) FROM analytics.table_1 GROUP BY 1;".into(),
+                },
+                SavedQuery {
+                    name: "stale_session_cleanup".into(),
+                    collection: None,
+                    tags: Vec::new(),
+                    description: None,
+                    path: PathBuf::from("/tmp/queries/stale_session_cleanup.sql"),
+                    summary:
+                        "DELETE FROM public.table_2 WHERE updated_at < now() - interval '7 days';"
+                            .into(),
+                    preview:
+                        "DELETE FROM public.table_2 WHERE updated_at < now() - interval '7 days';"
+                            .into(),
+                },
+            ])),
+        },
     );
+    assert_eq!(model.palette.as_ref().unwrap().entries.len(), 3);
 
     // 5. Populate history
     for i in 0..20 {

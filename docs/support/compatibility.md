@@ -308,6 +308,10 @@ Deliberate differences:
   `--null` changes it.
 - **On error, execution stops.** Statements after a failure do not run, and the
   results produced before it are still returned.
+- **Backend loss.** A PostgreSQL FATAL or PANIC response during query execution
+  reports connection loss and an unknown statement outcome. A delivered
+  SQLSTATE is retained. Check database state before manually rerunning a write
+  after connection loss or a local result-retention refusal.
 - **Bounded meta-commands (Feature 050).** Built-in interactive and plain-mode
   meta-commands (`\d`, `\dt`, `\di`, `\dv`, `\dn`, `\df`, `\du`, `\l`,
   `\conninfo`, `\timing`, `\x`, `\watch`, `\format`, `\?`) cover daily
@@ -420,14 +424,18 @@ characters, and Windows-reserved device names (`CON`, `PRN`, `AUX`, `NUL`,
 `COM1`-`COM9`, `LPT1`-`LPT9`) are rejected across both collection and query-stem
 segments; `symlink_metadata` refuses symlinked collection directories or
 non-regular leaf files; directory scans skip nested depths beyond level 1; and
-reads are bounded at 1 MiB (`MAX_QUERY_FILE_BYTES`).
+reads and saved bytes, including the final newline, are bounded at 1 MiB
+(`MAX_QUERY_FILE_BYTES`). A listed name includes the filename extension when
+that is required for the name to resolve to the original file.
 
 In the TUI (`Ctrl+K o`), Saved Queries searches across query name, collection,
 `#tag`, description, and SQL text, and displays a bounded multi-line SQL preview
 (up to 24 lines / 2048 bytes). Offline CLI parity is available through
 `ignatius queries list [--collection <NAME>] [--tag <TAG>] [--format text|json]`
 and `ignatius queries show <NAME>`, respecting `--config-dir` with zero
-database or network calls.
+database or network calls. In the full-screen client, **Remove saved query**
+moves a reviewed file to its `.removed` sibling. An existing sibling is
+preserved. Rename the moved file to its original name to recover it.
 
 ## Adaptive chord guide and buffer tabs
 

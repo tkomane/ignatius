@@ -15,7 +15,8 @@
 //! Windows-reserved device names, and non-symlink directory/file checks on disk.
 //! That check is a security boundary and is tested as one.
 
-use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::diagnostics::{Diagnostic, DiagnosticKind, redact_text};
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -28,7 +29,7 @@ const RESERVED_ON_WINDOWS: &[&str] = &[
 /// The extension every saved query has.
 pub const EXTENSION: &str = "sql";
 
-/// Maximum `.sql` file size read by [`Library::load`] and [`Library::list`] (1 MiB).
+/// Maximum `.sql` file size saved, opened, or listed by the library (1 MiB).
 pub const MAX_QUERY_FILE_BYTES: u64 = 1_048_576;
 
 /// Maximum number of lines retained in [`SavedQuery::preview`].
@@ -40,7 +41,8 @@ pub const MAX_PREVIEW_BYTES: usize = 2048;
 /// One saved query.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SavedQuery {
-    /// The name, without the extension (for example `monthly-revenue` or `billing/monthly-revenue`).
+    /// Name that resolves to `path`, including the extension when needed to
+    /// identify the file exactly (for example `billing/report.SQL`).
     pub name: String,
     /// Optional single-level collection directory name (for example `billing`).
     pub collection: Option<String>,
@@ -134,6 +136,14 @@ impl Library {
     /// the editor is where the previous text was, and it is still there.
     pub fn save(&self, name: &str, sql: &str) -> Result<PathBuf, Diagnostic> {
         let (collection, path) = self.resolve_target(name)?;
+        let needs_newline = !sql.ends_with('\n');
+        let bytes = sql.len() as u64 + u64::from(needs_newline);
+        if bytes > MAX_QUERY_FILE_BYTES {
+            return Err(
+                oversized_query_diagnostic(&path, bytes, "saving a named query")
+                    .next_action("trim the SQL to fit in 1 MiB including its final newline"),
+            );
+        }
         std::fs::create_dir_all(&self.directory).map_err(|err| self.failure("creating", &err))?;
         if let Some(col) = collection {
             let col_dir = self.directory.join(col);
@@ -142,10 +152,11 @@ impl Library {
             self.check_collection_dir(&col_dir)?;
         }
         self.check_entry(&path)?;
-        let mut text = sql.to_owned();
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
+        let text = if needs_newline {
+            Cow::Owned(format!("{sql}\n"))
+        } else {
+            Cow::Borrowed(sql)
+        };
         crate::platform::write_atomic(&path, text.as_bytes())
             .map_err(|err| self.failure("writing to", &err))?;
         Ok(path)
@@ -160,6 +171,57 @@ impl Library {
         }
         self.check_entry(&path)?;
         read_bounded_query_file(&path)
+    }
+
+    /// Moves the exact reviewed regular file to its `.removed` sibling.
+    ///
+    /// The sibling keeps the original bytes and can be renamed back. An
+    /// existing sibling is preserved, with the source still in the library.
+    pub fn remove_reviewed(&self, name: &str, reviewed_path: &Path) -> Result<PathBuf, Diagnostic> {
+        const ATTEMPTED: &str = "removing a saved query";
+        let (collection, path) = self.resolve_target(name)?;
+        if path.as_os_str() != reviewed_path.as_os_str() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "the saved query name no longer matches the reviewed path",
+                ATTEMPTED,
+            )
+            .next_action("reopen Saved Queries and review the file again"));
+        }
+        if let Some(col) = collection {
+            self.check_collection_dir(&self.directory.join(col))?;
+        }
+        if !self.check_entry(&path)? {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "the reviewed saved query no longer exists",
+                ATTEMPTED,
+            )
+            .next_action("reopen Saved Queries to refresh the list"));
+        }
+
+        let mut sibling = path.as_os_str().to_os_string();
+        sibling.push(".removed");
+        let removed = PathBuf::from(sibling);
+        crate::platform::rename_noreplace(&path, &removed).map_err(|error| {
+            let kind = error.kind();
+            let diagnostic = Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("could not move {} to {}", path.display(), removed.display()),
+                ATTEMPTED,
+            )
+            .likely_cause(error.to_string());
+            if kind == std::io::ErrorKind::AlreadyExists
+                || (cfg!(windows)
+                    && kind == std::io::ErrorKind::PermissionDenied
+                    && removed.symlink_metadata().is_ok())
+            {
+                diagnostic.next_action("move the existing .removed entry before retrying")
+            } else {
+                diagnostic.next_action("check the directory's permissions and reopen Saved Queries")
+            }
+        })?;
+        Ok(removed)
     }
 
     /// Every saved query across the root directory and 1-level real collection
@@ -271,13 +333,20 @@ impl Library {
         {
             return None;
         }
-        let stem = path.file_stem().and_then(|stem| stem.to_str())?;
-        let full_name = match collection {
-            Some(col) => format!("{col}/{stem}"),
-            None => stem.to_owned(),
+        let qualify = |leaf: &str| match collection {
+            Some(col) => format!("{col}/{leaf}"),
+            None => leaf.to_owned(),
         };
-        if self.resolve_target(&full_name).is_err() {
-            return None;
+        let resolves_to_file = |name: &str| {
+            self.path_for(name)
+                .is_ok_and(|target| target.as_os_str() == path.as_os_str())
+        };
+        let mut full_name = qualify(path.file_stem()?.to_str()?);
+        if !resolves_to_file(&full_name) {
+            full_name = qualify(path.file_name()?.to_str()?);
+            if !resolves_to_file(&full_name) {
+                return None;
+            }
         }
         if meta.len() > MAX_QUERY_FILE_BYTES {
             return None;
@@ -321,7 +390,7 @@ impl Library {
             Ok(_) => Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "a saved query collection must be a real directory, not a link or file",
-                "opening or saving a named query",
+                "using a named saved query",
             )
             .next_action(
                 "choose another collection name, or replace the non-directory entry with a real directory",
@@ -330,20 +399,21 @@ impl Library {
         }
     }
 
-    /// The configured root is trusted, but a named leaf must be a plain file.
-    fn check_entry(&self, path: &Path) -> Result<(), Diagnostic> {
+    /// Reports whether a named leaf exists, refusing any non-regular entry.
+    /// The configured root is trusted.
+    fn check_entry(&self, path: &Path) -> Result<bool, Diagnostic> {
         match std::fs::symlink_metadata(path) {
             Ok(metadata)
                 if metadata.file_type().is_file() && !metadata.file_type().is_symlink() =>
             {
-                Ok(())
+                Ok(true)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(self.failure("reading", &error)),
             Ok(_) => Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "a saved query must be a regular file, not a link or directory",
-                "opening or saving a named query",
+                "using a named saved query",
             )
             .next_action("choose another name, or replace the linked or non-regular entry with a plain .sql file")
             .technical("Path", path.display().to_string())),
@@ -456,7 +526,11 @@ fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
         .technical("Path", path.display().to_string()));
     }
     if metadata.len() > MAX_QUERY_FILE_BYTES {
-        return Err(oversized_query_diagnostic(path, metadata.len()));
+        return Err(oversized_query_diagnostic(
+            path,
+            metadata.len(),
+            "opening a saved query",
+        ));
     }
 
     let file = std::fs::File::open(path).map_err(|err| read_failure(path, &err))?;
@@ -467,7 +541,11 @@ fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
         .read_to_end(&mut bytes)
         .map_err(|err| read_failure(path, &err))?;
     if bytes.len() as u64 > MAX_QUERY_FILE_BYTES {
-        return Err(oversized_query_diagnostic(path, bytes.len() as u64));
+        return Err(oversized_query_diagnostic(
+            path,
+            bytes.len() as u64,
+            "opening a saved query",
+        ));
     }
 
     String::from_utf8(bytes).map_err(|err| {
@@ -508,17 +586,17 @@ fn read_failure(path: &Path, err: &std::io::Error) -> Diagnostic {
     .next_action("check the name, or list what is saved")
 }
 
-fn oversized_query_diagnostic(path: &Path, bytes: u64) -> Diagnostic {
+fn oversized_query_diagnostic(path: &Path, bytes: u64, attempted: &'static str) -> Diagnostic {
     Diagnostic::new(
         DiagnosticKind::Usage,
         format!(
             "saved query {} is {bytes} bytes, over the 1 MiB limit",
             path.display()
         ),
-        "opening a saved query",
+        attempted,
     )
-    .likely_cause("the saved query file exceeds the 1 MiB read bound")
-    .next_action("trim the file below 1 MiB or open it directly outside the saved library")
+    .likely_cause("the saved query file exceeds the 1 MiB library limit")
+    .next_action("trim the file to 1 MiB or open it directly outside the saved library")
 }
 
 struct ParsedQueryMetadata {
@@ -554,7 +632,7 @@ fn parse_query_metadata_and_preview(text: &str) -> ParsedQueryMetadata {
                     continue;
                 }
                 if let Some(raw_desc) = strip_prefix_ascii_ci(body, "@description:") {
-                    let clean = crate::query::sanitize_for_display(raw_desc.trim());
+                    let clean = display_preview_text(raw_desc.trim());
                     if !clean.is_empty() && description.is_none() {
                         description = Some(clean);
                     }
@@ -592,7 +670,7 @@ fn build_bounded_preview(lines: &[&str]) -> String {
             truncated = true;
             break;
         }
-        let clean = crate::query::sanitize_for_display(line);
+        let clean = display_preview_text(line);
         let needed = clean.len() + usize::from(!out.is_empty());
         if out.len() + needed > MAX_PREVIEW_BYTES {
             let budget = MAX_PREVIEW_BYTES.saturating_sub(out.len() + usize::from(!out.is_empty()));
@@ -658,8 +736,12 @@ fn summarise(text: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("--"))
         .unwrap_or("");
-    let sanitised = crate::query::sanitize_for_display(line);
+    let sanitised = display_preview_text(line);
     crate::query::truncate_to_width(&sanitised, 60, true)
+}
+
+fn display_preview_text(text: &str) -> String {
+    crate::query::sanitize_for_display(&redact_text(text))
 }
 
 #[cfg(test)]

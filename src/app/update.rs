@@ -13,6 +13,9 @@
 
 use crate::app::grid::GridCommand;
 use crate::app::message::{Action, Direction, Effect, ImportFailure, Message};
+use crate::app::palette::Purpose;
+mod guided_commands;
+mod saved_queries;
 use crate::app::model::{
     ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, Model, ParameterPrompt,
     PasteNotice, PendingUpdate, QueryPhase, SubmissionSource, UpdateCandidate, UpdateLookup,
@@ -636,8 +639,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             result,
             transaction,
         } => finish_update_target(model, request, *result, transaction),
-        Message::QueriesListed(queries) => {
-            model.palette = Some(crate::app::palette::Palette::from_saved_queries(&queries));
+        Message::QueriesListed { request, result } => {
+            saved_queries::finish_listing(model, request, *result);
             Vec::new()
         }
         Message::RowsExported(result) => {
@@ -656,38 +659,24 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Message::QuerySaved(result) => {
-            match *result {
-                Ok(path) => {
-                    // The buffer is no longer unsaved, and where it went is worth
-                    // knowing: it is an ordinary file the user now owns.
-                    model.editor.mark_saved();
-                    model.notices.push(crate::query::result::Notice {
-                        severity: "SAVED".to_owned(),
-                        message: path.display().to_string(),
-                        code: None,
-                    });
-                    if model.allows_motion() {
-                        model.motion.begin_notice_settle();
-                    }
-                }
-                Err(error) => model.error = Some(error),
-            }
+        Message::QuerySaved {
+            name,
+            source,
+            result,
+        } => {
+            saved_queries::finish_save(model, name, source, *result);
             Vec::new()
         }
-        Message::QueryLoaded(result) => {
-            match *result {
-                // Loading is an edit like any other, so it can be undone.
-                Ok(text) => {
-                    clear_find_replace(model);
-                    edit_editor(model, |editor| editor.set_text(text));
-                    model.focus = Focus::Editor;
-                }
-                Err(error) => {
-                    model.loaded_query = None;
-                    model.error = Some(error);
-                }
-            }
+        Message::QueryLoaded {
+            name,
+            source,
+            result,
+        } => {
+            saved_queries::finish_open(model, name, source, *result);
+            Vec::new()
+        }
+        Message::QueryRemoved(result) => {
+            saved_queries::finish_removal(model, *result);
             Vec::new()
         }
         Message::DependenciesLoaded { request, result } => {
@@ -2247,7 +2236,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             model.name_prompt = Some(crate::app::model::NamePrompt::for_query(
-                model.loaded_query.clone().unwrap_or_default(),
+                model
+                    .buffers
+                    .active_buffer()
+                    .saved_query_name
+                    .clone()
+                    .unwrap_or_default(),
             ));
             Vec::new()
         }
@@ -2273,9 +2267,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ));
             Vec::new()
         }
-        Action::OpenQuery => {
-            clear_find_replace(model);
-            vec![Effect::ListQueries]
+        Action::OpenQuery => saved_queries::open_picker(model, Purpose::SavedQueries),
+        Action::RemoveSavedQuery => saved_queries::open_picker(model, Purpose::RemoveSavedQueries),
+        Action::PreparePsqlCommand => {
+            guided_commands::prepare(model);
+            Vec::new()
+        }
+        Action::RemovePsqlCommand => {
+            guided_commands::review_removal(model);
+            Vec::new()
         }
         Action::ShowDefinition => show_definition(model),
         Action::ShowDependencies => show_dependencies(model),
@@ -7242,10 +7242,10 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.name_prompt = None;
             match purpose {
                 crate::app::model::NamePurpose::SaveQuery => {
-                    model.loaded_query = Some(name.clone());
                     vec![Effect::SaveQuery {
                         name,
                         sql: model.editor.text().to_owned(),
+                        source: model.editor_submission(None),
                     }]
                 }
                 crate::app::model::NamePurpose::ExportRows => {
@@ -9240,6 +9240,17 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::Activate => {
+            let reviewed = palette.purpose.lists_saved_queries()
+                || matches!(
+                    palette.purpose,
+                    Purpose::PreparePsql | Purpose::RemovePsql | Purpose::ConfirmSavedRemoval
+                );
+            let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+            if reviewed
+                && crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall
+            {
+                return Vec::new();
+            }
             let chosen = palette.selected_entry();
             model.palette = None;
             let had_help = model.help_open;
@@ -9288,9 +9299,23 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     if had_help || had_notice_details {
                         reveal_palette_editor(model);
                     }
-                    model.loaded_query = Some(name.clone());
-                    vec![Effect::LoadQuery { name }]
+                    vec![Effect::LoadQuery {
+                        name,
+                        source: model.editor_submission(None),
+                    }]
                 }
+                Some(crate::app::palette::PaletteCommand::EditPsql { source, edit }) => {
+                    guided_commands::apply(model, source, edit);
+                    Vec::new()
+                }
+                Some(crate::app::palette::PaletteCommand::ReviewSavedRemoval { name, path }) => {
+                    saved_queries::review_removal(model, name, path);
+                    Vec::new()
+                }
+                Some(crate::app::palette::PaletteCommand::RemoveSavedQuery { name, path }) => {
+                    vec![Effect::RemoveSavedQuery { name, path }]
+                }
+                Some(crate::app::palette::PaletteCommand::KeepSavedQuery) => Vec::new(),
                 Some(crate::app::palette::PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);
                     edit_editor(model, |editor| {
@@ -9940,6 +9965,9 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     }
 
     for (action, label) in [
+        (Action::PreparePsqlCommand, "Prepare psql command"),
+        (Action::RemovePsqlCommand, "Remove psql command"),
+        (Action::RemoveSavedQuery, "Remove saved query"),
         (
             Action::OpenSetup,
             "Tune preferences (icons, theme, density)",
@@ -10022,6 +10050,12 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
                 crate::app::discovery::action_prerequisite(model, &action)
                     .unwrap_or_else(|| "not useful in this state".to_owned())
             )
+        };
+        let detail = match action {
+            Action::PreparePsqlCommand => format!("Generate or insert commands | {detail}"),
+            Action::RemovePsqlCommand => format!("Delete a command from the editor | {detail}"),
+            Action::RemoveSavedQuery => format!("Delete saved query from the library | {detail}"),
+            _ => detail,
         };
         entries.push(PaletteEntry {
             label: label.to_owned(),

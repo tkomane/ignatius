@@ -105,8 +105,14 @@ pub enum Action {
     SaveQuery,
     /// Write the rows on screen to a file.
     ExportRows,
-    /// Open a saved query into the buffer.
+    /// Open a saved query in the editor.
     OpenQuery,
+    /// Search supported psql commands and prepare an editor draft.
+    PreparePsqlCommand,
+    /// Preview removing the existing psql directive from the editor.
+    RemovePsqlCommand,
+    /// Search saved queries to review a recoverable file removal.
+    RemoveSavedQuery,
     /// Show the definition of the selected object.
     ShowDefinition,
     /// Show what the selected object depends on, and what depends on it.
@@ -345,6 +351,9 @@ impl Action {
             Self::SaveQuery,
             Self::ExportRows,
             Self::OpenQuery,
+            Self::PreparePsqlCommand,
+            Self::RemovePsqlCommand,
+            Self::RemoveSavedQuery,
             Self::ShowDefinition,
             Self::ShowDependencies,
             Self::OpenHistory,
@@ -679,14 +688,35 @@ pub enum Message {
         /// The query backend's transaction state, observed after a lookup error.
         transaction: Option<TransactionState>,
     },
-    /// The saved queries were listed.
-    QueriesListed(Vec<crate::queries::SavedQuery>),
+    /// The saved queries were listed, or the directory could not be read.
+    QueriesListed {
+        /// Picker request this outcome answers.
+        request: u64,
+        /// Saved files or the reason listing failed.
+        result: Box<Result<Vec<crate::queries::SavedQuery>, Diagnostic>>,
+    },
     /// The rows on screen were written to a file, or could not be.
     RowsExported(Box<Result<String, Diagnostic>>),
     /// A saved query was written, or could not be.
-    QuerySaved(Box<Result<std::path::PathBuf, Diagnostic>>),
+    QuerySaved {
+        /// Name submitted in the save prompt.
+        name: String,
+        /// Editor revision represented by the saved SQL.
+        source: crate::app::model::SubmissionSource,
+        /// Saved path or a diagnostic.
+        result: Box<Result<std::path::PathBuf, Diagnostic>>,
+    },
     /// A saved query was read, or could not be.
-    QueryLoaded(Box<Result<String, Diagnostic>>),
+    QueryLoaded {
+        /// Name selected from the library.
+        name: String,
+        /// The editor that was current when the open was requested.
+        source: crate::app::model::SubmissionSource,
+        /// Loaded SQL or a diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Outcome of moving a confirmed saved query to its recovery sibling.
+    QueryRemoved(Box<Result<std::path::PathBuf, Diagnostic>>),
     /// An object's dependencies finished loading.
     DependenciesLoaded {
         /// Which request this answers.
@@ -1049,14 +1079,16 @@ pub enum Effect {
         /// The object to describe.
         object: Box<crate::postgres::metadata::ObjectSummary>,
     },
-    /// List the saved queries.
-    ListQueries,
+    /// List the saved queries for this picker request.
+    ListQueries(u64),
     /// Write the buffer to a named file in the saved queries directory.
     SaveQuery {
         /// The name, which is checked before it reaches the filesystem.
         name: String,
         /// The SQL to write.
         sql: String,
+        /// Editor revision represented by this SQL.
+        source: crate::app::model::SubmissionSource,
     },
     /// Write the rows on screen to a file.
     ///
@@ -1073,6 +1105,15 @@ pub enum Effect {
     LoadQuery {
         /// The name to read.
         name: String,
+        /// The editor that requested the open.
+        source: crate::app::model::SubmissionSource,
+    },
+    /// Move an explicitly reviewed saved query to its recovery sibling.
+    RemoveSavedQuery {
+        /// Library name that was reviewed.
+        name: String,
+        /// Exact reviewed path associated with that name.
+        path: std::path::PathBuf,
     },
     /// Read what an object depends on and what depends on it.
     LoadDependencies {
