@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: Nerd Font object glyphs now use namespace braces for schemas, a
+  numbered list for sequences, layers for materialized views, and blocks for
+  extensions. The shield and open-lock glyph mappings also match the font.
 - Improved: Press `Ctrl+K` then `Space` to show SQL completion in terminals
   that reserve `Ctrl+Space`. The command palette also opens completion in an
   offline editor.

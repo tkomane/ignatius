@@ -134,6 +134,23 @@ fn object_kinds_are_visually_distinct_where_icons_exist() {
 }
 
 #[test]
+fn nerd_icon_roles_match_the_bundled_font_index() {
+    let glyphs = Glyphs::new(GlyphTier::Nerd);
+    for (role, expected) in [
+        (Icon::LockVerified, "\u{eb53}"),
+        (Icon::LockOpen, "\u{eb74}"),
+        (Icon::Schema, "\u{ea8b}"),
+        (Icon::MaterializedView, "\u{ebd2}"),
+        (Icon::Sequence, "\u{eb16}"),
+        (Icon::Extension, "\u{eae6}"),
+    ] {
+        let glyph = glyphs.icon(role);
+        assert_eq!(glyph, expected, "{role:?}");
+        assert_eq!(crate::query::value::display_width(glyph), 1, "{role:?}");
+    }
+}
+
+#[test]
 fn states_that_must_be_told_apart_use_different_icons() {
     // These pairs mean materially different things. An interface that drew
     // them identically would be lying in exactly the way the constitution

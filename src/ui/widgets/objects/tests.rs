@@ -509,6 +509,61 @@ fn objects_title_breadcrumbs_and_column_details_truncate_cleanly_at_narrow_width
 }
 
 #[test]
+fn schema_and_sequence_rows_have_readable_labels_in_every_glyph_tier() {
+    use crate::app::tree::{MetadataPayload, RowKind};
+    use crate::postgres::ObjectSummary;
+    use crate::ui::glyphs::Icon;
+
+    let mut model = Model::new(100);
+    model.connection = ConnectionState::Connected(session());
+    let mut summary = schema("public", 0);
+    summary.counts.insert(ObjectKind::Sequence, 1);
+    model.tree.set_schemas(vec![summary]);
+    assert!(model.tree.expand_schema(&[0]));
+    model.focus = Focus::Objects;
+    model.tree.selected = model
+        .tree
+        .rows()
+        .iter()
+        .position(|row| row.row_kind == RowKind::Group(ObjectKind::Sequence))
+        .expect("sequence group");
+    let (request, path, _) = model.tree.expand_selected().unwrap();
+    assert!(model.tree.apply(
+        request,
+        &path,
+        MetadataPayload::Objects(vec![ObjectSummary {
+            kind: ObjectKind::Sequence,
+            schema: "public".into(),
+            name: "orders_order_id_seq".into(),
+            readable: true,
+            detail: None,
+        }])
+    ));
+
+    let area = Rect::new(0, 0, 42, 10);
+    for tier in [GlyphTier::Nerd, GlyphTier::Unicode, GlyphTier::Ascii] {
+        let glyphs = Glyphs::new(tier);
+        let presentation = Presentation::new(Theme::new(ThemeChoice::Dark, false), glyphs, false);
+        let mut buffer = Buffer::empty(area);
+        render_objects(&model, &Keymap::new(), &presentation, area, &mut buffer);
+        let tree = buffer_to_string(&buffer);
+        for (role, label) in [
+            (Icon::Schema, "public"),
+            (Icon::Sequence, "sequences (1)"),
+            (Icon::Sequence, "orders_order_id_seq"),
+        ] {
+            assert!(
+                tree.contains(&format!("{}{label}", glyphs.prefix(role))),
+                "{tier:?}:\n{tree}"
+            );
+        }
+        if tier == GlyphTier::Ascii {
+            assert!(tree.is_ascii(), "{tree}");
+        }
+    }
+}
+
+#[test]
 fn a_column_detail_is_shortened_at_a_fact_boundary() {
     let detail = "text, not null, default 'x'";
     assert_eq!(super::clip_detail(detail, 40, true), detail);

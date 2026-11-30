@@ -4,6 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Objects tree glyphs - 30 November 2026
+
+- The Nerd Font tier uses namespace braces for schemas and a numbered list
+  for sequence groups and entries. Materialized views use layers and
+  extensions use blocks. The shield and unlocked-lock mappings also match
+  the bundled Nerd Fonts 3.5.1 index.
+- Focused tests checked all six code points, single-cell widths and the tree
+  labels in Nerd Font, Unicode and ASCII. A macOS arm64 PTY compared the live
+  `public` schema and `orders_order_id_seq` on disposable PostgreSQL 18.7.
+  The labels and columns matched, and the bundle's glyphs were rasterized
+  at two sizes for visual inspection.
+- Local `xtask verify` and `xtask security` passed. The database checks used
+  plain TCP and verified TLS. The local Unix-socket fixture was unset.
+
 ## Portable SQL completion shortcut (`012`) - 30 November 2026
 
 - `Ctrl+K`, then `Space`, opens completion in the SQL editor. The active prefix

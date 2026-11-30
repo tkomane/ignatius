@@ -139,11 +139,14 @@ off.
 Every kind of database object has its own icon: schema, table, view, materialized
 view, sequence, function, index, extension, column, and a key for a column in the
 primary key. In `--glyphs nerd-font`, Ignatius uses the PostgreSQL Devicon brand
-mark alongside crisp single-character Codicon and Material Design icons verified
-across standard monospace Nerd Fonts (`CommitMono Nerd Font`, `JetBrainsMono Nerd Font`),
-while keeping unselected Objects tree indentation guides in `Token::Border` so the
-hierarchy whispers rather than competes with object ink. They exist so the tree can
-be read by shape rather than by reading every word.
+mark alongside single-cell Codicons and Material Design symbols from the bundled
+Nerd Fonts 3.5.1 index. The Objects tree uses `Token::Border` for unselected
+indentation guides, keeping the visual emphasis on the object symbols and names.
+[Nerd Fonts 3.5.1 glyph index](https://github.com/ryanoasis/nerd-fonts/blob/v3.5.1/glyphnames.json)
+
+Namespace braces mark a schema. The numbered list marks a sequence in both the
+group row and each entry. Stacked layers identify materialized views, the eye
+marks ordinary views, and four blocks identify installed extensions.
 
 Two rules keep them honest:
 
