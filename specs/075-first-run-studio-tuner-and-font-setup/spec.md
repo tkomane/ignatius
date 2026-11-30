@@ -2,7 +2,7 @@
 
 **Feature Directory**: `specs/075-first-run-studio-tuner-and-font-setup`
 **Created**: 2026-11-30
-**Status**: In Progress
+**Status**: Merged in `fe8f8b7` on 30 November 2026.
 
 ## Problem Statement
 

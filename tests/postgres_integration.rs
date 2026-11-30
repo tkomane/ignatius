@@ -1154,6 +1154,122 @@ fn sqlstate(error: &ignatius::diagnostics::Diagnostic) -> &str {
         .map_or("", |field| field.value.as_str())
 }
 
+/// Terminate only this test's own backend, after PostgreSQL observes the
+/// marked statement in PgSleep. The caller bounds both futures together.
+async fn terminate_owned_sleep(observer: &session::Session, pid: i32) {
+    let sql = format!(
+        "SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity \
+         WHERE pid = {pid} AND state = 'active' AND wait_event = 'PgSleep' \
+         AND query LIKE '%/* ignatius_076_sleep */%'"
+    );
+    loop {
+        let check = observer.execute(&sql, 1, JobId(7610)).await;
+        assert_eq!(
+            check.status,
+            ExecutionStatus::Succeeded,
+            "{:?}",
+            check.error
+        );
+        let observed = check.statements[0].result_set.as_ref().unwrap();
+        if let Some(row) = observed.rows.first() {
+            assert_eq!(row, &[Cell::Text("t".into())]);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[test]
+fn backend_loss_during_statement_two_preserves_bounded_prefix_and_skips_suffix() {
+    use ignatius::diagnostics::DiagnosticKind;
+    use ignatius::query::result::TransactionState;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let observer = peer_session(&fx, &uri);
+    let pid = fx.session.info().backend_pid.parse::<i32>().unwrap();
+    let channel = format!("ignatius_076_{pid}");
+    fx.block_on(observer.listen_channel(&channel)).unwrap();
+    // PostgreSQL folds identical notifications in a transaction into one.
+    // Replaying the first statement would send another prefix notification.
+    let sql = format!(
+        "SELECT n, pg_notify('{channel}', 'prefix') FROM generate_series(1, 4) AS n ORDER BY n; \
+         SELECT pg_sleep(30) /* ignatius_076_sleep */; \
+         SELECT pg_notify('{channel}', 'suffix')"
+    );
+    let execution = within_sync_timeout(&fx, async {
+        let (execution, ()) = tokio::join!(
+            fx.session.execute_for_workbench(&sql, None, 2, JobId(7611)),
+            terminate_owned_sleep(&observer, pid)
+        );
+        execution
+    });
+    assert_eq!(execution.status, ExecutionStatus::ConnectionLost);
+    assert_eq!(execution.transaction, TransactionState::Unknown);
+    assert_eq!(execution.statements.len(), 1);
+    let prefix = execution.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(prefix.rows_seen, 4);
+    assert_eq!(prefix.retained(), 2);
+    assert_eq!(prefix.rows[1][0], Cell::Text("2".into()));
+    let error = execution
+        .error
+        .expect("the backend reported its termination");
+    assert_eq!(error.kind, DiagnosticKind::Connection);
+    assert_eq!(error.statement_number, Some(2));
+    assert_eq!(sqlstate(&error), "57P01");
+    assert!(error.headline.contains("outcome unknown"));
+    let notifications = fx.block_on(observer.notifications());
+    let received: Vec<_> = notifications
+        .iter()
+        .filter(|event| event.channel == channel)
+        .map(|event| event.payload.as_str())
+        .collect();
+    assert_eq!(received, ["prefix"]);
+}
+
+#[test]
+fn parameterized_stream_uses_severity_to_report_backend_loss_privately() {
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let ordinary_error = fx.block_on(fx.session.execute(
+        "DO $$ BEGIN RAISE EXCEPTION 'synthetic ordinary error' USING ERRCODE = '57P01'; END $$",
+        1,
+        JobId(7612),
+    ));
+    assert_eq!(ordinary_error.status, ExecutionStatus::Failed);
+    let error = ordinary_error.error.unwrap();
+    assert_eq!(error.kind, DiagnosticKind::Query);
+    assert_eq!(sqlstate(&error), "57P01");
+
+    let observer = peer_session(&fx, &uri);
+    let pid = fx.session.info().backend_pid.parse::<i32>().unwrap();
+    let marker = "fixture-private-stream-value";
+    let bindings =
+        ParameterBindings::from_secrets(vec!["value".into()], vec![SecretString::from(marker)])
+            .unwrap();
+    let result = within_sync_timeout(&fx, async {
+        let mut sink = |_event| Ok(());
+        let (result, ()) = tokio::join!(
+            fx.session.stream_with_parameters(
+                "SELECT pg_sleep(30), :value::text /* ignatius_076_sleep */",
+                &bindings,
+                &mut sink
+            ),
+            terminate_owned_sleep(&observer, pid)
+        );
+        result
+    });
+    let Err(session::StreamStop::Server(error)) = result else {
+        panic!("expected the server's connection diagnostic")
+    };
+    assert_eq!(error.kind, DiagnosticKind::Connection);
+    assert_eq!(sqlstate(&error), "57P01");
+    assert_eq!(error.statement_number, Some(1));
+    assert!(!format!("{error:?}").contains(marker));
+}
+
 #[test]
 fn a_long_statement_can_be_cancelled_and_the_server_confirms_it() {
     let uri = target_or_skip!();
@@ -1446,6 +1562,45 @@ fn a_value_over_the_retained_bound_is_refused_without_keeping_it() {
     assert!(
         !format!("{error:?}").contains(&"x".repeat(64)),
         "the refused value itself must not ride along in the diagnostic"
+    );
+}
+
+#[test]
+fn oversized_returning_warns_that_the_write_can_have_taken_effect() {
+    use ignatius::diagnostics::DiagnosticKind;
+    use ignatius::query::result::TransactionState;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let execution = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE retention_marker (n integer); \
+         INSERT INTO retention_marker VALUES (1) RETURNING repeat('x', 2 * 1024 * 1024); \
+         INSERT INTO retention_marker VALUES (2)",
+        1,
+        JobId(7613),
+    ));
+    assert_eq!(execution.status, ExecutionStatus::Failed);
+    assert_eq!(execution.transaction, TransactionState::Autocommit);
+    assert_eq!(execution.statements.len(), 1);
+    let error = execution.error.unwrap();
+    assert_eq!(error.kind, DiagnosticKind::Query);
+    assert_eq!(error.statement_number, Some(2));
+    assert!(
+        error
+            .next_action
+            .as_deref()
+            .unwrap()
+            .contains("check the effects of any writes")
+    );
+    let observed = fx.block_on(fx.session.execute(
+        "SELECT n FROM retention_marker",
+        3,
+        JobId(7614),
+    ));
+    assert_eq!(observed.status, ExecutionStatus::Succeeded);
+    assert_eq!(
+        observed.statements[0].result_set.as_ref().unwrap().rows,
+        [vec![Cell::Text("1".into())]]
     );
 }
 

@@ -370,8 +370,10 @@ With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent s
 - `Enter` inserts the selected snippet directly into the active editor buffer at the cursor.
 - `n` opens the selected snippet into a new editor buffer tab.
 - `Tab` cycles the category filter (`ALL`, `ADMIN`, `PERFORMANCE`, `PATTERNS`, `USER`).
-- `a` captures the current editor buffer and saves it as a reusable user snippet.
-- `d` deletes the selected user snippet from disk with confirmation.
+- `a` captures the current editor buffer under an unused name in the configured snippet library.
+- `d` reviews removal of the selected user snippet. `Enter` moves it to its
+  `.removed` sibling once the full filename fits. `Esc` keeps it. Rename the
+  moved file back to recover it.
 - `j`, `k`, `Up`, `Down` navigate the snippet list.
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius snippet` CLI subcommand provides non-interactive parity.
@@ -382,6 +384,20 @@ With the workbench active, `Ctrl+K !` (`lint-sql`) opens the offline SQL lint fi
 - `r` re-lints the current buffer in place.
 - `Esc` closes the overlay without modifying the buffer.
 The scriptable `ignatius lint` CLI subcommand provides non-interactive table, JSON, and SARIF 2.1.0 parity.
+
+Choose **Prepare psql command** from the command palette (`Ctrl+P` by default).
+Search by name, for example `List user tables`, then select to stage `\dt`
+in the editor. A standalone command goes into an empty scratch tab or a new
+tab. A compatible read statement also offers **Append to editor SQL** for
+`\watch`. **Remove psql command** previews an existing directive and removes
+it in one edit. `Ctrl+Z` restores it.
+
+Choose **Remove saved query** to search saved files. The review shows the
+filename within the library, including its collection. Select **Keep** or
+press `Esc` to dismiss. **Remove** is available once the full filename fits.
+It moves the file beside the original location with `.removed` appended.
+Rename the file back to recover it. Saved query names for the Save prompt
+belong to their editor tabs.
 
 Executing a `psql`-style backslash command in the SQL editor (`Ctrl+R` / `F5`) dispatches cleanly without spawning external shells (`\!` is refused explicitly):
 - `\d`, `\d+`, `\dt`, `\dt+`, `\dv`, `\dm`, `\di`, `\ds`, `\dn`, `\du`, `\dg`, `\df`, `\dx`, `\l`, `\l+`, `\conninfo` run bounded `pg_catalog` queries into the Results grid.
@@ -735,7 +751,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `open-result-grid`, `narrow-column`, `widen-column`,
 `shrink-pane`, `grow-pane`, `zoom-pane`,
 `begin-prefix`, `start-filter`, `reload-objects`, `complete`, `show-definition`,
-`show-dependencies`, `save-query`, `open-query`, `export-rows`, `open-history`,
+`show-dependencies`, `save-query`, `open-query`, `prepare-psql-command`,
+`remove-psql-command`, `remove-saved-query`, `export-rows`, `open-history`,
 `toggle-history-recording`, `schema-diagram`, `server-activity`, `security-audit`,
 `schema-diff`, `import-data`, `routine-runner`, `maintenance-ops`, `query-performance`,
 `index-advisor`, `wal-observability`, `connection-pool`, `data-masking`, `data-sync`, `synthetic-seed`, `new-buffer`, `close-buffer`, `next-buffer`, `prev-buffer`, `split-buffer`, `pin-buffer`, `rename-buffer`, `snippet-library`, `restore-session`, `discard-recovery`, `lint-sql`, `logical-replication`, `cluster-config`, `stop-watch`, `data-browser`, `plan-diff`, `result-analytics`, `query-bench`, `schema-snapshot`, `sql-runbook`, `toggle-expanded-row`, `toggle-inspector`, `undo`, `redo`, `delete-forward`,

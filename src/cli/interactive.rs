@@ -1542,14 +1542,37 @@ async fn event_loop(
                         &model, &path, format,
                     ))));
                 }
-                Effect::ListQueries => {
-                    let _ = tx.send(Message::QueriesListed(library.list().unwrap_or_default()));
+                Effect::ListQueries(request) => {
+                    let _ = tx.send(Message::QueriesListed {
+                        request,
+                        result: Box::new(library.list()),
+                    });
                 }
-                Effect::SaveQuery { name, sql } => {
-                    let _ = tx.send(Message::QuerySaved(Box::new(library.save(&name, &sql))));
+                Effect::SaveQuery { name, sql, source } => {
+                    let result = Box::new(library.save(&name, &sql));
+                    let _ = tx.send(Message::QuerySaved { name, source, result });
                 }
-                Effect::LoadQuery { name } => {
-                    let _ = tx.send(Message::QueryLoaded(Box::new(library.load(&name))));
+                Effect::LoadQuery { name, source } => {
+                    let result = Box::new(library.load(&name));
+                    let _ = tx.send(Message::QueryLoaded { name, source, result });
+                }
+                Effect::RemoveSavedQuery { name, path } => {
+                    let _ = tx.send(Message::QueryRemoved(Box::new(
+                        library.remove_reviewed(&name, &path),
+                    )));
+                }
+                Effect::ListSnippets(request) => {
+                    let mut library = crate::snippet::SnippetLibrary::new();
+                    library.load_user_directory(&paths.config_dir.join("snippets"));
+                    let _ = tx.send(Message::SnippetsListed { request, library: Box::new(library) });
+                }
+                Effect::CaptureSnippet { request, sql } => {
+                    let result = crate::snippet::capture_editor(&paths.config_dir.join("snippets"), &sql);
+                    let _ = tx.send(Message::SnippetCaptured { request, result: Box::new(result) });
+                }
+                Effect::RemoveSnippet { request, id, path } => {
+                    let result = crate::snippet::remove_reviewed(&paths.config_dir.join("snippets"), &id, &path);
+                    let _ = tx.send(Message::SnippetRemoved { request, id, result: Box::new(result) });
                 }
                 Effect::LoadHistory => {
                     let _ = tx.send(Message::HistoryLoaded(

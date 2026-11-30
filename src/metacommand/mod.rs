@@ -95,84 +95,185 @@ pub fn parse_input(input: &str) -> Option<Result<MetaCommand, Diagnostic>> {
     None
 }
 
+/// One supported command and its syntax for help and guided editor preparation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandTemplate {
+    /// Complete command that can be prepared without supplying arguments.
+    pub literal: &'static str,
+    /// Usage, including optional arguments and relevant aliases.
+    pub syntax: &'static str,
+    /// Searchable description of the command's purpose.
+    pub description: &'static str,
+}
+
+impl CommandTemplate {
+    const fn new(literal: &'static str, syntax: &'static str, description: &'static str) -> Self {
+        Self {
+            literal,
+            syntax,
+            description,
+        }
+    }
+}
+
+/// Canonical insertable forms of the supported commands.
+pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
+    CommandTemplate::new(
+        r"\d",
+        r"\d [pattern]",
+        r"List tables, views, sequences, or inspect table columns",
+    ),
+    CommandTemplate::new(
+        r"\d+",
+        r"\d+ [pattern]",
+        r"List relations with sizes and comments, or inspect column storage and indexes",
+    ),
+    CommandTemplate::new(
+        r"\dt",
+        r"\dt [pattern]",
+        r"List user tables (including partitioned tables)",
+    ),
+    CommandTemplate::new(
+        r"\dt+",
+        r"\dt+ [pattern]",
+        r"List tables with size and description",
+    ),
+    CommandTemplate::new(r"\dv", r"\dv [pattern]", r"List views"),
+    CommandTemplate::new(r"\dv+", r"\dv+ [pattern]", r"List views with details"),
+    CommandTemplate::new(r"\dm", r"\dm [pattern]", r"List materialized views"),
+    CommandTemplate::new(
+        r"\dm+",
+        r"\dm+ [pattern]",
+        r"List materialized views with size and description",
+    ),
+    CommandTemplate::new(
+        r"\di",
+        r"\di [pattern]",
+        r"List indexes and their target tables",
+    ),
+    CommandTemplate::new(
+        r"\di+",
+        r"\di+ [pattern]",
+        r"List indexes with size and details",
+    ),
+    CommandTemplate::new(r"\ds", r"\ds [pattern]", r"List sequences"),
+    CommandTemplate::new(
+        r"\ds+",
+        r"\ds+ [pattern]",
+        r"List sequences with size and details",
+    ),
+    CommandTemplate::new(r"\dn", r"\dn [pattern]", r"List schemas (namespaces)"),
+    CommandTemplate::new(r"\dn+", r"\dn+ [pattern]", r"List schemas with details"),
+    CommandTemplate::new(
+        r"\du",
+        r"\du [pattern]",
+        r"List database roles and memberships",
+    ),
+    CommandTemplate::new(
+        r"\du+",
+        r"\du+ [pattern]",
+        r"List database roles with descriptions",
+    ),
+    CommandTemplate::new(
+        r"\dg",
+        r"\dg [pattern]",
+        r"List groups and role memberships (alias of \du)",
+    ),
+    CommandTemplate::new(
+        r"\dg+",
+        r"\dg+ [pattern]",
+        r"List groups and roles with descriptions (alias of \du+)",
+    ),
+    CommandTemplate::new(r"\df", r"\df [pattern]", r"List functions and procedures"),
+    CommandTemplate::new(
+        r"\df+",
+        r"\df+ [pattern]",
+        r"List functions and procedures with details",
+    ),
+    CommandTemplate::new(r"\dx", r"\dx [pattern]", r"List installed extensions"),
+    CommandTemplate::new(r"\l", r"\l [pattern]", r"List databases"),
+    CommandTemplate::new(
+        r"\l+",
+        r"\l+ [pattern]",
+        r"List databases with size, tablespace, and description",
+    ),
+    CommandTemplate::new(
+        r"\conninfo",
+        r"\conninfo",
+        r"Show current database, user, server address, port, and version",
+    ),
+    CommandTemplate::new(
+        r"\x",
+        r"\x [on|off]",
+        r"Toggle or set expanded vertical display",
+    ),
+    CommandTemplate::new(
+        r"\timing",
+        r"\timing [on|off]",
+        r"Toggle or set per-statement timing display",
+    ),
+    CommandTemplate::new(
+        r"\watch",
+        r"\watch [1..3600]",
+        r"Re-run SQL every N seconds (default 2s, max 1000 iterations)",
+    ),
+    CommandTemplate::new(
+        r"\watch stop",
+        r"\watch stop | off",
+        r"Stop an active \watch loop",
+    ),
+    CommandTemplate::new(r"\?", r"\? | \h", r"Show the psql command help table"),
+];
+
+/// The exact byte span of a supported directive in the submitted text.
+///
+/// Whitespace outside the directive, including line endings, is left to the
+/// editor. The execution lexer decides whether a backslash belongs to SQL.
+#[must_use]
+pub fn command_span(input: &str) -> Option<std::ops::Range<usize>> {
+    parse_input(input)?.ok()?;
+    let trimmed = input.trim_start();
+    if trimmed.starts_with('\\') {
+        return Some(input.len() - trimmed.len()..input.trim_end().len());
+    }
+    let (start, command) = find_trailing_watch(input)?;
+    Some(start..start + command.len())
+}
+
+/// Suffix that appends a watch to a single read-classified editor statement.
+/// The resulting text has to parse with the original SQL as its companion.
+#[must_use]
+pub fn watch_suffix(sql: &str) -> Option<&'static str> {
+    if contains_metacommand(sql) {
+        return None;
+    }
+    let statements = crate::query::split(sql);
+    let [statement] = statements.as_slice() else {
+        return None;
+    };
+    if crate::query::classify(statement) != crate::query::Impact::Read {
+        return None;
+    }
+    let suffix = if sql.ends_with('\n') {
+        "\\watch"
+    } else if sql.contains("\r\n") {
+        "\r\n\\watch"
+    } else {
+        "\n\\watch"
+    };
+    let candidate = format!("{sql}{suffix}");
+    match parse_input(&candidate) {
+        Some(Ok(MetaCommand::StartWatch {
+            companion_sql: Some(companion),
+            ..
+        })) if companion == sql.trim() => Some(suffix),
+        _ => None,
+    }
+}
+
 /// Builds the static, in-memory help table returned for `\?` and `\h`.
 #[must_use]
 pub fn help_result() -> ResultSet {
-    let entries: [(&str, &str, &str); 20] = [
-        (
-            "\\d",
-            "\\d [pattern]",
-            "List tables, views, sequences, or inspect table columns",
-        ),
-        (
-            "\\d+",
-            "\\d+ [pattern]",
-            "List relations with sizes/comments, or inspect column storage and indexes",
-        ),
-        (
-            "\\dt",
-            "\\dt [pattern]",
-            "List user tables (including partitioned tables)",
-        ),
-        ("\\dv", "\\dv [pattern]", "List views"),
-        ("\\dm", "\\dm [pattern]", "List materialized views"),
-        (
-            "\\di",
-            "\\di [pattern]",
-            "List indexes and their target tables",
-        ),
-        ("\\ds", "\\ds [pattern]", "List sequences"),
-        ("\\dn", "\\dn [pattern]", "List schemas (namespaces)"),
-        (
-            "\\du",
-            "\\du [pattern]",
-            "List database roles and memberships",
-        ),
-        (
-            "\\dg",
-            "\\dg [pattern]",
-            "List database roles and memberships (alias of \\du)",
-        ),
-        ("\\df", "\\df [pattern]", "List functions and procedures"),
-        ("\\dx", "\\dx [pattern]", "List installed extensions"),
-        ("\\l", "\\l [pattern]", "List databases"),
-        (
-            "\\l+",
-            "\\l+ [pattern]",
-            "List databases with size, tablespace, and description",
-        ),
-        (
-            "\\conninfo",
-            "\\conninfo",
-            "Show current database, user, server address, port, and version",
-        ),
-        (
-            "\\x",
-            "\\x [on|off]",
-            "Toggle or set expanded vertical display",
-        ),
-        (
-            "\\timing",
-            "\\timing [on|off]",
-            "Toggle or set per-statement timing display",
-        ),
-        (
-            "\\watch",
-            "\\watch [1..3600]",
-            "Re-run SQL every N seconds (default 2s, max 1000 iterations)",
-        ),
-        (
-            "\\watch stop",
-            "\\watch stop | off",
-            "Stop an active \\watch loop",
-        ),
-        (
-            "\\? / \\h",
-            "\\? | \\h",
-            "Show this meta-command help table",
-        ),
-    ];
-
     let mut result = ResultSet::with_column_types(
         vec![
             "Command".to_owned(),
@@ -184,13 +285,17 @@ pub fn help_result() -> ResultSet {
             Some("text".to_owned()),
             Some("text".to_owned()),
         ],
-        entries.len().max(64),
+        COMMAND_TEMPLATES.len().max(64),
     );
-    for (command, syntax, description) in entries {
+    for template in COMMAND_TEMPLATES {
+        let command = match template.literal {
+            r"\?" => r"\? / \h",
+            literal => literal,
+        };
         result.push(vec![
             Cell::Text(command.to_owned()),
-            Cell::Text(syntax.to_owned()),
-            Cell::Text(description.to_owned()),
+            Cell::Text(template.syntax.to_owned()),
+            Cell::Text(template.description.to_owned()),
         ]);
     }
     result

@@ -1,0 +1,33 @@
+# Delivery plan
+
+1. Build on freshly fetched `main`. Integrate the preserved workbench patch
+   after the tuner merge and validate the resulting tree. Keep the existing
+   handoffs outside Git changes.
+2. Establish one psql command catalogue for help and the picker. Use the
+   existing lexer for command spans and validate the watch companion before
+   offering it. Palette acceptance carries editor identity and revision,
+   rechecks the destination, and uses the editor's existing undo transaction.
+   Show a complete primary action in compact ASCII. The reducer performs the
+   edit and ordinary Run performs any later execution.
+3. Reuse the saved-query library for both picker modes. Derive list identities
+   that round-trip to their paths and bound persisted bytes before creating or
+   replacing a file. Guard the removal effect with both reviewed name and path,
+   then publish the moved sibling without replacement. Bubble listing and
+   write failures. Skip, cancel, and stale selections have zero file effects.
+   Wrap the exact filename in each removal review. A viewport without room
+   for the target withholds acceptance. Enter that observes a new viewport
+   draws the new review before accepting the next activation.
+   Scope save/load results and saved names to the initiating buffer.
+   Give snippet capture and removal their own persistence effects and report
+   success after the filesystem acknowledges the change. Use the current
+   setup's resolved directory and the same no-replace publication policy.
+4. Classify backend-ending responses in the shared query diagnostic path.
+   Preserve structured PostgreSQL evidence and the privacy boundary for bound
+   parameters. Use a second synthetic fixture connection to observe a known
+   backend waiting in statement two and interrupt just that backend. Verify
+   the retained prefix, unknown outcome and no automatic replay. Exercise the
+   oversized write-result diagnostic with a session-local temporary table.
+5. Record focused unit and contract checks, rendered PTY and live PostgreSQL
+   outcomes, resource timings, and remaining platform gaps. Run `cargo fmt`,
+   `cargo --locked xtask verify`, `cargo --locked xtask security`, and
+   `diff -u AGENTS.md CLAUDE.md` before the hosted merge gates.

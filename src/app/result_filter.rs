@@ -235,7 +235,7 @@ fn format_filter_atom(value: &str, is_column: bool) -> String {
         || value
             .chars()
             .any(|ch| ch.is_whitespace() || ch == '"' || ch == '\\' || (is_column && ch == ':'))
-        || (!is_column && value.starts_with('!'));
+        || value.starts_with('!');
     if !needs_quotes {
         return value.to_owned();
     }
@@ -350,6 +350,7 @@ fn split_column_token(raw: &str) -> Option<(String, &str, bool)> {
 fn has_explicit_column_operator(rhs: &str) -> bool {
     if rhs.starts_with('=')
         || rhs.starts_with("!=")
+        || rhs.eq_ignore_ascii_case("null")
         || rhs.eq_ignore_ascii_case("is:null")
         || rhs.eq_ignore_ascii_case("!null")
         || rhs.eq_ignore_ascii_case("notnull")
@@ -400,13 +401,17 @@ fn parse_column_op(rhs: &str) -> ColumnFilterOp {
 }
 
 fn unquote_value(raw: &str) -> String {
-    let trimmed = if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        inner
-    } else if let Some(inner) = raw.strip_prefix('"') {
-        inner
-    } else {
-        raw
-    };
+    let (trimmed, was_quoted) =
+        if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            (inner, true)
+        } else if let Some(inner) = raw.strip_prefix('"') {
+            (inner, true)
+        } else {
+            (raw, false)
+        };
+    if !was_quoted {
+        return trimmed.to_owned();
+    }
     let mut out = String::with_capacity(trimmed.len());
     let mut escaped = false;
     for ch in trimmed.chars() {

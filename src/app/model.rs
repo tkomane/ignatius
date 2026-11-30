@@ -386,6 +386,9 @@ impl SchemaDiagramState {
 
         let rendered = final_graph.render(format);
         self.rendered_lines = rendered.lines().map(ToOwned::to_owned).collect();
+        self.scroll_y = self
+            .scroll_y
+            .min(self.rendered_lines.len().saturating_sub(1));
     }
 
     /// Selects the next table in `graph.tables` if available.
@@ -485,6 +488,9 @@ impl ServerActivityState {
     pub fn rebuild_rendered(&mut self, unicode: bool) {
         let rendered = self.snapshot.render_text(self.mode, unicode);
         self.rendered_lines = rendered.lines().map(ToOwned::to_owned).collect();
+        self.scroll_y = self
+            .scroll_y
+            .min(self.rendered_lines.len().saturating_sub(1));
     }
 
     /// Selects the next backend process if available.
@@ -1918,8 +1924,10 @@ impl SyntheticSeedState {
 pub struct SnippetLibraryState {
     /// Pure snippet library holding built-in and user-loaded snippets.
     pub library: crate::snippet::SnippetLibrary,
-    /// Optional directory where user snippets are persisted.
-    pub directory: Option<std::path::PathBuf>,
+    /// Exact snippet ID and path selected for removal.
+    pub pending_remove: Option<(String, std::path::PathBuf)>,
+    /// Pending filesystem request owned by this overlay.
+    pub pending_io: Option<u64>,
     /// Status or notification message shown in footer.
     pub status_message: Option<String>,
 }
@@ -1936,19 +1944,8 @@ impl SnippetLibraryState {
     pub fn new() -> Self {
         Self {
             library: crate::snippet::SnippetLibrary::new(),
-            directory: None,
-            status_message: None,
-        }
-    }
-
-    /// Creates a new snippet library state loaded from a user snippets directory.
-    #[must_use]
-    pub fn with_directory(dir: std::path::PathBuf) -> Self {
-        let mut lib = crate::snippet::SnippetLibrary::new();
-        lib.load_user_directory(&dir);
-        Self {
-            library: lib,
-            directory: Some(dir),
+            pending_remove: None,
+            pending_io: None,
             status_message: None,
         }
     }
@@ -4243,8 +4240,8 @@ pub struct Model {
     pub password_prompt: Option<PasswordPrompt>,
     /// A name being typed, when a query is being saved.
     pub name_prompt: Option<NamePrompt>,
-    /// Where the saved query in the editor came from, if it came from one.
-    pub loaded_query: Option<String>,
+    /// Most recent saved-query listing request, used to discard stale replies.
+    pub saved_queries_request: u64,
     /// The dependency lookup in flight, so a late answer can be discarded.
     pub pending_dependencies: Option<crate::app::tree::RequestId>,
     /// The object definition being shown, when one is open.
@@ -4332,6 +4329,8 @@ pub struct Model {
     pub synthetic_seed_request: u64,
     /// Interactive snippet and scratchpad library overlay state.
     pub snippet_library: Option<SnippetLibraryState>,
+    /// Most recent local snippet request.
+    pub snippet_request: u64,
     /// Active crash recovery notification banner, if unrecovered session found at startup.
     pub recovery_banner: Option<SessionRecoveryBanner>,
     /// Active offline lint findings overlay, when one is open.

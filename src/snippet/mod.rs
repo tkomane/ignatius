@@ -3,6 +3,7 @@
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 /// Category classification for SQL snippets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -66,6 +67,222 @@ pub struct Snippet {
     pub is_builtin: bool,
     /// Optional underlying filesystem path if persisted.
     pub path: Option<PathBuf>,
+}
+
+/// Saves the editor text under an unused `user-snippet-N` name.
+///
+/// Publishing without replacement protects an existing entry even if another
+/// capture selects the same name. A recovery sibling also reserves its name.
+pub fn capture_editor(directory: &Path, sql: &str) -> Result<Snippet, Diagnostic> {
+    const ATTEMPTED: &str = "capturing the editor as a snippet";
+    const DESCRIPTION: &str = "Saved from active editor buffer.";
+    let category = SnippetCategory::User;
+    if sql.trim().is_empty() {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "the editor has no SQL to save",
+            ATTEMPTED,
+        )
+        .next_action("add SQL to the editor before capturing a snippet"));
+    }
+
+    fs::create_dir_all(directory).map_err(|error| storage_error(directory, ATTEMPTED, &error))?;
+    check_directory(directory, ATTEMPTED)?;
+    for number in 1_u64..=u64::MAX {
+        let id = format!("user-snippet-{number}");
+        let path = directory.join(format!("{id}.sql"));
+        if entry_exists(&path, ATTEMPTED)? || entry_exists(&removed_sibling(&path), ATTEMPTED)? {
+            continue;
+        }
+        let text = encode_snippet(&id, DESCRIPTION, category, sql);
+        match crate::platform::write_new_atomic(&path, text.as_bytes()) {
+            Ok(()) => {
+                return Ok(Snippet {
+                    name: id.clone(),
+                    title: id.clone(),
+                    id,
+                    description: DESCRIPTION.to_owned(),
+                    category,
+                    sql: sql.to_owned(),
+                    is_builtin: false,
+                    path: Some(path),
+                });
+            }
+            Err(error) if destination_exists(&error, &path) => continue,
+            Err(error) => return Err(storage_error(&path, ATTEMPTED, &error)),
+        }
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        "no unused snippet name remains",
+        ATTEMPTED,
+    )
+    .next_action("move older snippets out of the configured directory before retrying"))
+}
+
+/// Moves a reviewed user snippet to its `.removed` sibling without replacing it.
+pub fn remove_reviewed(
+    directory: &Path,
+    id: &str,
+    reviewed_path: &Path,
+) -> Result<PathBuf, Diagnostic> {
+    const ATTEMPTED: &str = "removing a user snippet";
+    SnippetLibrary::validate_name(id)?;
+    if id.contains(':') || id.chars().any(char::is_control) {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "a snippet name cannot contain a colon or control characters",
+            ATTEMPTED,
+        ));
+    }
+    let path = directory.join(format!("{id}.sql"));
+    if path.as_os_str() != reviewed_path.as_os_str() {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "the snippet name does not match the reviewed file in the configured directory",
+            ATTEMPTED,
+        )
+        .next_action("reopen the snippet library and review the file again"));
+    }
+    check_directory(directory, ATTEMPTED)?;
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|error| storage_error(&path, ATTEMPTED, &error))?;
+    if !metadata.is_file() {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "a user snippet must be a regular file",
+            ATTEMPTED,
+        )
+        .next_action("reopen the snippet library and select a regular .sql file"));
+    }
+
+    let removed = removed_sibling(&path);
+    crate::platform::rename_noreplace(&path, &removed).map_err(|error| {
+        if destination_exists(&error, &removed) {
+            Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("a recovery entry already exists at {}", removed.display()),
+                ATTEMPTED,
+            )
+            .next_action("move the existing .removed entry before retrying")
+        } else {
+            storage_error(&path, ATTEMPTED, &error)
+        }
+    })?;
+    Ok(removed)
+}
+
+fn removed_sibling(path: &Path) -> PathBuf {
+    path.with_extension("sql.removed")
+}
+
+fn check_directory(directory: &Path, attempted: &str) -> Result<(), Diagnostic> {
+    // Inspect the directory entry itself even if a caller supplies a trailing
+    // separator or `.` component, which would otherwise follow a symlink.
+    let directory_entry: PathBuf = directory.components().collect();
+    let metadata = directory_entry
+        .symlink_metadata()
+        .map_err(|error| storage_error(directory, attempted, &error))?;
+    if metadata.is_dir() {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!("{} must be a real snippets directory", directory.display()),
+        attempted,
+    )
+    .next_action("use a regular directory for snippets"))
+}
+
+fn entry_exists(path: &Path, attempted: &str) -> Result<bool, Diagnostic> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(storage_error(path, attempted, &error)),
+    }
+}
+
+fn destination_exists(error: &io::Error, path: &Path) -> bool {
+    error.kind() == io::ErrorKind::AlreadyExists
+        || (cfg!(windows)
+            && error.kind() == io::ErrorKind::PermissionDenied
+            && path.symlink_metadata().is_ok())
+}
+
+fn storage_error(path: &Path, attempted: &str, error: &io::Error) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!("could not access {}", path.display()),
+        attempted,
+    )
+    .likely_cause(error.to_string())
+    .next_action("check the snippets directory and reopen the library before retrying")
+}
+
+fn encode_snippet(title: &str, description: &str, category: SnippetCategory, sql: &str) -> String {
+    format!(
+        "-- Title: {title}\n-- Description: {description}\n-- Category: {}\n\n{sql}",
+        category.label()
+    )
+}
+
+fn decode_snippet(stem: &str, content: &str) -> (String, String, SnippetCategory, String) {
+    // The writer puts three metadata lines and a blank separator before the
+    // SQL. Split only that header so every byte after it belongs to the SQL.
+    let mut sections = content.splitn(5, '\n');
+    if let (Some(title), Some(description), Some(category), Some("" | "\r"), Some(sql)) = (
+        sections
+            .next()
+            .and_then(|line| line.strip_prefix("-- Title:")),
+        sections
+            .next()
+            .and_then(|line| line.strip_prefix("-- Description:")),
+        sections
+            .next()
+            .and_then(|line| line.strip_prefix("-- Category:")),
+        sections.next(),
+        sections.next(),
+    ) {
+        return (
+            title.trim().to_owned(),
+            description.trim().to_owned(),
+            decode_category(category),
+            sql.to_owned(),
+        );
+    }
+
+    // Older and hand-written snippets can have a partial metadata header.
+    let mut title = stem.to_owned();
+    let mut description = String::new();
+    let mut category = SnippetCategory::User;
+    let mut sql_lines = Vec::new();
+    for line in content.lines() {
+        if let Some(value) = line.strip_prefix("-- Title:") {
+            title = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("-- Description:") {
+            description = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("-- Category:") {
+            category = decode_category(value);
+        } else {
+            sql_lines.push(line);
+        }
+    }
+    (
+        title,
+        description,
+        category,
+        sql_lines.join("\n").trim().to_owned(),
+    )
+}
+
+fn decode_category(value: &str) -> SnippetCategory {
+    match value.trim().to_lowercase().as_str() {
+        "admin" => SnippetCategory::Admin,
+        "performance" => SnippetCategory::Performance,
+        "patterns" => SnippetCategory::Patterns,
+        _ => SnippetCategory::User,
+    }
 }
 
 /// Library managing built-in and user-saved SQL snippets.
@@ -361,14 +578,8 @@ $$ LANGUAGE plpgsql;"#.into(),
                 )
             })?;
             let file_path = dir.join(format!("{id}.sql"));
-            let header = format!(
-                "-- Title: {}\n-- Description: {}\n-- Category: {}\n\n{}",
-                title,
-                description,
-                category.label(),
-                sql
-            );
-            std::fs::write(&file_path, header).map_err(|e| {
+            let text = encode_snippet(title, description, category, sql);
+            std::fs::write(&file_path, text).map_err(|e| {
                 Diagnostic::new(
                     DiagnosticKind::Usage,
                     format!("could not write snippet file {}: {e}", file_path.display()),
@@ -400,7 +611,7 @@ $$ LANGUAGE plpgsql;"#.into(),
 
     /// Loads custom user snippets from a directory.
     pub fn load_user_directory(&mut self, directory: &Path) {
-        if !directory.is_dir() {
+        if check_directory(directory, "loading user snippets").is_err() {
             return;
         }
         let Ok(entries) = std::fs::read_dir(directory) else {
@@ -414,34 +625,17 @@ $$ LANGUAGE plpgsql;"#.into(),
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
+            if !path
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_file())
+            {
+                continue;
+            }
             let Ok(content) = std::fs::read_to_string(&path) else {
                 continue;
             };
 
-            let mut title = stem.to_string();
-            let mut description = String::new();
-            let mut category = SnippetCategory::User;
-            let mut sql_lines = Vec::new();
-
-            for line in content.lines() {
-                if let Some(t) = line.strip_prefix("-- Title:") {
-                    title = t.trim().to_string();
-                } else if let Some(d) = line.strip_prefix("-- Description:") {
-                    description = d.trim().to_string();
-                } else if let Some(c) = line.strip_prefix("-- Category:") {
-                    let cat_str = c.trim().to_lowercase();
-                    category = match cat_str.as_str() {
-                        "admin" => SnippetCategory::Admin,
-                        "performance" => SnippetCategory::Performance,
-                        "patterns" => SnippetCategory::Patterns,
-                        _ => SnippetCategory::User,
-                    };
-                } else {
-                    sql_lines.push(line);
-                }
-            }
-
-            let sql = sql_lines.join("\n").trim().to_string();
+            let (title, description, category, sql) = decode_snippet(stem, &content);
             let id = stem.to_string();
             // Don't overwrite existing built-ins with same id
             self.snippets.retain(|s| s.id != id);

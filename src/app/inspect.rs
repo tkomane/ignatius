@@ -160,7 +160,8 @@ impl CellView {
         if height == 0 || self.lines.is_empty() {
             return (&[], 0, 0);
         }
-        let start = scroll.min(self.lines.len().saturating_sub(1));
+        let max_scroll = self.lines.len().saturating_sub(height);
+        let start = scroll.min(max_scroll);
         let end = (start + height).min(self.lines.len());
         (
             &self.lines[start..end],
@@ -175,7 +176,7 @@ impl CellView {
     /// does, which is the ambiguity the whole inspector exists to remove.
     #[must_use]
     pub fn scroll_label(&self, scroll: usize, height: usize) -> Option<String> {
-        let (_, _, below) = self.window(scroll, height);
+        let (_, start, below) = self.window(scroll, height);
         if height == 0 || self.lines.len() <= height {
             return None;
         }
@@ -184,8 +185,8 @@ impl CellView {
         // stated in the description, where it belongs.
         Some(format!(
             "showing {}-{} of {} wrapped lines ({below} below)",
-            scroll + 1,
-            (scroll + height).min(self.lines.len()),
+            start + 1,
+            (start + height).min(self.lines.len()),
             self.lines.len()
         ))
     }

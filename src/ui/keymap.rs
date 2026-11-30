@@ -100,6 +100,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("save-query", Action::SaveQuery),
     ("export-rows", Action::ExportRows),
     ("open-query", Action::OpenQuery),
+    ("prepare-psql-command", Action::PreparePsqlCommand),
+    ("remove-psql-command", Action::RemovePsqlCommand),
+    ("remove-saved-query", Action::RemoveSavedQuery),
     ("open-history", Action::OpenHistory),
     ("toggle-history-recording", Action::ToggleHistoryRecording),
     ("toggle-expanded-row", Action::ToggleExpandedRow),
@@ -787,13 +790,27 @@ impl Keymap {
                 return Some(binding.action.clone());
             }
         }
-        if event.modifiers == (KeyModifiers::ALT | KeyModifiers::SHIFT)
+        if (event.modifiers == (KeyModifiers::ALT | KeyModifiers::SHIFT)
+            || event.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            || event.modifiers == KeyModifiers::CONTROL)
             && let KeyCode::Char(ch) = event.code
+            && ch.is_ascii_uppercase()
         {
+            let target_modifiers = match event.modifiers {
+                m if m == (KeyModifiers::ALT | KeyModifiers::SHIFT) => KeyModifiers::ALT,
+                m => m,
+            };
             let lower = KeyCode::Char(ch.to_ascii_lowercase());
             for binding in &self.bindings {
-                if binding.code == lower && binding.modifiers == KeyModifiers::ALT {
+                if binding.code == lower && binding.modifiers == target_modifiers {
                     return Some(binding.action.clone());
+                }
+            }
+            if target_modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT) {
+                for binding in &self.bindings {
+                    if binding.code == lower && binding.modifiers == KeyModifiers::CONTROL {
+                        return Some(binding.action.clone());
+                    }
                 }
             }
         }
@@ -1213,6 +1230,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SaveQuery => "Save",
         Action::ExportRows => "Write",
         Action::OpenQuery => "Open",
+        Action::PreparePsqlCommand => "Prepare psql command",
+        Action::RemovePsqlCommand => "Remove psql command",
+        Action::RemoveSavedQuery => "Remove saved query",
         Action::ToggleHistoryRecording => "Private",
         Action::Redo => "Redo",
         Action::SchemaDiagram => "ER diagram",

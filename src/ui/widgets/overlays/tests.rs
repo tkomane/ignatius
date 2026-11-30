@@ -465,7 +465,8 @@ fn snippet_library_renders_ascii_and_unicode_dividers_and_full_width_selection()
     // Unicode mode: uses box-drawing divider sized to preview width, Unicode line gutter, and Selection bar.
     let unicode_pres = presentation(ColorDepth::TrueColor);
     let mut unicode_buf = Buffer::empty(area);
-    render_snippet_library(&state, &unicode_pres, area, &mut unicode_buf);
+    let keymap = Keymap::new();
+    render_snippet_library(&state, &keymap, &unicode_pres, area, &mut unicode_buf);
     let unicode_text = buffer_to_string(&unicode_buf);
     assert!(unicode_text.contains("SQL SNIPPET & SCRATCHPAD LIBRARY"));
     assert!(unicode_text.contains("\u{2500}\u{2500}\u{2500}"));
@@ -501,12 +502,45 @@ fn snippet_library_renders_ascii_and_unicode_dividers_and_full_width_selection()
         false,
     );
     let mut ascii_buf = Buffer::empty(area);
-    render_snippet_library(&state, &ascii_pres, area, &mut ascii_buf);
+    render_snippet_library(&state, &keymap, &ascii_pres, area, &mut ascii_buf);
     let ascii_text = buffer_to_string(&ascii_buf);
     assert!(ascii_text.contains("---"), "{ascii_text}");
     assert!(ascii_text.contains("  1 | "), "{ascii_text}");
     assert!(!ascii_text.contains('\u{2500}'), "{ascii_text}");
     assert!(!ascii_text.contains('\u{2502}'), "{ascii_text}");
+}
+
+#[test]
+fn snippet_removal_shows_the_full_filename_and_active_keep_key() {
+    use crate::config::schema::KeySpec;
+
+    let mut state = crate::app::model::SnippetLibraryState::new();
+    let id = format!("{}north", "quarterly-financial-reporting-".repeat(6));
+    state.pending_remove = Some((id, std::path::PathBuf::new()));
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "dismiss".to_owned(),
+        KeySpec::Many(vec!["alt+f12".to_owned()]),
+    )]))
+    .unwrap();
+    let presentation = presentation(ColorDepth::TrueColor);
+
+    let narrow = Rect::new(0, 0, 40, 8);
+    let mut buf = Buffer::empty(narrow);
+    render_snippet_library(&state, &keymap, &presentation, narrow, &mut buf);
+    let compact = buffer_to_string(&buf);
+    assert!(
+        compact.contains("Resize to see the full filename"),
+        "{compact}"
+    );
+    assert!(compact.contains("[Alt+F12] Keep"), "{compact}");
+    assert!(!compact.contains("[Enter] Move"), "{compact}");
+
+    let wide = Rect::new(0, 0, 120, 32);
+    let mut buf = Buffer::empty(wide);
+    render_snippet_library(&state, &keymap, &presentation, wide, &mut buf);
+    let full = buffer_to_string(&buf);
+    assert!(full.contains("north.sql"), "{full}");
+    assert!(full.contains("[Enter] Move"), "{full}");
 }
 
 #[test]

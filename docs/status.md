@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided psql editing and workbench QA (`076`) - 30 November 2026
+
+- The command palette prepares supported psql commands for editing and removes
+  standalone commands and trailing watch directives in one undoable edit.
+  Opening saved SQL preserves an existing draft. Saved queries and snippets
+  show the full filename before moving it to a recoverable `.removed` sibling.
+  Snippet capture preserves editor bytes and reports the filesystem outcome.
+- The preserved workbench changes cover narrow layouts, editor and completion
+  rendering, result filtering and frozen columns, and retained watch diagnostics.
+  A backend-ending error keeps completed statements and reports the interrupted
+  statement's outcome as unknown. A retained-value refusal advises checking any
+  write effects before retrying.
+- On macOS arm64, real ASCII PTYs covered preparation, cancel, remove, undo,
+  mouse selection, exact saved-file recovery, and terminal restoration. A
+  snippet capture and removal journey also verified cancel, a hidden Enter
+  during resize, and byte-for-byte recovery. The
+  resource contract recorded p95 of 4.78 ms for input, palette, and completion
+  over a synthetic catalogue, and 6.51 ms for grid interaction at the 1,000-row
+  cap. Disposable PostgreSQL 18.7 covered termination during statement two and
+  oversized write results. [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+- The local `xtask verify` and `xtask security` gates passed, including
+  PostgreSQL 18.7 over plain TCP and verified TLS. The local Unix-socket
+  test was skipped because its URI was unset. Hosted socket coverage is a
+  required merge check.
+
 ## First-Run Studio Preference Tuner & Offline Font Setup (`075`) - 30 November 2026
 
 - **Feature `075` (`specs/075-first-run-studio-tuner-and-font-setup/`).**
@@ -20,6 +45,14 @@ before trusting anything else.
   disk outcome. `--no-setup` bypasses first-run setup without writing a file.
   Font installation preserves an occupied destination and leaves glyph
   selection to the user. [Feature 075 tasks](../specs/075-first-run-studio-tuner-and-font-setup/tasks.md)
+- **Merged as `fe8f8b7`.** The exact PR head passed local formatting,
+  `xtask verify` and the full security bundle. On macOS arm64, real PTYs
+  covered first-run save success and failure, editor input, resize from
+  100x30 to 30x6 and back, and clean restoration. Local PostgreSQL 18.7 ran
+  over plain TCP and verified TLS. The Unix-socket boundary ran on hosted
+  Linux. All 21 executed PR checks and all 20 executed checks on the merge
+  commit passed. The scheduled fixture-drift job was skipped.
+  [PR #213](https://github.com/tkomane/ignatius/pull/213)
 
 ## Wave 124 - M28: Offline history search/stats/export, TUI preview, and M26-M28 docs sync - 28 November 2026
 

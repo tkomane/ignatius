@@ -138,3 +138,143 @@ fn user_snippet_creation_and_disk_roundtrip() {
     assert_eq!(loaded.category, SnippetCategory::User);
     assert!(loaded.sql.contains("sum(total)"));
 }
+
+#[test]
+fn relisting_a_capture_preserves_its_entire_sql_suffix() {
+    let directory = tempfile::tempdir().expect("private snippets directory");
+    let sql = concat!(
+        "  SELECT $payload$\r\n",
+        "-- Title: literal title\r\n",
+        "-- Description: literal description\r\n",
+        "-- Category: literal category\r\n",
+        "$payload$ AS text;\r\n\r\n"
+    );
+    let captured = capture_editor(directory.path(), sql).expect("capture exact SQL");
+    fs::write(
+        directory.path().join("manual.sql"),
+        "-- Title: Older note\n\nSELECT 1;\n",
+    )
+    .expect("write a legacy partial header");
+
+    let mut library = SnippetLibrary::new();
+    library.load_user_directory(directory.path());
+    let loaded = library
+        .snippets
+        .iter()
+        .find(|snippet| snippet.id == captured.id);
+    assert_eq!(loaded, Some(&captured));
+    let manual = library
+        .snippets
+        .iter()
+        .find(|snippet| snippet.id == "manual")
+        .unwrap();
+    assert_eq!(manual.title, "Older note");
+    assert_eq!(manual.sql, "SELECT 1;");
+}
+
+#[test]
+fn editor_capture_uses_a_gap_and_leaves_existing_and_recoverable_snippets_alone() {
+    let directory = tempfile::tempdir().expect("private snippets directory");
+    let first = directory.path().join("user-snippet-1.sql");
+    let third = directory.path().join("user-snippet-3.sql");
+    fs::write(&first, "SELECT 1;").unwrap();
+    fs::write(&third, "SELECT 3;").unwrap();
+
+    let sql = "  SELECT 2;\r\n";
+    let captured = capture_editor(directory.path(), sql).expect("capture into the gap");
+    assert_eq!(captured.id, "user-snippet-2");
+    assert_eq!(captured.category, SnippetCategory::User);
+    assert_eq!(captured.sql, sql);
+    let captured_path = captured.path.unwrap();
+    let bytes = fs::read(&captured_path).unwrap();
+    assert!(bytes.ends_with(sql.as_bytes()));
+
+    let removed = remove_reviewed(directory.path(), &captured.id, &captured_path).unwrap();
+    assert_eq!(removed, directory.path().join("user-snippet-2.sql.removed"));
+    let next = capture_editor(directory.path(), "SELECT 4;").expect("leave the recovery name free");
+    assert_eq!(next.id, "user-snippet-4");
+    assert_eq!(fs::read_to_string(first).unwrap(), "SELECT 1;");
+    assert_eq!(fs::read_to_string(third).unwrap(), "SELECT 3;");
+    assert_eq!(fs::read(&removed).unwrap(), bytes);
+    assert!(!captured_path.exists());
+    crate::platform::rename_noreplace(&removed, &captured_path).expect("restore original name");
+    assert_eq!(fs::read(captured_path).unwrap(), bytes);
+}
+
+#[test]
+fn reviewed_removal_requires_an_exact_path_and_preserves_a_recovery_collision() {
+    let directory = tempfile::tempdir().expect("private snippets directory");
+    let source = directory.path().join("report.sql");
+    let different = directory.path().join("different.sql");
+    let previous = directory.path().join("report.sql.removed");
+    fs::write(&source, "SELECT 1;").unwrap();
+    fs::write(&different, "SELECT 2;").unwrap();
+    fs::write(&previous, "SELECT 3;").unwrap();
+
+    assert!(remove_reviewed(directory.path(), "report", &different).is_err());
+    assert!(remove_reviewed(directory.path(), "../report", &source).is_err());
+    let failure = remove_reviewed(directory.path(), "report", &source).expect_err("collision");
+    assert!(failure.headline.contains("recovery entry already exists"));
+    assert_eq!(fs::read_to_string(source).unwrap(), "SELECT 1;");
+    assert_eq!(fs::read_to_string(different).unwrap(), "SELECT 2;");
+    assert_eq!(fs::read_to_string(previous).unwrap(), "SELECT 3;");
+}
+
+#[test]
+fn capture_reports_a_directory_failure_without_touching_its_contents() {
+    let directory = tempfile::tempdir().expect("private fixture root");
+    let file = directory.path().join("snippets");
+    fs::write(&file, "preserve this").unwrap();
+    let failure = capture_editor(&file, "SELECT 1;").expect_err("directory must be usable");
+    assert_eq!(failure.kind, DiagnosticKind::Usage);
+    assert_eq!(fs::read_to_string(file).unwrap(), "preserve this");
+}
+
+#[cfg(unix)]
+#[test]
+fn capture_listing_and_removal_do_not_follow_linked_snippets() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("private fixture root");
+    let directory = root.path().join("snippets");
+    fs::create_dir(&directory).unwrap();
+    let outside_directory = root.path().join("outside");
+    fs::create_dir(&outside_directory).unwrap();
+    let outside = outside_directory.join("kept.sql");
+    fs::write(&outside, "SELECT 'keep';").unwrap();
+    let linked_snippet = directory.join("user-snippet-1.sql");
+    symlink(&outside, &linked_snippet).unwrap();
+
+    let captured = capture_editor(&directory, "SELECT 2;").expect("skip the occupied name");
+    assert_eq!(captured.id, "user-snippet-2");
+    fs::create_dir(directory.join("non-regular.sql")).unwrap();
+    let mut library = SnippetLibrary::new();
+    library.load_user_directory(&directory);
+    assert_eq!(
+        library
+            .snippets
+            .iter()
+            .filter(|snippet| !snippet.is_builtin)
+            .collect::<Vec<_>>(),
+        vec![&captured]
+    );
+    assert!(remove_reviewed(&directory, "user-snippet-1", &linked_snippet).is_err());
+    assert!(linked_snippet.symlink_metadata().unwrap().is_symlink());
+
+    let linked_directory = root.path().join("linked-snippets");
+    symlink(&outside_directory, &linked_directory).unwrap();
+    library.load_user_directory(&linked_directory);
+    assert!(library.snippets.iter().all(|snippet| snippet.id != "kept"));
+    assert!(capture_editor(&linked_directory, "SELECT 2;").is_err());
+    assert!(capture_editor(&linked_directory.join("."), "SELECT 2;").is_err());
+    assert!(
+        remove_reviewed(
+            &linked_directory,
+            "kept",
+            &linked_directory.join("kept.sql")
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(outside).unwrap(), "SELECT 'keep';");
+    assert_eq!(fs::read_dir(outside_directory).unwrap().count(), 1);
+}

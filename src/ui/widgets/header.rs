@@ -630,20 +630,14 @@ pub(crate) fn render_compact_header(
     // A session has a database name to pair with its target. Without a session
     // there is no database yet, so the connection label stands alone instead of
     // claiming "not connected" beside a connecting or failed state.
+    let label = sanitize_for_display(&model.connection.label());
     let connection = model.connection.info().map_or_else(
-        || {
-            format!(
-                "{}{}",
-                presentation.icon(Icon::Database),
-                model.connection.label()
-            )
-        },
+        || format!("{}{label}", presentation.icon(Icon::Database)),
         |info| {
             format!(
-                "{}{} ({})",
+                "{}{} ({label})",
                 presentation.icon(Icon::Database),
-                info.database,
-                model.connection.label()
+                sanitize_for_display(&info.database),
             )
         },
     );

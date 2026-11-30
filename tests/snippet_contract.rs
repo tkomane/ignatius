@@ -5,7 +5,7 @@
 
 #![allow(clippy::print_stderr)]
 
-use ignatius::app::{Action, Message, Model, update};
+use ignatius::app::{Action, Effect, Message, Model, update};
 use ignatius::connection::Environment;
 use ignatius::postgres::{SessionInfo, TlsState};
 use std::process::{Command, Output};
@@ -68,6 +68,20 @@ fn connected_model() -> Model {
         })),
     );
     model
+}
+
+fn open_snippets(model: &mut Model, library: ignatius::snippet::SnippetLibrary) {
+    let effects = update(model, Message::Action(Action::SnippetLibrary));
+    let [Effect::ListSnippets(request)] = effects.as_slice() else {
+        panic!("expected a snippet listing request: {effects:?}");
+    };
+    update(
+        model,
+        Message::SnippetsListed {
+            request: *request,
+            library: Box::new(library),
+        },
+    );
 }
 
 #[test]
@@ -225,7 +239,7 @@ fn tui_snippet_overlay_navigation_and_insertion() {
     assert!(model.snippet_library.is_none());
 
     // 1. Open snippet overlay via Action::SnippetLibrary
-    update(&mut model, Message::Action(Action::SnippetLibrary));
+    open_snippets(&mut model, ignatius::snippet::SnippetLibrary::new());
     assert!(model.snippet_library.is_some());
 
     // 2. Navigate down to second snippet
@@ -256,7 +270,7 @@ fn tui_snippet_overlay_new_tab_action() {
     assert_eq!(model.buffers.count(), 1);
 
     // Open snippet overlay
-    update(&mut model, Message::Action(Action::SnippetLibrary));
+    open_snippets(&mut model, ignatius::snippet::SnippetLibrary::new());
     assert!(model.snippet_library.is_some());
 
     // Press 'n' to open in a new buffer tab
@@ -271,5 +285,109 @@ fn tui_snippet_overlay_new_tab_action() {
     assert!(
         !model.editor.text().is_empty(),
         "new tab should contain snippet SQL"
+    );
+}
+
+#[test]
+fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
+    use ignatius::diagnostics::{Diagnostic, DiagnosticKind};
+    use ignatius::snippet::{SnippetCategory, SnippetLibrary, capture_editor, remove_reviewed};
+
+    let directory = temp_config_dir();
+    let original = capture_editor(directory.path(), "SELECT 7;").unwrap();
+    let path = original.path.as_ref().unwrap();
+    let mut library = SnippetLibrary::new();
+    library.snippets.push(original.clone());
+    library.category_filter = SnippetCategory::User;
+    let mut model = connected_model();
+    open_snippets(&mut model, library);
+
+    assert!(update(&mut model, Message::Action(Action::Insert('d'))).is_empty());
+    assert!(path.is_file());
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    assert!(
+        model
+            .snippet_library
+            .as_ref()
+            .unwrap()
+            .pending_remove
+            .is_none()
+    );
+    assert!(path.is_file());
+
+    for fail in [true, false] {
+        assert!(update(&mut model, Message::Action(Action::Insert('d'))).is_empty());
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        let [
+            Effect::RemoveSnippet {
+                request,
+                id,
+                path: selected,
+            },
+        ] = effects.as_slice()
+        else {
+            panic!("expected one reviewed removal: {effects:?}");
+        };
+        assert_eq!(id, &original.id);
+        assert_eq!(selected, path);
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let result = if fail {
+            Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "Move denied",
+                "removing snippet",
+            ))
+        } else {
+            remove_reviewed(directory.path(), id, selected)
+        };
+        update(
+            &mut model,
+            Message::SnippetRemoved {
+                request: *request,
+                id: id.clone(),
+                result: Box::new(result),
+            },
+        );
+        let state = model.snippet_library.as_ref().unwrap();
+        assert_eq!(state.library.selected_snippet().is_some(), fail);
+        assert_eq!(path.is_file(), fail);
+        if fail {
+            assert_eq!(state.status_message.as_deref(), Some("Move denied"));
+        }
+    }
+    assert!(path.with_extension("sql.removed").is_file());
+}
+
+#[test]
+fn tui_snippet_removal_waits_for_a_frame_showing_the_full_filename() {
+    use ignatius::snippet::{SnippetCategory, SnippetLibrary};
+
+    let directory = temp_config_dir();
+    let id = format!("{}north", "quarterly-financial-reporting-".repeat(6));
+    let path = directory.path().join(format!("{id}.sql"));
+    std::fs::write(&path, "SELECT 1;\n").unwrap();
+    let mut library = SnippetLibrary::new();
+    library.load_user_directory(directory.path());
+    library.category_filter = SnippetCategory::User;
+    let mut model = connected_model();
+    open_snippets(&mut model, library);
+
+    update(&mut model, Message::Resized(40, 8));
+    update(&mut model, Message::Action(Action::Insert('d')));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        update(
+            &mut model,
+            Message::InputAtSize {
+                action: Action::Activate,
+                columns: 120,
+                rows: 32
+            }
+        )
+        .is_empty()
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(
+        matches!(effects.as_slice(), [Effect::RemoveSnippet { id: reviewed, path: selected, .. }] if reviewed == &id && selected == &path)
     );
 }

@@ -13,6 +13,9 @@
 
 use crate::app::grid::GridCommand;
 use crate::app::message::{Action, Direction, Effect, ImportFailure, Message};
+use crate::app::palette::Purpose;
+mod guided_commands;
+mod saved_queries;
 use crate::app::model::{
     ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, Model, ParameterPrompt,
     PasteNotice, PendingUpdate, QueryPhase, SubmissionSource, UpdateCandidate, UpdateLookup,
@@ -83,8 +86,16 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.mouse.drag = None;
             model.mouse.last_click = None;
             let changed = model.size != (columns, rows);
-            let accepting_review = matches!(action, Action::Activate | Action::RunBuffer)
-                && crate::ui::review::active_kind(model).is_some();
+            let accepting_review =
+                (matches!(action, Action::Activate | Action::RunBuffer)
+                    && crate::ui::review::active_kind(model).is_some())
+                    || (action == Action::Activate
+                        && (model.palette.as_ref().is_some_and(|palette| {
+                            palette.purpose == Purpose::ConfirmSavedRemoval
+                        }) || model
+                            .snippet_library
+                            .as_ref()
+                            .is_some_and(|state| state.pending_remove.is_some())));
             if changed {
                 reduce(model, Message::Resized(columns, rows));
             }
@@ -636,8 +647,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             result,
             transaction,
         } => finish_update_target(model, request, *result, transaction),
-        Message::QueriesListed(queries) => {
-            model.palette = Some(crate::app::palette::Palette::from_saved_queries(&queries));
+        Message::QueriesListed { request, result } => {
+            saved_queries::finish_listing(model, request, *result);
             Vec::new()
         }
         Message::RowsExported(result) => {
@@ -656,37 +667,60 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Message::QuerySaved(result) => {
-            match *result {
-                Ok(path) => {
-                    // The buffer is no longer unsaved, and where it went is worth
-                    // knowing: it is an ordinary file the user now owns.
-                    model.editor.mark_saved();
-                    model.notices.push(crate::query::result::Notice {
-                        severity: "SAVED".to_owned(),
-                        message: path.display().to_string(),
-                        code: None,
-                    });
-                    if model.allows_motion() {
-                        model.motion.begin_notice_settle();
-                    }
-                }
-                Err(error) => model.error = Some(error),
+        Message::QuerySaved {
+            name,
+            source,
+            result,
+        } => {
+            saved_queries::finish_save(model, name, source, *result);
+            Vec::new()
+        }
+        Message::QueryLoaded {
+            name,
+            source,
+            result,
+        } => {
+            saved_queries::finish_open(model, name, source, *result);
+            Vec::new()
+        }
+        Message::QueryRemoved(result) => {
+            saved_queries::finish_removal(model, *result);
+            Vec::new()
+        }
+        Message::SnippetsListed { request, library } => {
+            if let Some(state) = finish_snippet_request(model, request) {
+                state.library = *library;
+                state.status_message = None;
             }
             Vec::new()
         }
-        Message::QueryLoaded(result) => {
-            match *result {
-                // Loading is an edit like any other, so it can be undone.
-                Ok(text) => {
-                    clear_find_replace(model);
-                    edit_editor(model, |editor| editor.set_text(text));
-                    model.focus = Focus::Editor;
-                }
-                Err(error) => {
-                    model.loaded_query = None;
-                    model.error = Some(error);
-                }
+        Message::SnippetCaptured { request, result } => {
+            if let Some(state) = finish_snippet_request(model, request) {
+                state.status_message = Some(match *result {
+                    Ok(snippet) => {
+                        let notice = format!("Saved buffer as snippet '{}'", snippet.id);
+                        state.library.snippets.push(snippet);
+                        notice
+                    }
+                    Err(error) => error.headline,
+                });
+            }
+            Vec::new()
+        }
+        Message::SnippetRemoved {
+            request,
+            id,
+            result,
+        } => {
+            if let Some(state) = finish_snippet_request(model, request) {
+                state.status_message = Some(match *result {
+                    Ok(_) => {
+                        state.library.snippets.retain(|snippet| snippet.id != id);
+                        state.library.move_selection(0);
+                        format!("Moved '{id}' to recovery. Rename its .removed sibling to restore.")
+                    }
+                    Err(error) => error.headline,
+                });
             }
             Vec::new()
         }
@@ -1144,6 +1178,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         wal.report = Some(report);
+                        wal.move_selection(0);
                         wal.status_message = None;
                     }
                     Err(diag) => {
@@ -1163,6 +1198,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         pool.report = Some(report);
+                        pool.move_selection(0);
                         pool.status_message = None;
                     }
                     Err(diag) => {
@@ -1182,6 +1218,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         mask.report = Some(report);
+                        mask.move_selection(0);
                         mask.status_message = None;
                     }
                     Err(diag) => {
@@ -1203,6 +1240,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         let plan = graph.compute_sync_plan();
                         sync.plan = Some(plan);
                         sync.graph = Some(graph);
+                        sync.move_selection(0);
                         sync.status_message = None;
                     }
                     Err(diag) => {
@@ -1225,6 +1263,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(tables) => {
                         seed_state.tables = tables;
                         seed_state.regenerate();
+                        seed_state.move_selection(0);
                         seed_state.status_message = None;
                     }
                     Err(diag) => {
@@ -1246,6 +1285,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         rep.report = Some(report);
+                        rep.move_selection(0);
                         rep.status_message = None;
                     }
                     Err(diag) => {
@@ -1267,6 +1307,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         cfg.report = Some(report);
+                        cfg.move_selection(0);
                         cfg.status_message = None;
                     }
                     Err(diag) => {
@@ -1504,6 +1545,16 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     ));
                 }
                 Err(diagnostic) => {
+                    if diagnostic.kind == crate::diagnostics::DiagnosticKind::Connection
+                        && let ConnectionState::Connected(info) =
+                            std::mem::replace(&mut model.connection, ConnectionState::Disconnected)
+                    {
+                        model.connection = ConnectionState::Lost { info };
+                    } else if model.transaction == crate::query::result::TransactionState::Open
+                        && diagnostic.kind == crate::diagnostics::DiagnosticKind::Query
+                    {
+                        model.transaction = crate::query::result::TransactionState::Failed;
+                    }
                     model.error = Some(diagnostic);
                     model.error_expanded = false;
                 }
@@ -1859,7 +1910,7 @@ fn switch_theme_action(model: &mut Model) -> Vec<Effect> {
         || model.setup.is_some()
         || model.palette.is_some()
         || model.help_open
-        || pane_input_owned(model)
+        || theme_switch_blocked_by_overlay(model)
     {
         return Vec::new();
     }
@@ -1900,7 +1951,7 @@ fn switch_theme_action(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
-fn pane_input_owned(model: &Model) -> bool {
+fn theme_switch_blocked_by_overlay(model: &Model) -> bool {
     model.notice_details.is_some()
         || model.inspector.is_some()
         || model.definition.is_some()
@@ -1911,13 +1962,32 @@ fn pane_input_owned(model: &Model) -> bool {
         || model.import_wizard.is_some()
         || model.routine_runner.is_some()
         || model.maintenance_ops.is_some()
-        || model.query_bench.is_some()
-        || model.schema_snapshot.is_some()
-        || model.sql_runbook.is_some()
         || model.completion.menu.is_some()
         || model.find_replace.is_some()
         || model.tree.filtering
         || model.result_filtering
+}
+
+fn pane_input_owned(model: &Model) -> bool {
+    theme_switch_blocked_by_overlay(model)
+        || model.query_performance.is_some()
+        || model.index_advisor.is_some()
+        || model.wal_observability.is_some()
+        || model.connection_pool.is_some()
+        || model.data_masking.is_some()
+        || model.data_sync.is_some()
+        || model.synthetic_seed.is_some()
+        || model.snippet_library.is_some()
+        || model.lint_findings.is_some()
+        || model.logical_replication.is_some()
+        || model.cluster_config.is_some()
+        || model.data_browser.is_some()
+        || model.plan_diff.is_some()
+        || model.result_analytics.is_some()
+        || model.result_diff.is_some()
+        || model.query_bench.is_some()
+        || model.schema_snapshot.is_some()
+        || model.sql_runbook.is_some()
 }
 
 fn quit(model: &mut Model) -> Vec<Effect> {
@@ -2201,7 +2271,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         // that means the rows; anywhere else it means the object tree.
         Action::StartFilter if model.plan.is_visible() => Vec::new(),
         Action::StartFilter if model.focus == Focus::Results => {
-            model.result_filtering = true;
+            if model.phase.is_busy() {
+                model.buffer_notice =
+                    Some("Query running; cancel or wait before filtering results.".to_string());
+            } else if model.transaction == crate::query::result::TransactionState::Failed {
+                model.buffer_notice =
+                    Some("Transaction failed; run ROLLBACK before filtering results.".to_string());
+            } else if model.visible_result().is_none() {
+                model.buffer_notice =
+                    Some("Run a query with rows before filtering results.".to_string());
+            } else {
+                model.result_filtering = true;
+            }
             Vec::new()
         }
         Action::StartFilter => {
@@ -2247,7 +2328,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             model.name_prompt = Some(crate::app::model::NamePrompt::for_query(
-                model.loaded_query.clone().unwrap_or_default(),
+                model
+                    .buffers
+                    .active_buffer()
+                    .saved_query_name
+                    .clone()
+                    .unwrap_or_default(),
             ));
             Vec::new()
         }
@@ -2273,9 +2359,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ));
             Vec::new()
         }
-        Action::OpenQuery => {
-            clear_find_replace(model);
-            vec![Effect::ListQueries]
+        Action::OpenQuery => saved_queries::open_picker(model, Purpose::SavedQueries),
+        Action::RemoveSavedQuery => saved_queries::open_picker(model, Purpose::RemoveSavedQueries),
+        Action::PreparePsqlCommand => {
+            guided_commands::prepare(model);
+            Vec::new()
+        }
+        Action::RemovePsqlCommand => {
+            guided_commands::review_removal(model);
+            Vec::new()
         }
         Action::ShowDefinition => show_definition(model),
         Action::ShowDependencies => show_dependencies(model),
@@ -2390,9 +2482,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenHistory => {
-            model.palette = Some(crate::app::palette::Palette::from_history_entries(
-                &model.history,
-            ));
+            if model.history_disabled {
+                model.buffer_notice = Some(
+                    "History is disabled in configuration (history.enabled = false).".to_owned(),
+                );
+            } else {
+                model.palette = Some(crate::app::palette::Palette::from_history_entries(
+                    &model.history,
+                ));
+            }
             Vec::new()
         }
         Action::ToggleHistoryRecording => {
@@ -2813,10 +2911,12 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Move(Direction::Up) | Action::FindPrevMatch => {
             find_prev_match(model);
         }
+        Action::Cancel if model.phase.is_busy() => return cancel_query(model),
         Action::FindReplaceCurrent => {
-            let Some((query, replacement, case_sensitive, active_match)) =
+            let Some((show_replace, query, replacement, case_sensitive, active_match)) =
                 model.find_replace.as_ref().map(|fr| {
                     (
+                        fr.show_replace,
                         fr.query.clone(),
                         fr.replacement.clone(),
                         fr.case_sensitive,
@@ -2826,7 +2926,7 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             else {
                 return Vec::new();
             };
-            if query.is_empty() {
+            if !show_replace || query.is_empty() {
                 return Vec::new();
             }
             let (matches, _) = model.editor.find_matches(&query, case_sensitive);
@@ -2860,14 +2960,19 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::FindReplaceAll => {
-            let Some((query, replacement, case_sensitive)) = model
-                .find_replace
-                .as_ref()
-                .map(|fr| (fr.query.clone(), fr.replacement.clone(), fr.case_sensitive))
+            let Some((show_replace, query, replacement, case_sensitive)) =
+                model.find_replace.as_ref().map(|fr| {
+                    (
+                        fr.show_replace,
+                        fr.query.clone(),
+                        fr.replacement.clone(),
+                        fr.case_sensitive,
+                    )
+                })
             else {
                 return Vec::new();
             };
-            if query.is_empty() {
+            if !show_replace || query.is_empty() {
                 return Vec::new();
             }
             let mut count = 0usize;
@@ -3144,6 +3249,8 @@ fn definition_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 1
             };
             if let Some(open) = model.definition.as_mut() {
+                let max = open.line_count().saturating_sub(height);
+                open.scroll = open.scroll.min(max);
                 for _ in 0..step {
                     open.scroll_down(height);
                 }
@@ -3156,6 +3263,8 @@ fn definition_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 1
             };
             if let Some(open) = model.definition.as_mut() {
+                let max = open.line_count().saturating_sub(height);
+                open.scroll = open.scroll.min(max);
                 for _ in 0..step {
                     open.scroll_up();
                 }
@@ -6119,14 +6228,32 @@ fn synthetic_seed_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Opens the persistent scratchpad and snippet library overlay.
 fn snippet_library_open(model: &mut Model) -> Vec<Effect> {
-    if model.snippet_library.is_none() {
-        let config_dir = crate::config::Paths::resolve().config_dir;
-        let snippets_dir = config_dir.join("snippets");
-        model.snippet_library = Some(crate::app::model::SnippetLibraryState::with_directory(
-            snippets_dir,
-        ));
+    if model.snippet_library.is_some() {
+        return Vec::new();
     }
-    Vec::new()
+    let request = next_snippet_request(model);
+    let mut state = crate::app::model::SnippetLibraryState::new();
+    state.pending_io = Some(request);
+    state.status_message = Some("Reading saved snippets".to_owned());
+    model.snippet_library = Some(state);
+    vec![Effect::ListSnippets(request)]
+}
+
+fn next_snippet_request(model: &mut Model) -> u64 {
+    model.snippet_request = model.snippet_request.wrapping_add(1);
+    model.snippet_request
+}
+
+fn finish_snippet_request(
+    model: &mut Model,
+    request: u64,
+) -> Option<&mut crate::app::model::SnippetLibraryState> {
+    let state = model.snippet_library.as_mut()?;
+    if state.pending_io != Some(request) {
+        return None;
+    }
+    state.pending_io = None;
+    Some(state)
 }
 
 /// Restores crash-recovered buffers for the runtime to checkpoint atomically.
@@ -6268,15 +6395,41 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
     let Some(mut state) = model.snippet_library.take() else {
         return Vec::new();
     };
+    if action == Action::Quit {
+        return quit(model);
+    }
+    if state.pending_io.is_some() {
+        model.snippet_library = Some(state);
+        return Vec::new();
+    }
+    if let Some((id, path)) = state.pending_remove.take() {
+        let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+        let effects = match action {
+            Action::Activate
+                if crate::ui::widgets::overlays::snippet_removal_visible(area, &id) =>
+            {
+                let request = next_snippet_request(model);
+                state.pending_io = Some(request);
+                state.status_message = Some("Moving snippet to recovery".to_owned());
+                vec![Effect::RemoveSnippet { request, id, path }]
+            }
+            Action::Dismiss => {
+                state.status_message = Some("Snippet kept".to_owned());
+                Vec::new()
+            }
+            _ => {
+                state.pending_remove = Some((id, path));
+                Vec::new()
+            }
+        };
+        model.snippet_library = Some(state);
+        return effects;
+    }
 
     match action {
         Action::Dismiss | Action::SnippetLibrary => {
             model.snippet_library = None;
             return Vec::new();
-        }
-        Action::Quit => {
-            model.should_quit = true;
-            return vec![Effect::Quit];
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
             state.library.move_selection(-1);
@@ -6326,34 +6479,29 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('a' | 'A') => {
-            let text = model.editor.text().trim().to_string();
-            if !text.is_empty() {
-                let count = state.library.total_count() + 1;
-                let name = format!("user-snippet-{count}");
-                let _ = state.library.add_user_snippet(
-                    &name,
-                    &name,
-                    "Saved from active editor buffer.",
-                    crate::snippet::SnippetCategory::User,
-                    &text,
-                    state.directory.as_deref(),
-                );
-                state.status_message = Some(format!("Saved buffer as snippet '{name}'"));
-            } else {
+            if model.editor.text().trim().is_empty() {
                 state.status_message = Some("Active editor buffer is empty".into());
+            } else {
+                let request = next_snippet_request(model);
+                state.pending_io = Some(request);
+                state.status_message = Some("Saving editor as a new snippet".to_owned());
+                model.snippet_library = Some(state);
+                return vec![Effect::CaptureSnippet {
+                    request,
+                    sql: model.editor.text().to_owned(),
+                }];
             }
         }
         Action::Insert('d' | 'D') => {
             if let Some(selected) = state.library.selected_snippet() {
-                if !selected.is_builtin {
-                    let id = selected.id.clone();
-                    if let Some(path) = &selected.path {
-                        let _ = std::fs::remove_file(path);
-                    }
-                    state.library.snippets.retain(|s| s.id != id);
-                    state.status_message = Some(format!("Deleted user snippet '{id}'"));
-                } else {
+                if selected.is_builtin {
                     state.status_message = Some("Cannot delete built-in snippet".into());
+                } else if let Some(path) = &selected.path {
+                    let id = selected.id.clone();
+                    state.status_message = None;
+                    state.pending_remove = Some((id, path.clone()));
+                } else {
+                    state.status_message = Some("This snippet has no saved file".into());
                 }
             }
         }
@@ -7242,10 +7390,10 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.name_prompt = None;
             match purpose {
                 crate::app::model::NamePurpose::SaveQuery => {
-                    model.loaded_query = Some(name.clone());
                     vec![Effect::SaveQuery {
                         name,
                         sql: model.editor.text().to_owned(),
+                        source: model.editor_submission(None),
                     }]
                 }
                 crate::app::model::NamePurpose::ExportRows => {
@@ -7539,7 +7687,17 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
                 .selected_row()
                 .and_then(|row| model.tree.node(&row.path))
                 .and_then(|node| match &node.kind {
-                    crate::app::tree::NodeKind::Schema(summary) => Some(summary.name.clone()),
+                    crate::app::tree::NodeKind::Schema(summary) => {
+                        if summary
+                            .name
+                            .chars()
+                            .any(|ch| ch.is_whitespace() || ch == ',' || ch == '"')
+                        {
+                            Some(crate::query::quote_identifier(&summary.name))
+                        } else {
+                            Some(summary.name.clone())
+                        }
+                    }
                     _ => None,
                 })
         })
@@ -9239,8 +9397,46 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             palette.move_selection(1);
             Vec::new()
         }
+        Action::MovePage(Direction::Up) => {
+            palette.move_selection(-10);
+            Vec::new()
+        }
+        Action::MovePage(Direction::Down) => {
+            palette.move_selection(10);
+            Vec::new()
+        }
+        Action::MoveBufferStart | Action::MoveLineStart => {
+            palette.selected = 0;
+            Vec::new()
+        }
+        Action::MoveBufferEnd | Action::MoveLineEnd => {
+            palette.move_selection((isize::MAX / 2).max(1));
+            Vec::new()
+        }
         Action::Activate => {
+            use crate::app::palette::PaletteCommand;
+
+            let reviewed = palette.purpose.lists_saved_queries()
+                || matches!(
+                    palette.purpose,
+                    Purpose::PreparePsql | Purpose::RemovePsql | Purpose::ConfirmSavedRemoval
+                );
+            let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+            if reviewed
+                && crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall
+            {
+                return Vec::new();
+            }
             let chosen = palette.selected_entry();
+            if chosen.as_ref().is_some_and(|entry| {
+                matches!(entry.command, PaletteCommand::RemoveSavedQuery { .. })
+            }) && !crate::ui::widgets::palette::saved_removal_visible(
+                palette,
+                &model.presentation,
+                area,
+            ) {
+                return Vec::new();
+            }
             model.palette = None;
             let had_help = model.help_open;
             let had_notice_details = model.notice_details.is_some();
@@ -9288,15 +9484,27 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     if had_help || had_notice_details {
                         reveal_palette_editor(model);
                     }
-                    model.loaded_query = Some(name.clone());
-                    vec![Effect::LoadQuery { name }]
+                    vec![Effect::LoadQuery {
+                        name,
+                        source: model.editor_submission(None),
+                    }]
                 }
+                Some(crate::app::palette::PaletteCommand::EditPsql { source, edit }) => {
+                    guided_commands::apply(model, source, edit);
+                    Vec::new()
+                }
+                Some(crate::app::palette::PaletteCommand::ReviewSavedRemoval { name, path }) => {
+                    saved_queries::review_removal(model, name, path);
+                    Vec::new()
+                }
+                Some(crate::app::palette::PaletteCommand::RemoveSavedQuery { name, path }) => {
+                    vec![Effect::RemoveSavedQuery { name, path }]
+                }
+                Some(crate::app::palette::PaletteCommand::KeepSavedQuery) => Vec::new(),
                 Some(crate::app::palette::PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);
                     edit_editor(model, |editor| {
-                        for ch in text.chars() {
-                            editor.insert(ch);
-                        }
+                        let _ = editor.insert_paste(&text);
                     });
                     Vec::new()
                 }
@@ -9512,7 +9720,10 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         model.paste_notice = None;
         return Vec::new();
     }
-    if model.inspector.is_some() || model.definition.is_some() || model.setup.is_some() {
+    if model.inspector.is_some()
+        || model.definition.is_some()
+        || crate::ui::widgets::overlay_blocks_panes(model)
+    {
         model.paste_notice = Some(PasteNotice::Ignored);
         model.format_notice = None;
         return Vec::new();
@@ -9940,6 +10151,9 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     }
 
     for (action, label) in [
+        (Action::PreparePsqlCommand, "Prepare psql command"),
+        (Action::RemovePsqlCommand, "Remove psql command"),
+        (Action::RemoveSavedQuery, "Remove saved query"),
         (
             Action::OpenSetup,
             "Tune preferences (icons, theme, density)",
@@ -10022,6 +10236,12 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
                 crate::app::discovery::action_prerequisite(model, &action)
                     .unwrap_or_else(|| "not useful in this state".to_owned())
             )
+        };
+        let detail = match action {
+            Action::PreparePsqlCommand => format!("Generate or insert commands | {detail}"),
+            Action::RemovePsqlCommand => format!("Delete a command from the editor | {detail}"),
+            Action::RemoveSavedQuery => format!("Delete saved query from the library | {detail}"),
+            _ => detail,
         };
         entries.push(PaletteEntry {
             label: label.to_owned(),

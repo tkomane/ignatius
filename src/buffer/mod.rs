@@ -91,6 +91,8 @@ pub struct EditorBuffer {
     pub editor: Editor,
     /// Optional underlying filesystem path if saved or loaded.
     pub file_path: Option<PathBuf>,
+    /// Last saved-query library name associated with this tab.
+    pub saved_query_name: Option<String>,
     /// Whether this buffer is pinned against accidental closure.
     pub pinned: bool,
 }
@@ -109,6 +111,7 @@ impl EditorBuffer {
             title: title.into(),
             editor,
             file_path: None,
+            saved_query_name: None,
             pinned: false,
         }
     }

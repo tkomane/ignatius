@@ -11,8 +11,10 @@
 use crate::app::grid::GridCommand;
 use crate::app::message::Action;
 use crate::app::model::ExportFormat;
+use crate::app::model::SubmissionSource;
 use crate::config::ThemeChoice;
 use crate::query::value::sanitize_for_display;
+use std::path::PathBuf;
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,12 +33,36 @@ pub enum PaletteCommand {
     ChooseExportFormat(ExportFormat),
     /// Insert text at the cursor, for example a qualified object name.
     Insert(String),
-    /// Open a saved query by name, replacing the buffer.
+    /// Open a saved query by name.
     Open(String),
+    /// Review a selected saved query's removal.
+    ReviewSavedRemoval { name: String, path: PathBuf },
+    /// Move the confirmed saved query to a recovery sibling.
+    RemoveSavedQuery { name: String, path: PathBuf },
+    /// Close this picker without applying a change.
+    KeepSavedQuery,
+    /// Apply a guided edit to the editor that was reviewed.
+    EditPsql {
+        /// Buffer and revision shown in the review.
+        source: SubmissionSource,
+        /// Exact local edit the user selected.
+        edit: PsqlEdit,
+    },
     /// Apply a view-only result-grid command.
     Grid(GridCommand),
     /// Toggle one result source column by position.
     ResultColumn(usize),
+}
+
+/// Local edits available from the psql command picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PsqlEdit {
+    /// Prepare a single command in a scratch tab.
+    Prepare(&'static str),
+    /// Append the already-validated watch suffix to the current statement.
+    AppendWatch(&'static str),
+    /// Remove the exact directive bytes from the reviewed editor revision.
+    Remove(std::ops::Range<usize>),
 }
 
 /// One entry.
@@ -94,6 +120,14 @@ pub enum Purpose {
     Dependencies,
     /// Queries saved as files.
     SavedQueries,
+    /// Search saved files to review a removal.
+    RemoveSavedQueries,
+    /// Confirm moving one exact saved file out of the library.
+    ConfirmSavedRemoval,
+    /// Commands that can be prepared in the editor.
+    PreparePsql,
+    /// Preview removing an existing psql directive.
+    RemovePsql,
     /// View-only controls for the focused result grid.
     ResultControls,
     /// Source columns in the focused result grid.
@@ -116,6 +150,10 @@ impl Purpose {
                 " Dependencies  Enter puts the name in the editor, Esc to cancel "
             }
             Self::SavedQueries => " Saved queries  Enter opens it, Esc to cancel ",
+            Self::RemoveSavedQueries => " Remove saved query  Choose a file to review ",
+            Self::ConfirmSavedRemoval => " Review saved query removal ",
+            Self::PreparePsql => " Prepare psql command  Choose a command to edit ",
+            Self::RemovePsql => " Remove psql command  Choose the edit to apply ",
             Self::ResultControls => " Result grid  Enter applies, Esc to cancel ",
             Self::ResultColumns => " Result columns  Enter toggles, Esc to cancel ",
             Self::Connections => " Connection picker  Enter to connect, Esc to cancel ",
@@ -131,7 +169,12 @@ impl Purpose {
             Self::GoTo => " Nothing matches that.",
             Self::History => " No statement matches that.",
             Self::Dependencies => " Nothing here depends on it, and it depends on nothing here.",
-            Self::SavedQueries => " Nothing is saved yet. Ctrl+K w saves what is in the editor.",
+            Self::SavedQueries | Self::RemoveSavedQueries => " Use Save query to keep SQL here. ",
+            Self::ConfirmSavedRemoval => {
+                " No action matches. Clear the search or close the review. "
+            }
+            Self::PreparePsql => " No psql command matches that. ",
+            Self::RemovePsql => " No edit matches that. ",
             Self::ResultControls => " No result-grid controls are available here.",
             Self::ResultColumns => " This result has no source columns.",
             Self::Connections => {
@@ -159,6 +202,10 @@ impl Purpose {
                 " Views and foreign keys only. What a function body reads is not recorded by PostgreSQL.",
             ),
             Self::SavedQueries => None,
+            Self::RemoveSavedQueries => Some("Review the file before moving it."),
+            Self::ConfirmSavedRemoval => Some("Moves to a .removed sibling."),
+            Self::PreparePsql => Some("Prepare the command here, then use Run when ready."),
+            Self::RemovePsql => Some("Undo restores the directive."),
             Self::ResultControls => Some(
                 "These controls only change the current retained result view. They never rerun SQL.",
             ),
@@ -172,6 +219,12 @@ impl Purpose {
                 "This writes retained rows only. Choose a shape before naming the destination; the file extension does not choose for you.",
             ),
         }
+    }
+
+    /// Whether the picker uses saved-query metadata and previews.
+    #[must_use]
+    pub const fn lists_saved_queries(self) -> bool {
+        matches!(self, Self::SavedQueries | Self::RemoveSavedQueries)
     }
 }
 
@@ -271,6 +324,16 @@ impl Palette {
     /// enabling collection/`#tag`/description search and multi-line SQL previews.
     #[must_use]
     pub fn from_saved_queries(queries: &[crate::queries::SavedQuery]) -> Self {
+        Self::saved_query_picker(queries, Purpose::SavedQueries)
+    }
+
+    /// Previews the same saved files before reviewing which one to move.
+    #[must_use]
+    pub fn removable_saved_queries(queries: &[crate::queries::SavedQuery]) -> Self {
+        Self::saved_query_picker(queries, Purpose::RemoveSavedQueries)
+    }
+
+    fn saved_query_picker(queries: &[crate::queries::SavedQuery], purpose: Purpose) -> Self {
         let entries = queries
             .iter()
             .map(|query| {
@@ -294,12 +357,19 @@ impl Palette {
                     label: query.name.clone(),
                     detail,
                     group: "Saved",
-                    command: PaletteCommand::Open(query.name.clone()),
+                    command: if purpose == Purpose::RemoveSavedQueries {
+                        PaletteCommand::ReviewSavedRemoval {
+                            name: query.name.clone(),
+                            path: query.path.clone(),
+                        }
+                    } else {
+                        PaletteCommand::Open(query.name.clone())
+                    },
                 }
             })
             .collect();
         Self {
-            purpose: Purpose::SavedQueries,
+            purpose,
             saved_queries: queries.to_vec(),
             ..Self::new(entries)
         }
@@ -370,6 +440,30 @@ impl Palette {
             .collect()
     }
 
+    /// Returns the substring used for match highlighting in the palette list.
+    ///
+    /// For History palettes backed by rich metadata, strips inline `@db:`,
+    /// `@env:`, and `@status:` filter tokens so only free text highlights SQL.
+    #[must_use]
+    pub fn highlight_query(&self) -> String {
+        if self.purpose == Purpose::History
+            && !self.history_entries.is_empty()
+            && self.history_entries.len() == self.entries.len()
+        {
+            return self
+                .query
+                .split_whitespace()
+                .filter(|token| {
+                    !(token.starts_with("@db:")
+                        || token.starts_with("@env:")
+                        || token.starts_with("@status:"))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        self.query.clone()
+    }
+
     fn matched_indices(&self) -> Vec<usize> {
         if self.query.trim().is_empty() {
             return (0..self.entries.len()).collect();
@@ -380,7 +474,7 @@ impl Palette {
         {
             return self.matched_history_indices();
         }
-        let use_saved_metadata = self.purpose == Purpose::SavedQueries
+        let use_saved_metadata = self.purpose.lists_saved_queries()
             && !self.saved_queries.is_empty()
             && self.saved_queries.len() == self.entries.len();
         let mut scored: Vec<(i32, usize)> = self
@@ -477,6 +571,16 @@ impl Palette {
         self.entries.get(orig_idx).cloned()
     }
 
+    /// Distinguishes an empty library from a search with no matches.
+    #[must_use]
+    pub fn empty_message(&self) -> &'static str {
+        if self.purpose.lists_saved_queries() && !self.entries.is_empty() {
+            " No saved query matches that. "
+        } else {
+            self.purpose.empty_message()
+        }
+    }
+
     /// Types a character.
     pub fn push(&mut self, ch: char) {
         self.query.push(ch);
@@ -505,7 +609,13 @@ impl Palette {
     #[must_use]
     pub fn supports_preview(&self) -> bool {
         match self.purpose {
-            Purpose::SavedQueries | Purpose::Connections | Purpose::Dependencies => true,
+            Purpose::SavedQueries
+            | Purpose::RemoveSavedQueries
+            | Purpose::ConfirmSavedRemoval
+            | Purpose::PreparePsql
+            | Purpose::RemovePsql
+            | Purpose::Connections
+            | Purpose::Dependencies => true,
             Purpose::History => !self.history_entries.is_empty(),
             Purpose::GoTo => self
                 .entries
@@ -537,7 +647,7 @@ impl Palette {
             return Some(history_entry_preview_lines(hist));
         }
         let entry = self.entries.get(orig_idx)?;
-        if self.purpose == Purpose::SavedQueries
+        if self.purpose.lists_saved_queries()
             && let Some(saved) = self
                 .saved_queries
                 .iter()
@@ -729,7 +839,7 @@ impl PaletteEntry {
                 }
                 lines
             }
-            Purpose::SavedQueries => {
+            Purpose::SavedQueries | Purpose::RemoveSavedQueries => {
                 let mut lines = Vec::new();
                 lines.push(format!("Query: {}", sanitize_for_display(&self.label)));
                 lines.push(format!("Origin: {}", sanitize_for_display(self.group)));
@@ -763,6 +873,10 @@ impl PaletteEntry {
                 }
                 lines
             }
+            Purpose::PreparePsql | Purpose::RemovePsql | Purpose::ConfirmSavedRemoval => vec![
+                sanitize_for_display(&self.label),
+                sanitize_for_display(&self.detail),
+            ],
             _ => Vec::new(),
         }
     }
@@ -809,8 +923,19 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> Option<i32> {
         return Some(0);
     }
     let needle: Vec<char> = needle.to_lowercase().chars().collect();
-    let folded: Vec<char> = haystack.to_lowercase().chars().collect();
-    let raw: Vec<char> = haystack.chars().collect();
+    let mut folded = Vec::with_capacity(haystack.len());
+    let mut is_boundary = Vec::with_capacity(haystack.len());
+    let mut prev_raw: Option<char> = None;
+    for raw_ch in haystack.chars() {
+        let word_boundary = prev_raw.is_none()
+            || matches!(prev_raw, Some('_' | '.' | ' ' | '-' | '/'))
+            || (raw_ch.is_uppercase() && prev_raw.is_some_and(|c| c.is_ascii_lowercase()));
+        for (sub_idx, lower_ch) in raw_ch.to_lowercase().enumerate() {
+            folded.push(lower_ch);
+            is_boundary.push(word_boundary && sub_idx == 0);
+        }
+        prev_raw = Some(raw_ch);
+    }
     if needle.len() > folded.len() {
         return None;
     }
@@ -818,10 +943,7 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> Option<i32> {
     // The value of matching a needle character at this position, before any
     // bonus for following on from the previous match.
     let position_score = |index: usize| -> i32 {
-        let boundary = index == 0
-            || matches!(raw.get(index - 1), Some('_' | '.' | ' ' | '-' | '/'))
-            || (raw[index].is_uppercase()
-                && raw.get(index - 1).is_some_and(char::is_ascii_lowercase));
+        let boundary = is_boundary.get(index).copied().unwrap_or(false);
         MATCH + if boundary { BOUNDARY } else { 0 }
     };
 

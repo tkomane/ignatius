@@ -11,6 +11,64 @@ fn constants_and_bounds_match_contract() {
 }
 
 #[test]
+fn every_prepared_literal_parses_as_a_supported_command() {
+    for template in COMMAND_TEMPLATES {
+        assert!(
+            matches!(parse_input(template.literal), Some(Ok(_))),
+            "{template:?}"
+        );
+    }
+}
+
+#[test]
+fn directive_spans_keep_the_companion_and_original_whitespace() {
+    for (input, command, remaining) in [
+        (" \t\\d \"A name\"  \r\n", "\\d \"A name\"", " \t  \r\n"),
+        ("SELECT 'é'; \\watch 5", "\\watch 5", "SELECT 'é'; "),
+        (
+            "SELECT $$\\watch 7$$;\r\n  \\watch 5  \r\n",
+            "\\watch 5",
+            "SELECT $$\\watch 7$$;\r\n    \r\n",
+        ),
+    ] {
+        let span = command_span(input).expect("supported directive");
+        assert_eq!(input.get(span.clone()), Some(command));
+        let mut edited = input.to_owned();
+        edited.replace_range(span, "");
+        assert_eq!(edited, remaining);
+    }
+
+    for sql in [
+        "SELECT '\\watch 2';",
+        "SELECT \"\\watch 2\";",
+        "SELECT 1 -- \\watch 2",
+        "SELECT 1 /* \\watch 2 */;",
+        "SELECT 1;\n\\watch stop",
+        "SELECT 1;\n\\watch 2\nSELECT 3;",
+    ] {
+        assert!(command_span(sql).is_none(), "{sql:?}");
+    }
+}
+
+#[test]
+fn watch_preparation_preserves_line_endings_and_rejects_other_input() {
+    assert_eq!(watch_suffix("SELECT 1; -- look"), Some("\n\\watch"));
+    assert_eq!(watch_suffix("SELECT\r\n  1;"), Some("\r\n\\watch"));
+    assert_eq!(watch_suffix("SELECT 1;\r\n"), Some("\\watch"));
+    for sql in [
+        "",
+        "-- draft",
+        "SELECT 1; SELECT 2;",
+        "DELETE FROM t;",
+        "SELECT $x$unfinished",
+        "\\dt",
+        "SELECT 1;\n\\watch 2",
+    ] {
+        assert!(watch_suffix(sql).is_none(), "{sql:?}");
+    }
+}
+
+#[test]
 fn contains_metacommand_detects_standalone_and_companion_watch_only_outside_quotes() {
     assert!(contains_metacommand("\\dt"));
     assert!(contains_metacommand("  \\d+ orders;  "));

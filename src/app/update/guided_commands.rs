@@ -1,0 +1,112 @@
+//! Preview and apply local edits for the psql commands the client understands.
+
+use super::{edit_editor, sync_editor_after_buffer_change};
+use crate::app::model::{Focus, Model, SubmissionSource};
+use crate::app::palette::{Palette, PaletteCommand, PaletteEntry, PsqlEdit, Purpose};
+use crate::buffer::MAX_EDITOR_BUFFERS;
+use crate::diagnostics::redact_text;
+use crate::metacommand::{COMMAND_TEMPLATES, command_span, watch_suffix};
+use crate::query::value::sanitize_for_display;
+
+pub(super) fn prepare(model: &mut Model) {
+    let source = model.editor_submission(None);
+    let destination = if uses_current_tab(model) {
+        "Current scratch tab"
+    } else {
+        "New scratch tab"
+    };
+    let mut entries = Vec::with_capacity(COMMAND_TEMPLATES.len() + 1);
+    if let Some(suffix) = watch_suffix(model.editor.text()) {
+        entries.push(PaletteEntry {
+            label: r"\watch  Append to editor SQL".to_owned(),
+            detail: "Current tab | Run the buffer to watch this query every 2s".to_owned(),
+            group: "psql",
+            command: PaletteCommand::EditPsql {
+                source,
+                edit: PsqlEdit::AppendWatch(suffix),
+            },
+        });
+    }
+    entries.extend(COMMAND_TEMPLATES.iter().map(|template| PaletteEntry {
+        label: format!("{}  {}", template.literal, template.description),
+        detail: format!("{destination} | {}", template.syntax),
+        group: "psql",
+        command: PaletteCommand::EditPsql {
+            source,
+            edit: PsqlEdit::Prepare(template.literal),
+        },
+    }));
+    let mut palette = Palette::new(entries);
+    palette.purpose = Purpose::PreparePsql;
+    palette.context_note = Some(format!("{destination} for standalone commands"));
+    model.palette = Some(palette);
+}
+
+pub(super) fn review_removal(model: &mut Model) {
+    let Some(span) = command_span(model.editor.text()) else {
+        model.buffer_notice =
+            Some("The editor has no standalone psql command or trailing watch.".to_owned());
+        return;
+    };
+    let directive = &model.editor.text()[span.clone()];
+    let directive = sanitize_for_display(&redact_text(directive));
+    let mut palette = Palette::new(vec![PaletteEntry {
+        label: format!("Remove {directive}"),
+        detail: "Current tab | Undo restores the directive".to_owned(),
+        group: "psql",
+        command: PaletteCommand::EditPsql {
+            source: model.editor_submission(None),
+            edit: PsqlEdit::Remove(span),
+        },
+    }]);
+    palette.purpose = Purpose::RemovePsql;
+    model.palette = Some(palette);
+}
+
+pub(super) fn apply(model: &mut Model, source: SubmissionSource, edit: PsqlEdit) {
+    if source != model.editor_submission(None) {
+        model.buffer_notice = Some("The editor changed. Open the command picker again.".to_owned());
+        return;
+    }
+    let notice = match edit {
+        PsqlEdit::Prepare(literal) => {
+            if !uses_current_tab(model) && !new_scratch_tab(model) {
+                return;
+            }
+            edit_editor(model, |editor| editor.replace_range(0..0, literal));
+            format!("Prepared {literal}. Edit it or run the buffer.")
+        }
+        PsqlEdit::AppendWatch(suffix) => {
+            let end = model.editor.text().len();
+            edit_editor(model, |editor| editor.replace_range(end..end, suffix));
+            "Watch added. Run the buffer to start it.".to_owned()
+        }
+        PsqlEdit::Remove(span) => {
+            edit_editor(model, |editor| editor.replace_range(span, ""));
+            "psql command removed. Undo restores it.".to_owned()
+        }
+    };
+    model.focus = Focus::Editor;
+    model.buffer_notice = Some(notice);
+}
+
+fn uses_current_tab(model: &Model) -> bool {
+    let buffer = model.buffers.active_buffer();
+    model.editor.text().is_empty()
+        && buffer.file_path.is_none()
+        && buffer.saved_query_name.is_none()
+}
+
+pub(super) fn new_scratch_tab(model: &mut Model) -> bool {
+    if model.buffers.count() >= MAX_EDITOR_BUFFERS {
+        model.buffer_notice = Some(format!(
+            "Close a tab before opening another. {MAX_EDITOR_BUFFERS} tabs are open."
+        ));
+        return false;
+    }
+    let previous = model.buffers.active_buffer().id;
+    model.sync_active_buffer_from_editor();
+    model.buffers.new_buffer(None, None);
+    sync_editor_after_buffer_change(model, previous);
+    true
+}

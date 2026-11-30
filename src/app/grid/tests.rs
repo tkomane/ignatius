@@ -397,3 +397,18 @@ fn column_quick_stats_caps_distinct_at_max_and_marks_capped() {
     assert_eq!(stats.distinct, MAX_QUICK_STATS_DISTINCT);
     assert!(stats.distinct_capped);
 }
+
+#[test]
+fn frozen_first_column_still_shows_adjacent_columns_when_col_zero_selected() {
+    let visible = vec![0, 1, 2];
+    let widths = vec![8; 3];
+    assert_eq!(
+        column_window(&visible, 0, &widths, 50, true, 0),
+        vec![0, 1, 2]
+    );
+    // Narrow budget where even column 1 cannot fit alongside frozen column 0.
+    assert_eq!(
+        column_window(&visible, 0, &[20, 20, 20], 10, true, 0),
+        vec![0]
+    );
+}

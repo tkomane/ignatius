@@ -2,7 +2,7 @@ pub(super) mod view;
 
 use super::{
     action_key_label, bound_key, focus_accent_style, hairline_rule, inset_empty_area,
-    overlay_block_line, pane_block, pane_block_line_with_motion, row_wave_progress, syntax_token,
+    overlay_block_line, pane_block_line_with_motion, row_wave_progress, syntax_token,
 };
 use crate::app::model::{Focus, Model};
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
@@ -18,33 +18,46 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
-/// The editor's content rectangle in the current layout.
-fn editor_content_area(model: &Model, presentation: &Presentation, area: Rect) -> Rect {
-    let editor = pane_geometry(model, area).editor.unwrap_or_default();
-    let mut inner =
-        pane_block(String::new(), model.focus == Focus::Editor, presentation).inner(editor);
-    if model.recovery_banner.is_some() && inner.height > 0 {
-        inner.y = inner.y.saturating_add(1);
-        inner.height = inner.height.saturating_sub(1);
+/// The primary editor buffer's drawable text rectangle inside a pane rectangle.
+pub(crate) fn primary_text_area(model: &Model, editor: Rect) -> Rect {
+    let mut text_inner = super::inner_rect(editor);
+    if text_inner.width == 0 || text_inner.height == 0 {
+        return Rect::default();
     }
-    if (model.buffers.count() > 1
+    if model.recovery_banner.is_some() && text_inner.height > 0 {
+        text_inner.y = text_inner.y.saturating_add(1);
+        text_inner.height = text_inner.height.saturating_sub(1);
+    }
+    let show_tab_bar = (model.buffers.count() > 1
         || model.buffers.split_mode != crate::buffer::EditorSplitMode::None)
-        && inner.height > 2
-    {
-        inner.y = inner.y.saturating_add(1);
-        inner.height = inner.height.saturating_sub(1);
+        && text_inner.height > 2
+        && text_inner.width >= 10;
+    if show_tab_bar {
+        text_inner.y = text_inner.y.saturating_add(1);
+        text_inner.height = text_inner.height.saturating_sub(1);
     }
-    inner
+    match model.buffers.split_mode {
+        crate::buffer::EditorSplitMode::Vertical if text_inner.width >= 40 => Rect::new(
+            text_inner.x,
+            text_inner.y,
+            text_inner.width / 2,
+            text_inner.height,
+        ),
+        crate::buffer::EditorSplitMode::Horizontal if text_inner.height >= 6 => Rect::new(
+            text_inner.x,
+            text_inner.y,
+            text_inner.width,
+            text_inner.height / 2,
+        ),
+        _ => text_inner,
+    }
 }
 
-/// Text rows inside the pane border; zero means no text can be drawn.
-pub(crate) fn content_capacity(pane: Rect) -> usize {
-    let inner = super::inner_rect(pane);
-    if inner.width == 0 {
-        0
-    } else {
-        usize::from(inner.height)
-    }
+/// The editor's content rectangle in the current layout.
+fn editor_content_area(model: &Model, _presentation: &Presentation, area: Rect) -> Rect {
+    pane_geometry(model, area)
+        .editor
+        .map_or_else(Rect::default, |pane| primary_text_area(model, pane))
 }
 
 /// Draws the local completion menu next to the editor caret.
@@ -111,19 +124,40 @@ pub(crate) fn render_completion(
     let desired_width = u16::try_from(name_width + 46).unwrap_or(max_width);
     let width = desired_width.clamp(28, 78).min(max_width);
     let max_height = bounds.height;
-    let use_rules = max_height >= 7;
-    let desired_height = u16::try_from(menu.result.candidates.len() + 7).unwrap_or(20);
-    let height = desired_height.clamp(5, 22).min(max_height);
+    let desired_height = u16::try_from(menu.result.candidates.len() + 7).unwrap_or(22);
+    let height_cap = desired_height.clamp(5, 22).min(max_height);
 
     let right = bounds.right();
     let left_limit = right.saturating_sub(width).max(bounds.x);
     let x = cursor_x.saturating_sub(1).clamp(bounds.x, left_limit);
     let below = cursor_y.saturating_add(1);
     let bottom = bounds.bottom();
-    let y = if below.saturating_add(height) <= bottom {
-        below
+    let space_below = bottom.saturating_sub(below);
+    let space_above = cursor_y.saturating_sub(bounds.y);
+    let (y, height) = if below.saturating_add(height_cap) <= bottom {
+        (below, height_cap)
+    } else if space_above >= height_cap {
+        (cursor_y.saturating_sub(height_cap), height_cap)
+    } else if space_below >= space_above && space_below >= 5 {
+        (below, space_below.min(height_cap))
+    } else if space_above >= 5 {
+        let h = space_above.min(height_cap);
+        (cursor_y.saturating_sub(h), h)
+    } else if below.saturating_add(height_cap) <= bottom {
+        (below, height_cap)
     } else {
-        cursor_y.saturating_sub(height).max(bounds.y)
+        (bottom.saturating_sub(height_cap).max(bounds.y), height_cap)
+    };
+    let inner_rows = usize::from(height.saturating_sub(2));
+    let use_rules = inner_rows >= 6;
+    let chrome_rows = 3 + if use_rules { 2 } else { 0 };
+    let visible_candidates = inner_rows.saturating_sub(chrome_rows).max(1);
+    let scroll_offset = if menu.result.candidates.len() > visible_candidates {
+        menu.selected
+            .saturating_sub(visible_candidates.saturating_sub(1))
+            .min(menu.result.candidates.len() - visible_candidates)
+    } else {
+        0
     };
     let popup = Rect::new(x, y, width, height);
     ratatui::widgets::Clear.render(popup, buf);
@@ -143,7 +177,14 @@ pub(crate) fn render_completion(
             presentation.theme.style(Token::Border),
         )));
     }
-    for (index, candidate) in menu.result.candidates.iter().enumerate() {
+    for (index, candidate) in menu
+        .result
+        .candidates
+        .iter()
+        .enumerate()
+        .skip(scroll_offset)
+        .take(visible_candidates)
+    {
         let marker = if index == menu.selected {
             if unicode { "▸" } else { ">" }
         } else {
@@ -227,12 +268,15 @@ pub(crate) fn render_completion(
         .block(overlay_block_line(title_line, presentation))
         .render(popup, buf);
 
-    if menu.selected < menu.result.candidates.len() {
+    if menu.selected >= scroll_offset
+        && menu.selected < scroll_offset + visible_candidates
+        && menu.selected < menu.result.candidates.len()
+    {
         let candidate_offset = 2 + u16::from(use_rules);
         let sel_y = popup
             .y
             .saturating_add(candidate_offset)
-            .saturating_add(u16::try_from(menu.selected).unwrap_or(0));
+            .saturating_add(u16::try_from(menu.selected - scroll_offset).unwrap_or(0));
         if sel_y < popup.bottom().saturating_sub(1) {
             let sel_style = presentation.theme.style(Token::Selection);
             for cx in (popup.x + 1)..popup.x.saturating_add(popup.width.saturating_sub(1)) {
@@ -1222,7 +1266,8 @@ pub(crate) fn render_editor(
 
     let show_tab_bar = (model.buffers.count() > 1
         || model.buffers.split_mode != crate::buffer::EditorSplitMode::None)
-        && text_inner.height > 2;
+        && text_inner.height > 2
+        && text_inner.width >= 10;
 
     let text_inner = if show_tab_bar {
         render_tab_bar(

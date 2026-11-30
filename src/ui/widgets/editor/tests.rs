@@ -1429,3 +1429,50 @@ fn editor_highlights_active_and_inactive_find_matches_with_theme_tokens() {
             .contains(Modifier::REVERSED)
     );
 }
+
+#[test]
+fn completion_popup_scrolls_and_avoids_covering_caret_on_short_terminal() {
+    let mut model = Model::new(20);
+    model.size = (80, 14);
+    model.focus = crate::app::model::Focus::Editor;
+    // Put caret near the vertical middle (row 6 of 14-row terminal).
+    model
+        .editor
+        .set_text("SELECT 1\nSELECT 2\nSELECT 3\nSELECT 4\nSELECT ");
+    model.editor.move_buffer_end();
+
+    let candidates: Vec<Candidate> = (0..25)
+        .map(|i| Candidate {
+            label: format!("table_{i:02}"),
+            insert_text: format!("table_{i:02}"),
+            kind: CandidateKind::Object(CatalogObjectKind::Table),
+            detail: Some("public".into()),
+            schema: Some("public".into()),
+            source: None,
+        })
+        .collect();
+    let end = model.editor.text().len();
+    let result = CompletionResult {
+        replacement: end..end,
+        prefix: String::new(),
+        scope: CompletionScope::Relations,
+        total_count: candidates.len(),
+        matching_count: candidates.len(),
+        candidates,
+    };
+    let mut menu = CompletionMenu::new(result, false);
+    menu.selected = 22;
+    model.completion.menu = Some(menu);
+
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 14);
+    let mut buf = Buffer::empty(area);
+    render_editor(&model, &Keymap::default(), &pres, area, &mut buf);
+    render_completion(&model, &pres, area, &mut buf);
+
+    let text = buffer_to_string(&buf);
+    assert!(
+        text.contains("table_22"),
+        "selected candidate past bottom must scroll into popup:\n{text}"
+    );
+}
