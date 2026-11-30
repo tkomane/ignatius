@@ -70,7 +70,7 @@ FILETIME birth(HANDLE process) { FILETIME c{}, e{}, k{}, u{}; require(GetProcess
 std::vector<wchar_t> environment(const std::wstring& work, const std::vector<std::wstring>& additional) {
     wchar_t windows[32768]{}; const auto n = GetWindowsDirectoryW(windows, 32768); require(n > 0 && n < 32768, "GetWindowsDirectoryW");
     // No inherited environment block, HOME assignment, provider, log or PG route.
-    std::vector<std::wstring> vars{L"IGNATIUS_CONFIG_DIR=" + work + L"\\config", L"IGNATIUS_DATA_DIR=" + work + L"\\data", L"PGPASSFILE=" + work + L"\\absent-passfile", L"SystemRoot=" + std::wstring(windows), L"TEMP=" + work, L"TMP=" + work, L"WINDIR=" + std::wstring(windows)};
+    std::vector<std::wstring> vars{L"IGNATIUS_CONFIG_DIR=" + work + L"\\config", L"IGNATIUS_DATA_DIR=" + work + L"\\data", L"IGNATIUS_NO_SETUP=1", L"PGPASSFILE=" + work + L"\\absent-passfile", L"SystemRoot=" + std::wstring(windows), L"TEMP=" + work, L"TMP=" + work, L"WINDIR=" + std::wstring(windows)};
     if (!additional.empty()) {
         vars.push_back(L"SystemDrive=" + std::filesystem::path(windows).root_name().wstring());
         vars.insert(vars.end(), additional.begin(), additional.end());

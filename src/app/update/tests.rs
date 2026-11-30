@@ -15702,3 +15702,245 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
     assert!(update(&mut model, Message::Action(Action::ObjectColumnList)).is_empty());
     assert_eq!(model.editor.text(), "SELECT \"id\", \"unit price\"");
 }
+
+#[test]
+fn studio_tuner_live_previews_skip_defaults_reopen_and_quit_cleanly() {
+    use crate::app::setup::{FontInstallStatus, SetupPhase, SetupStep, UiPreferencesPatch};
+    use crate::config::{Density, GlyphMode, ThemeChoice, ThemeSelection};
+    use crate::platform::font::FontInstallOutcome;
+    use crate::ui::GlyphTier;
+    use std::path::PathBuf;
+
+    let mut model = Model::new(50);
+    model.size = (100, 30);
+    model.config_path = Some(PathBuf::from("/tmp/studio-tuner-test/config.toml"));
+    model.presentation.theme = crate::ui::Theme::new(ThemeChoice::Atelier, true);
+
+    // 1. Open as first-run tuner -> starts on Icons step, Unicode/Auto selected.
+    assert!(open_setup_overlay(&mut model, true).is_empty());
+    assert!(crate::ui::widgets::overlay_blocks_panes(&model));
+    assert_eq!(model.presentation.glyphs.tier, GlyphTier::Unicode);
+
+    // Move up to Nerd Font -> live workbench glyph tier switches immediately.
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    assert_eq!(model.presentation.glyphs.tier, GlyphTier::Nerd);
+
+    // Press `i` on Icons step -> emits Effect::InstallNerdFontSymbols and blocks duplicate install while Installing.
+    let install_effects = update(&mut model, Message::Action(Action::Insert('i')));
+    assert_eq!(install_effects, vec![Effect::InstallNerdFontSymbols]);
+    assert!(matches!(
+        model.setup.as_ref().unwrap().font_install,
+        FontInstallStatus::Installing
+    ));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let dup_effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(dup_effects.is_empty());
+
+    // Completing installation leaves the newer glyph selection intact.
+    update(
+        &mut model,
+        Message::FontInstallFinished(Box::new(Ok(FontInstallOutcome::Installed {
+            path: PathBuf::from("/tmp/fonts/SymbolsNerdFontMono-Regular.ttf"),
+            restart_hint: "Restart terminal.".to_owned(),
+        }))),
+    );
+    assert_eq!(model.presentation.glyphs.tier, GlyphTier::Ascii);
+    assert!(matches!(
+        model.setup.as_ref().unwrap().font_install,
+        FontInstallStatus::Installed { .. }
+    ));
+
+    // 2. Step 2: Live theme morphing.
+    update(&mut model, Message::Action(Action::Insert('2')));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    assert_eq!(model.presentation.theme.selection(), ThemeSelection::Paper);
+
+    // 3. Step 3: Ergonomics live toggles.
+    update(&mut model, Message::Action(Action::Insert('3')));
+    update(&mut model, Message::Action(Action::Insert(' ')));
+    assert_eq!(model.presentation.density, Density::Compact);
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let mouse_effects = update(&mut model, Message::Action(Action::Insert(' ')));
+    assert_eq!(mouse_effects, vec![Effect::SetMouseCapture(false)]);
+    assert!(!model.mouse_enabled);
+
+    // 4. First-run Skip (Esc) writes defaults, restores live preview, and shows SkippedSaved.
+    let skip_effects = update(&mut model, Message::Action(Action::Dismiss));
+    assert_eq!(
+        skip_effects,
+        vec![
+            Effect::SetMouseCapture(true),
+            Effect::SavePreferences {
+                patch: UiPreferencesPatch::defaults(),
+                skipped: true,
+            },
+        ]
+    );
+    assert_eq!(
+        model.presentation.theme.selection(),
+        ThemeSelection::Atelier
+    );
+    assert_eq!(model.presentation.density, Density::Comfortable);
+    assert!(model.mouse_enabled);
+    assert!(matches!(
+        model.setup.as_ref().unwrap().phase,
+        SetupPhase::SkippedSaved { .. }
+    ));
+
+    update(
+        &mut model,
+        Message::PreferencesSaved {
+            path: PathBuf::from("/tmp/studio-tuner-test/config.toml"),
+            skipped: true,
+            result: Box::new(Ok(())),
+        },
+    );
+    assert!(model.config_has_file);
+
+    // Pressing `R` re-opens tuning directly from the skip card.
+    update(&mut model, Message::Action(Action::Insert('r')));
+    assert!(matches!(
+        model.setup.as_ref().unwrap().phase,
+        SetupPhase::Tuning {
+            step: SetupStep::Icons,
+            ..
+        }
+    ));
+
+    // Esc now cancels the new preview against the saved defaults.
+    assert!(!model.setup.as_ref().unwrap().first_run);
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    assert!(model.setup.is_none());
+
+    // 5. Re-opening via Action::OpenSetup + Esc restores snapshot without saving.
+    update(&mut model, Message::Action(Action::OpenSetup));
+    assert!(!model.setup.as_ref().unwrap().first_run);
+    update(&mut model, Message::Action(Action::Insert('2')));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    assert_eq!(model.presentation.theme.selection(), ThemeSelection::Paper);
+    let cancel_effects = update(&mut model, Message::Action(Action::Dismiss));
+    assert!(cancel_effects.is_empty());
+    assert!(model.setup.is_none());
+    assert_eq!(
+        model.presentation.theme.selection(),
+        ThemeSelection::Atelier
+    );
+
+    // 6. Step 4 Save persists non-default preferences via Effect::SavePreferences.
+    update(&mut model, Message::Action(Action::OpenSetup));
+    update(&mut model, Message::Action(Action::Insert('1')));
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    assert_eq!(
+        model.setup.as_ref().unwrap().glyph_mode,
+        GlyphMode::NerdFont
+    );
+    update(&mut model, Message::Action(Action::Insert('4')));
+    let save_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(save_effects.len(), 1);
+    assert!(matches!(
+        save_effects[0],
+        Effect::SavePreferences { skipped: false, .. }
+    ));
+
+    // Ctrl+Q quits immediately even with setup open.
+    let quit_effects = update(&mut model, Message::Action(Action::Quit));
+    assert_eq!(quit_effects, vec![Effect::Quit]);
+    assert!(model.should_quit);
+}
+
+#[test]
+fn studio_tuner_freezes_a_disclosed_save_and_refuses_hidden_controls() {
+    use crate::app::setup::{SetupPhase, SetupStep};
+    use crate::config::{GlyphMode, ThemeSelection};
+
+    let mut model = Model::new(50);
+    model.size = (100, 30);
+    let path = std::path::PathBuf::from("/tmp/config.toml");
+    model.config_path = Some(path.clone());
+    open_setup_overlay(&mut model, true);
+
+    let phase = model.setup.as_ref().unwrap().phase.clone();
+    assert!(update(&mut model, mouse_wheel(MouseKind::ScrollUp, 0, 0, false)).is_empty());
+    assert_eq!(model.setup.as_ref().unwrap().phase, phase);
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    update(&mut model, Message::Action(Action::Insert('4')));
+    update(&mut model, Message::Resized(30, 6));
+    assert!(update(&mut model, mouse_down(4, 3)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    update(&mut model, Message::Resized(40, 8));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    update(&mut model, Message::Resized(100, 30));
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let [
+        Effect::SavePreferences {
+            patch,
+            skipped: false,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("one reviewed save should start, got {effects:?}");
+    };
+    assert_eq!(patch.glyphs, GlyphMode::NerdFont);
+    for action in [Action::Dismiss, Action::Activate, Action::Insert('2')] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+    }
+    assert!(matches!(
+        model.setup.as_ref().unwrap().phase,
+        SetupPhase::Tuning {
+            step: SetupStep::Review,
+            row: 0
+        }
+    ));
+    assert!(model.setup.as_ref().unwrap().saving);
+    assert!(!model.config_has_file);
+
+    update(
+        &mut model,
+        Message::PreferencesSaved {
+            path: path.clone(),
+            skipped: true,
+            result: Box::new(Ok(())),
+        },
+    );
+    assert!(!model.config_has_file);
+    assert!(model.setup.as_ref().unwrap().saving);
+    update(
+        &mut model,
+        Message::PreferencesSaved {
+            path,
+            skipped: false,
+            result: Box::new(Ok(())),
+        },
+    );
+    assert!(model.config_has_file);
+    assert_eq!(model.active_glyph_mode, GlyphMode::NerdFont);
+    assert_eq!(model.active_theme_selection, ThemeSelection::Atelier);
+    assert!(model.setup.is_none());
+}
+
+#[test]
+fn studio_tuner_keeps_explicit_glyphs_when_advancing_and_rendering() {
+    use crate::config::GlyphMode;
+    use crate::ui::{GlyphTier, Glyphs};
+
+    let mut model = Model::new(50);
+    model.size = (100, 30);
+    model.active_glyph_mode = GlyphMode::Unicode;
+    model.glyph_override = Some(GlyphTier::Ascii);
+    model.presentation.glyphs = Glyphs::new(GlyphTier::Ascii);
+    open_setup_overlay(&mut model, false);
+
+    update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(model.setup.as_ref().unwrap().glyph_mode, GlyphMode::Unicode);
+    update(&mut model, Message::Action(Action::Insert('1')));
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    assert_eq!(
+        model.setup.as_ref().unwrap().glyph_mode,
+        GlyphMode::NerdFont
+    );
+    assert_eq!(model.presentation.glyphs.tier, GlyphTier::Ascii);
+}

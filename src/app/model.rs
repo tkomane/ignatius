@@ -3608,7 +3608,7 @@ impl Default for Presentation {
     fn default() -> Self {
         Self {
             density: crate::config::Density::Comfortable,
-            theme: crate::ui::theme::Theme::new(crate::config::ThemeChoice::Dark, false),
+            theme: crate::ui::theme::Theme::new(crate::config::ThemeChoice::Atelier, false),
             glyphs: crate::ui::glyphs::Glyphs::new(crate::ui::glyphs::GlyphTier::Unicode),
             reduced_motion: false,
             color_depth: crate::ui::theme::ColorDepth::TrueColor,
@@ -4380,6 +4380,26 @@ pub struct Model {
     pub last_find: Option<LastFindQuery>,
     /// Transient notice produced by in-buffer Find & Replace operations.
     pub find_notice: Option<String>,
+    /// First-run / re-openable Studio Preference Tuner overlay state.
+    pub setup: Option<crate::app::setup::SetupState>,
+    /// Active configuration file path shown by the Studio Preference Tuner.
+    pub config_path: Option<std::path::PathBuf>,
+    /// Whether the runtime terminal supports Unicode symbols for `glyphs = "auto"`.
+    pub unicode_capable: bool,
+    /// Explicit CLI glyph mode for the lifetime of this terminal session.
+    pub glyph_override: Option<crate::ui::GlyphTier>,
+    /// Whether mouse reporting is currently enabled in configuration/session.
+    pub mouse_enabled: bool,
+    /// Whether a persisted `config.toml` file already exists for this run.
+    pub config_has_file: bool,
+    /// Active configured theme selection mirrored for re-opening Studio Tuner.
+    pub active_theme_selection: crate::config::ThemeSelection,
+    /// Active configured glyph mode mirrored for re-opening Studio Tuner.
+    pub active_glyph_mode: crate::config::GlyphMode,
+    /// Last detected or successfully installed bundled font path.
+    pub detected_symbols_font: Option<std::path::PathBuf>,
+    /// A bundled font installation is running even if the tuner was closed.
+    pub setup_font_installing: bool,
 }
 
 impl Model {
@@ -4391,6 +4411,8 @@ impl Model {
             row_cap,
             size: (crate::ui::MIN_COLUMNS, crate::ui::MIN_ROWS),
             sidebar_visible: true,
+            unicode_capable: true,
+            mouse_enabled: true,
             ..Self::default()
         }
     }

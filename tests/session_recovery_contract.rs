@@ -390,6 +390,7 @@ fn spawn_interactive(root: &Path) -> (Child, std::fs::File, std::fs::File) {
     command
         .env("IGNATIUS_CONFIG_DIR", root)
         .env("IGNATIUS_DATA_DIR", root.join("data"))
+        .env("IGNATIUS_NO_SETUP", "1")
         .env_remove("IGNATIUS_LOG")
         .stdin(Stdio::piped());
     for key in [

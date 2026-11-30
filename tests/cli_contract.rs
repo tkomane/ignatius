@@ -4214,3 +4214,22 @@ fn history_search_stats_and_export_work_offline_and_enforce_safety_guards() {
         2
     );
 }
+
+#[test]
+fn setup_subcommand_and_no_setup_flag_appear_in_help_surface() {
+    let help = binary()
+        .args(["setup", "--help"])
+        .output()
+        .expect("setup help");
+    assert_eq!(code(&help), 0);
+    let text = stdout(&help);
+    assert!(text.contains("--install-font"));
+    assert!(text.contains("The MIT License (MIT)"));
+    assert!(text.contains("Copyright (c) 2014 Ryan L McIntyre"));
+
+    let top_help = binary().args(["--help"]).output().expect("top help");
+    assert_eq!(code(&top_help), 0);
+    let top_text = stdout(&top_help);
+    assert!(top_text.contains("--no-setup"));
+    assert!(top_text.contains("setup"));
+}

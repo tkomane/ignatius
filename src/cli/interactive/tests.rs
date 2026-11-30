@@ -355,7 +355,7 @@ fn manual_theme_runtime_action_does_not_query_geometry_or_reset_covered_offsets(
         if !help {
             assert_eq!(
                 model.presentation.theme.selection(),
-                crate::ui::theme::ThemeSelection::Light
+                crate::ui::theme::ThemeSelection::Paper
             );
             model.presentation.theme = before.presentation.theme.clone();
         }

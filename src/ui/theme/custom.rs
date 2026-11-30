@@ -9,8 +9,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeSelection {
-    /// Default dark palette.
-    #[default]
+    /// Dark palette.
     Dark,
     /// Light palette.
     Light,
@@ -20,7 +19,8 @@ pub enum ThemeSelection {
     FieldIndustrial,
     /// Google Material Design 3 tonal dark surfaces with blue, cyan, and sage accents.
     Material,
-    /// Warm obsidian-espresso dark surfaces with terracotta, gold, and slate accents.
+    /// Default warm obsidian-espresso dark palette with terracotta, gold, and slate accents.
+    #[default]
     Atelier,
     /// Warm archival rag-paper light surfaces with Sienna, Prussian, and forest ink accents.
     Paper,
@@ -189,7 +189,7 @@ fn reflected(value: &str) -> String {
 
 fn lower_selection(value: Option<&toml::Value>) -> Result<ThemeSelection, ThemeRefusal> {
     let Some(value) = value else {
-        return Ok(ThemeSelection::Dark);
+        return Ok(ThemeSelection::Atelier);
     };
     let Some(value) = value.as_str() else {
         return Err(ThemeRefusal::new(
@@ -297,7 +297,7 @@ pub struct ValidatedThemes {
 impl Default for ValidatedThemes {
     fn default() -> Self {
         Self {
-            selected: ActivePalette::Builtin(ThemeChoice::Dark),
+            selected: ActivePalette::Builtin(ThemeChoice::Atelier),
             custom: None,
             auto: false,
         }
@@ -416,6 +416,33 @@ impl ValidatedThemes {
             }
         };
         Ok(Theme {
+            active,
+            color: current.color,
+            depth: current.depth,
+        })
+    }
+
+    /// Whether a validated custom palette is available alongside built-ins.
+    #[must_use]
+    pub const fn has_custom(&self) -> bool {
+        self.custom.is_some()
+    }
+
+    /// Resolves any selectable theme for live preview, preserving colour gates.
+    #[must_use]
+    pub fn theme_for_selection(&self, selection: ThemeSelection, current: &Theme) -> Option<Theme> {
+        let active = match selection {
+            ThemeSelection::Auto => {
+                if self.auto {
+                    self.selected.clone()
+                } else {
+                    ActivePalette::Builtin(ThemeChoice::Dark)
+                }
+            }
+            ThemeSelection::Custom => ActivePalette::Custom(self.custom.clone()?),
+            other => ActivePalette::Builtin(other.builtin()?),
+        };
+        Some(Theme {
             active,
             color: current.color,
             depth: current.depth,

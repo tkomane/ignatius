@@ -92,6 +92,11 @@ pub struct GlobalArgs {
     /// one run without changing the file.
     #[arg(long, global = true)]
     pub no_history: bool,
+
+    /// Skip the first-run interactive setup prompt when no configuration file exists
+    /// (also honored when `IGNATIUS_NO_SETUP=1` or `true`).
+    #[arg(long, global = true)]
+    pub no_setup: bool,
 }
 
 /// Which glyphs may be drawn.
@@ -395,6 +400,19 @@ pub enum Command {
         #[command(subcommand)]
         action: QueriesAction,
     },
+
+    /// Tune interactive preferences (icons, theme, density) or install bundled Nerd Font symbols.
+    #[command(name = "setup")]
+    Setup(SetupArgs),
+}
+
+/// Arguments for the setup command.
+#[derive(Debug, Args, Clone, Default)]
+#[command(after_long_help = crate::platform::font::SYMBOLS_FONT_LICENSE)]
+pub struct SetupArgs {
+    /// Install the bundled MIT-licensed Symbols Nerd Font Mono offline into your user font directory and exit.
+    #[arg(long)]
+    pub install_font: bool,
 }
 
 /// Arguments for the audit command.
@@ -1266,6 +1284,9 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
         Some(Command::Fleet(args)) => fleet::run(args, &paths, out, err),
         Some(Command::ResultDiff(args)) => run_result_diff(args, out, err),
         Some(Command::Queries { action }) => queries_command(action, &paths, out, err),
+        Some(Command::Setup(args)) => {
+            run_setup_command(args, &paths, &presentation, cli.global.no_history, out)
+        }
         Some(Command::Connect {
             target,
             check,
@@ -1296,6 +1317,8 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
                     &presentation,
                     cli.global.no_history,
                     preload,
+                    false,
+                    cli.global.no_setup || env_truthy("IGNATIUS_NO_SETUP"),
                 )
             }
         }
@@ -1314,6 +1337,8 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
             &presentation,
             cli.global.no_history,
             cli.file.as_slice(),
+            false,
+            cli.global.no_setup || env_truthy("IGNATIUS_NO_SETUP"),
         ),
     };
 
@@ -1330,7 +1355,57 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     }
 }
 
+/// Returns true when an environment variable carries an explicit truthy toggle.
+fn env_truthy(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
 /// Resolves flag/environment defaults; loaded configuration applies afterward.
+fn run_setup_command<W: Write>(
+    args: &SetupArgs,
+    paths: &Paths,
+    presentation: &Presentation,
+    no_history: bool,
+    out: &mut W,
+) -> Result<ExitCode, Diagnostic> {
+    if args.install_font {
+        let outcome = crate::platform::font::install_symbols_font()?;
+        let line = match &outcome {
+            crate::platform::font::FontInstallOutcome::Installed { path, restart_hint } => {
+                format!(
+                    "Installed bundled Nerd Font symbols to {}\n{}",
+                    path.display(),
+                    restart_hint
+                )
+            }
+            crate::platform::font::FontInstallOutcome::AlreadyInstalled { path, restart_hint } => {
+                format!(
+                    "Nerd Font symbols already installed at {}\n{}",
+                    path.display(),
+                    restart_hint
+                )
+            }
+        };
+        writeln!(out, "{line}").map_err(io_diagnostic)?;
+        return Ok(ExitCode::Success);
+    }
+    interactive::run(
+        None,
+        &ConnectionOptions::default(),
+        paths,
+        presentation,
+        no_history,
+        &[],
+        true,
+        false,
+    )
+}
+
 fn resolve_presentation(global: &GlobalArgs, facts: &doctor::TerminalFacts) -> Presentation {
     let color_override = if global.plain {
         Some(crate::config::ColorMode::Never)

@@ -299,8 +299,8 @@ schema_version = 1
 [ui]
 # comfortable, compact. Changes only the interactive presentation.
 density = "comfortable"
-# dark, light, high-contrast, custom, auto. custom needs the optional [theme] below.
-theme = "dark"
+# atelier (default), paper, dark, light, high-contrast, field-industrial, material, custom, auto. custom needs the optional [theme] below.
+theme = "atelier"
 # auto, unicode, ascii, nerd-font. nerd-font is never chosen automatically:
 # whether your font carries the icons cannot be detected from in here.
 glyphs = "auto"

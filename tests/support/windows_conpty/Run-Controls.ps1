@@ -48,6 +48,7 @@ function Invoke-OwnedCase([string] $Case, [string] $Directory, [long] $Allowance
     $start.Environment['TEMP'] = $Directory; $start.Environment['TMP'] = $Directory
     $start.Environment['IGNATIUS_CONFIG_DIR'] = Join-Path $Directory 'config'
     $start.Environment['IGNATIUS_DATA_DIR'] = Join-Path $Directory 'data'
+    $start.Environment['IGNATIUS_NO_SETUP'] = '1'
     $start.Environment['PGPASSFILE'] = Join-Path $Directory 'absent-passfile'
     # HOME is absent, never reassigned. No inherited PG/log/provider routes.
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $start

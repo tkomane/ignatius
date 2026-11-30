@@ -34,9 +34,9 @@ fn canonical_tokens_and_hex_are_exact_and_exhaustive() {
 
 #[test]
 fn defaults_absence_empty_definition_and_inheritance_are_distinct() {
-    assert_eq!(lower("").unwrap(), (ThemeSelection::Dark, None));
+    assert_eq!(lower("").unwrap(), (ThemeSelection::Atelier, None));
     let (selection, definition) = lower("[theme]\n").unwrap();
-    assert_eq!(selection, ThemeSelection::Dark);
+    assert_eq!(selection, ThemeSelection::Atelier);
     let definition = definition.unwrap();
     assert_eq!(definition.base(), ThemeChoice::Dark);
     for token in Token::ALL {
@@ -185,13 +185,13 @@ fn catalog_cycles_three_or_four_and_rejects_mismatched_custom_without_mutation()
     let base = ValidatedThemes::default();
     let mut active = base.selected_theme(false, ColorDepth::Basic16);
     for expected in [
+        ThemeSelection::Paper,
+        ThemeSelection::Dark,
         ThemeSelection::Light,
         ThemeSelection::HighContrast,
         ThemeSelection::FieldIndustrial,
         ThemeSelection::Material,
         ThemeSelection::Atelier,
-        ThemeSelection::Paper,
-        ThemeSelection::Dark,
     ] {
         active = base.cycle(&active).unwrap();
         assert_eq!(active.selection(), expected);
@@ -705,4 +705,36 @@ fn atelier_and_paper_builtin_selections_and_extends_resolve_cleanly() {
             assert_eq!(custom.rgb(*token), Theme::new(choice, true).rgb(*token));
         }
     }
+}
+
+#[test]
+fn theme_for_selection_switches_builtins_and_respects_custom_presence() {
+    let catalog = ValidatedThemes::resolve(ThemeSelection::Atelier, None).unwrap();
+    assert!(!catalog.has_custom());
+    let base = catalog.selected_theme(true, ColorDepth::Indexed256);
+
+    let paper = catalog
+        .theme_for_selection(ThemeSelection::Paper, &base)
+        .expect("paper resolves");
+    assert_eq!(paper.selection(), ThemeSelection::Paper);
+    assert_eq!(paper.depth, ColorDepth::Indexed256);
+    assert!(paper.color);
+
+    let auto = catalog
+        .theme_for_selection(ThemeSelection::Auto, &base)
+        .expect("auto resolves");
+    assert_eq!(auto.selection(), ThemeSelection::Dark);
+    assert!(
+        catalog
+            .theme_for_selection(ThemeSelection::Custom, &base)
+            .is_none()
+    );
+
+    let (_, def) = lower("[ui]\ntheme = \"custom\"\n[theme]\nextends = \"dark\"\n").unwrap();
+    let custom_catalog = ValidatedThemes::resolve(ThemeSelection::Custom, def.as_ref()).unwrap();
+    assert!(custom_catalog.has_custom());
+    let resolved_custom = custom_catalog
+        .theme_for_selection(ThemeSelection::Custom, &base)
+        .expect("custom resolves when defined");
+    assert_eq!(resolved_custom.selection(), ThemeSelection::Custom);
 }

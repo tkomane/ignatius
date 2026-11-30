@@ -33,6 +33,8 @@ pub enum Action {
     FormatBuffer,
     /// Cycle the active theme for this session.
     SwitchTheme,
+    /// Open the interactive Studio Preference Tuner (`icons`, `theme`, `density`).
+    OpenSetup,
     /// Open the searchable connection picker.
     OpenConnectionPicker,
     /// Ask the server to cancel the running statement.
@@ -301,6 +303,7 @@ impl Action {
             Self::RefreshResult,
             Self::FormatBuffer,
             Self::SwitchTheme,
+            Self::OpenSetup,
             Self::OpenConnectionPicker,
             Self::Cancel,
             Self::Quit,
@@ -955,6 +958,17 @@ pub enum Message {
         /// Authoritative server `current_setting('search_path')`, or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// Bundled offline Nerd Font Symbols installation finished.
+    FontInstallFinished(Box<Result<crate::platform::font::FontInstallOutcome, Diagnostic>>),
+    /// Saving studio preferences to `config.toml` finished.
+    PreferencesSaved {
+        /// Target configuration file path.
+        path: std::path::PathBuf,
+        /// True when triggered by first-run Skip writing defaults.
+        skipped: bool,
+        /// Success or diagnostic error.
+        result: Box<Result<(), Diagnostic>>,
+    },
 }
 
 /// Work the runtime should perform on the application's behalf.
@@ -1321,4 +1335,15 @@ pub enum Effect {
         /// Validated schema names in order.
         schemas: Vec<String>,
     },
+    /// Install bundled offline `SymbolsNerdFontMono-Regular.ttf` into the user font directory.
+    InstallNerdFontSymbols,
+    /// Persist `[ui]` preferences atomically into `config.toml`.
+    SavePreferences {
+        /// `[ui]` fields to persist.
+        patch: crate::app::setup::UiPreferencesPatch,
+        /// True when writing defaults because the user skipped first-run setup.
+        skipped: bool,
+    },
+    /// Toggle terminal mouse capture dynamically while full-screen is open.
+    SetMouseCapture(bool),
 }

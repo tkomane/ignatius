@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Studio Preference Tuner for first-run setup and later changes. Preview
+  glyphs, themes, density, mouse reporting, and motion, then review the `[ui]`
+  settings before saving. `ignatius setup --install-font` installs the bundled
+  symbols font offline. `--no-setup` bypasses the first-run tuner (Feature 075).
 - New: Offline local history tooling (`ignatius history search|stats|export` with
   `MAX_HISTORY_QUERY_LIMIT = 10_000`, `jsonl`/`csv`/`sql` formats, atomic file
   output, `--force`, symlink refusal, and defense-in-depth `mentions_a_credential`

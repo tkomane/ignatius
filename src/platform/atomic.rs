@@ -10,6 +10,20 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 /// Writes a private sibling and replaces the destination only after syncing it.
 /// Existing temporary entries are never opened or removed by this operation.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_atomic_with(
+        path,
+        |file| file.write_all(contents),
+        |source, destination| fs::rename(source, destination),
+    )
+}
+
+/// Runs the writer on a private sibling, syncs and closes it, then publishes
+/// it using the caller's replacement policy.
+pub(super) fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -35,12 +49,12 @@ pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
             Err(error) => return Err(error),
         };
         let result = (|| {
-            file.write_all(contents)?;
+            write(&mut file)?;
             file.flush()?;
             file.sync_all()
         })();
         drop(file);
-        let result = result.and_then(|()| fs::rename(&temporary, path));
+        let result = result.and_then(|()| publish(&temporary, path));
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
         }

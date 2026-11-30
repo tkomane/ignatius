@@ -579,7 +579,6 @@ pub enum Density {
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeChoice {
     /// Tuned for dark terminals.
-    #[default]
     Dark,
     /// Designed for light terminals, not an inverted dark palette.
     Light,
@@ -590,6 +589,7 @@ pub enum ThemeChoice {
     /// Google Material Design 3 tonal dark surfaces with blue, cyan, and sage accents.
     Material,
     /// Warm obsidian-espresso dark surfaces with terracotta, gold, and slate accents.
+    #[default]
     Atelier,
     /// Warm archival rag-paper light surfaces with Sienna, Prussian, and forest ink accents.
     Paper,

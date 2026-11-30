@@ -6,6 +6,7 @@ pub mod objects;
 pub mod overlays;
 pub mod palette;
 pub mod results;
+pub mod setup;
 
 pub(crate) use banner::render_banner;
 pub(crate) use editor::{render_completion, render_editor};
@@ -26,6 +27,7 @@ pub(crate) use overlays::{
 };
 pub(crate) use palette::{render_connection_details, render_palette};
 pub(crate) use results::{render_error, render_inspector, render_results};
+pub(crate) use setup::render_setup;
 
 use crate::app::model::{Focus, Model};
 use crate::query::value::display_width;
@@ -599,6 +601,7 @@ pub const fn overlay_blocks_panes(model: &Model) -> bool {
         || model.sql_runbook.is_some()
         || model.inspector.is_some()
         || model.help_open
+        || model.setup.is_some()
         || model.completion.menu.is_some()
         || model.find_replace.is_some()
 }

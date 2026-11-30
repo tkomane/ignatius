@@ -195,6 +195,24 @@ impl TerminalGuard {
             terminal::disable_raw_mode()
         }
     }
+
+    /// Toggles mouse reporting dynamically while full-screen is active, keeping
+    /// panic/signal restoration balanced.
+    pub fn set_mouse(&mut self, enabled: bool) -> io::Result<()> {
+        if !self.entered_full_screen || self.restored || self.options.mouse == enabled {
+            return Ok(());
+        }
+        let mut stdout = io::stdout();
+        if enabled {
+            execute!(stdout, EnableMouseCapture)?;
+        } else {
+            execute!(stdout, DisableMouseCapture)?;
+        }
+        stdout.flush()?;
+        self.options.mouse = enabled;
+        hold_terminal(self.options);
+        Ok(())
+    }
 }
 
 /// Attempts every output-mode cleanup before disabling raw mode.
