@@ -117,8 +117,7 @@ impl Glyphs {
 
     /// The icon for a meaning, or an empty string when icons are unavailable.
     ///
-    /// Nerd Font code points use crisp VS Code Codicons, Material Design, and
-    /// Devicon PostgreSQL symbols carried by modern Nerd Font Mono builds.
+    /// Nerd Font code points follow the bundled Nerd Fonts 3.5.1 glyph index.
     #[must_use]
     pub const fn icon(&self, icon: Icon) -> &'static str {
         match self.tier {
@@ -166,9 +165,9 @@ impl Glyphs {
                 Icon::Brand => "\u{e76e}",            // devicon-postgresql
                 Icon::Database => "\u{eace}",         // cod-database
                 Icon::Role => "\u{eb99}",             // cod-account
-                Icon::LockVerified => "\u{eba5}",     // cod-shield
+                Icon::LockVerified => "\u{eb53}",     // cod-shield
                 Icon::LockPlain => "\u{ea75}",        // cod-lock
-                Icon::LockOpen => "\u{eb72}",         // cod-unlock
+                Icon::LockOpen => "\u{eb74}",         // cod-unlock
                 Icon::Production => "\u{eaf2}",       // cod-flame
                 Icon::Environment => "\u{eb50}",      // cod-server
                 Icon::Clock => "\u{f43a}",            // oct-clock
@@ -188,16 +187,16 @@ impl Glyphs {
                 Icon::ReadWrite => "\u{ea73}",        // cod-edit
                 Icon::Key => "\u{eb11}",              // cod-key
                 Icon::Keyword => "\u{eb62}",          // cod-symbol-keyword
-                Icon::Schema => "\u{ea83}",           // cod-folder
+                Icon::Schema => "\u{ea8b}",           // cod-symbol_namespace
                 Icon::Table => "\u{ebb7}",            // cod-table
                 Icon::View => "\u{ea70}",             // cod-eye
-                Icon::MaterializedView => "\u{eaf6}", // cod-layers
-                Icon::Sequence => "\u{ea84}",         // cod-list-ordered
+                Icon::MaterializedView => "\u{ebd2}", // cod-layers
+                Icon::Sequence => "\u{eb16}",         // cod-list_ordered
                 Icon::Function => "\u{f0295}",        // md-function
                 Icon::Column => "\u{eb5f}",           // cod-symbol-field
                 Icon::KeyColumn => "\u{eb11}",        // cod-key
-                Icon::Index => "\u{f140b}",           // md-flash
-                Icon::Extension => "\u{eaed}",        // cod-extensions
+                Icon::Index => "\u{f140b}",           // md-lightning_bolt
+                Icon::Extension => "\u{eae6}",        // cod-extensions
                 Icon::ChevronClosed => "\u{eab6}",    // cod-chevron-right
                 Icon::ChevronOpen => "\u{eab4}",      // cod-chevron-down
             },
