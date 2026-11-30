@@ -2,13 +2,22 @@
 //!
 //! This deliberately drives the editor through `Message::Action` and the
 //! reducer rather than calling `Editor` methods directly. The Unix case also
-//! proves the same eight-line journey through the real keymap and a real pty.
+//! proves the same eight-line journey and completion through a real keymap
+//! and PTY.
 
 #![allow(clippy::print_stderr)]
 
 use ignatius::app::{Action, Direction, Effect, Message, Model, update};
 use ignatius::connection::Environment;
 use ignatius::postgres::{SessionInfo, TlsState};
+
+#[cfg(unix)]
+use std::{
+    io::{self, Write as _},
+    path::Path,
+    process::{Child, ExitStatus},
+    time::{Duration, Instant},
+};
 
 #[cfg(unix)]
 #[path = "support/pty_screen.rs"]
@@ -142,13 +151,19 @@ fn moving_between_edits_starts_a_new_undo_group() {
 }
 
 #[cfg(unix)]
-fn pty_input() -> Vec<u8> {
+fn clear_starter_sql() -> Vec<u8> {
     let mut input = b"\x1b[1;5H".to_vec();
     // The interactive runtime opens with its documented starter query. Clear
     // it through the same key path a user has: Ctrl+Home, then Delete.
     for _ in 0..160 {
         input.extend_from_slice(b"\x1b[3~");
     }
+    input
+}
+
+#[cfg(unix)]
+fn drive_eight_lines(child: &mut Child, _: &Path) -> io::Result<()> {
+    let mut input = clear_starter_sql();
     // After five Up keys and Home, four inherited spaces plus `o.cust` put the
     // cursor immediately before the transposed `m` on line three.
     input.extend_from_slice(
@@ -162,63 +177,75 @@ o.status\r\
 FROM orders AS o\r\
 ORDER BY o.created_at DESC;\
 \x1b[A\x1b[A\x1b[A\x1b[A\x1b[A\x1b[H\
-\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[3~\x1b[Cm\
-\x11",
+\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[3~\x1b[Cm",
     );
-    input
+    send_editor_keys(child, &input)
 }
 
 #[cfg(unix)]
-fn drive_editor_in_pty(
-    child: &mut std::process::Child,
-    display: &std::path::Path,
-) -> std::io::Result<std::process::ExitStatus> {
-    use std::io::{self, Write as _};
-    use std::time::{Duration, Instant};
+fn send_editor_keys(child: &mut Child, input: &[u8]) -> io::Result<()> {
+    // Keep stdin open until script exits so EOF cannot race the input.
+    let stdin = child
+        .stdin
+        .as_mut()
+        .ok_or_else(|| io::Error::other("editor PTY stdin is unavailable"))?;
+    stdin.write_all(input)?;
+    stdin.flush()
+}
 
+#[cfg(unix)]
+fn wait_for_editor_frame(
+    child: &mut Child,
+    display: &Path,
+    expected: &str,
+    ready: impl Fn(&str) -> bool,
+) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(25);
-    let mut input_sent = false;
     loop {
         if let Some(status) = child.try_wait()? {
-            if input_sent {
-                return Ok(status);
-            }
             return Err(io::Error::other(format!(
-                "editor PTY exited before rendering its first frame: {status}"
+                "editor PTY exited before painting {expected}: {status}"
             )));
         }
-        if Instant::now() >= deadline {
-            let phase = if input_sent {
-                "the editor did not exit after Ctrl+Q"
-            } else {
-                "the editor did not render its first frame"
-            };
-            return Err(io::Error::new(io::ErrorKind::TimedOut, phase));
+        let display = std::fs::read(display)?;
+        let screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&display), 100, 30);
+        let rendered = screen.join("\n");
+        if ready(&rendered) {
+            return Ok(());
         }
-        // The quit hint comes from the painted workbench, after raw mode and
-        // the input thread are ready. Keep stdin open until script exits so
-        // EOF on the forwarding pipe cannot race the input and Ctrl+Q.
-        let ready = b"Ctrl+Q";
-        if !input_sent
-            && std::fs::read(display)?
-                .windows(ready.len())
-                .any(|bytes| bytes == ready)
-        {
-            let stdin = child
-                .stdin
-                .as_mut()
-                .ok_or_else(|| io::Error::other("editor PTY stdin is unavailable"))?;
-            stdin.write_all(&pty_input())?;
-            stdin.flush()?;
-            input_sent = true;
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("editor PTY did not paint {expected}:\n{rendered}"),
+            ));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
 #[cfg(unix)]
-fn run_editor_in_pty() -> Option<String> {
-    use std::io;
+fn quit_editor_in_pty(child: &mut Child) -> io::Result<ExitStatus> {
+    send_editor_keys(child, b"\x11")?;
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the editor did not exit after Ctrl+Q",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn run_editor_in_pty(
+    config: Option<&str>,
+    drive: impl FnOnce(&mut Child, &Path) -> io::Result<()>,
+) -> Option<String> {
     use std::process::{Command, Stdio};
 
     const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
@@ -228,6 +255,9 @@ fn run_editor_in_pty() -> Option<String> {
     let data_dir = state.path().join("data");
     std::fs::create_dir(&config_dir).expect("isolated editor config directory");
     std::fs::create_dir(&data_dir).expect("isolated editor data directory");
+    if let Some(config) = config {
+        std::fs::write(config_dir.join("config.toml"), config).expect("private editor config");
+    }
     let stdout = tempfile::NamedTempFile::new_in(state.path()).expect("private PTY display");
     let stderr = tempfile::NamedTempFile::new_in(state.path()).expect("private PTY stderr");
 
@@ -284,7 +314,13 @@ fn run_editor_in_pty() -> Option<String> {
         Err(error) => panic!("spawn editor under a PTY: {error}"),
     };
 
-    let result = drive_editor_in_pty(&mut child, stdout.path());
+    // The quit hint comes from the painted workbench, after raw mode and the
+    // input thread are ready.
+    let result = wait_for_editor_frame(&mut child, stdout.path(), "the workbench", |screen| {
+        screen.contains("Ctrl+Q")
+    })
+    .and_then(|()| drive(&mut child, stdout.path()))
+    .and_then(|()| quit_editor_in_pty(&mut child));
     if result.is_err() && !matches!(child.try_wait(), Ok(Some(_))) {
         // End the still-owned PTY supervisor before leaving its private state.
         // Closing the master hangs up the foreground client exec'd above.
@@ -305,7 +341,7 @@ fn run_editor_in_pty() -> Option<String> {
 #[cfg(unix)]
 #[test]
 fn a_real_pty_can_type_correct_and_render_the_eight_line_statement() {
-    let Some(transcript) = run_editor_in_pty() else {
+    let Some(transcript) = run_editor_in_pty(None, drive_eight_lines) else {
         return;
     };
 
@@ -335,4 +371,76 @@ fn a_real_pty_can_type_correct_and_render_the_eight_line_statement() {
         rendered.contains("ORDER BY o.created_at DESC;"),
         "editor did not render the final line"
     );
+}
+
+#[cfg(unix)]
+fn drive_completion(child: &mut Child, display: &Path) -> io::Result<()> {
+    const SQL: &str = "SELECT 'audit value';";
+    const GUIDE: &str = "Ctrl+K then";
+    const COMPLETION: &str = "No candidates for this position.";
+    let intact_editor = |screen: &str| {
+        screen.contains(SQL)
+            && screen.contains("line 1, column 20")
+            && !screen.contains(COMPLETION)
+            && !screen.contains(GUIDE)
+    };
+
+    let mut input = clear_starter_sql();
+    input.extend_from_slice(SQL.as_bytes());
+    // Move twice left to put the cursor inside the literal. The explicit
+    // popup then has a deterministic empty state without a PostgreSQL server.
+    input.extend_from_slice(b"\x1b[D\x1b[D");
+    send_editor_keys(child, &input)?;
+    wait_for_editor_frame(child, display, "the SQL and its cursor", intact_editor)?;
+
+    send_editor_keys(child, b"\x0b")?;
+    wait_for_editor_frame(child, display, "the Space chord guide entry", |screen| {
+        screen.contains(GUIDE)
+            && screen.lines().any(|line| {
+                line.split_once("Show schema completion")
+                    .is_some_and(|(key, _)| key.trim_end().ends_with("Space"))
+            })
+    })?;
+
+    for (key, expected) in [
+        (b" ".as_slice(), "completion opened with the chord"),
+        (b"\0".as_slice(), "completion opened with Ctrl+Space"),
+    ] {
+        send_editor_keys(child, key)?;
+        wait_for_editor_frame(child, display, expected, |screen| {
+            screen.contains(COMPLETION) && !screen.contains(GUIDE)
+        })?;
+        send_editor_keys(child, b"\x1b")?;
+        wait_for_editor_frame(
+            child,
+            display,
+            "the unchanged editor after Escape",
+            intact_editor,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_real_pty_can_open_completion_with_the_space_chord_and_ctrl_space() {
+    let Some(transcript) = run_editor_in_pty(Some("[ui]\ncompletion = false\n"), drive_completion)
+    else {
+        return;
+    };
+
+    for (on, off, mode) in [
+        ("\x1b[?1049h", "\x1b[?1049l", "alternate screen"),
+        ("\x1b[?2004h", "\x1b[?2004l", "bracketed paste"),
+        ("\x1b[?25l", "\x1b[?25h", "cursor visibility"),
+        ("\x1b[?1000h", "\x1b[?1000l", "mouse capture"),
+    ] {
+        assert!(
+            transcript
+                .find(on)
+                .zip(transcript.rfind(off))
+                .is_some_and(|(enable, disable)| enable < disable),
+            "{mode} must be enabled and then restored"
+        );
+    }
 }

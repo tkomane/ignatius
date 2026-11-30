@@ -3057,6 +3057,84 @@ fn dismissing_completion_leaves_the_buffer_and_cursor_exactly_unchanged() {
 }
 
 #[test]
+fn completion_palette_discloses_active_keys_and_opens_offline() {
+    use crate::app::palette::PaletteCommand;
+    use crate::config::schema::KeySpec;
+    use crate::ui::keymap::Keymap;
+
+    for (keys, expected) in [
+        (BTreeMap::new(), "Ctrl+K Space / Ctrl+Space"),
+        (
+            BTreeMap::from([
+                ("complete".into(), KeySpec::One("f2".into())),
+                ("begin-prefix".into(), KeySpec::One("alt+k".into())),
+            ]),
+            "F2 / Alt+K Space",
+        ),
+        (
+            BTreeMap::from([("focus-next".into(), KeySpec::One("space".into()))]),
+            "Ctrl+Space",
+        ),
+        (
+            BTreeMap::from([
+                ("complete".into(), KeySpec::Many(Vec::new())),
+                ("begin-prefix".into(), KeySpec::Many(Vec::new())),
+            ]),
+            "At the editor cursor",
+        ),
+    ] {
+        let mut model = Model::new(100);
+        model.keymap_snapshot = Keymap::from_config(&keys).unwrap().snapshot();
+        model.editor.set_text("SEL");
+        model.completion.enabled = false;
+        let complete = PaletteCommand::Run(Action::Complete);
+        let entries = palette_entries(&model);
+        let rows: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.command == complete)
+            .collect();
+        assert_eq!(rows.len(), 1, "{keys:?}");
+        assert_eq!(rows[0].label, "Show schema completion");
+        assert_eq!(rows[0].detail, expected);
+
+        update(&mut model, Message::Action(Action::OpenPalette));
+        for ch in "show schema completion".chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        assert_eq!(
+            model
+                .palette
+                .as_ref()
+                .unwrap()
+                .selected_entry()
+                .unwrap()
+                .command,
+            complete
+        );
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let menu = model.completion.menu.as_ref().unwrap();
+        assert!(menu.explicit);
+        assert!(
+            menu.result
+                .candidates
+                .iter()
+                .any(|candidate| candidate.label == "SELECT")
+        );
+        assert_eq!(model.editor.text(), "SEL");
+
+        update(&mut model, Message::Action(Action::FocusNext));
+        assert!(model.completion.menu.is_none());
+        assert_ne!(model.focus, Focus::Editor);
+        assert_eq!(model.editor.text(), "SEL");
+        assert!(
+            palette_entries(&model)
+                .iter()
+                .all(|entry| entry.command != complete)
+        );
+    }
+}
+
+#[test]
 fn automatic_completion_off_keeps_the_same_buffer_as_completion_on() {
     for (prefix, typed) in [
         ("SELECT * FROM ", "ord"),

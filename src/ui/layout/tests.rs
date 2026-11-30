@@ -3052,8 +3052,9 @@ fn a_pending_chord_lists_every_key_that_could_follow_it() {
         "the popup names the prefix: {text}"
     );
     for (key, _, description) in crate::ui::keymap::CHORDS {
+        let label = crate::ui::keymap::chord_key_label(*key);
         assert!(
-            text.contains(&format!(" {key} ")),
+            text.contains(&format!(" {label} ")),
             "key {key} is missing from {text}"
         );
         let prefix: String = description.chars().take(24).collect();
@@ -3067,6 +3068,30 @@ fn a_pending_chord_lists_every_key_that_could_follow_it() {
     let wide = render_to_string(&model, &Keymap::new(), &rich(), 174, 30);
     for (key, _, description) in crate::ui::keymap::CHORDS {
         assert!(wide.contains(*description), "{key} is missing from {wide}");
+    }
+}
+
+#[test]
+fn compact_ascii_prefix_card_names_space_and_respects_an_explicit_space_binding() {
+    use crate::config::schema::KeySpec;
+    let mut model = connected_model(Environment::Local);
+    model.prefix_pending = true;
+    let pres = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let mut keys =
+        std::collections::BTreeMap::from([("begin-prefix".into(), KeySpec::One("alt+k".into()))]);
+    for space_bound in [false, true] {
+        if space_bound {
+            keys.insert("focus-next".into(), KeySpec::One("space".into()));
+        }
+        let keymap = Keymap::from_config(&keys).unwrap();
+        model.keymap_snapshot = keymap.snapshot();
+        let text = render_to_string(&model, &keymap, &pres, 40, 8);
+        assert!(text.contains("Alt+K then"), "{text}");
+        assert_eq!(
+            text.contains("Space  Show schema completion"),
+            !space_bound,
+            "{text}"
+        );
     }
 }
 
@@ -3105,8 +3130,9 @@ fn chord_menu_renders_three_balanced_columns_in_unicode_and_ascii() {
 
             // Every chord key and recognizable description (or bounded ellipsis) appears cleanly.
             for (key, _, description) in crate::ui::keymap::CHORDS {
+                let label = crate::ui::keymap::chord_key_label(*key);
                 assert!(
-                    text.contains(&format!(" {key} ")),
+                    text.contains(&format!(" {label} ")),
                     "{tier:?} {w}x{h}: key {key} missing:\n{text}"
                 );
                 let prefix: String = description.chars().take(20).collect();

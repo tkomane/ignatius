@@ -14,6 +14,76 @@ fn space_bindings_have_a_visible_key_name_without_changing_input() {
 }
 
 #[test]
+fn explicit_completion_prefers_the_reachable_chord_or_the_users_direct_key() {
+    let default = Keymap::new();
+    let hint = |keymap: &Keymap| keymap.contextual_hint(&Action::Complete).unwrap().0;
+    assert_eq!(hint(&default), "Ctrl+K Space");
+    assert_eq!(chord_action(' '), Some(Action::Complete));
+    assert_eq!(
+        default.resolve(&press(KeyCode::Char(' '), KeyModifiers::NONE)),
+        Some(Action::Insert(' '))
+    );
+    assert_eq!(
+        default.resolve(&press(KeyCode::Char(' '), KeyModifiers::CONTROL)),
+        Some(Action::Complete)
+    );
+    let snapshot = default.snapshot();
+    let aliases: Vec<_> = snapshot
+        .bindings
+        .iter()
+        .filter(|key| key.after_chord)
+        .collect();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].key, "Ctrl+Space");
+
+    let remapped = Keymap::from_config(&configured(&[(
+        "begin-prefix",
+        KeySpec::One("alt+k".into()),
+    )]))
+    .unwrap();
+    assert_eq!(hint(&remapped), "Alt+K Space");
+    for (direct, label) in [("alt+g", "Alt+G"), ("ctrl+space", "Ctrl+Space")] {
+        let explicit =
+            Keymap::from_config(&configured(&[("complete", KeySpec::One(direct.into()))])).unwrap();
+        assert_eq!(hint(&explicit), label);
+        assert!(
+            explicit
+                .snapshot()
+                .bindings
+                .iter()
+                .all(|key| !key.after_chord)
+        );
+    }
+}
+
+#[test]
+fn an_unreachable_completion_chord_yields_to_the_direct_alias() {
+    let remapped =
+        Keymap::from_config(&configured(&[("focus-next", KeySpec::One("space".into()))])).unwrap();
+    assert_eq!(
+        remapped.resolve(&press(KeyCode::Char(' '), KeyModifiers::NONE)),
+        Some(Action::FocusNext)
+    );
+    assert!(
+        remapped
+            .snapshot()
+            .chords
+            .iter()
+            .all(|chord| chord.key != ' ')
+    );
+    let no_prefix =
+        Keymap::from_config(&configured(&[("begin-prefix", KeySpec::Many(Vec::new()))])).unwrap();
+    assert!(no_prefix.snapshot().prefix.is_none());
+    assert!(no_prefix.contextual_hint(&Action::GrowPane).is_none());
+    for keymap in [&remapped, &no_prefix] {
+        assert_eq!(
+            keymap.contextual_hint(&Action::Complete).unwrap().0,
+            "Ctrl+Space"
+        );
+    }
+}
+
+#[test]
 fn pane_chords_and_configured_replacements_preserve_plain_text() {
     for (key, name, action) in [
         (',', "shrink-pane", Action::ShrinkPane),

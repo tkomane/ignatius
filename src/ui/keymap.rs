@@ -31,6 +31,8 @@ pub struct Binding {
     pub description: &'static str,
     /// Whether it appears in the footer hint line.
     pub is_hint: bool,
+    /// Prefer the portable chord to this built-in alias in discovery.
+    after_chord: bool,
 }
 
 impl Binding {
@@ -343,13 +345,16 @@ impl Keymap {
                 "Open the command palette",
                 true,
             ),
-            binding(
-                K::Char(' '),
-                ctrl,
-                Action::Complete,
-                "Show schema completion",
-                false,
-            ),
+            Binding {
+                after_chord: true,
+                ..binding(
+                    K::Char(' '),
+                    ctrl,
+                    Action::Complete,
+                    "Show schema completion",
+                    false,
+                )
+            },
             binding(
                 K::Char('b'),
                 ctrl,
@@ -664,6 +669,7 @@ impl Keymap {
                         .find(|(known, _)| known == name)
                         .map_or("configured binding", |_| description_of(&action)),
                     is_hint: false,
+                    after_chord: false,
                 });
             }
         }
@@ -688,6 +694,18 @@ impl Keymap {
         &self.bindings
     }
 
+    /// A configured plain Space reaches the reducer as its bound action, so
+    /// it cannot also serve as the completion chord's printable second key.
+    pub(crate) fn chords(&self) -> impl Iterator<Item = &'static (char, Action, &'static str)> {
+        let space_bound = self
+            .bindings
+            .iter()
+            .any(|binding| binding.code == KeyCode::Char(' ') && binding.modifiers.is_empty());
+        CHORDS
+            .iter()
+            .filter(move |(key, _, _)| *key != ' ' || !space_bound)
+    }
+
     /// Copies the active human-readable keys across the application boundary.
     ///
     /// The reducer and palette do not need crossterm event values. They do need
@@ -703,10 +721,11 @@ impl Keymap {
                     action: binding.action.clone(),
                     key: binding.key_label(),
                     description: binding.description.to_owned(),
+                    after_chord: binding.after_chord,
                 })
                 .collect(),
-            chords: CHORDS
-                .iter()
+            chords: self
+                .chords()
                 .map(|(key, action, description)| KeyChordSnapshot {
                     key: *key,
                     action: action.clone(),
@@ -747,21 +766,23 @@ impl Keymap {
             }
             return Some((keys.join("/"), "Move"));
         }
-        if let Some(binding) = self
+        let direct = self
             .bindings
             .iter()
-            .find(|binding| binding.action == *action)
-        {
+            .find(|binding| binding.action == *action);
+        if let Some(binding) = direct.filter(|binding| !binding.after_chord) {
             return Some((binding.key_label(), short_label(action)));
         }
-        let (key, _, _) = CHORDS.iter().find(|(_, chord, _)| chord == action)?;
-        let prefix = self
+        if let Some(prefix) = self
             .bindings
             .iter()
             .find(|binding| binding.action == Action::BeginPrefix)
-            .map(Binding::key_label)
-            .unwrap_or_else(|| "Ctrl+K".to_owned());
-        Some((format!("{prefix} {key}"), short_label(action)))
+            && let Some((key, _, _)) = self.chords().find(|(_, chord, _)| chord == action)
+        {
+            let label = format!("{} {}", prefix.key_label(), chord_key_label(*key));
+            return Some((label, short_label(action)));
+        }
+        direct.map(|binding| (binding.key_label(), short_label(action)))
     }
 
     /// Bindings shown in the footer, in order.
@@ -851,6 +872,7 @@ impl Keymap {
 ///
 /// Kept as data so the popup that lists them cannot drift from what they do.
 pub const CHORDS: &[(char, Action, &str)] = &[
+    (' ', Action::Complete, "Show schema completion"),
     (
         ',',
         Action::ShrinkPane,
@@ -1063,6 +1085,15 @@ pub const CHORDS: &[(char, Action, &str)] = &[
     ('0', Action::RenameEditorBuffer, "Rename the active buffer"),
 ];
 
+/// Visible name for the plain second key in a chord.
+pub(crate) fn chord_key_label(key: char) -> String {
+    if key == ' ' {
+        "Space".to_owned()
+    } else {
+        key.to_string()
+    }
+}
+
 /// The contextual second keys offered while the crash recovery capsule is on
 /// screen.
 ///
@@ -1174,6 +1205,7 @@ fn binding(
         action,
         description,
         is_hint,
+        after_chord: false,
     }
 }
 

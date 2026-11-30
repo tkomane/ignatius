@@ -5,12 +5,15 @@
 1. Start a connection as usual: `ignatius connect <target>`.
 2. Wait for the object tree/catalogue status to say it is loaded, or use the
    existing object reload action.
-3. In the editor, type `SELECT ` and press `Ctrl+Space`.
+3. In the editor, type `SELECT `, press `Ctrl+K`, then press plain `Space`.
 4. Use Up/Down to choose a column or object. Enter inserts the quoted name;
    Esc leaves the SQL exactly as it was.
-5. Type `FROM orders o`, then `o.` and press `Ctrl+Space` to see only columns of
-   the aliased relation. Use `public.` to scope objects to that schema.
+5. Type `FROM orders o`, then `o.` and invoke completion to see only columns
+   of the aliased relation. Use `public.` to scope objects to that schema.
 6. Press `Ctrl+Z` once after acceptance to undo the complete replacement.
+
+`Ctrl+Space` also works when the terminal forwards it. The command palette
+offers **Show schema completion**.
 
 Automatic popups are enabled by default. To keep typing quiet while retaining
 explicit completion, add this to `config.toml`:

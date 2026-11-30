@@ -480,17 +480,15 @@ fn drive_sigterm_pty(
                 .any(|window| window == text.as_bytes())
         })
     };
-    if !wait_for_pty_probe(controller, PTY_STEP_LIMIT, || saw("Connection picker")) {
-        return Err(io::Error::other("the connection picker did not render"));
-    }
+    wait_for_pty_screen(controller, output, &["Connection picker"])?;
     // This fixture binds Ctrl+E to Dismiss. Unlike Escape, it cannot be
     // combined with the following Ctrl+K byte as an Alt modifier.
     input.write_all(b"\x05\x0b")?;
-    if !wait_for_pty_probe(controller, PTY_STEP_LIMIT, || {
-        saw("Shrink the sidebar or editor share")
-    }) {
-        return Err(io::Error::other("the Ctrl+K chord did not render"));
-    }
+    wait_for_pty_screen(
+        controller,
+        output,
+        &["Ctrl+K then", "Shrink the sidebar or editor share"],
+    )?;
     std::fs::write(root.join("chord-painted"), b"")?;
     if !wait_for_pty_probe(controller, PTY_STEP_LIMIT + Duration::from_secs(2), || {
         saw(COOKED_READY)
@@ -774,11 +772,7 @@ fn live_postgres_tls_verify_full_pty_renders_trust_badge_and_restores_cleanly() 
     }
 }
 
-fn wait_for_tuner_screen(
-    child: &mut Child,
-    display: &Path,
-    markers: &[&str],
-) -> io::Result<String> {
+fn wait_for_pty_screen(child: &mut Child, display: &Path, markers: &[&str]) -> io::Result<String> {
     let mut screen = String::new();
     if wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
         let Ok(bytes) = std::fs::read(display) else {
@@ -836,7 +830,7 @@ fn run_tuner_pty(
         Err(error) => panic!("spawn tuner under a PTY: {error}"),
     };
 
-    let drive = wait_for_tuner_screen(&mut child, stdout.path(), &[ready])
+    let drive = wait_for_pty_screen(&mut child, stdout.path(), &[ready])
         .and_then(|screen| after_ready(&mut child, stdout.path(), &screen))
         .and_then(|()| send_tuner_input(&mut child, QUIT));
     let timeout = if drive.is_ok() {
@@ -862,7 +856,7 @@ fn first_run_studio_tuner_opens_writes_defaults_on_skip_and_does_not_reopen() {
     let state = tempfile::tempdir().expect("isolated first-run state");
     if run_tuner_pty(state.path(), "Tune Ignatius", |child, display, _| {
         send_tuner_input(child, b"\x1b")?;
-        wait_for_tuner_screen(
+        wait_for_pty_screen(
             child,
             display,
             &["Defaults saved", "Ctrl+P", "ignatius setup"],
@@ -896,7 +890,7 @@ fn first_run_studio_tuner_reports_a_failed_default_write_and_restores() {
         // Keep startup clean, then force a deterministic write failure before Esc.
         std::fs::create_dir(&config_file)?;
         send_tuner_input(child, b"\x1b")?;
-        let screen = wait_for_tuner_screen(
+        let screen = wait_for_pty_screen(
             child,
             display,
             &[

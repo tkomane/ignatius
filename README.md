@@ -113,7 +113,7 @@ PostgreSQL diagnostics preserve exact SQL whitespace so error carets line up und
   <img src="docs/assets/screenshots/palette-preview.png" alt="The saved queries palette open as a floating modal with a 1-cell drop shadow over a receded workbench, featuring a Spotlight search strip, proportional scroll thumb, and syntax-highlighted SQL preview card." width="92%" />
 </p>
 
-Press `Ctrl+P` for the Spotlight command palette with fuzzy match highlighting, proportional divider scrollbars, and live SQL preview cards across commands, saved query collections (`collection/name`, `-- @tag:`, `-- @description:`), statement history, and connection profiles. Press `Ctrl+K` to open the adaptive 1/2/3-column chord guide for all 58 workbench tools, leaving ordinary keys free for writing SQL. Floating modals cast a crisp 1-cell architectural drop shadow over the receded workspace while keeping the header and modal-scoped footer razor sharp. Mouse gestures work out of the box and can be turned off without losing any feature.
+Press `Ctrl+P` for the Spotlight command palette with fuzzy match highlighting, proportional divider scrollbars, and live SQL preview cards across commands, saved query collections (`collection/name`, `-- @tag:`, `-- @description:`), statement history, and connection profiles. Press `Ctrl+K` to open the adaptive 1/2/3-column chord guide, leaving ordinary keys free for writing SQL. Floating modals cast a crisp 1-cell architectural drop shadow over the receded workspace while keeping the header and modal-scoped footer razor sharp. Mouse gestures work out of the box and can be turned off without losing any feature.
 
 ### Live theme previews and seven adaptive palettes
 
@@ -175,7 +175,7 @@ Seven curated built-in palettes (`atelier`, `paper`, `material`, `field-industri
     <td align="center" width="50%">
       <img src="docs/assets/screenshots/completion-menu.png" alt="The schema completion popup open in the editor, showing CTEs, tables, views, functions, and keywords." />
       <br />
-      <sub>Schema completion, <code>Ctrl+Space</code>.</sub>
+      <sub>Schema completion, <code>Ctrl+K</code> then <code>Space</code>.</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/assets/screenshots/palette-preview.png" alt="The saved queries palette with SQL preview card and scroll thumb." />
@@ -232,7 +232,7 @@ Try these right after the workbench opens:
 - Place your cursor on `SELECT * FROM orders WHERE customer_id = 10482;` and press `Ctrl+K l` for an estimated query plan (`Esc` closes).
 - Press `Tab` into Results, pick a cell with the arrow keys, and press `Enter` to open the structured Cell Detail inspector.
 - Press `Ctrl+P`, type `Theme:`, and arrow through `atelier`, `paper`, `material`, and `field-industrial` to preview them live before pressing `Enter`. Or run `ignatius setup` (opened automatically when launching without a `config.toml`) to visually verify icons, install the bundled offline MIT-licensed Nerd Font Symbols typeface (`ignatius setup --install-font`), pick a theme, adjust layout density, and save `config.toml`.
-- Press `Ctrl+K` to browse all 58 chords, `F1` for help, and `Ctrl+Q` to quit.
+- Press `Ctrl+K` to browse the chords, `F1` for help, and `Ctrl+Q` to quit.
 
 When you finish, `cargo xtask db down` removes the practice containers and volumes. Synthetic fixture credentials live in `docker/dev.env` and are wired automatically by `cargo xtask run`.
 
@@ -259,12 +259,16 @@ Ignatius is built and tested across macOS, Linux, and Windows in CI. Warp on mac
 | `Tab` | Move focus between the object tree, editor, and results |
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+K` | Start a two-key chord and display every follow-up key |
-| `Ctrl+Space` | Show schema completion |
+| `Ctrl+K`, then `Space` | Show schema completion (`Ctrl+Space` also works when forwarded by the terminal) |
 | `Ctrl+Shift+F` | Format the SQL buffer locally |
 | `F1` | Show or hide help (`Ctrl+G` where `F1` is unavailable) |
 | `Ctrl+Q` | Quit |
 
 Every action has a configurable name under `[keys]`, every chord appears in help, and the complete reference lives below in [the chord menu](#two-key-chord-menu-ctrlk) and [the keymap](docs/design/keymap.md).
+
+For SQL completion in Warp or another terminal that uses `Ctrl+Space`, press
+`Ctrl+K`, release it, then press plain `Space` while the editor has focus. You
+can also open the command palette and choose **Show schema completion**.
 
 ---
 
@@ -501,6 +505,7 @@ Press `Ctrl+K` to open the live chord guide showing every key that can follow; p
 
 | After `Ctrl+K` | Description |
 | --- | --- |
+| `Space` | Show schema completion |
 | `,` | Shrink the sidebar or editor share |
 | `.` | Grow the sidebar or editor share |
 | `z` | Zoom the focused pane or restore the layout |

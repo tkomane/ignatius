@@ -46,11 +46,23 @@ const STATUS: &str = include_str!("../docs/status.md");
 const VERIFICATION: &str = include_str!("../docs/operations/verification.md");
 const CONSTITUTION: &str = include_str!("../.specify/memory/constitution.md");
 
+fn documented_chord_keys(table: &str) -> impl Iterator<Item = char> + '_ {
+    table.lines().filter_map(|line| {
+        let (label, _) = line.strip_prefix("| `")?.split_once('`')?;
+        if label == "Space" {
+            return Some(' ');
+        }
+        let mut characters = label.chars();
+        let key = characters.next()?;
+        characters.next().is_none().then_some(key)
+    })
+}
+
 #[test]
 fn every_chord_the_build_offers_is_in_the_keymap_document() {
     for (key, _, description) in CHORDS {
         assert!(
-            KEYMAP.contains(&format!("| `{key}` |")),
+            documented_chord_keys(KEYMAP).any(|documented| documented == *key),
             "the chord `Ctrl+K {key}` ({description}) is not in docs/design/keymap.md"
         );
         assert!(
@@ -73,16 +85,7 @@ fn every_chord_the_document_promises_is_one_the_build_has() {
         .expect("the chord table is in docs/design/keymap.md");
     let table = table.split("\n## ").next().unwrap_or(table);
 
-    for line in table.lines() {
-        let Some(rest) = line.strip_prefix("| `") else {
-            continue;
-        };
-        let Some((key, _)) = rest.split_once('`') else {
-            continue;
-        };
-        let Some(key) = key.chars().next().filter(|_| key.chars().count() == 1) else {
-            continue;
-        };
+    for key in documented_chord_keys(table) {
         if (key == 'm' || key == 'j' || key == 't')
             && !CHORDS.iter().any(|(bound, _, _)| *bound == key)
         {
@@ -662,20 +665,11 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
         .unwrap_or(chord_section);
     for (key, _, description) in CHORDS {
         assert!(
-            chord_table.contains(&format!("| `{key}` |")),
+            documented_chord_keys(chord_table).any(|documented| documented == *key),
             "the chord `Ctrl+K {key}` ({description}) is missing from README.md chord table"
         );
     }
-    for line in chord_table.lines() {
-        let Some(rest) = line.strip_prefix("| `") else {
-            continue;
-        };
-        let Some((key, _)) = rest.split_once('`') else {
-            continue;
-        };
-        let Some(key) = key.chars().next().filter(|_| key.chars().count() == 1) else {
-            continue;
-        };
+    for key in documented_chord_keys(chord_table) {
         if (key == 'm' || key == 'j' || key == 't')
             && !CHORDS.iter().any(|(bound, _, _)| *bound == key)
         {

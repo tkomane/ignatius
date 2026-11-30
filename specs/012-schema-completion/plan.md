@@ -20,7 +20,16 @@ dismissal, and one undo step for an accepted replacement. Plain mode gets an
 explicit `\complete [prefix]` command that prints numbered candidates and accepts
 one by number or exact name, preserving its no-control-sequences contract.
 Completion is enabled by default, can be disabled for automatic popups through
-`[ui] completion = false`, and remains available through explicit `Ctrl+Space`.
+`[ui] completion = false`, and remains available through explicit requests.
+
+When the terminal intercepts `Ctrl+Space`, use the existing chord prefix and
+an ordinary Space to reach the same editor action. Show the chord in the
+footer, help, prefix guide and palette using the active prefix. Keep the direct
+alias and prefer an explicit `keys.complete` remap in discovery. The palette
+also offers completion in a disconnected editor, where only local candidates
+are available. Reuse the existing menu, focus, accept and undo transitions.
+Verify keyboard dispatch and labels, the real PTY journey with automatic
+completion off, and native Warp input separately.
 
 ## Technical Context
 

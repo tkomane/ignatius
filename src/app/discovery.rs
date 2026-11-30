@@ -27,6 +27,8 @@ pub struct KeyBindingSnapshot {
     pub key: String,
     /// The user-facing description of the action.
     pub description: String,
+    /// Whether a working chord takes precedence over this alias in hints.
+    pub after_chord: bool,
 }
 
 /// A chord continuation copied from the active keymap boundary.
@@ -668,9 +670,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && ctx.connection == ConnectionPosture::Connected
                 && !model.tree.loading
         }
-        Action::Complete => {
-            ctx.focus == Focus::Editor && ctx.connection == ConnectionPosture::Connected
-        }
+        Action::Complete => ctx.focus == Focus::Editor,
         Action::ToggleExpandedRow | Action::ToggleInspector => {
             ctx.focus == Focus::Results
                 && ctx.result == ResultPosture::Rows
@@ -838,9 +838,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::ReloadObjects => connection
             .map(str::to_owned)
             .unwrap_or_else(|| "the object tree must not already be loading".to_owned()),
-        Action::Complete => connection
-            .map(str::to_owned)
-            .unwrap_or_else(|| "focus the editor".to_owned()),
+        Action::Complete => "focus the editor".to_owned(),
         Action::OpenResultControls | Action::ToggleColumnStats => {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
