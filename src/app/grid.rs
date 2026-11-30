@@ -489,29 +489,37 @@ pub fn column_window(
     }
 
     let frozen = visible_columns[0];
-    if selected_position == 0 {
+    if visible_columns.len() == 1 {
         return vec![frozen];
     }
 
     let frozen_cost = column_cost(width_at(widths, frozen), true);
     let movable_budget = available.saturating_sub(frozen_cost);
     let movable = &visible_columns[1..];
-    let movable_selected = selected_position - 1;
     let mut start = horizontal_start
         .saturating_sub(1)
         .min(movable.len().saturating_sub(1));
-    let mut window = fit_window(movable, start, widths, movable_budget, false);
-    if !window.contains(&selected_column) {
+    let mut window = if selected_position == 0
+        && movable_budget < column_cost(width_at(widths, movable[start]), false)
+    {
+        Vec::new()
+    } else {
+        fit_window(movable, start, widths, movable_budget, false)
+    };
+    if selected_position > 0 && !window.contains(&selected_column) {
+        let movable_selected = selected_position - 1;
         start = movable_selected;
         window = fit_window(movable, start, widths, movable_budget, false);
     }
-    while start > 0 {
-        let candidate = fit_window(movable, start - 1, widths, movable_budget, false);
-        if candidate.contains(&selected_column) {
-            start -= 1;
-            window = candidate;
-        } else {
-            break;
+    if !window.is_empty() {
+        while start > 0 {
+            let candidate = fit_window(movable, start - 1, widths, movable_budget, false);
+            if selected_position == 0 || candidate.contains(&selected_column) {
+                start -= 1;
+                window = candidate;
+            } else {
+                break;
+            }
         }
     }
 

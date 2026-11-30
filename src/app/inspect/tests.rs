@@ -225,3 +225,20 @@ fn an_extremely_narrow_pane_still_shows_something_of_every_column() {
         }
     }
 }
+
+#[test]
+fn window_and_scroll_label_clamp_after_terminal_resize_growth() {
+    let mut set = ResultSet::new(vec!["doc".into()], 10);
+    set.push(vec![Cell::Text("abcdefghijklmnopqrst".into())]);
+    let view = CellView::build(&set, 0, 0, 2).expect("a cell");
+    assert_eq!(view.lines.len(), 10);
+
+    let (visible, above, below) = view.window(8, 8);
+    assert_eq!(visible.len(), 8);
+    assert_eq!(above, 2);
+    assert_eq!(below, 0);
+    assert_eq!(
+        view.scroll_label(8, 8).as_deref(),
+        Some("showing 3-10 of 10 wrapped lines (0 below)")
+    );
+}

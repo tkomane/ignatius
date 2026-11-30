@@ -112,3 +112,21 @@ fn filter_bounds_cap_terms_and_bytes() {
     let parsed_long = ParsedResultFilter::parse(&long_filter, &set.columns);
     assert!(parsed_long.truncated);
 }
+
+#[test]
+fn bang_prefix_windows_paths_and_unknown_null_column_behave_accurately() {
+    let mut set = ResultSet::new(vec!["flag".into(), "path".into()], 10);
+    set.push(vec![
+        Cell::Text("!urgent".into()),
+        Cell::Text(r"C:\Users\alice".into()),
+    ]);
+    set.push(vec![Cell::Text("normal".into()), Cell::Text("ok".into())]);
+
+    let expr = build_cell_filter_expression("flag", &set.rows[0][0]);
+    assert_eq!(filter_rows(&set, &expr), vec![0]);
+
+    assert_eq!(filter_rows(&set, r"path:C:\Users\alice"), vec![0]);
+
+    let parsed = ParsedResultFilter::parse("missing_col:null", &set.columns);
+    assert_eq!(parsed.unknown_columns, vec!["missing_col"]);
+}

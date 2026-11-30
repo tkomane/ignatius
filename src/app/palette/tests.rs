@@ -591,3 +591,31 @@ fn history_palette_supports_inline_metadata_tokens_and_bounded_preview() {
         "password leaked in preview: {orders_preview}"
     );
 }
+
+#[test]
+fn highlight_query_strips_history_filter_tokens() {
+    let entries = vec![crate::history::Entry {
+        at: "2026-11-28T09:05:00Z".into(),
+        target: "app@staging:5432/billing".into(),
+        database: "billing".into(),
+        environment: "staging".into(),
+        sql: "SELECT * FROM invoices;".into(),
+        outcome: crate::history::Outcome::Succeeded,
+        elapsed_ms: 10,
+    }];
+    let mut pal = Palette::from_history_entries(&entries);
+    pal.query = "@db:billing @env:prod invoices".into();
+    assert_eq!(pal.highlight_query(), "invoices");
+
+    let mut cmds = Palette::over_commands(vec![], "Focus: Editor.");
+    cmds.query = "@db:billing @env:prod invoices".into();
+    assert_eq!(cmds.highlight_query(), "@db:billing @env:prod invoices");
+}
+
+#[test]
+fn fuzzy_score_handles_unicode_expansion_without_panicking() {
+    // U+0130 'İ' expands to multiple chars on to_lowercase().
+    let score = super::fuzzy_score("i", "\u{0130}nvoices");
+    assert!(score.is_some());
+    assert!(super::fuzzy_score("inv", "İstanbul\u{0130}").is_none());
+}

@@ -442,6 +442,30 @@ impl Palette {
             .collect()
     }
 
+    /// Returns the substring used for match highlighting in the palette list.
+    ///
+    /// For History palettes backed by rich metadata, strips inline `@db:`,
+    /// `@env:`, and `@status:` filter tokens so only free text highlights SQL.
+    #[must_use]
+    pub fn highlight_query(&self) -> String {
+        if self.purpose == Purpose::History
+            && !self.history_entries.is_empty()
+            && self.history_entries.len() == self.entries.len()
+        {
+            return self
+                .query
+                .split_whitespace()
+                .filter(|token| {
+                    !(token.starts_with("@db:")
+                        || token.starts_with("@env:")
+                        || token.starts_with("@status:"))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        self.query.clone()
+    }
+
     fn matched_indices(&self) -> Vec<usize> {
         if self.query.trim().is_empty() {
             return (0..self.entries.len()).collect();
@@ -901,8 +925,19 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> Option<i32> {
         return Some(0);
     }
     let needle: Vec<char> = needle.to_lowercase().chars().collect();
-    let folded: Vec<char> = haystack.to_lowercase().chars().collect();
-    let raw: Vec<char> = haystack.chars().collect();
+    let mut folded = Vec::with_capacity(haystack.len());
+    let mut is_boundary = Vec::with_capacity(haystack.len());
+    let mut prev_raw: Option<char> = None;
+    for raw_ch in haystack.chars() {
+        let word_boundary = prev_raw.is_none()
+            || matches!(prev_raw, Some('_' | '.' | ' ' | '-' | '/'))
+            || (raw_ch.is_uppercase() && prev_raw.is_some_and(|c| c.is_ascii_lowercase()));
+        for (sub_idx, lower_ch) in raw_ch.to_lowercase().enumerate() {
+            folded.push(lower_ch);
+            is_boundary.push(word_boundary && sub_idx == 0);
+        }
+        prev_raw = Some(raw_ch);
+    }
     if needle.len() > folded.len() {
         return None;
     }
@@ -910,10 +945,7 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> Option<i32> {
     // The value of matching a needle character at this position, before any
     // bonus for following on from the previous match.
     let position_score = |index: usize| -> i32 {
-        let boundary = index == 0
-            || matches!(raw.get(index - 1), Some('_' | '.' | ' ' | '-' | '/'))
-            || (raw[index].is_uppercase()
-                && raw.get(index - 1).is_some_and(char::is_ascii_lowercase));
+        let boundary = is_boundary.get(index).copied().unwrap_or(false);
         MATCH + if boundary { BOUNDARY } else { 0 }
     };
 

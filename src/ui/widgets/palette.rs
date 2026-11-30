@@ -15,6 +15,42 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 
+fn split_note_lines(text: &str) -> Vec<String> {
+    text.split(". ")
+        .map(|part| {
+            if part.ends_with('.') {
+                part.to_owned()
+            } else {
+                format!("{part}.")
+            }
+        })
+        .collect()
+}
+
+fn palette_row_layout(
+    palette: &crate::app::palette::Palette,
+    presentation: &Presentation,
+    area: Rect,
+) -> (Rect, usize, usize, usize) {
+    let box_area = palette_box(palette, presentation, area);
+    let inner_h = usize::from(box_area.height.saturating_sub(2));
+    let notes = palette
+        .context_note
+        .as_deref()
+        .map_or(0, |note| split_note_lines(note).len());
+    let standing = palette
+        .purpose
+        .standing_note()
+        .map_or(0, |note| split_note_lines(note).len());
+    let avail_for_notes = inner_h.saturating_sub(2);
+    let effective_notes = notes.min(avail_for_notes);
+    let effective_standing = standing.min(avail_for_notes.saturating_sub(effective_notes));
+    let visible = inner_h
+        .saturating_sub(1 + effective_notes + effective_standing)
+        .max(1);
+    (box_area, effective_notes, effective_standing, visible)
+}
+
 pub(crate) fn palette_box(
     palette: &crate::app::palette::Palette,
     presentation: &Presentation,
@@ -23,8 +59,14 @@ pub(crate) fn palette_box(
     let notes = palette
         .context_note
         .as_deref()
-        .map_or(0, |note| note.split(". ").count());
-    let minimum = u16::try_from(notes).unwrap_or(u16::MAX).saturating_add(4);
+        .map_or(0, |note| split_note_lines(note).len());
+    let standing = palette
+        .purpose
+        .standing_note()
+        .map_or(0, |note| split_note_lines(note).len());
+    let minimum = u16::try_from(notes + standing)
+        .unwrap_or(u16::MAX)
+        .saturating_add(4);
     let target_height = ((u32::from(area.height) * 4 / 5) as u16).max(minimum);
     let max_width = if palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS {
         area.width.saturating_sub(4).clamp(76, 96).min(area.width)
@@ -41,19 +83,13 @@ pub(crate) fn palette_box(
 }
 
 /// The number of visible match rows in the palette overlay.
+#[cfg(test)]
 pub(crate) fn visible_rows(
     palette: &crate::app::palette::Palette,
     presentation: &Presentation,
     area: Rect,
 ) -> usize {
-    let box_area = palette_box(palette, presentation, area);
-    let note_lines = palette
-        .context_note
-        .as_deref()
-        .map_or(0, |note| note.split(". ").count());
-    (box_area.height as usize)
-        .saturating_sub(3 + note_lines)
-        .max(1)
+    palette_row_layout(palette, presentation, area).3
 }
 
 /// Resolves a screen cell within the palette match list to its row index.
@@ -64,7 +100,7 @@ pub(crate) fn hit_row(
     column: u16,
     row: u16,
 ) -> Option<usize> {
-    let palette_area = palette_box(palette, presentation, area);
+    let (palette_area, note_lines, _, visible) = palette_row_layout(palette, presentation, area);
     let inner = Rect {
         x: palette_area.x.saturating_add(1),
         y: palette_area.y.saturating_add(1),
@@ -88,11 +124,6 @@ pub(crate) fn hit_row(
     }
 
     let matches = palette.matches();
-    let note_lines = palette
-        .context_note
-        .as_deref()
-        .map_or(0, |note| note.split(". ").count());
-    let visible = visible_rows(palette, presentation, area);
     let offset = palette.selected.saturating_sub(visible.saturating_sub(1));
     let first_item = inner
         .y
@@ -368,6 +399,54 @@ fn matched_label_spans(label: &str, query: &str, theme: &Theme) -> Vec<Span<'sta
     spans
 }
 
+fn truncate_styled_spans(
+    spans: Vec<Span<'static>>,
+    budget: usize,
+    unicode: bool,
+    ellipsis_style: Style,
+) -> (Vec<Span<'static>>, usize) {
+    use unicode_width::UnicodeWidthChar;
+
+    if budget == 0 {
+        return (Vec::new(), 0);
+    }
+    let ellipsis = if unicode { "\u{2026}" } else { "..." };
+    let ellipsis_w = display_width(ellipsis);
+    if budget <= ellipsis_w {
+        let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        let clipped = truncate_to_width(&joined, budget, unicode);
+        let w = display_width(&clipped);
+        return (vec![Span::styled(clipped, ellipsis_style)], w);
+    }
+    let prefix_budget = budget - ellipsis_w;
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for span in spans {
+        if used >= prefix_budget {
+            break;
+        }
+        let mut piece = String::new();
+        for ch in span.content.chars() {
+            let cw = ch.width().unwrap_or(0);
+            if used + cw > prefix_budget {
+                used = prefix_budget;
+                break;
+            }
+            piece.push(ch);
+            used += cw;
+        }
+        if !piece.is_empty() {
+            out.push(Span::styled(piece, span.style));
+        }
+        if used >= prefix_budget {
+            break;
+        }
+    }
+    let actual_prefix_w: usize = out.iter().map(|s| display_width(s.content.as_ref())).sum();
+    out.push(Span::styled(ellipsis.to_owned(), ellipsis_style));
+    (out, actual_prefix_w + ellipsis_w)
+}
+
 fn push_wrapped_stripe_sql_lines(
     preview_lines: &mut Vec<Line<'static>>,
     spans: Vec<Span<'static>>,
@@ -480,13 +559,27 @@ fn build_palette_match_line(
 
     let label_budget = text_budget.saturating_sub(used);
     if label_budget > 0 {
-        let label_str =
-            truncate_to_width(&sanitize_for_display(&entry.label), label_budget, unicode);
-        used += display_width(&label_str);
+        let clean_label = sanitize_for_display(&entry.label);
+        let label_width = display_width(&clean_label);
         if selected {
+            let label_str = truncate_to_width(&clean_label, label_budget, unicode);
+            used += display_width(&label_str);
             spans.push(Span::styled(label_str, theme.style(Token::Selection)));
         } else {
-            spans.extend(matched_label_spans(&label_str, query, theme));
+            let full_spans = matched_label_spans(&clean_label, query, theme);
+            if label_width <= label_budget {
+                used += label_width;
+                spans.extend(full_spans);
+            } else {
+                let (clipped, clipped_w) = truncate_styled_spans(
+                    full_spans,
+                    label_budget,
+                    unicode,
+                    theme.style(Token::Text),
+                );
+                used += clipped_w;
+                spans.extend(clipped);
+            }
         }
     }
 
@@ -524,7 +617,8 @@ pub(crate) fn render_palette(
 ) {
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
-    let palette_area = palette_box(palette, presentation, area);
+    let (palette_area, effective_notes, effective_standing, visible) =
+        palette_row_layout(palette, presentation, area);
     ratatui::widgets::Clear.render(palette_area, buf);
 
     let block = overlay_block_line(palette_title_line(palette, presentation), presentation);
@@ -544,21 +638,23 @@ pub(crate) fn render_palette(
         palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS && inner.width >= 56;
 
     let matches = palette.matches();
+    let highlight_query = palette.highlight_query();
     let note_lines: Vec<String> = palette
         .context_note
         .as_deref()
-        .map(|note| {
-            note.split(". ")
-                .map(|part| {
-                    if part.ends_with('.') {
-                        part.to_owned()
-                    } else {
-                        format!("{part}.")
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+        .map(split_note_lines)
+        .unwrap_or_default()
+        .into_iter()
+        .take(effective_notes)
+        .collect();
+    let standing_lines: Vec<String> = palette
+        .purpose
+        .standing_note()
+        .map(split_note_lines)
+        .unwrap_or_default()
+        .into_iter()
+        .take(effective_standing)
+        .collect();
 
     render_spotlight_input(
         palette,
@@ -585,14 +681,13 @@ pub(crate) fn render_palette(
             })
             .collect();
 
-        let visible = visible_rows(palette, presentation, area);
         let offset = palette.selected.saturating_sub(visible.saturating_sub(1));
         let target_width = usize::from(inner.width);
         let text_budget = target_width.saturating_sub(1).max(1);
         for (index, entry) in matches.iter().enumerate().skip(offset).take(visible) {
             lines.push(build_palette_match_line(
                 entry,
-                &palette.query,
+                &highlight_query,
                 index == palette.selected,
                 true,
                 text_budget,
@@ -613,9 +708,9 @@ pub(crate) fn render_palette(
                 theme.style(Token::Muted),
             )));
         }
-        if let Some(standing) = palette.purpose.standing_note() {
+        for line in &standing_lines {
             lines.push(Line::from(Span::styled(
-                standing,
+                line.clone(),
                 theme.style(Token::Muted),
             )));
         }
@@ -632,28 +727,15 @@ pub(crate) fn render_palette(
             format!(" {}", sanitize_for_display(note)),
             theme.style(Token::Muted),
         ));
-        Paragraph::new(note_line).render(
-            Rect::new(inner.x, inner.y + top_offset, inner.width, 1),
-            buf,
-        );
+        Paragraph::new(note_line)
+            .style(theme.surface(Token::SurfaceOverlay))
+            .render(
+                Rect::new(inner.x, inner.y + top_offset, inner.width, 1),
+                buf,
+            );
         top_offset += 1;
     }
 
-    let standing_note = palette.purpose.standing_note();
-    let standing_lines: Vec<String> = standing_note
-        .map(|standing| {
-            standing
-                .split(". ")
-                .map(|part| {
-                    if part.ends_with('.') {
-                        part.to_owned()
-                    } else {
-                        format!("{part}.")
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     let bottom_rows = u16::try_from(standing_lines.len()).unwrap_or(0);
     for (idx, line) in standing_lines.iter().enumerate() {
         let y = inner
@@ -662,7 +744,9 @@ pub(crate) fn render_palette(
             .saturating_sub(bottom_rows)
             .saturating_add(u16::try_from(idx).unwrap_or(0));
         let standing_line = Line::from(Span::styled(line.as_str(), theme.style(Token::Muted)));
-        Paragraph::new(standing_line).render(Rect::new(inner.x, y, inner.width, 1), buf);
+        Paragraph::new(standing_line)
+            .style(theme.surface(Token::SurfaceOverlay))
+            .render(Rect::new(inner.x, y, inner.width, 1), buf);
     }
 
     let content_y = inner.y + top_offset;
@@ -674,7 +758,6 @@ pub(crate) fn render_palette(
     let preview_x = divider_x + 2;
     let preview_w = inner.width.saturating_sub(list_width + 2);
 
-    let visible = visible_rows(palette, presentation, area);
     let offset = palette.selected.saturating_sub(visible.saturating_sub(1));
     let divider_glyph = presentation.glyphs.column_rule();
     let divider_style = theme
@@ -707,7 +790,7 @@ pub(crate) fn render_palette(
     for (index, entry) in matches.iter().enumerate().skip(offset).take(visible) {
         match_lines.push(build_palette_match_line(
             entry,
-            &palette.query,
+            &highlight_query,
             index == palette.selected,
             false,
             text_budget,

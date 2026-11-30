@@ -780,3 +780,19 @@ fn editor_power_tool_bindings_are_configurable_and_preserve_typing() {
         );
     }
 }
+
+#[test]
+fn control_shift_uppercase_letter_resolves_bound_action() {
+    let keymap = Keymap::default();
+    assert_eq!(
+        keymap.resolve(&press(
+            KeyCode::Char('F'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT
+        )),
+        Some(Action::FormatBuffer)
+    );
+    assert_eq!(
+        keymap.resolve(&press(KeyCode::Char('R'), KeyModifiers::CONTROL)),
+        Some(Action::RunBuffer)
+    );
+}

@@ -114,15 +114,12 @@ pub(crate) fn render_objects(
         } else {
             format!("{} ", presentation.glyphs.search_prompt())
         };
-        let prompt = format!(
-            " {mark}{}{}",
-            model.tree.filter,
-            if model.tree.filtering {
-                input_cursor(presentation)
-            } else {
-                ""
-            }
-        );
+        let safe_filter = sanitize_for_display(&model.tree.filter);
+        let cursor = if model.tree.filtering {
+            input_cursor(presentation)
+        } else {
+            ""
+        };
         let [filter_area, _] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner);
         let filter_token = if model.tree.filtering {
@@ -131,7 +128,37 @@ pub(crate) fn render_objects(
             Token::Muted
         };
         let filter_width = usize::from(filter_area.width);
-        let prompt = truncate_to_width(&prompt, filter_width, unicode);
+        let prefix = format!(" {mark}");
+        let body_budget =
+            filter_width.saturating_sub(display_width(&prefix) + display_width(cursor));
+        let shown_filter = if display_width(&safe_filter) <= body_budget {
+            safe_filter
+        } else {
+            let ellipsis = if unicode { "\u{2026}" } else { "..." };
+            let tail_budget = body_budget.saturating_sub(ellipsis.len().min(body_budget));
+            let mut tail = Vec::new();
+            let mut used_tail = 0usize;
+            for ch in safe_filter.chars().rev() {
+                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                if used_tail + cw > tail_budget {
+                    break;
+                }
+                used_tail += cw;
+                tail.push(ch);
+            }
+            tail.reverse();
+            let suffix: String = tail.into_iter().collect();
+            if body_budget >= display_width(ellipsis) {
+                format!("{ellipsis}{suffix}")
+            } else {
+                suffix
+            }
+        };
+        let prompt = truncate_to_width(
+            &format!("{prefix}{shown_filter}{cursor}"),
+            filter_width,
+            unicode,
+        );
         let pad = filter_width.saturating_sub(display_width(&prompt));
         let mut filter_spans = vec![Span::styled(prompt, theme.on_stripe(filter_token))];
         if pad > 0 {

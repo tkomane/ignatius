@@ -2226,3 +2226,39 @@ fn quick_stats_bar_renders_numeric_and_text_summaries_with_ascii_and_unicode_par
     assert!(tight.contains("alpha"), "{tight}");
     assert!(!tight.contains("non-null"), "{tight}");
 }
+
+#[test]
+fn expanded_row_overflow_shows_more_columns_marker_inside_area() {
+    let cols: Vec<String> = (0..10).map(|i| format!("col_{i}")).collect();
+    let col_refs: Vec<&str> = cols.iter().map(String::as_str).collect();
+    let vals: Vec<Cell> = (0..10).map(|i| Cell::Text(format!("val_{i}"))).collect();
+    let mut model = model_with(&col_refs, &[vals]);
+    model.focus = Focus::Results;
+    model.expanded_row = true;
+    model.selected_column = 0;
+
+    let pres = presentation_at(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 7);
+    let text = buffer_to_string(&render(&model, &pres, area));
+    assert!(
+        text.contains("more column(s) below"),
+        "expected overflow marker inside expanded row area:\n{text}"
+    );
+}
+
+#[test]
+fn error_pane_shows_focused_border_when_results_is_focused() {
+    let mut model = Model::new(20);
+    model.focus = Focus::Results;
+    let diag = crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Query,
+        "boom",
+        "detail",
+    );
+    let pres = presentation_at(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 60, 8);
+    let mut buf = Buffer::empty(area);
+    super::render_error(&model, &diag, &pres, area, &mut buf);
+    let focus_fg = pres.theme.color(Token::Focus).unwrap();
+    assert_eq!(buf[(0, 0)].fg, focus_fg);
+}

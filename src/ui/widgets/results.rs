@@ -227,18 +227,18 @@ pub(crate) fn render_results(
         ];
         if let Some(error) = &model.error {
             lines.push(Line::from(Span::styled(
-                error.headline.clone(),
+                sanitize_for_display(&error.headline),
                 theme.style(Token::Danger),
             )));
             if let Some(cause) = &error.likely_cause {
                 lines.push(Line::from(Span::styled(
-                    format!("Likely cause: {cause}"),
+                    format!("Likely cause: {}", sanitize_for_display(cause)),
                     theme.style(Token::Text),
                 )));
             }
             if let Some(action) = &error.next_action {
                 lines.push(Line::from(Span::styled(
-                    format!("Next: {action}"),
+                    format!("Next: {}", sanitize_for_display(action)),
                     theme.style(Token::Info),
                 )));
             }
@@ -592,8 +592,13 @@ fn render_expanded_row(
         .position(|index| *index == model.selected_column)
         .unwrap_or(0)
         .min(fields.len().saturating_sub(1));
-    let visible = (area.height as usize).saturating_sub(1);
-    let offset = selected.saturating_sub(visible.saturating_sub(1));
+    let field_slots = (area.height as usize).saturating_sub(1);
+    let mut visible = field_slots;
+    let mut offset = selected.saturating_sub(visible.saturating_sub(1));
+    if visible > 1 && offset + visible < fields.len() {
+        visible -= 1;
+        offset = selected.saturating_sub(visible.saturating_sub(1));
+    }
     for (index, field) in fields.iter().enumerate().skip(offset).take(visible) {
         let chosen = index == selected;
         let mut line = Line::from(vec![
@@ -1282,7 +1287,7 @@ fn render_grid(
     let footer_rows = grid_footer_rows(model, set, presentation.spacing(), area);
     let drawable_rows = (area.height as usize).saturating_sub(header_rows + footer_rows);
     let visible_rows = drawable_rows.max(1);
-    let needs_scrollbar = rows.len() > visible_rows;
+    let needs_scrollbar = drawable_rows > 0 && rows.len() > drawable_rows;
     let grid_width = (area.width as usize).saturating_sub(usize::from(needs_scrollbar));
 
     // Keep the selection on screen. The window moves; rows never reorder, and
@@ -2082,7 +2087,11 @@ pub(crate) fn render_error(
         format!("{}{}", presentation.icon(Icon::Error), error.kind.label()),
         theme.style(Token::Danger).add_modifier(Modifier::BOLD),
     ));
-    let block = pane_block_line(Line::from(title_spans), false, presentation);
+    let block = pane_block_line(
+        Line::from(title_spans),
+        model.focus == Focus::Results,
+        presentation,
+    );
     let inner_width = usize::from(block.inner(area).width);
 
     // Every labelled row starts with the same gutter, an icon where the row

@@ -636,6 +636,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             model.help_open
                 || model.tree.filtering
                 || !model.tree.filter.is_empty()
+                || model.result_filtering
+                || (model.focus == Focus::Results && !model.result_filter.is_empty())
+                || model.watch.is_some()
                 || (model.plan.is_visible() && !model.plan.is_loading())
                 || model.error.is_some()
         }
@@ -1221,10 +1224,7 @@ pub fn palette_note(model: &Model) -> String {
     if ctx.history == HistoryPosture::Empty {
         notes.push("No history is available until a statement finishes.".to_owned());
     }
-    notes.push(
-        "Ready actions are listed; unavailable chords explain their prerequisite. Type to search; Esc closes."
-            .to_owned(),
-    );
+    notes.push("Type to search; Esc closes.".to_owned());
     notes.join(" ")
 }
 

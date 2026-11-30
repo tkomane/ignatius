@@ -179,6 +179,7 @@ pub(crate) fn wrapped_line_count(lines: &[Line<'_>], width: u16) -> u16 {
 /// from the theme rather than inheriting the terminal's background. At
 /// 16-colour depth and below the theme returns an empty surface style and
 /// nothing is painted, which is the documented colour-off behaviour.
+#[cfg(test)]
 pub(crate) fn pane_block(
     title: String,
     focused: bool,
@@ -343,8 +344,11 @@ pub(crate) fn render_scrollbar(
     }
     let track = area.height as usize;
     let thumb = ((visible * track) / total).clamp(1, track);
-    let max_offset = total.saturating_sub(visible).max(1);
-    let position = (offset * track.saturating_sub(thumb)) / max_offset;
+    let max_offset = total.saturating_sub(visible);
+    let clamped_offset = offset.min(max_offset);
+    let position = (clamped_offset * track.saturating_sub(thumb))
+        .checked_div(max_offset)
+        .unwrap_or(0);
 
     let (full, empty) = if presentation.glyphs.is_ascii() {
         ("#", "|")
@@ -683,31 +687,28 @@ fn editor_region(model: &Model, editor: Rect, column: u16, row: u16) -> Option<R
     if !in_rect(inner, column, row) {
         return None;
     }
-    let mut text_inner = inner;
-    if model.recovery_banner.is_some() && text_inner.height > 0 {
-        if row == text_inner.y {
+    let mut header_inner = inner;
+    if model.recovery_banner.is_some() && header_inner.height > 0 {
+        if row == header_inner.y {
             return None;
         }
-        text_inner.y = text_inner.y.saturating_add(1);
-        text_inner.height = text_inner.height.saturating_sub(1);
+        header_inner.y = header_inner.y.saturating_add(1);
+        header_inner.height = header_inner.height.saturating_sub(1);
     }
     let show_tab_bar = (model.buffers.count() > 1
         || model.buffers.split_mode != crate::buffer::EditorSplitMode::None)
-        && text_inner.height > 2
-        && text_inner.width >= 10;
-    if show_tab_bar {
-        if row == text_inner.y {
-            return editor::tab_bar_hit(
-                model,
-                &model.presentation,
-                Rect::new(text_inner.x, text_inner.y, text_inner.width, 1),
-                column,
-            );
-        }
-        text_inner.y = text_inner.y.saturating_add(1);
-        text_inner.height = text_inner.height.saturating_sub(1);
+        && header_inner.height > 2
+        && header_inner.width >= 10;
+    if show_tab_bar && row == header_inner.y {
+        return editor::tab_bar_hit(
+            model,
+            &model.presentation,
+            Rect::new(header_inner.x, header_inner.y, header_inner.width, 1),
+            column,
+        );
     }
-    if text_inner.width == 0 || text_inner.height == 0 {
+    let text_inner = editor::primary_text_area(model, editor);
+    if !in_rect(text_inner, column, row) || text_inner.width == 0 || text_inner.height == 0 {
         return None;
     }
     let line_count = model.editor.line_count();
@@ -776,7 +777,7 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
     let footer_rows = results::grid_footer_rows(model, set, model.presentation.spacing(), inner);
     let drawable_rows = (inner.height as usize).saturating_sub(header_rows + footer_rows);
     let visible_rows = drawable_rows.max(1);
-    let needs_scrollbar = rows.len() > visible_rows;
+    let needs_scrollbar = drawable_rows > 0 && rows.len() > drawable_rows;
     let grid_width = (inner.width as usize).saturating_sub(usize::from(needs_scrollbar));
 
     let top = usize::from(row.saturating_sub(inner.y));

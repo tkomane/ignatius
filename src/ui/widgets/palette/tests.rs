@@ -1246,3 +1246,53 @@ fn rich_history_palette_renders_spotlight_preview_and_ascii_fallback() {
     assert!(ascii_text.is_ascii(), "{ascii_text}");
     assert!(ascii_text.contains("----"), "{ascii_text}");
 }
+
+#[test]
+fn scrolled_selection_in_preview_mode_stays_visible_and_highlighted() {
+    use crate::ui::theme::ColorDepth;
+
+    let items: Vec<PaletteEntry> = (0..30)
+        .map(|i| PaletteEntry {
+            label: format!("Action number {i}"),
+            detail: format!("Alt+{i}"),
+            group: "Session",
+            command: PaletteCommand::Run(Action::ToggleHelp),
+        })
+        .collect();
+    let mut pal = Palette::over_commands(items, "Focus: Editor.");
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Atelier, true).with_depth(ColorDepth::TrueColor),
+        Glyphs::new(GlyphTier::Unicode),
+        false,
+    );
+    let area = Rect::new(0, 0, 100, 20);
+    let visible = super::visible_rows(&pal, &pres, area);
+    assert!(visible > 0 && visible < 20);
+
+    // Move well past the bottom of the first visible page.
+    pal.selected = visible + 3;
+    let selected_idx = pal.selected;
+    assert!(selected_idx >= visible);
+
+    let mut buf = Buffer::empty(area);
+    render_palette(&pal, &pres, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    let expected_label = format!("Action number {selected_idx}");
+    assert!(
+        text.contains(&expected_label),
+        "scrolled item {expected_label} missing from palette render:\n{text}"
+    );
+
+    // Check that the rendered row carrying expected_label actually has Selection styling.
+    let sel_bg = pres.theme.style(Token::Selection).bg.unwrap();
+    let highlighted = (0..area.height).any(|y| {
+        let row_str: String = (0..area.width)
+            .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+            .collect();
+        row_str.contains(&expected_label) && (0..area.width).any(|x| buf[(x, y)].bg == sel_bg)
+    });
+    assert!(
+        highlighted,
+        "scrolled selection row was not highlighted:\n{text}"
+    );
+}

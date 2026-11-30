@@ -793,7 +793,9 @@ fn model_geometry(model: &Model) -> PaneGeometry {
 pub fn editor_page(model: &Model) -> usize {
     model_geometry(model)
         .editor
-        .map_or(0, crate::ui::widgets::editor::content_capacity)
+        .map_or(0, |pane| {
+            usize::from(crate::ui::widgets::editor::primary_text_area(model, pane).height)
+        })
         .max(1)
 }
 

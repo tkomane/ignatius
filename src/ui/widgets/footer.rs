@@ -110,7 +110,7 @@ pub(crate) fn render_footer(
         || model.format_notice.is_some()
         || model.paste_notice.is_some()
         || model.buffer_notice.is_some()
-        || model.find_notice.is_some()
+        || (model.find_notice.is_some() && model.find_replace.is_none())
         || model.layout_notice.is_some();
     // While an overlay owns input the rail offers that overlay's keys, in its
     // words; workbench keys there would be swallowed and do nothing.
@@ -150,11 +150,17 @@ pub(crate) fn render_footer(
         .info()
         .filter(|_| !showing_transient_notice)
     {
-        let path = format!(
-            "{}{}",
-            presentation.icon(Icon::SearchPath),
-            info.search_path
-        );
+        let prefix = presentation.icon(Icon::SearchPath);
+        let safe_path = sanitize_for_display(&info.search_path);
+        let raw_path = format!("{prefix}{safe_path}");
+        let path_cap = usize::from(area.width / 3)
+            .max(16)
+            .saturating_sub(divider_width);
+        let path = if way_out_width.is_none() && display_width(&raw_path) > path_cap {
+            truncate_to_width(&raw_path, path_cap, !presentation.glyphs.is_ascii())
+        } else {
+            raw_path
+        };
         let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
         let crowds_the_way_out = way_out_width.is_some_and(|way_out| {
             used + divider_width + display_width(&path) + 1 + way_out > usize::from(area.width)
@@ -305,7 +311,9 @@ pub(crate) fn render_footer(
         return true;
     }
 
-    if let Some(notice) = &model.find_notice {
+    if model.find_replace.is_none()
+        && let Some(notice) = &model.find_notice
+    {
         let remaining = usize::from(area.width).saturating_sub(used + 1);
         let full = sanitize_for_display(notice);
         let message = if display_width(&full) <= remaining {

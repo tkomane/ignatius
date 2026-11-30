@@ -386,6 +386,9 @@ impl SchemaDiagramState {
 
         let rendered = final_graph.render(format);
         self.rendered_lines = rendered.lines().map(ToOwned::to_owned).collect();
+        self.scroll_y = self
+            .scroll_y
+            .min(self.rendered_lines.len().saturating_sub(1));
     }
 
     /// Selects the next table in `graph.tables` if available.
@@ -485,6 +488,9 @@ impl ServerActivityState {
     pub fn rebuild_rendered(&mut self, unicode: bool) {
         let rendered = self.snapshot.render_text(self.mode, unicode);
         self.rendered_lines = rendered.lines().map(ToOwned::to_owned).collect();
+        self.scroll_y = self
+            .scroll_y
+            .min(self.rendered_lines.len().saturating_sub(1));
     }
 
     /// Selects the next backend process if available.

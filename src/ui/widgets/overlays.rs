@@ -1258,12 +1258,14 @@ pub(crate) fn render_definition(
         )));
 
         let text = definition.full_script(open.include_drop);
+        let total = text.lines().count();
+        let scroll = open.scroll.min(total.saturating_sub(height));
         let syntax = crate::query::highlight::tokens(&text);
         let mut start = 0usize;
         for (index, source) in text.lines().enumerate() {
             let line_start = start;
             start += source.len() + 1;
-            if index < open.scroll || index >= open.scroll + height {
+            if index < scroll || index >= scroll + height {
                 continue;
             }
             let mut spans = Vec::new();
@@ -1288,13 +1290,12 @@ pub(crate) fn render_definition(
             lines.push(Line::from(spans));
         }
 
-        let total = text.lines().count();
         if total > height {
             lines.push(Line::from(Span::styled(
                 format!(
                     "showing {}-{} of {total} lines",
-                    open.scroll + 1,
-                    (open.scroll + height).min(total)
+                    scroll + 1,
+                    (scroll + height).min(total)
                 ),
                 theme.style(Token::Info),
             )));
@@ -1821,23 +1822,32 @@ fn slice_styled_spans(
     max_width: usize,
     line_style: Option<Style>,
 ) -> Line<'static> {
-    let mut styled_chars: Vec<(char, Style)> = Vec::new();
-    for span in spans {
-        for ch in span.content.chars() {
-            styled_chars.push((ch, span.style));
-        }
-    }
     let mut out_spans = Vec::new();
     let mut run = String::new();
     let mut run_style: Option<Style> = None;
-    for (ch, style) in styled_chars.into_iter().skip(scroll_x).take(max_width) {
-        if run_style != Some(style) {
-            if let Some(prev) = run_style {
-                out_spans.push(Span::styled(std::mem::take(&mut run), prev));
+    let mut col = 0usize;
+    let mut emitted = 0usize;
+    'outer: for span in spans {
+        for ch in span.content.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            let next_col = col.saturating_add(cw);
+            if next_col <= scroll_x || (col < scroll_x && cw > 0) {
+                col = next_col;
+                continue;
             }
-            run_style = Some(style);
+            col = next_col;
+            if emitted.saturating_add(cw) > max_width {
+                break 'outer;
+            }
+            emitted = emitted.saturating_add(cw);
+            if run_style != Some(span.style) {
+                if let Some(prev) = run_style {
+                    out_spans.push(Span::styled(std::mem::take(&mut run), prev));
+                }
+                run_style = Some(span.style);
+            }
+            run.push(ch);
         }
-        run.push(ch);
     }
     if let Some(prev) = run_style {
         out_spans.push(Span::styled(run, prev));
@@ -2643,7 +2653,14 @@ pub(crate) fn render_schema_diff(
                 theme.style(Token::Muted)
             },
         ),
-        Span::styled(" │ ", theme.style(Token::Border)),
+        Span::styled(
+            if presentation.glyphs.is_ascii() {
+                " | "
+            } else {
+                " \u{2502} "
+            },
+            theme.style(Token::Border),
+        ),
         Span::styled(
             if state.active_tab == crate::app::model::SchemaDiffTab::TableDesigner {
                 " [2] Table Designer "
@@ -2656,7 +2673,14 @@ pub(crate) fn render_schema_diff(
                 theme.style(Token::Muted)
             },
         ),
-        Span::styled(" │ ", theme.style(Token::Border)),
+        Span::styled(
+            if presentation.glyphs.is_ascii() {
+                " | "
+            } else {
+                " \u{2502} "
+            },
+            theme.style(Token::Border),
+        ),
         Span::styled(
             if state.active_tab == crate::app::model::SchemaDiffTab::MigrationSql {
                 " [3] Migration SQL "
@@ -2724,9 +2748,18 @@ pub(crate) fn render_schema_diff(
                 body_area.height,
             );
 
+            let unicode = !presentation.glyphs.is_ascii();
+            let col_budget = usize::from(left_width);
             let mut col_lines = Vec::new();
             col_lines.push(Line::from(Span::styled(
-                format!("Table: {}", state.blueprint.table_name),
+                truncate_to_width(
+                    &format!(
+                        "Table: {}",
+                        sanitize_for_display(&state.blueprint.table_name)
+                    ),
+                    col_budget,
+                    unicode,
+                ),
                 theme.style(Token::Header).add_modifier(Modifier::BOLD),
             )));
             col_lines.push(Line::from(""));
@@ -2735,9 +2768,14 @@ pub(crate) fn render_schema_diff(
                 let prefix = if is_focused { "> " } else { "  " };
                 let pk_tag = if col.is_pk { " [PK]" } else { "" };
                 let not_null_tag = if col.not_null { " NOT NULL" } else { "" };
-                let label = format!(
-                    "{prefix}{}: {}{pk_tag}{not_null_tag}",
-                    col.name, col.data_type
+                let label = truncate_to_width(
+                    &format!(
+                        "{prefix}{}: {}{pk_tag}{not_null_tag}",
+                        sanitize_for_display(&col.name),
+                        sanitize_for_display(&col.data_type)
+                    ),
+                    col_budget,
+                    unicode,
                 );
                 let style = if is_focused {
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -2883,7 +2921,8 @@ pub(crate) fn render_import_wizard(
         .border_style(theme.style(Token::Focus))
         .title(format!(
             " Import & Bulk Data Transfer Wizard: \"{}\".\"{}\" ",
-            state.schema, state.table
+            sanitize_for_display(&state.schema),
+            sanitize_for_display(&state.table),
         ));
     let inner = block.inner(modal_area);
     block.render(modal_area, buf);
@@ -3291,6 +3330,11 @@ pub(crate) fn render_routine_runner(
     let footer_area = chunks[3];
 
     // 1. Step Tab bar
+    let unicode = !presentation.glyphs.is_ascii();
+    let vbar = if unicode { "\u{2502}" } else { "|" };
+    let padded_vbar = format!(" {vbar} ");
+    let col_vbar = format!("{vbar} ");
+    let rule_line = |width: usize| hairline_rule(presentation).repeat(width);
     let tab_spans = vec![
         Span::styled(
             if state.step == crate::app::model::RoutineRunnerStep::Routines {
@@ -3304,7 +3348,7 @@ pub(crate) fn render_routine_runner(
                 theme.style(Token::Muted)
             },
         ),
-        Span::styled(" │ ", theme.style(Token::Border)),
+        Span::styled(padded_vbar.clone(), theme.style(Token::Border)),
         Span::styled(
             if state.step == crate::app::model::RoutineRunnerStep::Arguments {
                 " [2] Arguments & Test Harness "
@@ -3317,7 +3361,7 @@ pub(crate) fn render_routine_runner(
                 theme.style(Token::Muted)
             },
         ),
-        Span::styled(" │ ", theme.style(Token::Border)),
+        Span::styled(padded_vbar, theme.style(Token::Border)),
         Span::styled(
             if state.step == crate::app::model::RoutineRunnerStep::Profile {
                 " [3] Profiler & Findings "
@@ -3342,7 +3386,10 @@ pub(crate) fn render_routine_runner(
             if !state.filter.is_empty() {
                 lines.push(Line::from(vec![
                     Span::styled("Filter: ", theme.style(Token::Focus)),
-                    Span::styled(&state.filter, theme.style(Token::Text)),
+                    Span::styled(
+                        sanitize_for_display(&state.filter),
+                        theme.style(Token::Text),
+                    ),
                 ]));
             }
             let filtered = state.filtered_routines();
@@ -3364,17 +3411,17 @@ pub(crate) fn render_routine_runner(
                         "   SCHEMA    ",
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("│ ", theme.style(Token::Border)),
+                    Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                     Span::styled(
                         "ROUTINE NAME                   ",
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("│ ", theme.style(Token::Border)),
+                    Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                     Span::styled(
                         "KIND      ",
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("│ ", theme.style(Token::Border)),
+                    Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                     Span::styled(
                         "RETURNS                        ",
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
@@ -3399,29 +3446,28 @@ pub(crate) fn render_routine_runner(
                         crate::routine::RoutineKind::Aggregate => "AGGREGATE",
                         crate::routine::RoutineKind::Window => "WINDOW",
                     };
-                    let unicode = !presentation.glyphs.is_ascii();
                     lines.push(Line::from(vec![
                         Span::styled(cursor, row_style),
                         Span::styled(
-                            format!(
-                                "{:<11}",
-                                sanitize_for_display(&truncate_to_width(&r.schema, 11, unicode))
+                            pad_to_width(
+                                &truncate_to_width(&sanitize_for_display(&r.schema), 11, unicode),
+                                11,
                             ),
                             row_style,
                         ),
-                        Span::styled("│ ", theme.style(Token::Border)),
+                        Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                         Span::styled(
-                            format!(
-                                "{:<30}",
-                                sanitize_for_display(&truncate_to_width(&r.name, 30, unicode))
+                            pad_to_width(
+                                &truncate_to_width(&sanitize_for_display(&r.name), 30, unicode),
+                                30,
                             ),
                             row_style,
                         ),
-                        Span::styled("│ ", theme.style(Token::Border)),
+                        Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                         Span::styled(format!("{:<10}", kind_str), row_style),
-                        Span::styled("│ ", theme.style(Token::Border)),
+                        Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                         Span::styled(
-                            sanitize_for_display(&truncate_to_width(&r.return_type, 30, unicode)),
+                            truncate_to_width(&sanitize_for_display(&r.return_type), 30, unicode),
                             row_style,
                         ),
                     ]));
@@ -3454,18 +3500,25 @@ pub(crate) fn render_routine_runner(
             lines.push(Line::from(vec![
                 Span::styled("Target: ", theme.style(Token::Muted)),
                 Span::styled(
-                    format!("{}.{}", r.schema, r.name),
+                    format!(
+                        "{}.{}",
+                        sanitize_for_display(&r.schema),
+                        sanitize_for_display(&r.name)
+                    ),
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled("  Mode: ", theme.style(Token::Muted)),
                 rollback_span,
             ]));
             lines.push(Line::from(Span::styled(
-                format!("Signature: {}", r.display_signature()),
+                format!(
+                    "Signature: {}",
+                    sanitize_for_display(&r.display_signature())
+                ),
                 theme.style(Token::Text),
             )));
             lines.push(Line::from(Span::styled(
-                "─────────────────────────────────────────────────────────────────",
+                rule_line(usize::from(body_area.width).min(65)),
                 theme.style(Token::Border),
             )));
 
@@ -3496,16 +3549,22 @@ pub(crate) fn render_routine_runner(
                     };
                     lines.push(Line::from(vec![
                         Span::styled(cursor, style),
-                        Span::styled(format!("{:<16}", p.name), style),
                         Span::styled(
-                            format!("({:?} {}) = ", p.mode, p.data_type),
+                            pad_to_width(
+                                &truncate_to_width(&sanitize_for_display(&p.name), 16, unicode),
+                                16,
+                            ),
+                            style,
+                        ),
+                        Span::styled(
+                            format!("({:?} {}) = ", p.mode, sanitize_for_display(&p.data_type)),
                             theme.style(Token::Muted),
                         ),
                         Span::styled(
                             if val.is_empty() {
-                                "<NULL / empty>"
+                                "<NULL / empty>".to_owned()
                             } else {
-                                val
+                                sanitize_for_display(val)
                             },
                             if val.is_empty() {
                                 theme.style(Token::Muted)
@@ -3520,7 +3579,7 @@ pub(crate) fn render_routine_runner(
             let call_sql = crate::routine::build_routine_call_sql(r, &state.args);
             lines.push(Line::from(vec![
                 Span::styled("Generated SQL: ", theme.style(Token::Muted)),
-                Span::styled(call_sql, theme.style(Token::Focus)),
+                Span::styled(sanitize_for_display(&call_sql), theme.style(Token::Focus)),
             ]));
 
             if state.executing {
@@ -3530,7 +3589,7 @@ pub(crate) fn render_routine_runner(
                 )));
             } else if let Some(res) = &state.last_result {
                 lines.push(Line::from(Span::styled(
-                    "─────────────────────────────────────────────────────────────────",
+                    rule_line(usize::from(body_area.width).min(65)),
                     theme.style(Token::Border),
                 )));
                 lines.push(Line::from(vec![
@@ -3550,14 +3609,18 @@ pub(crate) fn render_routine_runner(
                 for notice in &res.notices {
                     lines.push(Line::from(vec![
                         Span::styled(
-                            format!("  [{}] ", notice.severity),
+                            format!("  [{}] ", sanitize_for_display(&notice.severity)),
                             theme.style(Token::Warning),
                         ),
-                        Span::styled(&notice.message, theme.style(Token::Text)),
+                        Span::styled(
+                            sanitize_for_display(&notice.message),
+                            theme.style(Token::Text),
+                        ),
                     ]));
                 }
+                let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
-                    let formatted = row.join(" │ ");
+                    let formatted = sanitize_for_display(&row.join(&joiner));
                     lines.push(Line::from(Span::styled(
                         format!("  ROW: {formatted}"),
                         theme.style(Token::Text),
@@ -3586,7 +3649,11 @@ pub(crate) fn render_routine_runner(
             lines.push(Line::from(vec![
                 Span::styled("Profiling Target: ", theme.style(Token::Muted)),
                 Span::styled(
-                    format!("{}.{}", r.schema, r.name),
+                    format!(
+                        "{}.{}",
+                        sanitize_for_display(&r.schema),
+                        sanitize_for_display(&r.name)
+                    ),
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                 ),
             ]));
@@ -3616,12 +3683,15 @@ pub(crate) fn render_routine_runner(
                     ),
                 ]));
                 lines.push(Line::from(Span::styled(
-                    "─────────────────────────────────────────────────────────────────",
+                    rule_line(usize::from(body_area.width).min(65)),
                     theme.style(Token::Border),
                 )));
                 if prof.findings.is_empty() {
+                    let ok_prefix = if unicode { "\u{2713}" } else { "[ok]" };
                     lines.push(Line::from(Span::styled(
-                        "✓ No issues, warnings, or anti-patterns detected in routine.",
+                        format!(
+                            "{ok_prefix} No issues, warnings, or anti-patterns detected in routine."
+                        ),
                         theme.style(Token::Success),
                     )));
                 } else {
@@ -3646,28 +3716,37 @@ pub(crate) fn render_routine_runner(
                             Span::styled(
                                 format!(
                                     "{}:{} ",
-                                    f.code,
+                                    sanitize_for_display(&f.code),
                                     f.line.map(|l| format!("line {l}")).unwrap_or_default()
                                 ),
                                 theme.style(Token::Muted),
                             ),
-                            Span::styled(&f.message, theme.style(Token::Text)),
+                            Span::styled(
+                                sanitize_for_display(&f.message),
+                                theme.style(Token::Text),
+                            ),
                         ]));
                         if let Some(stmt) = &f.statement {
                             lines.push(Line::from(Span::styled(
-                                format!("     Statement: {stmt}"),
+                                format!("     Statement: {}", sanitize_for_display(stmt)),
                                 theme.style(Token::Muted),
                             )));
                         }
                     }
                 }
                 if !prof.routine.source.is_empty() {
+                    let dash = hairline_rule(presentation);
+                    let hdr = " Routine Source Definition ";
+                    let trail = usize::from(body_area.width).saturating_sub(hdr.len() + 3);
                     lines.push(Line::from(Span::styled(
-                        "─── Routine Source Definition ─────────────────────────────────────",
+                        format!("{}{}{}", dash.repeat(3), hdr, dash.repeat(trail.min(37))),
                         theme.style(Token::Border),
                     )));
                     for line in prof.routine.source.lines().take(10) {
-                        lines.push(Line::from(Span::styled(line, theme.style(Token::Text))));
+                        lines.push(Line::from(Span::styled(
+                            sanitize_for_display(line),
+                            theme.style(Token::Text),
+                        )));
                     }
                 }
             } else {
@@ -3797,7 +3876,14 @@ pub(crate) fn render_maintenance_ops(
                 theme.style(Token::Muted)
             },
         ),
-        Span::styled(" │ ", theme.style(Token::Border)),
+        Span::styled(
+            if presentation.glyphs.is_ascii() {
+                " | "
+            } else {
+                " \u{2502} "
+            },
+            theme.style(Token::Border),
+        ),
         Span::styled(
             if state.step == crate::app::model::MaintenanceOpsStep::Maintain {
                 " [2] Maintenance Runner "
@@ -3810,7 +3896,14 @@ pub(crate) fn render_maintenance_ops(
                 theme.style(Token::Muted)
             },
         ),
-        Span::styled(" │ ", theme.style(Token::Border)),
+        Span::styled(
+            if presentation.glyphs.is_ascii() {
+                " | "
+            } else {
+                " \u{2502} "
+            },
+            theme.style(Token::Border),
+        ),
         Span::styled(
             if state.step == crate::app::model::MaintenanceOpsStep::Progress {
                 " [3] Live Progress Telemetry "
@@ -3843,16 +3936,33 @@ pub(crate) fn render_maintenance_ops(
                     channel_str,
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("  │  Target: ", theme.style(Token::Muted)),
-                Span::styled(&state.channel_input, theme.style(Token::Focus)),
-                Span::styled("  │  Total Received: ", theme.style(Token::Muted)),
+                Span::styled(
+                    if presentation.glyphs.is_ascii() {
+                        "  |  Target: "
+                    } else {
+                        "  \u{2502}  Target: "
+                    },
+                    theme.style(Token::Muted),
+                ),
+                Span::styled(
+                    sanitize_for_display(&state.channel_input),
+                    theme.style(Token::Focus),
+                ),
+                Span::styled(
+                    if presentation.glyphs.is_ascii() {
+                        "  |  Total Received: "
+                    } else {
+                        "  \u{2502}  Total Received: "
+                    },
+                    theme.style(Token::Muted),
+                ),
                 Span::styled(
                     state.notifications.len().to_string(),
                     theme.style(Token::Info),
                 ),
             ]));
             lines.push(Line::from(Span::styled(
-                "─".repeat(usize::from(body_area.width)),
+                hairline_rule(presentation).repeat(usize::from(body_area.width)),
                 theme.style(Token::Border),
             )));
 
@@ -3980,7 +4090,7 @@ pub(crate) fn render_maintenance_ops(
                 Span::styled("  (Press [p] to toggle)", theme.style(Token::Muted)),
             ]));
             lines.push(Line::from(Span::styled(
-                "─".repeat(usize::from(body_area.width)),
+                hairline_rule(presentation).repeat(usize::from(body_area.width)),
                 theme.style(Token::Border),
             )));
             lines.push(Line::from(vec![
@@ -4040,7 +4150,7 @@ pub(crate) fn render_maintenance_ops(
                 ),
             ]));
             lines.push(Line::from(Span::styled(
-                "─".repeat(usize::from(body_area.width)),
+                hairline_rule(presentation).repeat(usize::from(body_area.width)),
                 theme.style(Token::Border),
             )));
 
@@ -4174,8 +4284,13 @@ pub(crate) fn render_query_performance(
 
     ratatui::widgets::Clear.render(modal_area, buf);
 
+    let dot = if presentation.glyphs.is_ascii() {
+        "|"
+    } else {
+        "\u{00b7}"
+    };
     let title = format!(
-        " {} QUERY PERFORMANCE FORENSICS · PG_STAT_STATEMENTS ",
+        " {} QUERY PERFORMANCE FORENSICS {dot} PG_STAT_STATEMENTS ",
         presentation.icon(Icon::Database),
     );
     overlay_block(title, presentation).render(modal_area, buf);
@@ -4321,7 +4436,7 @@ pub(crate) fn render_query_performance(
             let detail_area = body_split[2];
 
             // Render horizontal split rule
-            let sep = "─".repeat(split_rule_area.width as usize);
+            let sep = hairline_rule(presentation).repeat(split_rule_area.width as usize);
             Paragraph::new(Line::from(Span::styled(sep, theme.style(Token::Border))))
                 .render(split_rule_area, buf);
 
@@ -4429,15 +4544,20 @@ pub(crate) fn render_query_performance(
             // Detail Area: Detailed Telemetry for Selected Entry
             if let Some(entry) = state.selected_entry() {
                 let mut detail_lines = Vec::new();
+                let sep_dot = if presentation.glyphs.is_ascii() {
+                    " | "
+                } else {
+                    " \u{00b7} "
+                };
                 let timing_row = format!(
-                    "TIMING: min={} · max={} · mean={} · stddev={}",
+                    "TIMING: min={}{sep_dot}max={}{sep_dot}mean={}{sep_dot}stddev={}",
                     crate::perf::format_duration_ms(entry.min_exec_time_ms),
                     crate::perf::format_duration_ms(entry.max_exec_time_ms),
                     crate::perf::format_duration_ms(entry.mean_exec_time_ms),
                     crate::perf::format_duration_ms(entry.stddev_exec_time_ms),
                 );
                 let io_row = format!(
-                    "BLOCK I/O: hit={} · read={} · dirtied={} · written={}",
+                    "BLOCK I/O: hit={}{sep_dot}read={}{sep_dot}dirtied={}{sep_dot}written={}",
                     entry.shared_blks_hit,
                     entry.shared_blks_read,
                     entry.shared_blks_dirtied,
@@ -4579,8 +4699,13 @@ pub(crate) fn render_index_advisor(
 
     ratatui::widgets::Clear.render(modal_area, buf);
 
+    let dot = if presentation.glyphs.is_ascii() {
+        "|"
+    } else {
+        "\u{00b7}"
+    };
     let title = format!(
-        " {} INDEX ADVISOR & BLOAT FORENSICS · HYPOPG ",
+        " {} INDEX ADVISOR & BLOAT FORENSICS {dot} HYPOPG ",
         presentation.icon(Icon::Database),
     );
     overlay_block(title, presentation).render(modal_area, buf);
@@ -4714,7 +4839,7 @@ pub(crate) fn render_index_advisor(
         let split_rule_area = body_split[1];
         let detail_area = body_split[2];
 
-        let sep = "─".repeat(split_rule_area.width as usize);
+        let sep = hairline_rule(presentation).repeat(split_rule_area.width as usize);
         Paragraph::new(Line::from(Span::styled(sep, theme.style(Token::Border))))
             .render(split_rule_area, buf);
 
@@ -5435,7 +5560,7 @@ pub(crate) fn render_wal_observability(
                 let rule_area = rows[1];
                 let freeze_area = rows[2];
 
-                let sep = "─".repeat(rule_area.width as usize);
+                let sep = hairline_rule(presentation).repeat(rule_area.width as usize);
                 Paragraph::new(Line::from(Span::styled(sep, theme.style(Token::Border))))
                     .render(rule_area, buf);
 
@@ -6004,6 +6129,12 @@ pub(crate) fn render_connection_pool(
                 let empty = bar_width.saturating_sub(filled_clamped);
                 let progress_bar = format!("[{}{}]", "=".repeat(filled_clamped), ".".repeat(empty));
 
+                let bullet = if presentation.glyphs.is_ascii() {
+                    "-"
+                } else {
+                    "\u{2022}"
+                };
+
                 let lines = vec![
                     Line::from(vec![
                         Span::styled(
@@ -6064,15 +6195,24 @@ pub(crate) fn render_connection_pool(
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     )]),
                     Line::from(vec![
-                        Span::styled("  • Active Query Executing:    ", theme.style(Token::Muted)),
+                        Span::styled(
+                            format!("  {bullet} Active Query Executing:    "),
+                            theme.style(Token::Muted),
+                        ),
                         Span::styled(format!("{}", s.active), theme.style(Token::Text)),
                     ]),
                     Line::from(vec![
-                        Span::styled("  • Idle (Outside Transaction):", theme.style(Token::Muted)),
+                        Span::styled(
+                            format!("  {bullet} Idle (Outside Transaction):"),
+                            theme.style(Token::Muted),
+                        ),
                         Span::styled(format!("{}", s.idle), theme.style(Token::Text)),
                     ]),
                     Line::from(vec![
-                        Span::styled("  • Idle in Open Transaction:  ", theme.style(Token::Muted)),
+                        Span::styled(
+                            format!("  {bullet} Idle in Open Transaction:  "),
+                            theme.style(Token::Muted),
+                        ),
                         Span::styled(
                             format!("{}", s.idle_in_transaction),
                             if s.idle_in_transaction > 0 {
@@ -6083,7 +6223,10 @@ pub(crate) fn render_connection_pool(
                         ),
                     ]),
                     Line::from(vec![
-                        Span::styled("  • Idle in Aborted Xact:      ", theme.style(Token::Muted)),
+                        Span::styled(
+                            format!("  {bullet} Idle in Aborted Xact:      "),
+                            theme.style(Token::Muted),
+                        ),
                         Span::styled(
                             format!("{}", s.idle_in_transaction_aborted),
                             if s.idle_in_transaction_aborted > 0 {
@@ -6094,7 +6237,10 @@ pub(crate) fn render_connection_pool(
                         ),
                     ]),
                     Line::from(vec![
-                        Span::styled("  • Fastpath / Disabled Slots: ", theme.style(Token::Muted)),
+                        Span::styled(
+                            format!("  {bullet} Fastpath / Disabled Slots: "),
+                            theme.style(Token::Muted),
+                        ),
                         Span::styled(
                             format!("{}/{}", s.fastpath, s.disabled),
                             theme.style(Token::Text),
@@ -13212,14 +13358,16 @@ pub(crate) fn render_find_replace(
         .min(anchor.width);
     let content_width = usize::from(width.saturating_sub(2));
 
-    let keycap_pairs = [
-        ("Enter/Up", "match"),
-        ("Tab", "field"),
-        ("Alt+C", "case"),
-        ("Alt+R", "one"),
-        ("Alt+A", "all"),
-        ("Esc", "close"),
-    ];
+    let show_replace = model
+        .find_replace
+        .as_ref()
+        .is_some_and(|fr| fr.show_replace);
+    let mut keycap_pairs = vec![("Enter/Up", "match"), ("Tab", "field"), ("Alt+C", "case")];
+    if show_replace {
+        keycap_pairs.push(("Alt+R", "one"));
+        keycap_pairs.push(("Alt+A", "all"));
+    }
+    keycap_pairs.push(("Esc", "close"));
     let mut hint_lines: Vec<Line<'static>> = Vec::new();
     let mut current_spans: Vec<Span<'static>> = Vec::new();
     let mut current_used = 0usize;

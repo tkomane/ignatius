@@ -1170,6 +1170,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         wal.report = Some(report);
+                        wal.move_selection(0);
                         wal.status_message = None;
                     }
                     Err(diag) => {
@@ -1189,6 +1190,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         pool.report = Some(report);
+                        pool.move_selection(0);
                         pool.status_message = None;
                     }
                     Err(diag) => {
@@ -1208,6 +1210,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         mask.report = Some(report);
+                        mask.move_selection(0);
                         mask.status_message = None;
                     }
                     Err(diag) => {
@@ -1229,6 +1232,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         let plan = graph.compute_sync_plan();
                         sync.plan = Some(plan);
                         sync.graph = Some(graph);
+                        sync.move_selection(0);
                         sync.status_message = None;
                     }
                     Err(diag) => {
@@ -1251,6 +1255,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(tables) => {
                         seed_state.tables = tables;
                         seed_state.regenerate();
+                        seed_state.move_selection(0);
                         seed_state.status_message = None;
                     }
                     Err(diag) => {
@@ -1272,6 +1277,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         rep.report = Some(report);
+                        rep.move_selection(0);
                         rep.status_message = None;
                     }
                     Err(diag) => {
@@ -1293,6 +1299,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 match *result {
                     Ok(report) => {
                         cfg.report = Some(report);
+                        cfg.move_selection(0);
                         cfg.status_message = None;
                     }
                     Err(diag) => {
@@ -1530,6 +1537,16 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     ));
                 }
                 Err(diagnostic) => {
+                    if diagnostic.kind == crate::diagnostics::DiagnosticKind::Connection
+                        && let ConnectionState::Connected(info) =
+                            std::mem::replace(&mut model.connection, ConnectionState::Disconnected)
+                    {
+                        model.connection = ConnectionState::Lost { info };
+                    } else if model.transaction == crate::query::result::TransactionState::Open
+                        && diagnostic.kind == crate::diagnostics::DiagnosticKind::Query
+                    {
+                        model.transaction = crate::query::result::TransactionState::Failed;
+                    }
                     model.error = Some(diagnostic);
                     model.error_expanded = false;
                 }
@@ -1885,7 +1902,7 @@ fn switch_theme_action(model: &mut Model) -> Vec<Effect> {
         || model.setup.is_some()
         || model.palette.is_some()
         || model.help_open
-        || pane_input_owned(model)
+        || theme_switch_blocked_by_overlay(model)
     {
         return Vec::new();
     }
@@ -1926,7 +1943,7 @@ fn switch_theme_action(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
-fn pane_input_owned(model: &Model) -> bool {
+fn theme_switch_blocked_by_overlay(model: &Model) -> bool {
     model.notice_details.is_some()
         || model.inspector.is_some()
         || model.definition.is_some()
@@ -1937,13 +1954,32 @@ fn pane_input_owned(model: &Model) -> bool {
         || model.import_wizard.is_some()
         || model.routine_runner.is_some()
         || model.maintenance_ops.is_some()
-        || model.query_bench.is_some()
-        || model.schema_snapshot.is_some()
-        || model.sql_runbook.is_some()
         || model.completion.menu.is_some()
         || model.find_replace.is_some()
         || model.tree.filtering
         || model.result_filtering
+}
+
+fn pane_input_owned(model: &Model) -> bool {
+    theme_switch_blocked_by_overlay(model)
+        || model.query_performance.is_some()
+        || model.index_advisor.is_some()
+        || model.wal_observability.is_some()
+        || model.connection_pool.is_some()
+        || model.data_masking.is_some()
+        || model.data_sync.is_some()
+        || model.synthetic_seed.is_some()
+        || model.snippet_library.is_some()
+        || model.lint_findings.is_some()
+        || model.logical_replication.is_some()
+        || model.cluster_config.is_some()
+        || model.data_browser.is_some()
+        || model.plan_diff.is_some()
+        || model.result_analytics.is_some()
+        || model.result_diff.is_some()
+        || model.query_bench.is_some()
+        || model.schema_snapshot.is_some()
+        || model.sql_runbook.is_some()
 }
 
 fn quit(model: &mut Model) -> Vec<Effect> {
@@ -2227,7 +2263,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         // that means the rows; anywhere else it means the object tree.
         Action::StartFilter if model.plan.is_visible() => Vec::new(),
         Action::StartFilter if model.focus == Focus::Results => {
-            model.result_filtering = true;
+            if model.phase.is_busy() {
+                model.buffer_notice =
+                    Some("Query running; cancel or wait before filtering results.".to_string());
+            } else if model.transaction == crate::query::result::TransactionState::Failed {
+                model.buffer_notice =
+                    Some("Transaction failed; run ROLLBACK before filtering results.".to_string());
+            } else if model.visible_result().is_none() {
+                model.buffer_notice =
+                    Some("Run a query with rows before filtering results.".to_string());
+            } else {
+                model.result_filtering = true;
+            }
             Vec::new()
         }
         Action::StartFilter => {
@@ -2427,9 +2474,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenHistory => {
-            model.palette = Some(crate::app::palette::Palette::from_history_entries(
-                &model.history,
-            ));
+            if model.history_disabled {
+                model.buffer_notice = Some(
+                    "History is disabled in configuration (history.enabled = false).".to_owned(),
+                );
+            } else {
+                model.palette = Some(crate::app::palette::Palette::from_history_entries(
+                    &model.history,
+                ));
+            }
             Vec::new()
         }
         Action::ToggleHistoryRecording => {
@@ -2850,10 +2903,12 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Move(Direction::Up) | Action::FindPrevMatch => {
             find_prev_match(model);
         }
+        Action::Cancel if model.phase.is_busy() => return cancel_query(model),
         Action::FindReplaceCurrent => {
-            let Some((query, replacement, case_sensitive, active_match)) =
+            let Some((show_replace, query, replacement, case_sensitive, active_match)) =
                 model.find_replace.as_ref().map(|fr| {
                     (
+                        fr.show_replace,
                         fr.query.clone(),
                         fr.replacement.clone(),
                         fr.case_sensitive,
@@ -2863,7 +2918,7 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             else {
                 return Vec::new();
             };
-            if query.is_empty() {
+            if !show_replace || query.is_empty() {
                 return Vec::new();
             }
             let (matches, _) = model.editor.find_matches(&query, case_sensitive);
@@ -2897,14 +2952,19 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::FindReplaceAll => {
-            let Some((query, replacement, case_sensitive)) = model
-                .find_replace
-                .as_ref()
-                .map(|fr| (fr.query.clone(), fr.replacement.clone(), fr.case_sensitive))
+            let Some((show_replace, query, replacement, case_sensitive)) =
+                model.find_replace.as_ref().map(|fr| {
+                    (
+                        fr.show_replace,
+                        fr.query.clone(),
+                        fr.replacement.clone(),
+                        fr.case_sensitive,
+                    )
+                })
             else {
                 return Vec::new();
             };
-            if query.is_empty() {
+            if !show_replace || query.is_empty() {
                 return Vec::new();
             }
             let mut count = 0usize;
@@ -3181,6 +3241,8 @@ fn definition_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 1
             };
             if let Some(open) = model.definition.as_mut() {
+                let max = open.line_count().saturating_sub(height);
+                open.scroll = open.scroll.min(max);
                 for _ in 0..step {
                     open.scroll_down(height);
                 }
@@ -3193,6 +3255,8 @@ fn definition_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 1
             };
             if let Some(open) = model.definition.as_mut() {
+                let max = open.line_count().saturating_sub(height);
+                open.scroll = open.scroll.min(max);
                 for _ in 0..step {
                     open.scroll_up();
                 }
@@ -7612,7 +7676,17 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
                 .selected_row()
                 .and_then(|row| model.tree.node(&row.path))
                 .and_then(|node| match &node.kind {
-                    crate::app::tree::NodeKind::Schema(summary) => Some(summary.name.clone()),
+                    crate::app::tree::NodeKind::Schema(summary) => {
+                        if summary
+                            .name
+                            .chars()
+                            .any(|ch| ch.is_whitespace() || ch == ',' || ch == '"')
+                        {
+                            Some(crate::query::quote_identifier(&summary.name))
+                        } else {
+                            Some(summary.name.clone())
+                        }
+                    }
                     _ => None,
                 })
         })
@@ -9312,6 +9386,22 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             palette.move_selection(1);
             Vec::new()
         }
+        Action::MovePage(Direction::Up) => {
+            palette.move_selection(-10);
+            Vec::new()
+        }
+        Action::MovePage(Direction::Down) => {
+            palette.move_selection(10);
+            Vec::new()
+        }
+        Action::MoveBufferStart | Action::MoveLineStart => {
+            palette.selected = 0;
+            Vec::new()
+        }
+        Action::MoveBufferEnd | Action::MoveLineEnd => {
+            palette.move_selection((isize::MAX / 2).max(1));
+            Vec::new()
+        }
         Action::Activate => {
             let reviewed = palette.purpose.lists_saved_queries()
                 || matches!(
@@ -9392,9 +9482,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(crate::app::palette::PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);
                     edit_editor(model, |editor| {
-                        for ch in text.chars() {
-                            editor.insert(ch);
-                        }
+                        let _ = editor.insert_paste(&text);
                     });
                     Vec::new()
                 }
@@ -9610,7 +9698,10 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         model.paste_notice = None;
         return Vec::new();
     }
-    if model.inspector.is_some() || model.definition.is_some() || model.setup.is_some() {
+    if model.inspector.is_some()
+        || model.definition.is_some()
+        || crate::ui::widgets::overlay_blocks_panes(model)
+    {
         model.paste_notice = Some(PasteNotice::Ignored);
         model.format_notice = None;
         return Vec::new();

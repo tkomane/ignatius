@@ -16015,6 +16015,128 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
 }
 
 #[test]
+fn qa_state_guards_double_click_search_path_and_palette_undo_hold() {
+    // 1. OpenHistory is blocked when --no-history / history_disabled is active.
+    let mut model = Model::new(20);
+    model.history_disabled = true;
+    assert!(update(&mut model, Message::Action(Action::OpenHistory)).is_empty());
+    assert!(model.palette.is_none());
+
+    // 2. Paste is blocked while a blocking overlay is open.
+    let mut paste_model = Model::new(20);
+    paste_model.help_open = true;
+    assert!(update(&mut paste_model, Message::Pasted("SELECT 99;".into())).is_empty());
+    assert_eq!(paste_model.editor.text(), "");
+
+    // 3. Find vs FindReplace actions respect show_replace == false and Cancel cancels busy query.
+    let mut fr_model = Model::new(20);
+    fr_model.editor.set_text("SELECT alpha;");
+    fr_model.find_replace = Some(crate::app::model::FindReplaceState {
+        query: "alpha".into(),
+        replacement: "beta".into(),
+        show_replace: false,
+        active_field: crate::app::model::FindReplaceField::Find,
+        case_sensitive: false,
+        active_match: 0,
+    });
+    assert!(update(&mut fr_model, Message::Action(Action::FindReplaceCurrent)).is_empty());
+    assert_eq!(fr_model.editor.text(), "SELECT alpha;");
+    fr_model.phase = QueryPhase::Running {
+        job: JobId(91),
+        statements: 1,
+    };
+    assert_eq!(
+        update(&mut fr_model, Message::Action(Action::Cancel)),
+        vec![Effect::Cancel { job: JobId(91) }]
+    );
+
+    // 4. StartFilter in Results without rows gives a notice instead of stuck empty filter input.
+    let mut filter_model = Model::new(20);
+    filter_model.focus = Focus::Results;
+    assert!(update(&mut filter_model, Message::Action(Action::StartFilter)).is_empty());
+    assert!(!filter_model.result_filtering);
+    assert!(filter_model.buffer_notice.is_some());
+
+    // 5. begin_set_search_path quotes schema names containing spaces/commas; failed SearchPath transitions state.
+    let mut sp_model = Model::new(20);
+    sp_model.connection = ConnectionState::Connected(session());
+    sp_model
+        .tree
+        .set_schemas(vec![crate::postgres::metadata::SchemaSummary {
+            name: "my schema".into(),
+            usable: true,
+            counts: BTreeMap::new(),
+        }]);
+    sp_model.focus = Focus::Objects;
+    sp_model.tree.selected = 0;
+    assert!(update(&mut sp_model, Message::Action(Action::SetSearchPath)).is_empty());
+    let prompt = sp_model
+        .name_prompt
+        .as_mut()
+        .expect("search_path prompt opened");
+    assert_eq!(prompt.typed, "\"my schema\"");
+    prompt.typed = "\"my schema\", public".into();
+    let expected_gen = sp_model.connection_generation;
+    let sp_effects = update(&mut sp_model, Message::Action(Action::Activate));
+    assert_eq!(
+        sp_effects,
+        vec![Effect::SetSearchPath {
+            generation: expected_gen,
+            schemas: vec!["my schema".into(), "public".into()],
+        }]
+    );
+    update(
+        &mut sp_model,
+        Message::SearchPathUpdated {
+            generation: expected_gen,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Connection,
+                "lost",
+                "dropped",
+            ))),
+        },
+    );
+    assert!(matches!(sp_model.connection, ConnectionState::Lost { .. }));
+
+    // 6. Double-clicking column 2 of a 4-column result opens the inspector on column 2 cleanly.
+    let mut grid_model = with_grid(
+        &["c0", "c1", "c2", "c3"],
+        &[&[
+            Cell::Text("r0c0".into()),
+            Cell::Text("r0c1".into()),
+            Cell::Text("r0c2".into()),
+            Cell::Text("r0c3".into()),
+        ]],
+    );
+    grid_model.size = (120, 40);
+    let (cx, cy) = find_region(&grid_model, |r| {
+        r == Region::ResultsCell { row: 0, column: 2 }
+    });
+    update(&mut grid_model, mouse_down(cx, cy));
+    grid_model.advance_mouse_clock(Duration::from_millis(100));
+    update(&mut grid_model, mouse_down(cx, cy));
+    assert!(grid_model.inspector.is_some());
+    assert_eq!(grid_model.selected_column, 2);
+
+    // 7. Palette Insert executes in one undoable edit.
+    let mut pal_model = Model::new(20);
+    pal_model.focus = Focus::Editor;
+    pal_model.palette = Some(crate::app::palette::Palette::over_commands(
+        vec![crate::app::palette::PaletteEntry {
+            label: "Insert SELECT".into(),
+            detail: String::new(),
+            group: "Dependencies",
+            command: crate::app::palette::PaletteCommand::Insert("SELECT 42".into()),
+        }],
+        "Focus: Editor.",
+    ));
+    update(&mut pal_model, Message::Action(Action::Activate));
+    assert_eq!(pal_model.editor.text(), "SELECT 42");
+    update(&mut pal_model, Message::Action(Action::Undo));
+    assert_eq!(pal_model.editor.text(), "");
+}
+
+#[test]
 fn studio_tuner_live_previews_skip_defaults_reopen_and_quit_cleanly() {
     use crate::app::setup::{FontInstallStatus, SetupPhase, SetupStep, UiPreferencesPatch};
     use crate::config::{Density, GlyphMode, ThemeChoice, ThemeSelection};
