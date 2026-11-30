@@ -125,6 +125,13 @@ constraint and routine as the server sent them. Constraint object context is
 shown before that expandable section, and JSON retains the numeric position,
 statement number, object fields, and technical array without embedding SQL.
 
+`Connection lost - query outcome unknown` means Ignatius cannot determine
+whether the interrupted statement took effect. Results from statements that
+finished earlier remain available, along with the SQLSTATE if PostgreSQL
+delivered one. A local refusal to retain an oversized result can also happen
+after a write has run. Check the database for the write's effects before
+running the statement again.
+
 ## Reading and reporting a result-grid view
 
 The interactive result grid is a local view over retained rows. Its sort is

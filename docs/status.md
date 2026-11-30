@@ -17,6 +17,11 @@ before trusting anything else.
   at two sizes for visual inspection.
 - Local `xtask verify` and `xtask security` passed. The database checks used
   plain TCP and verified TLS. The local Unix-socket fixture was unset.
+- Merged as `f1651ae`. All 17 executed CI jobs and three CodeQL analyses
+  passed on that commit. The scheduled fixture-drift job was skipped.
+  [PR #216](https://github.com/tkomane/ignatius/pull/216)
+  [CI](https://github.com/tkomane/ignatius/actions/runs/46500924348)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/46500924466)
 
 ## Portable SQL completion shortcut (`012`) - 30 November 2026
 
@@ -32,6 +37,11 @@ before trusting anything else.
 - The SIGTERM test now waits for the chord guide in the reconstructed screen.
   Local `xtask verify` and `xtask security` passed, with PostgreSQL 18.7 over
   plain TCP and verified TLS. The local Unix-socket fixture was unset.
+- Merged as `c159c53`. All 17 executed CI jobs and three CodeQL analyses
+  passed on that commit. The scheduled fixture-drift job was skipped.
+  [PR #215](https://github.com/tkomane/ignatius/pull/215)
+  [CI](https://github.com/tkomane/ignatius/actions/runs/46493962521)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/46493962656)
 
 ## Guided psql editing and workbench QA (`076`) - 30 November 2026
 
@@ -55,8 +65,13 @@ before trusting anything else.
   oversized write results. [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
 - The local `xtask verify` and `xtask security` gates passed, including
   PostgreSQL 18.7 over plain TCP and verified TLS. The local Unix-socket
-  test was skipped because its URI was unset. Hosted socket coverage is a
-  required merge check.
+  test was skipped because its URI was unset.
+- Merged as `b9970a7`. All 17 executed CI jobs and three CodeQL analyses
+  passed on that commit, including the hosted Linux Unix-socket gate.
+  The scheduled fixture-drift job was skipped.
+  [PR #214](https://github.com/tkomane/ignatius/pull/214)
+  [CI](https://github.com/tkomane/ignatius/actions/runs/46484316093)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/46484316107)
 
 ## First-Run Studio Preference Tuner & Offline Font Setup (`075`) - 30 November 2026
 
@@ -82,6 +97,8 @@ before trusting anything else.
   Linux. All 21 executed PR checks and all 20 executed checks on the merge
   commit passed. The scheduled fixture-drift job was skipped.
   [PR #213](https://github.com/tkomane/ignatius/pull/213)
+  [CI](https://github.com/tkomane/ignatius/actions/runs/46476539882)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/46476539813)
 
 ## Wave 124 - M28: Offline history search/stats/export, TUI preview, and M26-M28 docs sync - 28 November 2026
 
@@ -4511,9 +4528,9 @@ visible candidate lists.
 The editor offers keywords, schema objects, relations, functions, columns,
 aliases and CTEs at the cursor; acceptance quotes identifiers and is one undo
 step, while dismissal leaves the buffer and cursor unchanged. Loading, stale,
-unavailable, unreadable and bounded states are written in the UI, automatic
-popups can be disabled without removing explicit `Ctrl+Space`, and plain mode
-uses `\complete` plus `\use` without executing a partial buffer. The focused
+unavailable, unreadable and bounded states are written in the UI. Explicit
+completion remains available when automatic popups are disabled, and plain
+mode uses `\complete` plus `\use` without executing a partial buffer. The focused
 completion run, locked verifier, and live catalogue test pass against disposable
 PostgreSQL 18.4. The Unix-socket gate is explicitly skipped because its URI is
 not configured; cross-platform terminal evidence remains pending.

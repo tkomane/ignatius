@@ -69,11 +69,14 @@ combining text. The title still names the source scalar column; viewing does
 not rewrite SQL, wrap it into new source lines or create undo entries.
 
 **Completion menu.** A static, cursor-adjacent overlay over the editor. It
-answers `Ctrl+Space` with the current scope, candidate kind, schema or source,
-type/detail, visible and true counts, catalogue freshness, and the keys that
-accept, dismiss, or move. The active candidate row is highlighted by a full-width
-selection bar, and unselected candidates carry kind-based semantic colouring.
-The menu is local after the snapshot load and never changes the editor before Enter.
+opens with `Ctrl+K` followed by `Space`, from **Show schema completion** in the
+palette, or with `Ctrl+Space` when the terminal forwards it. It shows the
+current scope, candidate kind, schema or source, type/detail, visible and true
+counts, catalogue freshness, and the keys that accept, dismiss, or move. A
+full-width selection bar highlights the active candidate, while unselected
+candidates carry kind-based semantic colouring. The menu uses local suggestions
+and the loaded snapshot when available. `Enter` accepts the selection and
+`Tab` moves focus between panes.
 
 **Results pane.** Column headers, rows, and in the title the execution status and
 summary. Below the headers, the viewport range line reports position with exact

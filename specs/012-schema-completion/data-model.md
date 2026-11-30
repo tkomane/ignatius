@@ -74,7 +74,7 @@ Loading is entered by the same reload action as the object tree. A successful
 NotLoaded --ReloadObjects--> Loading
 Loading --CompletionLoaded(Ok)--> Ready(snapshot, timestamp)
 Loading --CompletionLoaded(Err)--> Unavailable(message)
-Ready/Unavailable --Ctrl+Space--> menu open (keywords plus honest status)
+Any catalogue state --Complete--> menu open (local candidates and catalogue status)
 Ready --typed char/backspace--> menu filtered locally when automatic is on
 menu open --Up/Down--> selected candidate changes
 menu open --Enter--> one quoted range replacement, menu closes
@@ -82,10 +82,11 @@ menu open --Esc--> menu closes, editor bytes unchanged
 menu open --other action--> menu closes, action is applied normally
 ```
 
-`Ctrl+Space` is explicit and therefore bypasses `enabled`. Automatic menus are
-suppressed when disabled, but typed characters remain ordinary editor edits.
-The reducer never sends an effect for a keypress that only changes completion
-filtering.
+The completion chord (`Ctrl+K` then `Space` by default), command palette, and
+direct binding dispatch explicit `Complete` in the editor, independent of
+`enabled`. The default direct binding is `Ctrl+Space` on terminals that send
+it. Disabling automatic menus leaves typed characters as ordinary editor
+edits. Completion filtering stays local to the reducer.
 
 ## Plain-mode model
 

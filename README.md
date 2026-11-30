@@ -226,12 +226,13 @@ cargo xtask db up      # disposable PostgreSQL 18 on ports 55432 and 55433
 cargo xtask run        # open Ignatius against the practice fixture
 ```
 
-Try these right after the workbench opens:
+On a fresh configuration, the Studio Preference Tuner previews the workbench
+before you save your settings. After setup, try these in the practice database:
 
 - Type `SELECT label, value FROM rendering_cases;` and press `Ctrl+R` to see `[null]`, empty text, and literal `NULL` side by side.
 - Place your cursor on `SELECT * FROM orders WHERE customer_id = 10482;` and press `Ctrl+K l` for an estimated query plan (`Esc` closes).
 - Press `Tab` into Results, pick a cell with the arrow keys, and press `Enter` to open the structured Cell Detail inspector.
-- Press `Ctrl+P`, type `Theme:`, and arrow through `atelier`, `paper`, `material`, and `field-industrial` to preview them live before pressing `Enter`. Or run `ignatius setup` (opened automatically when launching without a `config.toml`) to visually verify icons, install the bundled offline MIT-licensed Nerd Font Symbols typeface (`ignatius setup --install-font`), pick a theme, adjust layout density, and save `config.toml`.
+- Press `Ctrl+P`, type `Theme:`, and arrow through `atelier`, `paper`, `material`, and `field-industrial` to preview them live before pressing `Enter`. Choose **Tune preferences** to reopen the full tuner.
 - Press `Ctrl+K` to browse the chords, `F1` for help, and `Ctrl+Q` to quit.
 
 When you finish, `cargo xtask db down` removes the practice containers and volumes. Synthetic fixture credentials live in `docker/dev.env` and are wired automatically by `cargo xtask run`.
@@ -294,9 +295,19 @@ Multi-host lists (`host1,host2`, up to 16 endpoints) fail over sequentially alon
 
 ### Configuration Profiles (`config.toml`)
 
-Configuration lives in `~/.config/ignatius/config.toml` on Linux and macOS, or `%APPDATA%\ignatius\config.toml` on Windows. Profiles never store passwords. On the first interactive launch, the Studio Preference Tuner previews icons, themes, density, mouse support, and motion before you save. It can also install the bundled offline symbols font into your user font directory. Open it again with `ignatius setup` or choose **Tune preferences** in the command palette (`Ctrl+P` by default).
+Configuration lives in `~/.config/ignatius/config.toml` on Linux and macOS, or `%APPDATA%\ignatius\config.toml` on Windows. Profiles never store passwords.
+When a full-screen session starts without a configuration file or a pending
+crash recovery, the Studio Preference Tuner previews icons, theme, density,
+mouse support, and motion. Review the destination and settings before saving.
+Reopen it with `ignatius setup` or **Tune preferences** in the command palette
+(`Ctrl+P` by default).
 
-Press `Esc` in the first-run tuner to write the built-in defaults and continue. Use `--no-setup` or `IGNATIUS_NO_SETUP=1` to bypass first-run setup without creating a configuration file.
+Press `Esc` during the first run to choose the built-in defaults and see
+whether they were saved. On later visits, `Esc` cancels the preview.
+Use `--no-setup` or `IGNATIUS_NO_SETUP=1` to bypass first-run setup without
+creating a configuration file. Run `ignatius setup --install-font` to install
+the bundled symbols font offline, then select `nerd-font` in the tuner to use
+it. [First-run preferences and offline fonts](docs/support/compatibility.md#first-run-preferences-and-offline-fonts)
 
 ```toml
 schema_version = 1

@@ -65,8 +65,9 @@ session
   keeps no completion state on disk; keystrokes never send SQL.
 - Safe defaults: no candidate is inserted or executed without an explicit
   accept action; dismissing leaves the buffer byte-for-byte unchanged.
-- Keyboard-first and discoverable: `Ctrl+Space`, Enter, Esc, arrows, help,
-  palette/keymap descriptions, and plain `\complete` cover the paths.
+- Keyboard-first and discoverable: `Ctrl+K` then `Space`, the palette,
+  the `Ctrl+Space` alias, Enter, Esc, arrows, help, and plain `\complete`
+  cover the paths.
 - Accessible: kind, source schema, type, counts, loading, and failure are words;
   ASCII mode has no semantic dependence on colour or Unicode glyphs.
 - Cross-platform: the feature uses existing crossterm actions and ratatui
@@ -106,7 +107,7 @@ src/
 │   ├── identifiers.rs     # shared PostgreSQL identifier quoting
 │   └── highlight.rs       # shared word/keyword lexer helpers
 └── ui/
-    ├── keymap.rs          # Ctrl+Space and discoverable binding metadata
+    ├── keymap.rs          # Completion chord, direct alias and binding metadata
     └── layout.rs          # anchored completion menu in full/compact layouts
 
 docs/
