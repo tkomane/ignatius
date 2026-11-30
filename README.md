@@ -231,7 +231,7 @@ Try these right after the workbench opens:
 - Type `SELECT label, value FROM rendering_cases;` and press `Ctrl+R` to see `[null]`, empty text, and literal `NULL` side by side.
 - Place your cursor on `SELECT * FROM orders WHERE customer_id = 10482;` and press `Ctrl+K l` for an estimated query plan (`Esc` closes).
 - Press `Tab` into Results, pick a cell with the arrow keys, and press `Enter` to open the structured Cell Detail inspector.
-- Press `Ctrl+P`, type `Theme:`, and arrow through `atelier`, `paper`, `material`, and `field-industrial` to preview them live before pressing `Enter`.
+- Press `Ctrl+P`, type `Theme:`, and arrow through `atelier`, `paper`, `material`, and `field-industrial` to preview them live before pressing `Enter`. Or run `ignatius setup` (opened automatically when launching without a `config.toml`) to visually verify icons, install the bundled offline MIT-licensed Nerd Font Symbols typeface (`ignatius setup --install-font`), pick a theme, adjust layout density, and save `config.toml`.
 - Press `Ctrl+K` to browse all 58 chords, `F1` for help, and `Ctrl+Q` to quit.
 
 When you finish, `cargo xtask db down` removes the practice containers and volumes. Synthetic fixture credentials live in `docker/dev.env` and are wired automatically by `cargo xtask run`.
@@ -290,7 +290,9 @@ Multi-host lists (`host1,host2`, up to 16 endpoints) fail over sequentially alon
 
 ### Configuration Profiles (`config.toml`)
 
-Configuration lives in `~/.config/ignatius/config.toml` on Linux and macOS, or `%APPDATA%\ignatius\config.toml` on Windows. Profiles never store passwords.
+Configuration lives in `~/.config/ignatius/config.toml` on Linux and macOS, or `%APPDATA%\ignatius\config.toml` on Windows. Profiles never store passwords. On the first interactive launch, the Studio Preference Tuner previews icons, themes, density, mouse support, and motion before you save. It can also install the bundled offline symbols font into your user font directory. Open it again with `ignatius setup` or choose **Tune preferences** in the command palette (`Ctrl+P` by default).
+
+Press `Esc` in the first-run tuner to write the built-in defaults and continue. Use `--no-setup` or `IGNATIUS_NO_SETUP=1` to bypass first-run setup without creating a configuration file.
 
 ```toml
 schema_version = 1
@@ -607,7 +609,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 
 ### Themes
 
-`atelier` (warm obsidian-espresso dark), `paper` (warm archival rag-paper light), `material` (cool tonal dark), `field-industrial` (matte anodized slate), `dark` (midnight), `light` (crisp daylight), and `high-contrast` (black with 7:1+ ink). `auto` probes terminal background luminance via OSC 11, and `[theme]` lets you extend any built-in palette. Browse `Theme: ...` in `Ctrl+P` to preview any theme live inside the palette before applying it. All non-border tokens across all seven palettes pass `>= 4.5:1` contrast across all four surface tiers (`Surface`, `SurfacePane`, `SurfaceAlt`, `SurfaceOverlay`). At 16 colours or `NO_COLOR`, surface backgrounds stay transparent and words carry every distinction. See [theme tokens](docs/design/theme-tokens.md).
+`atelier` (default; warm obsidian-espresso dark), `paper` (warm archival rag-paper light), `material` (cool tonal dark), `field-industrial` (matte anodized slate), `dark` (midnight), `light` (crisp daylight), and `high-contrast` (black with 7:1+ ink). `auto` probes terminal background luminance via OSC 11, and `[theme]` lets you extend any built-in palette. Browse `Theme: ...` in `Ctrl+P` to preview any theme live inside the palette before applying it. All non-border tokens across all seven palettes pass `>= 4.5:1` contrast across all four surface tiers (`Surface`, `SurfacePane`, `SurfaceAlt`, `SurfaceOverlay`). At 16 colours or `NO_COLOR`, surface backgrounds stay transparent and words carry every distinction. See [theme tokens](docs/design/theme-tokens.md).
 
 ### Plain Mode
 

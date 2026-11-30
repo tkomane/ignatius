@@ -1,8 +1,25 @@
 # Status
 
-**Updated: 2026-11-28.** This file is the resumption point. Read it, then check
+**Updated: 2026-11-30.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## First-Run Studio Preference Tuner & Offline Font Setup (`075`) - 30 November 2026
+
+- **Feature `075` (`specs/075-first-run-studio-tuner-and-font-setup/`).**
+  Adds the 4-step interactive Studio Preference Tuner (`src/app/setup.rs`,
+  `src/ui/widgets/setup.rs`), bundled offline MIT-licensed
+  `SymbolsNerdFontMono-Regular.ttf` (`assets/fonts/`, `src/platform/font.rs`)
+  with atomic per-user installation across macOS, Linux, and Windows,
+  `ignatius setup [--install-font]`, `--no-setup` / `IGNATIUS_NO_SETUP`,
+  `Action::OpenSetup` (`tune-preferences`), Skip-writes-defaults + farewell
+  re-entry card on first launch, and live theme/glyph/density/mouse/motion
+  previews behind the modal.
+- Review requires space for the destination and the complete staged patch.
+  A pending write holds the preview, and the result card reports the actual
+  disk outcome. `--no-setup` bypasses first-run setup without writing a file.
+  Font installation preserves an occupied destination and leaves glyph
+  selection to the user. [Feature 075 tasks](../specs/075-first-run-studio-tuner-and-font-setup/tasks.md)
 
 ## Wave 124 - M28: Offline history search/stats/export, TUI preview, and M26-M28 docs sync - 28 November 2026
 

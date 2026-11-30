@@ -9,6 +9,7 @@ use std::path::Path;
 
 mod atomic;
 pub(crate) use atomic::{create_private_file, rename_noreplace, write_atomic};
+pub mod font;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod azure_cli;

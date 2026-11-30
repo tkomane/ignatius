@@ -457,6 +457,7 @@ fn send_attempt_notice(
 }
 
 /// Opens the interactive client.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     target: Option<&str>,
     connection: &ConnectionOptions,
@@ -464,17 +465,20 @@ pub fn run(
     presentation: &Presentation,
     no_history: bool,
     preload_files: &[std::path::PathBuf],
+    open_setup: bool,
+    no_setup: bool,
 ) -> Result<ExitCode, Diagnostic> {
     let mut loaded = crate::config::load(paths)?;
     // When named profiles exist and no route was typed, let the first frame ask
     // which database the person means. Explicit targets and flags retain the
     // existing pre-terminal resolution and authentication path.
-    let choose_before_connecting = crate::cli::should_open_connection_picker(
-        target,
-        connection,
-        !loaded.config.profiles.is_empty(),
-    );
-    let resolved = if choose_before_connecting {
+    let choose_before_connecting = !open_setup
+        && crate::cli::should_open_connection_picker(
+            target,
+            connection,
+            !loaded.config.profiles.is_empty(),
+        );
+    let resolved = if open_setup || choose_before_connecting {
         None
     } else {
         let (requested, args) =
@@ -580,6 +584,9 @@ pub fn run(
         preload_files,
         paths,
         recovery_enabled,
+        open_setup,
+        no_setup,
+        &mut guard,
         #[cfg(unix)]
         termination,
     ));
@@ -635,9 +642,17 @@ async fn event_loop(
     preload_files: &[std::path::PathBuf],
     paths: &Paths,
     recovery_enabled: bool,
+    open_setup: bool,
+    no_setup: bool,
+    guard: &mut crate::ui::TerminalGuard,
     #[cfg(unix)] termination: tokio::signal::unix::Signal,
 ) -> Result<ExitCode, Diagnostic> {
-    let crate::config::Loaded { config, themes, .. } = loaded;
+    let crate::config::Loaded {
+        config,
+        themes,
+        source,
+        ..
+    } = loaded;
     let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
     let mut terminal = ratatui::Terminal::new(backend).map_err(|err| {
         Diagnostic::new(
@@ -709,6 +724,14 @@ async fn event_loop(
     model.clipboard_osc52 = config.clipboard.osc52;
     model.history_disabled = !config.history.enabled;
     model.history_paused = history.is_paused();
+    model.config_path = Some(paths.config_file.clone());
+    model.unicode_capable = presentation.unicode_capable;
+    model.glyph_override = presentation.glyph_override;
+    model.mouse_enabled = config.ui.mouse;
+    model.config_has_file = source == crate::config::ConfigSource::File;
+    model.active_theme_selection = config.ui.theme;
+    model.active_glyph_mode = config.ui.glyphs;
+    model.detected_symbols_font = crate::platform::font::detected_symbols_font();
 
     // Crash recovery is a local convenience, never a silent second history
     // file: a session that has history disabled does not persist buffers.
@@ -722,6 +745,18 @@ async fn event_loop(
         }
         Ok(None) => {}
         Err(error) => model.error = Some(error),
+    }
+
+    if open_setup
+        || (source == crate::config::ConfigSource::Defaults
+            && !no_setup
+            && !presentation.plain
+            && model.recovery_banner.is_none())
+    {
+        crate::app::update::open_setup_overlay(
+            &mut model,
+            source == crate::config::ConfigSource::Defaults,
+        );
     }
     if let Some(target) = target.as_ref() {
         model.credential_provider.clone_from(&target.auth);
@@ -1534,6 +1569,61 @@ async fn event_loop(
                         entry: Box::new(entry),
                         recorded,
                     });
+                }
+                Effect::InstallNerdFontSymbols => {
+                    let setup_tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = tokio::task::spawn_blocking(
+                            crate::platform::font::install_symbols_font,
+                        )
+                        .await
+                        .unwrap_or_else(|err| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "font installation task panicked",
+                                "installing bundled Nerd Font symbols",
+                            )
+                            .likely_cause(err.to_string()))
+                        });
+                        let _ = setup_tx.send(Message::FontInstallFinished(Box::new(result)));
+                    });
+                }
+                Effect::SavePreferences { patch, skipped } => {
+                    let save_paths = paths.clone();
+                    let setup_tx = tx.clone();
+                    tokio::spawn(async move {
+                        let path = save_paths.config_file.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            if skipped && !save_paths.config_file.exists() {
+                                crate::config::store::write_template(&save_paths)
+                            } else {
+                                let mut loaded_cfg = if save_paths.config_file.exists() {
+                                    crate::config::load(&save_paths)?.config
+                                } else {
+                                    crate::config::Config::default()
+                                };
+                                patch.apply_to(&mut loaded_cfg.ui);
+                                crate::config::store::save(&save_paths, &loaded_cfg)
+                            }
+                        })
+                        .await
+                        .unwrap_or_else(|err| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "preferences save task panicked",
+                                "saving configuration",
+                            )
+                            .likely_cause(err.to_string()))
+                        });
+                        let _ = setup_tx.send(Message::PreferencesSaved {
+                            path,
+                            skipped,
+                            result: Box::new(result),
+                        });
+                    });
+                }
+                Effect::SetMouseCapture(enabled) => {
+                    let _ = guard.set_mouse(enabled);
                 }
             }
         }

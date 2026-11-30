@@ -307,8 +307,8 @@ fn typed_alias_keeps_the_definition_for_the_shared_resolver() {
 #[test]
 fn field_industrial_theme_choice_round_trips_and_is_accepted() {
     assert!(ThemeChoice::ACCEPTED.contains(&"field-industrial"));
-    assert_eq!(ThemeChoice::default(), ThemeChoice::Dark);
-    assert_eq!(Config::default().ui.theme, ThemeSelection::Dark);
+    assert_eq!(ThemeChoice::default(), ThemeChoice::Atelier);
+    assert_eq!(Config::default().ui.theme, ThemeSelection::Atelier);
 
     let config: Config = toml::from_str("[ui]\ntheme = \"field-industrial\"\n").expect("parse");
     assert_eq!(config.ui.theme, ThemeSelection::FieldIndustrial);

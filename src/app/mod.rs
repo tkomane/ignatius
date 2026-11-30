@@ -26,6 +26,7 @@ pub mod model;
 pub mod palette;
 pub mod plan;
 pub mod result_filter;
+pub mod setup;
 pub mod tree;
 pub mod update;
 

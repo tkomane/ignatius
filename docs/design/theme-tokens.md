@@ -153,7 +153,7 @@ Key surface and accent tokens:
 
 Both presets guarantee `>= 4.5:1` contrast across every non-border foreground token on all four surface tiers (`>= 11.7:1` for primary `text`/`header` on base surfaces). At `TrueColor` and `Indexed256`, `syntax-comment` (`Modifier::DIM | Modifier::ITALIC`) and `null-value` (`Modifier::ITALIC`) render in italic so editorial notes and `[null]` cells stand apart from data strings, while `Theme::surface_badge` strips both `DIM` and `ITALIC` so UI pills stay crisp and upright.
 
-`ui.theme` accepts `dark`, `light`, `high-contrast`, `field-industrial`, `material`, `atelier`, `paper`, `custom` and `auto`. When
+`ui.theme` accepts `atelier` (default when omitted), `paper`, `dark`, `light`, `high-contrast`, `field-industrial`, `material`, `custom` and `auto`. When
 `ui.theme = "auto"`, startup probes the terminal background luminance over OSC 11
 within a 100 ms deadline before entering the alternate screen, selecting `light`
 when WCAG relative luminance is at least 0.5 and falling back to `dark` without

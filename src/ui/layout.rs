@@ -31,8 +31,8 @@ use crate::ui::widgets::{
     render_plan_confirmation, render_plan_diff, render_query_bench_with_motion,
     render_query_performance, render_result_analytics, render_result_diff, render_results,
     render_routine_runner, render_schema_diagram, render_schema_diff, render_schema_snapshot,
-    render_security_audit, render_server_activity, render_snippet_library, render_sql_runbook,
-    render_synthetic_seed, render_update_review, render_update_value_prompt,
+    render_security_audit, render_server_activity, render_setup, render_snippet_library,
+    render_sql_runbook, render_synthetic_seed, render_update_review, render_update_value_prompt,
     render_wal_observability,
 };
 use ratatui::buffer::Buffer;
@@ -218,6 +218,7 @@ pub(crate) fn workbench_recedes(model: &Model) -> bool {
             || model.connection_details
             || model.palette.is_some()
             || model.notice_details.is_some()
+            || model.setup.is_some()
             || model.help_open)
 }
 
@@ -524,6 +525,20 @@ fn render_overlays(
     if let Some(prompt) = &model.name_prompt {
         render_layer(false, &mut |b| {
             render_name_prompt(prompt, presentation, area, b);
+        });
+    }
+    if let Some(setup) = &model.setup
+        && layout_mode(area) != LayoutMode::TooSmall
+    {
+        render_layer(true, &mut |b| {
+            render_setup(
+                setup,
+                &model.theme_catalog,
+                &model.keymap_snapshot,
+                presentation,
+                area,
+                b,
+            );
         });
     }
     // Topmost, because nothing else can be done until the connection is open.

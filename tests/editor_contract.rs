@@ -10,6 +10,10 @@ use ignatius::app::{Action, Direction, Effect, Message, Model, update};
 use ignatius::connection::Environment;
 use ignatius::postgres::{SessionInfo, TlsState};
 
+#[cfg(unix)]
+#[path = "support/pty_screen.rs"]
+mod pty_screen;
+
 const CORRECTED_SQL: &str = r#"SELECT
     o.id,
     o.customer_id,
@@ -165,185 +169,137 @@ ORDER BY o.created_at DESC;\
 }
 
 #[cfg(unix)]
-fn run_editor_in_pty() -> Option<String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
+fn drive_editor_in_pty(
+    child: &mut std::process::Child,
+    display: &std::path::Path,
+) -> std::io::Result<std::process::ExitStatus> {
+    use std::io::{self, Write as _};
+    use std::time::{Duration, Instant};
 
-    if Command::new("script").arg("--version").output().is_err()
-        && Command::new("script").arg("-h").output().is_err()
-    {
-        eprintln!("skipping: `script` is not available to allocate a pty");
-        return None;
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut input_sent = false;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if input_sent {
+                return Ok(status);
+            }
+            return Err(io::Error::other(format!(
+                "editor PTY exited before rendering its first frame: {status}"
+            )));
+        }
+        if Instant::now() >= deadline {
+            let phase = if input_sent {
+                "the editor did not exit after Ctrl+Q"
+            } else {
+                "the editor did not render its first frame"
+            };
+            return Err(io::Error::new(io::ErrorKind::TimedOut, phase));
+        }
+        // The quit hint comes from the painted workbench, after raw mode and
+        // the input thread are ready. Keep stdin open until script exits so
+        // EOF on the forwarding pipe cannot race the input and Ctrl+Q.
+        let ready = b"Ctrl+Q";
+        if !input_sent
+            && std::fs::read(display)?
+                .windows(ready.len())
+                .any(|bytes| bytes == ready)
+        {
+            let stdin = child
+                .stdin
+                .as_mut()
+                .ok_or_else(|| io::Error::other("editor PTY stdin is unavailable"))?;
+            stdin.write_all(&pty_input())?;
+            stdin.flush()?;
+            input_sent = true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-
-    const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
-    let binary = env!("CARGO_BIN_EXE_ignatius");
-    let inner = format!("stty rows 30 cols 100; exec {binary} connect '{UNREACHABLE}'");
-    let config_dir =
-        std::env::temp_dir().join(format!("ignatius-editor-pty-{}", std::process::id()));
-
-    let mut command = Command::new("script");
-    if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
-    } else {
-        command.args(["-q", "/dev/null", "sh", "-c", &inner]);
-    }
-
-    let mut child = command
-        .env("IGNATIUS_CONFIG_DIR", &config_dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn editor under a pty");
-
-    let mut stdin = child.stdin.take().expect("pty stdin");
-    let input = pty_input();
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(3));
-        let _ = stdin.write_all(&input);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_secs(1));
-    });
-
-    let id = child.id();
-    let guard = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(25));
-        let _ = Command::new("kill")
-            .args(["-KILL", &id.to_string()])
-            .status();
-    });
-
-    let output = child.wait_with_output().expect("wait for editor pty");
-    let _ = writer.join();
-    drop(guard);
-    let _ = std::fs::remove_dir_all(&config_dir);
-
-    assert!(
-        output.status.success(),
-        "the pty editor run did not exit cleanly: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(unix)]
-fn rendered_screen(transcript: &str, width: usize, height: usize) -> Vec<String> {
-    if width == 0 || height == 0 {
-        return Vec::new();
+fn run_editor_in_pty() -> Option<String> {
+    use std::io;
+    use std::process::{Command, Stdio};
+
+    const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
+    const INNER: &str = r#"stty sane rows 30 cols 100 && exec "$IGNATIUS_EDITOR_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_EDITOR_PTY_TARGET""#;
+    let state = tempfile::tempdir().expect("isolated editor PTY state");
+    let config_dir = state.path().join("config");
+    let data_dir = state.path().join("data");
+    std::fs::create_dir(&config_dir).expect("isolated editor config directory");
+    std::fs::create_dir(&data_dir).expect("isolated editor data directory");
+    let stdout = tempfile::NamedTempFile::new_in(state.path()).expect("private PTY display");
+    let stderr = tempfile::NamedTempFile::new_in(state.path()).expect("private PTY stderr");
+
+    let mut command = Command::new("script");
+    if cfg!(target_os = "linux") {
+        command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+    } else {
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", INNER]);
     }
-
-    let mut screen = vec![vec![' '; width]; height];
-    let mut row = 0;
-    let mut column = 0;
-    let bytes = transcript.as_bytes();
-    let mut index = 0;
-
-    while index < bytes.len() {
-        if bytes[index] == 0x1b {
-            index += 1;
-            if index >= bytes.len() {
-                break;
-            }
-            match bytes[index] {
-                b'[' => {
-                    index += 1;
-                    let parameter_start = index;
-                    while index < bytes.len() && !(0x40..=0x7e).contains(&bytes[index]) {
-                        index += 1;
-                    }
-                    if index == bytes.len() {
-                        break;
-                    }
-                    let parameters =
-                        std::str::from_utf8(&bytes[parameter_start..index]).unwrap_or_default();
-                    let final_byte = bytes[index];
-                    let mut values = parameters.split(';');
-                    let first = values
-                        .next()
-                        .and_then(|value| value.trim_start_matches('?').parse::<usize>().ok())
-                        .unwrap_or(1);
-                    match final_byte {
-                        b'H' | b'f' => {
-                            let target_row = first;
-                            let target_column = values
-                                .next()
-                                .and_then(|value| value.parse::<usize>().ok())
-                                .unwrap_or(1);
-                            row = target_row.saturating_sub(1).min(height - 1);
-                            column = target_column.saturating_sub(1).min(width - 1);
-                        }
-                        b'A' => row = row.saturating_sub(first),
-                        b'B' => row = row.saturating_add(first).min(height - 1),
-                        b'C' => column = column.saturating_add(first).min(width - 1),
-                        b'D' => column = column.saturating_sub(first),
-                        b'G' => column = first.saturating_sub(1).min(width - 1),
-                        b'J' => match first {
-                            2 | 3 => {
-                                for line in &mut screen {
-                                    line.fill(' ');
-                                }
-                            }
-                            1 => {
-                                for line in screen.iter_mut().take(row + 1) {
-                                    line.fill(' ');
-                                }
-                            }
-                            _ => {
-                                screen[row][column..].fill(' ');
-                                for line in screen.iter_mut().skip(row + 1) {
-                                    line.fill(' ');
-                                }
-                            }
-                        },
-                        b'K' => match first {
-                            1 => screen[row][..=column].fill(' '),
-                            2 => screen[row].fill(' '),
-                            _ => screen[row][column..].fill(' '),
-                        },
-                        _ => {}
-                    }
-                    index += 1;
-                }
-                b']' => {
-                    index += 1;
-                    while index < bytes.len() {
-                        if bytes[index] == 0x07 {
-                            index += 1;
-                            break;
-                        }
-                        if bytes[index] == 0x1b && bytes.get(index + 1).copied() == Some(b'\\') {
-                            index += 2;
-                            break;
-                        }
-                        index += 1;
-                    }
-                }
-                _ => index += 1,
-            }
-        } else if bytes[index] == b'\r' {
-            column = 0;
-            index += 1;
-        } else if bytes[index] == b'\n' {
-            row = row.saturating_add(1).min(height - 1);
-            index += 1;
-        } else if bytes[index] < 0x20 {
-            index += 1;
-        } else {
-            let Some(character) = transcript[index..].chars().next() else {
-                break;
-            };
-            screen[row][column] = character;
-            column = column.saturating_add(1).min(width - 1);
-            index += character.len_utf8();
+    for key in [
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "PGAPPNAME",
+        "PGSSLMODE",
+        "PGTARGETSESSIONATTRS",
+        "PGCONNECT_TIMEOUT",
+        "PGSERVICE",
+        "PGSERVICEFILE",
+        "PGSYSCONFDIR",
+        "PGSSLROOTCERT",
+        "PGSSLCERT",
+        "PGSSLKEY",
+        "PGREQUIRESSL",
+        "PGCHANNELBINDING",
+        "PGGSSENCMODE",
+    ] {
+        command.env_remove(key);
+    }
+    let spawned = command
+        .env("SHELL", "/bin/sh")
+        .env("TERM", "xterm-256color")
+        .env("IGNATIUS_EDITOR_PTY_BINARY", env!("CARGO_BIN_EXE_ignatius"))
+        .env("IGNATIUS_EDITOR_PTY_TARGET", UNREACHABLE)
+        .env("IGNATIUS_CONFIG_DIR", &config_dir)
+        .env("IGNATIUS_DATA_DIR", &data_dir)
+        .env("IGNATIUS_NO_SETUP", "1")
+        .env_remove("IGNATIUS_LOG")
+        .env_remove("RUST_LOG")
+        // An explicit absent path prevents fallback to the user's .pgpass.
+        .env("PGPASSFILE", state.path().join("missing.pgpass"))
+        .stdin(Stdio::piped())
+        .stdout(stdout.reopen().expect("open private PTY display writer"))
+        .stderr(stderr.reopen().expect("open private PTY stderr writer"))
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            eprintln!("skipping: `script` is not available to allocate a pty");
+            return None;
         }
-    }
+        Err(error) => panic!("spawn editor under a PTY: {error}"),
+    };
 
-    screen
-        .into_iter()
-        .map(|line| line.into_iter().collect())
-        .collect()
+    let result = drive_editor_in_pty(&mut child, stdout.path());
+    if result.is_err() && !matches!(child.try_wait(), Ok(Some(_))) {
+        // End the still-owned PTY supervisor before leaving its private state.
+        // Closing the master hangs up the foreground client exec'd above.
+        let _ = child.kill();
+        child.wait().expect("reap the failed editor PTY child");
+    }
+    let errors = std::fs::read(stderr.path()).expect("read private PTY stderr");
+    let errors = String::from_utf8_lossy(&errors);
+    let status = result.unwrap_or_else(|error| panic!("editor PTY failed: {error}; {errors}"));
+    assert!(
+        status.success(),
+        "the PTY editor run did not exit cleanly: {status}; {errors}"
+    );
+    let display = std::fs::read(stdout.path()).expect("read private PTY display");
+    Some(String::from_utf8_lossy(&display).into_owned())
 }
 
 #[cfg(unix)]
@@ -353,7 +309,7 @@ fn a_real_pty_can_type_correct_and_render_the_eight_line_statement() {
         return;
     };
 
-    let screen = rendered_screen(&transcript, 100, 30);
+    let screen = pty_screen::rendered_screen(&transcript, 100, 30);
     let rendered = screen.join("\n");
     assert!(rendered.contains("SELECT"), "editor did not render SELECT");
     assert!(

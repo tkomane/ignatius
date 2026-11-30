@@ -340,6 +340,17 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
             (Action::Dismiss, "Close"),
         ]);
     }
+    if let Some(setup) = &model.setup {
+        if setup.saving {
+            return Some(vec![(Action::Quit, "Quit")]);
+        }
+        let label = match setup.phase {
+            crate::app::setup::SetupPhase::SkippedSaved { .. } => "Start",
+            crate::app::setup::SetupPhase::Tuning { .. } if setup.first_run => "Skip",
+            crate::app::setup::SetupPhase::Tuning { .. } => "Cancel",
+        };
+        return Some(vec![(Action::Dismiss, label), (Action::Quit, "Quit")]);
+    }
     if model.notice_details.is_some() || model.help_open {
         return Some(close);
     }
@@ -419,6 +430,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::MoveLineDown,
         Action::JumpToLine,
         Action::SwitchTheme,
+        Action::OpenSetup,
         Action::OpenConnectionPicker,
         Action::SetSearchPath,
         Action::Cancel,
@@ -583,6 +595,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ZoomPane
         | Action::OpenPalette
         | Action::SwitchTheme
+        | Action::OpenSetup
         | Action::Quit
         | Action::NewEditorBuffer
         | Action::CloseEditorBuffer
@@ -933,6 +946,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         }
         Action::OpenPalette
         | Action::SwitchTheme
+        | Action::OpenSetup
         | Action::ToggleHelp
         | Action::FocusNext
         | Action::ToggleSidebar
@@ -1099,6 +1113,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::LintBuffer => "Files/History",
         Action::OpenConnectionPicker
         | Action::SwitchTheme
+        | Action::OpenSetup
         | Action::ServerActivity
         | Action::SecurityAudit
         | Action::SchemaDiff

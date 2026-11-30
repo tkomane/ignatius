@@ -17,6 +17,9 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/pty_screen.rs"]
+mod pty_screen;
+
 /// A target that is refused immediately, so the client draws and then sits.
 const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
 
@@ -32,6 +35,7 @@ const PG_CONNECTION_ENV: &[&str] = &[
     "PGPASSWORD",
     "PGAPPNAME",
     "PGSSLMODE",
+    "PGTARGETSESSIONATTRS",
     "PGCONNECT_TIMEOUT",
     "PGSERVICE",
     "PGSERVICEFILE",
@@ -48,20 +52,25 @@ const PG_CONNECTION_ENV: &[&str] = &[
 /// The returned directory must outlive the child, including its final output.
 fn isolate_terminal_command(command: &mut Command) -> tempfile::TempDir {
     let state = tempfile::tempdir().expect("isolated terminal state");
-    let config = state.path().join("config");
-    let data = state.path().join("data");
+    configure_terminal_command(command, state.path());
+    state
+}
+
+fn configure_terminal_command(command: &mut Command, root: &Path) {
+    let config = root.join("config");
+    let data = root.join("data");
     std::fs::create_dir_all(&config).expect("isolated terminal configuration");
     std::fs::create_dir_all(&data).expect("isolated terminal data");
     command
         .env("IGNATIUS_CONFIG_DIR", config)
         .env("IGNATIUS_DATA_DIR", data)
+        .env("IGNATIUS_NO_SETUP", "1")
         .env_remove("IGNATIUS_LOG");
     for key in PG_CONNECTION_ENV {
         command.env_remove(key);
     }
     // Clearing the inherited setting alone would fall back to ~/.pgpass.
-    command.env("PGPASSFILE", state.path().join("missing.pgpass"));
-    state
+    command.env("PGPASSFILE", root.join("missing.pgpass"));
 }
 
 #[test]
@@ -361,7 +370,11 @@ const SIGTERM_PROBE_TEST: &str = "sigterm_restores_after_the_client_draws";
 const COOKED_READY: &str = "SIGTERM_COOKED_INPUT_READY";
 const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
 
-fn wait_for_pty_probe(child: &mut Child, timeout: Duration, ready: impl Fn() -> bool) -> bool {
+fn wait_for_pty_probe(
+    child: &mut Child,
+    timeout: Duration,
+    mut ready: impl FnMut() -> bool,
+) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         if ready() {
@@ -759,4 +772,149 @@ fn live_postgres_tls_verify_full_pty_renders_trust_badge_and_restores_cleanly() 
         );
         assert_clean_terminal_restoration(&transcript);
     }
+}
+
+fn wait_for_tuner_screen(
+    child: &mut Child,
+    display: &Path,
+    markers: &[&str],
+) -> io::Result<String> {
+    let mut screen = String::new();
+    if wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
+        let Ok(bytes) = std::fs::read(display) else {
+            return false;
+        };
+        screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&bytes), 100, 30).join("\n");
+        markers.iter().all(|&marker| screen.contains(marker))
+    }) {
+        return Ok(screen);
+    }
+    Err(io::Error::other(format!(
+        "PTY did not paint {markers:?}; last screen:\n{screen}"
+    )))
+}
+
+fn send_tuner_input(child: &mut Child, keys: &[u8]) -> io::Result<()> {
+    child
+        .stdin
+        .as_mut()
+        .ok_or_else(|| io::Error::other("tuner PTY input is unavailable"))?
+        .write_all(keys)
+}
+
+fn run_tuner_pty(
+    root: &Path,
+    ready: &str,
+    after_ready: impl FnOnce(&mut Child, &Path, &str) -> io::Result<()>,
+) -> Option<()> {
+    const INNER: &str = r#"stty sane rows 30 cols 100 && exec "$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET""#;
+    let mut command = Command::new("script");
+    if cfg!(target_os = "linux") {
+        command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+    } else {
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", INNER]);
+    }
+    configure_terminal_command(&mut command, root);
+    let stdout = tempfile::NamedTempFile::new_in(root).expect("private tuner display");
+    let mut stderr = tempfile::tempfile_in(root).expect("private tuner stderr");
+    let spawned = command
+        .env("SHELL", "/bin/sh")
+        .env("TERM", "xterm-256color")
+        .env("IGNATIUS_TEST_PTY_BINARY", env!("CARGO_BIN_EXE_ignatius"))
+        .env("IGNATIUS_TEST_PTY_TARGET", UNREACHABLE)
+        .env_remove("IGNATIUS_NO_SETUP")
+        .stdin(Stdio::piped())
+        .stdout(stdout.reopen().expect("open private display writer"))
+        .stderr(stderr.try_clone().expect("open private stderr writer"))
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            eprintln!("skipping: `script` is not available to allocate a pty");
+            return None;
+        }
+        Err(error) => panic!("spawn tuner under a PTY: {error}"),
+    };
+
+    let drive = wait_for_tuner_screen(&mut child, stdout.path(), &[ready])
+        .and_then(|screen| after_ready(&mut child, stdout.path(), &screen))
+        .and_then(|()| send_tuner_input(&mut child, QUIT));
+    let timeout = if drive.is_ok() {
+        PTY_STEP_LIMIT
+    } else {
+        Duration::ZERO
+    };
+    let (status, timed_out) = wait_for_owned_child(&mut child, timeout);
+    let out = std::fs::read(stdout.path()).expect("read owned tuner display");
+    let transcript = String::from_utf8_lossy(&out).into_owned();
+    let errors = captured_bytes(&mut stderr);
+    assert!(
+        drive.is_ok() && !timed_out && status.success(),
+        "tuner PTY failed: drive={drive:?}; timeout={timed_out}; status={status}; stderr={:?}; PTY={transcript:?}",
+        String::from_utf8_lossy(&errors)
+    );
+    assert_clean_terminal_restoration(&transcript);
+    Some(())
+}
+
+#[test]
+fn first_run_studio_tuner_opens_writes_defaults_on_skip_and_does_not_reopen() {
+    let state = tempfile::tempdir().expect("isolated first-run state");
+    if run_tuner_pty(state.path(), "Tune Ignatius", |child, display, _| {
+        send_tuner_input(child, b"\x1b")?;
+        wait_for_tuner_screen(
+            child,
+            display,
+            &["Defaults saved", "Ctrl+P", "ignatius setup"],
+        )?;
+        Ok(())
+    })
+    .is_none()
+    {
+        return;
+    }
+    let config_file = state.path().join("config/config.toml");
+    let written = std::fs::read_to_string(&config_file).expect("read written config.toml");
+    assert!(written.contains("theme = \"atelier\""));
+
+    run_tuner_pty(state.path(), "Ctrl+Q", |_, _, screen| {
+        if screen.contains("Tune Ignatius") {
+            return Err(io::Error::other(format!(
+                "Studio Tuner must not auto-open once config.toml exists:\n{screen}"
+            )));
+        }
+        Ok(())
+    })
+    .expect("script remained available for the second launch");
+}
+
+#[test]
+fn first_run_studio_tuner_reports_a_failed_default_write_and_restores() {
+    let state = tempfile::tempdir().expect("isolated first-run failure state");
+    let config_file = state.path().join("config/config.toml");
+    let Some(()) = run_tuner_pty(state.path(), "Tune Ignatius", |child, display, _| {
+        // Keep startup clean, then force a deterministic write failure before Esc.
+        std::fs::create_dir(&config_file)?;
+        send_tuner_input(child, b"\x1b")?;
+        let screen = wait_for_tuner_screen(
+            child,
+            display,
+            &[
+                "Could not save defaults",
+                "Built-in defaults apply for this session.",
+            ],
+        )?;
+        if screen.contains("Defaults saved") || screen.contains("DEFAULT PROFILE READY") {
+            return Err(io::Error::other(format!(
+                "the tuner reported success after a failed write:\n{screen}"
+            )));
+        }
+        Ok(())
+    }) else {
+        return;
+    };
+    assert!(
+        config_file.is_dir(),
+        "the failed write must preserve the directory"
+    );
 }

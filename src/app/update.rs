@@ -1511,6 +1511,76 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::WatchTick => watch_tick(model),
+        Message::FontInstallFinished(result) => {
+            use crate::app::setup::FontInstallStatus;
+            use crate::platform::font::FontInstallOutcome;
+
+            if !std::mem::take(&mut model.setup_font_installing) {
+                return Vec::new();
+            }
+            let status = match *result {
+                Ok(outcome) => {
+                    let path = outcome.path().to_path_buf();
+                    model.detected_symbols_font = Some(path.clone());
+                    FontInstallStatus::Installed {
+                        path,
+                        restart_hint: outcome.restart_hint().to_owned(),
+                        already_present: matches!(
+                            outcome,
+                            FontInstallOutcome::AlreadyInstalled { .. }
+                        ),
+                    }
+                }
+                Err(diagnostic) => FontInstallStatus::Failed(diagnostic.headline),
+            };
+            if let Some(setup) = &mut model.setup {
+                setup.font_install = status;
+            }
+            Vec::new()
+        }
+        Message::PreferencesSaved {
+            path,
+            skipped,
+            result,
+        } => {
+            use crate::app::setup::SetupPhase;
+
+            let Some(setup) = model.setup.as_mut().filter(|setup| {
+                setup.saving && skipped == matches!(setup.phase, SetupPhase::SkippedSaved { .. })
+            }) else {
+                return Vec::new();
+            };
+            setup.saving = false;
+            match *result {
+                Ok(()) => {
+                    model.config_has_file = true;
+                    model.config_path = Some(path.clone());
+                    model.active_theme_selection = setup.theme;
+                    model.active_glyph_mode = setup.glyph_mode;
+                    model.mouse_enabled = setup.mouse;
+                    if skipped {
+                        setup.phase = SetupPhase::SkippedSaved { path, error: None };
+                    } else {
+                        model.setup = None;
+                        model.buffer_notice = Some(format!(
+                            "Preferences saved to {} - choose Tune preferences in the command palette or run `ignatius setup`.",
+                            path.display()
+                        ));
+                    }
+                }
+                Err(diagnostic) => {
+                    if skipped {
+                        setup.phase = SetupPhase::SkippedSaved {
+                            path,
+                            error: Some(diagnostic.headline),
+                        };
+                    } else {
+                        setup.save_error = Some(diagnostic.headline);
+                    }
+                }
+            }
+            Vec::new()
+        }
     };
     if crate::ui::widgets::overlay_blocks_panes(model) {
         model.mouse.drag = None;
@@ -1743,6 +1813,7 @@ fn help_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ));
             Vec::new()
         }
+        Action::OpenSetup => open_setup_overlay(model, false),
         Action::BeginPrefix => {
             // Retain help until the continuation identifies the command.
             // Pane chords must still respect their existing modal no-op rule.
@@ -1785,6 +1856,7 @@ fn switch_theme_action(model: &mut Model) -> Vec<Effect> {
         || model.pending_copy.is_some()
         || model.update_prompt.is_some()
         || model.pending_update.is_some()
+        || model.setup.is_some()
         || model.palette.is_some()
         || model.help_open
         || pane_input_owned(model)
@@ -1880,6 +1952,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     // that could keep it.
     if model.password_prompt.is_some() {
         return password_action(model, action);
+    }
+    if model.setup.is_some() {
+        return handle_setup_action(model, action);
     }
     if model.parameter_prompt.is_some() {
         return parameter_action(model, action);
@@ -2101,6 +2176,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ));
             Vec::new()
         }
+        Action::OpenSetup => open_setup_overlay(model, false),
         Action::OpenConnectionPicker => {
             if crate::app::discovery::action_is_available(model, &Action::OpenConnectionPicker) {
                 model.palette = Some(crate::app::palette::Palette::over_connections(
@@ -6414,7 +6490,14 @@ fn handle_mouse(
     }
 
     // Unmodified wheel scrolls the pane under the pointer three rows per notch
-    // without moving keyboard focus.
+    // without moving keyboard focus. When the Studio Tuner is open, absorb mouse
+    // interaction cleanly so panes behind it never shift or take focus.
+    if model.password_prompt.is_some() {
+        return Vec::new();
+    }
+    if model.setup.is_some() {
+        return handle_setup_mouse(model, kind, column, row, area);
+    }
     if matches!(kind, MouseKind::ScrollDown | MouseKind::ScrollUp) {
         if let Some(target_pane) = pane_at(model, area, column, row) {
             model.layout_notice = None;
@@ -9429,7 +9512,7 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         model.paste_notice = None;
         return Vec::new();
     }
-    if model.inspector.is_some() || model.definition.is_some() {
+    if model.inspector.is_some() || model.definition.is_some() || model.setup.is_some() {
         model.paste_notice = Some(PasteNotice::Ignored);
         model.format_notice = None;
         return Vec::new();
@@ -9858,6 +9941,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
 
     for (action, label) in [
         (
+            Action::OpenSetup,
+            "Tune preferences (icons, theme, density)",
+        ),
+        (
             Action::PinResultSnapshot,
             "Pin the current result set as an A/B baseline snapshot",
         ),
@@ -9996,6 +10083,445 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         }
     }
     entries
+}
+
+/// Opens the interactive Studio Preference Tuner overlay.
+pub(crate) fn open_setup_overlay(model: &mut Model, first_run: bool) -> Vec<Effect> {
+    use crate::app::setup::{FontInstallStatus, SetupSnapshot, SetupState};
+    model.palette = None;
+    model.help_open = false;
+    model.prefix_pending = false;
+    model.completion.menu = None;
+    let config_path = model
+        .config_path
+        .clone()
+        .unwrap_or_else(|| crate::config::Paths::resolve().config_file);
+    let snapshot = SetupSnapshot {
+        glyph_mode: model.active_glyph_mode,
+        glyphs: model.presentation.glyphs,
+        theme_selection: model.active_theme_selection,
+        theme: model.presentation.theme.clone(),
+        density: model.presentation.density,
+        mouse: model.mouse_enabled,
+        reduced_motion: model.presentation.reduced_motion,
+    };
+    let mut setup = SetupState::new(
+        first_run,
+        config_path,
+        model.unicode_capable,
+        model.theme_catalog.has_custom(),
+        model.detected_symbols_font.clone(),
+        snapshot,
+    );
+    if model.setup_font_installing {
+        setup.font_install = FontInstallStatus::Installing;
+    }
+    model.setup = Some(setup);
+    Vec::new()
+}
+
+fn apply_glyph_tier_live(model: &mut Model) {
+    let Some(setup) = &model.setup else {
+        return;
+    };
+    let tier = model
+        .glyph_override
+        .unwrap_or_else(|| setup.resolved_glyph_tier());
+    model.presentation.glyphs = crate::ui::Glyphs::new(tier);
+}
+
+fn apply_theme_selection_live(model: &mut Model) {
+    let Some(selection) = model.setup.as_ref().map(|setup| setup.theme) else {
+        return;
+    };
+    if let Some(theme) = model
+        .theme_catalog
+        .theme_for_selection(selection, &model.presentation.theme)
+        && model.presentation.theme != theme
+    {
+        let outgoing = std::mem::replace(&mut model.presentation.theme, theme);
+        if model.allows_motion() {
+            model.motion.begin_theme_curtain(outgoing);
+        }
+    }
+}
+
+fn preview_setup_row(model: &mut Model, step: crate::app::setup::SetupStep, row: usize) {
+    use crate::app::setup::SetupStep;
+    use crate::config::GlyphMode;
+
+    match step {
+        SetupStep::Icons => {
+            let Some(setup) = &mut model.setup else {
+                return;
+            };
+            setup.glyph_mode = match row {
+                0 => GlyphMode::NerdFont,
+                1 if setup.glyph_mode == GlyphMode::Unicode => GlyphMode::Unicode,
+                1 => GlyphMode::Auto,
+                2 => GlyphMode::Ascii,
+                _ => return,
+            };
+            apply_glyph_tier_live(model);
+        }
+        SetupStep::Theme => {
+            if let Some(setup) = &mut model.setup
+                && let Some(selection) = setup.theme_options().get(row).copied()
+            {
+                setup.theme = selection;
+                apply_theme_selection_live(model);
+            }
+        }
+        SetupStep::Ergonomics | SetupStep::Review => {}
+    }
+}
+
+fn toggle_ergonomics_row(model: &mut Model, row: usize) -> Vec<Effect> {
+    let Some(setup) = &mut model.setup else {
+        return Vec::new();
+    };
+    match row {
+        0 => {
+            setup.density = match setup.density {
+                crate::config::Density::Comfortable => crate::config::Density::Compact,
+                crate::config::Density::Compact => crate::config::Density::Comfortable,
+            };
+            model.presentation.density = setup.density;
+            Vec::new()
+        }
+        1 => {
+            setup.mouse = !setup.mouse;
+            model.mouse_enabled = setup.mouse;
+            vec![Effect::SetMouseCapture(setup.mouse)]
+        }
+        2 => {
+            setup.reduced_motion = !setup.reduced_motion;
+            model.presentation.reduced_motion = setup.reduced_motion;
+            model.reduced_motion = setup.reduced_motion;
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn start_font_install(model: &mut Model) -> Vec<Effect> {
+    let Some(setup) = &mut model.setup else {
+        return Vec::new();
+    };
+    if model.setup_font_installing {
+        return Vec::new();
+    }
+    model.setup_font_installing = true;
+    setup.font_install = crate::app::setup::FontInstallStatus::Installing;
+    vec![Effect::InstallNerdFontSymbols]
+}
+
+fn save_setup(model: &mut Model) -> Vec<Effect> {
+    let Some(setup) = &mut model.setup else {
+        return Vec::new();
+    };
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    if setup.saving || !crate::ui::widgets::setup::review_can_save(setup, &model.presentation, area)
+    {
+        return Vec::new();
+    }
+    setup.saving = true;
+    setup.save_error = None;
+    let patch = setup.patch();
+    vec![Effect::SavePreferences {
+        patch,
+        skipped: false,
+    }]
+}
+
+fn skip_setup(model: &mut Model) -> Vec<Effect> {
+    let Some(setup) = model.setup.as_mut() else {
+        return Vec::new();
+    };
+    if setup.first_run {
+        let defaults = crate::app::setup::UiPreferencesPatch::defaults();
+        let path = setup.config_path.clone();
+        setup.glyph_mode = defaults.glyphs;
+        setup.theme = defaults.theme;
+        setup.density = defaults.density;
+        setup.mouse = defaults.mouse;
+        setup.reduced_motion = defaults.reduced_motion;
+        setup.saving = true;
+        setup.phase = crate::app::setup::SetupPhase::SkippedSaved { path, error: None };
+
+        apply_glyph_tier_live(model);
+        model.presentation.density = defaults.density;
+        model.presentation.reduced_motion = defaults.reduced_motion;
+        model.reduced_motion = defaults.reduced_motion;
+        model.mouse_enabled = defaults.mouse;
+        apply_theme_selection_live(model);
+        vec![
+            Effect::SetMouseCapture(defaults.mouse),
+            Effect::SavePreferences {
+                patch: defaults,
+                skipped: true,
+            },
+        ]
+    } else {
+        let snapshot = setup.snapshot.clone();
+        let mouse_changed = model.mouse_enabled != snapshot.mouse;
+        model.presentation.glyphs = snapshot.glyphs;
+        model.presentation.theme = snapshot.theme;
+        model.presentation.density = snapshot.density;
+        model.presentation.reduced_motion = snapshot.reduced_motion;
+        model.reduced_motion = snapshot.reduced_motion;
+        model.mouse_enabled = snapshot.mouse;
+        model.setup = None;
+        if mouse_changed {
+            vec![Effect::SetMouseCapture(snapshot.mouse)]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+fn handle_setup_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    use crate::app::setup::{SetupPhase, SetupStep};
+    use crate::ui::layout::{LayoutMode, layout_mode};
+    use ratatui::layout::Rect;
+
+    if action == Action::Quit {
+        return quit(model);
+    }
+
+    let Some(setup) = &model.setup else {
+        return Vec::new();
+    };
+    if setup.saving
+        || layout_mode(Rect::new(0, 0, model.size.0, model.size.1)) == LayoutMode::TooSmall
+    {
+        return Vec::new();
+    }
+
+    match setup.phase.clone() {
+        SetupPhase::SkippedSaved { path, error } => match action {
+            Action::Activate | Action::Dismiss | Action::Insert(' ') => {
+                model.setup = None;
+                let notice = if let Some(err) = error {
+                    format!(
+                        "Using defaults (could not save {}: {err}) - choose Tune preferences in the command palette to try again.",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "Defaults saved to {} - choose Tune preferences in the command palette or run `ignatius setup`.",
+                        path.display()
+                    )
+                };
+                model.buffer_notice = Some(notice);
+                Vec::new()
+            }
+            Action::Insert('r' | 'R') => open_setup_overlay(model, !model.config_has_file),
+            _ => Vec::new(),
+        },
+        SetupPhase::Tuning { step, row } => match action {
+            Action::Dismiss => skip_setup(model),
+            Action::SaveQuery => {
+                if step == SetupStep::Review {
+                    save_setup(model)
+                } else {
+                    if let Some(setup) = &mut model.setup {
+                        setup.go_to_step(SetupStep::Review);
+                    }
+                    Vec::new()
+                }
+            }
+            Action::Insert('1') => {
+                if let Some(setup) = &mut model.setup {
+                    setup.go_to_step(SetupStep::Icons);
+                }
+                Vec::new()
+            }
+            Action::Insert('2') => {
+                if let Some(setup) = &mut model.setup {
+                    setup.go_to_step(SetupStep::Theme);
+                }
+                Vec::new()
+            }
+            Action::Insert('3') => {
+                if let Some(setup) = &mut model.setup {
+                    setup.go_to_step(SetupStep::Ergonomics);
+                }
+                Vec::new()
+            }
+            Action::Insert('4') => {
+                if let Some(setup) = &mut model.setup {
+                    setup.go_to_step(SetupStep::Review);
+                }
+                Vec::new()
+            }
+            Action::FocusNext => {
+                if let Some(setup) = &mut model.setup {
+                    let next = match step {
+                        SetupStep::Icons => SetupStep::Theme,
+                        SetupStep::Theme => SetupStep::Ergonomics,
+                        SetupStep::Ergonomics => SetupStep::Review,
+                        SetupStep::Review => SetupStep::Icons,
+                    };
+                    setup.go_to_step(next);
+                }
+                Vec::new()
+            }
+            Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
+                let next_row = row.saturating_sub(1);
+                if let Some(setup) = &mut model.setup {
+                    setup.phase = SetupPhase::Tuning {
+                        step,
+                        row: next_row,
+                    };
+                }
+                preview_setup_row(model, step, next_row);
+                Vec::new()
+            }
+            Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
+                let max_row = model
+                    .setup
+                    .as_ref()
+                    .map_or(0, |s| s.row_count(step).saturating_sub(1));
+                let next_row = (row + 1).min(max_row);
+                if let Some(setup) = &mut model.setup {
+                    setup.phase = SetupPhase::Tuning {
+                        step,
+                        row: next_row,
+                    };
+                }
+                preview_setup_row(model, step, next_row);
+                Vec::new()
+            }
+            Action::Insert('i' | 'I') if step == SetupStep::Icons => start_font_install(model),
+            Action::Move(Direction::Left | Direction::Right) | Action::Insert(' ' | 'h' | 'l')
+                if step == SetupStep::Ergonomics =>
+            {
+                toggle_ergonomics_row(model, row)
+            }
+            Action::Insert(' ') => match step {
+                SetupStep::Icons if row == 3 => start_font_install(model),
+                SetupStep::Icons | SetupStep::Theme => {
+                    preview_setup_row(model, step, row);
+                    Vec::new()
+                }
+                SetupStep::Review => {
+                    if row == 0 {
+                        save_setup(model)
+                    } else {
+                        skip_setup(model)
+                    }
+                }
+                SetupStep::Ergonomics => Vec::new(),
+            },
+            Action::Move(Direction::Left) | Action::Insert('h') => {
+                if let Some(setup) = &mut model.setup {
+                    setup.go_to_step(step.prev());
+                }
+                Vec::new()
+            }
+            Action::Move(Direction::Right) | Action::Insert('l') => {
+                if let Some(setup) = &mut model.setup {
+                    setup.go_to_step(step.next());
+                }
+                Vec::new()
+            }
+            Action::Activate => match step {
+                SetupStep::Icons if row == 3 => start_font_install(model),
+                SetupStep::Icons | SetupStep::Theme => {
+                    preview_setup_row(model, step, row);
+                    if let Some(setup) = &mut model.setup {
+                        setup.go_to_step(step.next());
+                    }
+                    Vec::new()
+                }
+                SetupStep::Ergonomics => {
+                    if let Some(setup) = &mut model.setup {
+                        setup.go_to_step(SetupStep::Review);
+                    }
+                    Vec::new()
+                }
+                SetupStep::Review => {
+                    if row == 0 {
+                        save_setup(model)
+                    } else {
+                        skip_setup(model)
+                    }
+                }
+            },
+            _ => Vec::new(),
+        },
+    }
+}
+
+fn handle_setup_mouse(
+    model: &mut Model,
+    kind: crate::app::message::MouseKind,
+    column: u16,
+    row: u16,
+    area: ratatui::layout::Rect,
+) -> Vec<Effect> {
+    use crate::app::message::{MouseButton, MouseKind};
+    use crate::app::setup::{SetupPhase, SetupStep};
+    use crate::ui::widgets::setup::{SetupHit, can_scroll, hit_test};
+
+    let Some(setup) = &model.setup else {
+        return Vec::new();
+    };
+    match kind {
+        MouseKind::Down(MouseButton::Left) => {
+            let hit = hit_test(setup, &model.presentation, area, column, row);
+            match hit {
+                SetupHit::StepTab(step) => {
+                    if let Some(setup) = &mut model.setup {
+                        setup.go_to_step(step);
+                    }
+                    Vec::new()
+                }
+                SetupHit::OptionRow(idx) => {
+                    let step = match &model.setup {
+                        Some(s) => match s.phase {
+                            SetupPhase::Tuning { step, .. } => step,
+                            SetupPhase::SkippedSaved { .. } => return Vec::new(),
+                        },
+                        None => return Vec::new(),
+                    };
+                    if let Some(setup) = &mut model.setup {
+                        setup.phase = SetupPhase::Tuning { step, row: idx };
+                    }
+                    match step {
+                        SetupStep::Icons if idx == 3 => start_font_install(model),
+                        SetupStep::Icons | SetupStep::Theme => {
+                            preview_setup_row(model, step, idx);
+                            Vec::new()
+                        }
+                        SetupStep::Ergonomics => toggle_ergonomics_row(model, idx),
+                        SetupStep::Review => {
+                            if idx == 0 {
+                                save_setup(model)
+                            } else {
+                                skip_setup(model)
+                            }
+                        }
+                    }
+                }
+                SetupHit::DoneSkipped => handle_setup_action(model, Action::Dismiss),
+                SetupHit::ReopenTuner => handle_setup_action(model, Action::Insert('r')),
+                SetupHit::Consume => Vec::new(),
+            }
+        }
+        MouseKind::ScrollUp | MouseKind::ScrollDown
+            if can_scroll(setup, &model.presentation, area, column, row) =>
+        {
+            let direction = if kind == MouseKind::ScrollUp {
+                Direction::Up
+            } else {
+                Direction::Down
+            };
+            handle_setup_action(model, Action::Move(direction))
+        }
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]

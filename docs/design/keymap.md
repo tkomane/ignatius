@@ -22,6 +22,13 @@ no-op rule. Help opened from an inspector covers that inspector until dismissed.
 Opening help or resizing starts at the top. Space bindings are written as
 `Space`, including `Ctrl+Space`.
 
+Choose **Tune preferences** from the command palette to reopen the Studio
+Tuner. Use `1` through `4` to jump to a step, `Tab` to cycle steps, and the
+arrow keys to review choices. On the Review step, `Enter` saves the displayed
+`[ui]` patch when it fits. `Esc` saves built-in defaults on first run and cancels
+the preview on later visits. The tuner shows the active bindings for these
+actions and keeps Quit available while a save is pending.
+
 | Key | Action | Advertised |
 | --- | --- | --- |
 | `Ctrl+R` | Run the whole buffer | Yes |
@@ -723,7 +730,7 @@ modifiers followed by one key: a single character, `f1` to `f24`, or one of
 
 The bindable action names are the authority in `src/ui/keymap.rs`:
 `run-buffer`, `run-statement`, `refresh-result`, `cancel`, `quit`, `toggle-help`,
-`focus-next`, `format-buffer`, `switch-theme`,
+`focus-next`, `format-buffer`, `switch-theme`, `tune-preferences`,
 `toggle-error-detail`, `dismiss`, `toggle-sidebar`, `open-palette`,
 `open-result-grid`, `narrow-column`, `widen-column`,
 `shrink-pane`, `grow-pane`, `zoom-pane`,
