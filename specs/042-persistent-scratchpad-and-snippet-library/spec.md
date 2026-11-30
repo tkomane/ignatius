@@ -59,5 +59,6 @@ Feature `042-persistent-scratchpad-and-snippet-library` introduces a persistent 
   - `n` or `Ctrl+O`: Open snippet in a new editor tab buffer.
   - `Tab`: Cycle category filter (`ALL` -> `ADMIN` -> `PERFORMANCE` -> `PATTERNS` -> `USER`).
   - `a`: Add current editor buffer as a new user snippet.
-  - `d`: Delete selected user snippet (with confirmation).
+  - `d` reviews the selected user snippet. `Enter` moves it to its
+    recoverable `.removed` sibling. `Esc` keeps the file.
   - `Esc`: Close overlay without side effects.

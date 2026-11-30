@@ -14,6 +14,9 @@
    replacing a file. Guard the removal effect with both reviewed name and path,
    then publish the moved sibling without replacement. Bubble listing and
    write failures. Skip, cancel, and stale selections have zero file effects.
+   Wrap the exact filename in each removal review. A viewport without room
+   for the target withholds acceptance. Enter that observes a new viewport
+   draws the new review before accepting the next activation.
    Scope save/load results and saved names to the initiating buffer.
    Give snippet capture and removal their own persistence effects and report
    success after the filesystem acknowledges the change. Use the current

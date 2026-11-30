@@ -372,7 +372,8 @@ With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent s
 - `Tab` cycles the category filter (`ALL`, `ADMIN`, `PERFORMANCE`, `PATTERNS`, `USER`).
 - `a` captures the current editor buffer under an unused name in the configured snippet library.
 - `d` reviews removal of the selected user snippet. `Enter` moves it to its
-  `.removed` sibling and `Esc` keeps it. Rename the moved file back to recover it.
+  `.removed` sibling once the full filename fits. `Esc` keeps it. Rename the
+  moved file back to recover it.
 - `j`, `k`, `Up`, `Down` navigate the snippet list.
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius snippet` CLI subcommand provides non-interactive parity.
@@ -391,11 +392,12 @@ tab. A compatible read statement also offers **Append to editor SQL** for
 `\watch`. **Remove psql command** previews an existing directive and removes
 it in one edit. `Ctrl+Z` restores it.
 
-Choose **Remove saved query** to search saved files and review one exact
-file. Select **Keep** or press `Esc` to dismiss. Selecting **Remove** moves it
-beside the original location with `.removed` appended. Rename the file back
-to recover it. Saved query names for the Save prompt belong to their editor
-tabs.
+Choose **Remove saved query** to search saved files. The review shows the
+filename within the library, including its collection. Select **Keep** or
+press `Esc` to dismiss. **Remove** is available once the full filename fits.
+It moves the file beside the original location with `.removed` appended.
+Rename the file back to recover it. Saved query names for the Save prompt
+belong to their editor tabs.
 
 Executing a `psql`-style backslash command in the SQL editor (`Ctrl+R` / `F5`) dispatches cleanly without spawning external shells (`\!` is refused explicitly):
 - `\d`, `\d+`, `\dt`, `\dt+`, `\dv`, `\dm`, `\di`, `\ds`, `\dn`, `\du`, `\dg`, `\df`, `\dx`, `\l`, `\l+`, `\conninfo` run bounded `pg_catalog` queries into the Results grid.

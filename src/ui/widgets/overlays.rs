@@ -3,7 +3,9 @@ use super::{
     overlay_block, overlay_block_line, syntax_token,
 };
 use crate::app::model::{Focus, Model};
-use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
+use crate::query::value::{
+    display_width, pad_to_width, sanitize_for_display, truncate_to_width, wrap_to_width,
+};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::{OverlayAnchor, overlay_box, prompt_box};
@@ -7388,13 +7390,7 @@ pub(crate) fn render_synthetic_seed(
     Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
 }
 
-pub(crate) fn render_snippet_library(
-    state: &crate::app::model::SnippetLibraryState,
-    presentation: &Presentation,
-    area: Rect,
-    buf: &mut Buffer,
-) {
-    let theme = &presentation.theme;
+fn snippet_library_box(area: Rect) -> Rect {
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
         .min(area.width);
@@ -7404,7 +7400,36 @@ pub(crate) fn render_snippet_library(
 
     let modal_x = area.x + (area.width.saturating_sub(modal_width)) / 2;
     let modal_y = area.y + (area.height.saturating_sub(modal_height)) / 2;
-    let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
+    Rect::new(modal_x, modal_y, modal_width, modal_height)
+}
+
+fn snippet_removal_lines(area: Rect, id: &str) -> Option<Vec<String>> {
+    if crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall {
+        return None;
+    }
+    let modal = snippet_library_box(area);
+    let file = crate::diagnostics::redaction::redact_text(&format!("{id}.sql"));
+    let detail = format!("File  {}", sanitize_for_display(&file));
+    let lines = wrap_to_width(&detail, usize::from(modal.width.saturating_sub(4)));
+    // Leave room inside the borders for the recovery note and key hints.
+    (lines.len() <= usize::from(modal.height.saturating_sub(4))).then_some(lines)
+}
+
+pub(crate) fn snippet_removal_visible(area: Rect, id: &str) -> bool {
+    snippet_removal_lines(area, id).is_some()
+}
+
+pub(crate) fn render_snippet_library(
+    state: &crate::app::model::SnippetLibraryState,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    use crate::app::Action;
+
+    let theme = &presentation.theme;
+    let modal_area = snippet_library_box(area);
 
     if modal_area.width < 30 || modal_area.height < 8 {
         return;
@@ -7412,10 +7437,14 @@ pub(crate) fn render_snippet_library(
 
     ratatui::widgets::Clear.render(modal_area, buf);
 
-    let title = format!(
-        " {} SQL SNIPPET & SCRATCHPAD LIBRARY ",
-        presentation.icon(Icon::Editor),
-    );
+    let title = if state.pending_remove.is_some() {
+        " Review snippet removal ".to_owned()
+    } else {
+        format!(
+            " {} SQL SNIPPET & SCRATCHPAD LIBRARY ",
+            presentation.icon(Icon::Editor),
+        )
+    };
     overlay_block(title, presentation).render(modal_area, buf);
 
     let inner = Rect::new(
@@ -7425,6 +7454,38 @@ pub(crate) fn render_snippet_library(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
+        return;
+    }
+
+    if let Some((id, _)) = &state.pending_remove {
+        let keep = action_key_label(keymap, &Action::Dismiss);
+        let lines = if let Some(target) = snippet_removal_lines(area, id) {
+            let move_key = action_key_label(keymap, &Action::Activate);
+            let mut lines = target
+                .into_iter()
+                .map(|line| Line::from(format!(" {line}")))
+                .collect::<Vec<_>>();
+            lines.push(Line::styled(
+                " Moves to a .removed sibling.",
+                theme.style(Token::Muted),
+            ));
+            lines.push(Line::styled(
+                format!(" [{keep}] Keep  [{move_key}] Move"),
+                theme.style(Token::Focus),
+            ));
+            lines
+        } else {
+            vec![
+                Line::styled(
+                    " Resize to see the full filename",
+                    theme.style(Token::Warning),
+                ),
+                Line::styled(format!(" [{keep}] Keep"), theme.style(Token::Focus)),
+            ]
+        };
+        Paragraph::new(lines)
+            .style(theme.style(Token::Text))
+            .render(inner, buf);
         return;
     }
 
@@ -7636,23 +7697,12 @@ pub(crate) fn render_snippet_library(
     // Status message
     if let Some(msg) = &state.status_message {
         Paragraph::new(Line::from(Span::styled(
-            format!(" * {msg}"),
+            format!(" * {}", sanitize_for_display(msg)),
             theme.style(Token::Warning),
         )))
         .render(status_area, buf);
     }
 
-    if state.pending_remove.is_some() {
-        let controls = if area.height >= 12 {
-            " [Enter] Move to recovery  [Esc] Keep "
-        } else {
-            " Resize to review removal  [Esc] Keep "
-        };
-        Paragraph::new(controls)
-            .style(theme.style(Token::Focus))
-            .render(footer_area, buf);
-        return;
-    }
     if state.pending_io.is_some() {
         return;
     }
@@ -7684,7 +7734,7 @@ pub(crate) fn render_snippet_library(
         ),
         Span::styled("Review Removal  ", theme.style(Token::Muted)),
         Span::styled(
-            "[Esc] ",
+            format!("[{}] ", action_key_label(keymap, &Action::Dismiss)),
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
         ),
         Span::styled("Close", theme.style(Token::Muted)),

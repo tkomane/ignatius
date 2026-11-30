@@ -8,5 +8,7 @@
 - [x] T006 Implement `src/ui/widgets/setup.rs` and `src/ui/widgets/setup/tests.rs` and integrate in `layout.rs`
 - [x] T007 Integrate `ignatius setup`, `--no-setup`, and runtime effects in `src/cli/mod.rs` and `src/cli/interactive.rs`
 - [x] T008 Update PTY/ConPTY harnesses, add contract/PTY/unit tests, sync docs, and run `xtask verify` + `xtask security`
-- [ ] T009 Prove separate pending, success, and failure states, block hidden controls, and preserve explicit glyph choices
-- [ ] T010 Run the isolated editor and first-run PTY journeys and record local and hosted gate results separately
+- [x] T009 Prove separate pending, success, and failure states, block hidden controls, and preserve explicit glyph choices
+- [x] T010 Run the isolated editor and first-run PTY journeys and record local and hosted gate results separately
+
+[PR #213 evidence](https://github.com/tkomane/ignatius/pull/213)

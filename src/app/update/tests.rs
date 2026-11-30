@@ -4795,7 +4795,18 @@ fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path(
             update(&mut model, Message::Resized(30, 6));
             assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
             assert!(model.palette.is_some());
-            update(&mut model, Message::Resized(columns, rows));
+            assert!(
+                update(
+                    &mut model,
+                    Message::InputAtSize {
+                        action: Action::Activate,
+                        columns,
+                        rows
+                    }
+                )
+                .is_empty()
+            );
+            assert!(model.palette.is_some());
         }
         let effects = update(&mut model, Message::Action(Action::Activate));
         if accept {
@@ -4806,6 +4817,48 @@ fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path(
             assert!(effects.is_empty());
         }
         assert!(model.palette.is_none());
+    }
+}
+
+#[test]
+fn saved_query_removal_waits_until_the_full_relative_filename_fits() {
+    use crate::ui::{keymap::Keymap, layout};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let mut model = connected();
+    update(&mut model, Message::Resized(40, 8));
+    let prefix = "quarterly-financial-reporting-".repeat(5);
+    for suffix in ["north.sql", "south.sql"] {
+        let filename = format!("{prefix}{suffix}");
+        let name = format!("billing/{filename}");
+        let path = std::path::Path::new("/local/config/queries").join(&name);
+        saved_queries::review_removal(&mut model, name.clone(), path.clone());
+        update(&mut model, Message::Action(Action::Move(Direction::Down)));
+        let screen = |model: &Model| {
+            let area = Rect::new(0, 0, model.size.0, model.size.1);
+            let mut buf = Buffer::empty(area);
+            layout::render(model, &Keymap::new(), area, &mut buf);
+            layout::buffer_to_string(&buf)
+        };
+
+        let compact = screen(&model);
+        assert!(
+            compact.contains("Resize to see the full filename"),
+            "{compact}"
+        );
+        assert!(!compact.contains(suffix), "{compact}");
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.palette.is_some());
+
+        update(&mut model, Message::Resized(120, 32));
+        let full = screen(&model);
+        assert!(full.contains("Selected file  billing/"), "{full}");
+        assert!(full.contains(suffix), "{full}");
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        assert!(
+            matches!(effects.as_slice(), [Effect::RemoveSavedQuery { name: reviewed, path: selected }] if reviewed == &name && selected == &path)
+        );
+        update(&mut model, Message::Resized(40, 8));
     }
 }
 

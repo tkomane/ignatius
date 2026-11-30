@@ -86,8 +86,16 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.mouse.drag = None;
             model.mouse.last_click = None;
             let changed = model.size != (columns, rows);
-            let accepting_review = matches!(action, Action::Activate | Action::RunBuffer)
-                && crate::ui::review::active_kind(model).is_some();
+            let accepting_review =
+                (matches!(action, Action::Activate | Action::RunBuffer)
+                    && crate::ui::review::active_kind(model).is_some())
+                    || (action == Action::Activate
+                        && (model.palette.as_ref().is_some_and(|palette| {
+                            palette.purpose == Purpose::ConfirmSavedRemoval
+                        }) || model
+                            .snippet_library
+                            .as_ref()
+                            .is_some_and(|state| state.pending_remove.is_some())));
             if changed {
                 reduce(model, Message::Resized(columns, rows));
             }
@@ -6395,15 +6403,18 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
         return Vec::new();
     }
     if let Some((id, path)) = state.pending_remove.take() {
+        let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
         let effects = match action {
-            Action::Activate if model.size.0 >= crate::ui::USABLE_COLUMNS && model.size.1 >= 12 => {
+            Action::Activate
+                if crate::ui::widgets::overlays::snippet_removal_visible(area, &id) =>
+            {
                 let request = next_snippet_request(model);
                 state.pending_io = Some(request);
                 state.status_message = Some("Moving snippet to recovery".to_owned());
                 vec![Effect::RemoveSnippet { request, id, path }]
             }
             Action::Dismiss => {
-                state.status_message = Some(format!("Kept snippet '{id}'"));
+                state.status_message = Some("Snippet kept".to_owned());
                 Vec::new()
             }
             _ => {
@@ -6487,7 +6498,7 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     state.status_message = Some("Cannot delete built-in snippet".into());
                 } else if let Some(path) = &selected.path {
                     let id = selected.id.clone();
-                    state.status_message = Some(format!("Review removal of '{id}'"));
+                    state.status_message = None;
                     state.pending_remove = Some((id, path.clone()));
                 } else {
                     state.status_message = Some("This snippet has no saved file".into());
@@ -9403,6 +9414,8 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::Activate => {
+            use crate::app::palette::PaletteCommand;
+
             let reviewed = palette.purpose.lists_saved_queries()
                 || matches!(
                     palette.purpose,
@@ -9415,6 +9428,15 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             let chosen = palette.selected_entry();
+            if chosen.as_ref().is_some_and(|entry| {
+                matches!(entry.command, PaletteCommand::RemoveSavedQuery { .. })
+            }) && !crate::ui::widgets::palette::saved_removal_visible(
+                palette,
+                &model.presentation,
+                area,
+            ) {
+                return Vec::new();
+            }
             model.palette = None;
             let had_help = model.help_open;
             let had_notice_details = model.notice_details.is_some();

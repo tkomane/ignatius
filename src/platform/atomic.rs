@@ -17,6 +17,11 @@ pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     )
 }
 
+/// Publishes synced contents at an unused path beside the temporary file.
+pub(crate) fn write_new_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, |file| file.write_all(contents), rename_noreplace)
+}
+
 /// Runs the writer on a private sibling, syncs and closes it, then publishes
 /// it using the caller's replacement policy.
 pub(super) fn write_atomic_with(

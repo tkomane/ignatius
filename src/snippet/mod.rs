@@ -227,6 +227,64 @@ fn encode_snippet(title: &str, description: &str, category: SnippetCategory, sql
     )
 }
 
+fn decode_snippet(stem: &str, content: &str) -> (String, String, SnippetCategory, String) {
+    // The writer puts three metadata lines and a blank separator before the
+    // SQL. Split only that header so every byte after it belongs to the SQL.
+    let mut sections = content.splitn(5, '\n');
+    if let (Some(title), Some(description), Some(category), Some("" | "\r"), Some(sql)) = (
+        sections
+            .next()
+            .and_then(|line| line.strip_prefix("-- Title:")),
+        sections
+            .next()
+            .and_then(|line| line.strip_prefix("-- Description:")),
+        sections
+            .next()
+            .and_then(|line| line.strip_prefix("-- Category:")),
+        sections.next(),
+        sections.next(),
+    ) {
+        return (
+            title.trim().to_owned(),
+            description.trim().to_owned(),
+            decode_category(category),
+            sql.to_owned(),
+        );
+    }
+
+    // Older and hand-written snippets can have a partial metadata header.
+    let mut title = stem.to_owned();
+    let mut description = String::new();
+    let mut category = SnippetCategory::User;
+    let mut sql_lines = Vec::new();
+    for line in content.lines() {
+        if let Some(value) = line.strip_prefix("-- Title:") {
+            title = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("-- Description:") {
+            description = value.trim().to_owned();
+        } else if let Some(value) = line.strip_prefix("-- Category:") {
+            category = decode_category(value);
+        } else {
+            sql_lines.push(line);
+        }
+    }
+    (
+        title,
+        description,
+        category,
+        sql_lines.join("\n").trim().to_owned(),
+    )
+}
+
+fn decode_category(value: &str) -> SnippetCategory {
+    match value.trim().to_lowercase().as_str() {
+        "admin" => SnippetCategory::Admin,
+        "performance" => SnippetCategory::Performance,
+        "patterns" => SnippetCategory::Patterns,
+        _ => SnippetCategory::User,
+    }
+}
+
 /// Library managing built-in and user-saved SQL snippets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnippetLibrary {
@@ -553,7 +611,7 @@ $$ LANGUAGE plpgsql;"#.into(),
 
     /// Loads custom user snippets from a directory.
     pub fn load_user_directory(&mut self, directory: &Path) {
-        if !directory.is_dir() {
+        if check_directory(directory, "loading user snippets").is_err() {
             return;
         }
         let Ok(entries) = std::fs::read_dir(directory) else {
@@ -567,34 +625,17 @@ $$ LANGUAGE plpgsql;"#.into(),
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
+            if !path
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_file())
+            {
+                continue;
+            }
             let Ok(content) = std::fs::read_to_string(&path) else {
                 continue;
             };
 
-            let mut title = stem.to_string();
-            let mut description = String::new();
-            let mut category = SnippetCategory::User;
-            let mut sql_lines = Vec::new();
-
-            for line in content.lines() {
-                if let Some(t) = line.strip_prefix("-- Title:") {
-                    title = t.trim().to_string();
-                } else if let Some(d) = line.strip_prefix("-- Description:") {
-                    description = d.trim().to_string();
-                } else if let Some(c) = line.strip_prefix("-- Category:") {
-                    let cat_str = c.trim().to_lowercase();
-                    category = match cat_str.as_str() {
-                        "admin" => SnippetCategory::Admin,
-                        "performance" => SnippetCategory::Performance,
-                        "patterns" => SnippetCategory::Patterns,
-                        _ => SnippetCategory::User,
-                    };
-                } else {
-                    sql_lines.push(line);
-                }
-            }
-
-            let sql = sql_lines.join("\n").trim().to_string();
+            let (title, description, category, sql) = decode_snippet(stem, &content);
             let id = stem.to_string();
             // Don't overwrite existing built-ins with same id
             self.snippets.retain(|s| s.id != id);

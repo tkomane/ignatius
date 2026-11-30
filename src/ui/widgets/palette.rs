@@ -2,9 +2,9 @@ use super::{
     hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
 };
 use crate::app::model::Model;
-use crate::app::palette::theme_family_label;
+use crate::app::palette::{Palette, Purpose, theme_family_label};
 use crate::config::ThemeChoice;
-use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
+use crate::query::value::{display_width, sanitize_for_display, truncate_to_width, wrap_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::layout::Presentation;
 use crate::ui::layout::{OverlayAnchor, overlay_box};
@@ -28,34 +28,53 @@ fn split_note_lines(text: &str) -> Vec<String> {
 }
 
 fn palette_row_layout(
-    palette: &crate::app::palette::Palette,
+    palette: &Palette,
     presentation: &Presentation,
     area: Rect,
-) -> (Rect, usize, usize, usize) {
+) -> (Rect, Vec<String>, usize, usize) {
     let box_area = palette_box(palette, presentation, area);
     let inner_h = usize::from(box_area.height.saturating_sub(2));
-    let notes = palette
-        .context_note
-        .as_deref()
-        .map_or(0, |note| split_note_lines(note).len());
+    let confirm_removal = palette.purpose == Purpose::ConfirmSavedRemoval;
+    let mut notes = if confirm_removal {
+        saved_removal_lines(palette, box_area)
+            .unwrap_or_else(|| vec!["Resize to see the full filename".into()])
+    } else {
+        palette
+            .context_note
+            .as_deref()
+            .map(split_note_lines)
+            .unwrap_or_default()
+    };
     let standing = palette
         .purpose
         .standing_note()
         .map_or(0, |note| split_note_lines(note).len());
-    let avail_for_notes = inner_h.saturating_sub(2);
-    let effective_notes = notes.min(avail_for_notes);
-    let effective_standing = standing.min(avail_for_notes.saturating_sub(effective_notes));
+    // The confirmation reserves one input row and both action rows.
+    let avail_for_notes = inner_h.saturating_sub(if confirm_removal { 3 } else { 2 });
+    notes.truncate(avail_for_notes);
+    let effective_standing = standing.min(avail_for_notes.saturating_sub(notes.len()));
     let visible = inner_h
-        .saturating_sub(1 + effective_notes + effective_standing)
+        .saturating_sub(1 + notes.len() + effective_standing)
         .max(1);
-    (box_area, effective_notes, effective_standing, visible)
+    (box_area, notes, effective_standing, visible)
 }
 
-pub(crate) fn palette_box(
-    palette: &crate::app::palette::Palette,
+fn saved_removal_lines(palette: &Palette, box_area: Rect) -> Option<Vec<String>> {
+    let name = palette.context_note.as_deref()?;
+    let lines = wrap_to_width(name, usize::from(box_area.width.saturating_sub(3)));
+    (!lines.is_empty() && lines.len() <= usize::from(box_area.height.saturating_sub(5)))
+        .then_some(lines)
+}
+
+pub(crate) fn saved_removal_visible(
+    palette: &Palette,
     presentation: &Presentation,
     area: Rect,
-) -> Rect {
+) -> bool {
+    saved_removal_lines(palette, palette_box(palette, presentation, area)).is_some()
+}
+
+pub(crate) fn palette_box(palette: &Palette, presentation: &Presentation, area: Rect) -> Rect {
     let notes = palette
         .context_note
         .as_deref()
@@ -64,9 +83,13 @@ pub(crate) fn palette_box(
         .purpose
         .standing_note()
         .map_or(0, |note| split_note_lines(note).len());
-    let minimum = u16::try_from(notes + standing)
-        .unwrap_or(u16::MAX)
-        .saturating_add(4);
+    let minimum = if palette.purpose == Purpose::ConfirmSavedRemoval {
+        crate::ui::USABLE_ROWS
+    } else {
+        u16::try_from(notes + standing)
+            .unwrap_or(u16::MAX)
+            .saturating_add(4)
+    };
     let target_height = ((u32::from(area.height) * 4 / 5) as u16).max(minimum);
     let max_width = if palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS {
         area.width.saturating_sub(4).clamp(76, 96).min(area.width)
@@ -128,7 +151,7 @@ pub(crate) fn hit_row(
     let first_item = inner
         .y
         .saturating_add(1)
-        .saturating_add(u16::try_from(note_lines).unwrap_or(u16::MAX));
+        .saturating_add(u16::try_from(note_lines.len()).unwrap_or(u16::MAX));
     if row < first_item {
         return None;
     }
@@ -617,7 +640,7 @@ pub(crate) fn render_palette(
 ) {
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
-    let (palette_area, effective_notes, effective_standing, visible) =
+    let (palette_area, note_lines, effective_standing, visible) =
         palette_row_layout(palette, presentation, area);
     ratatui::widgets::Clear.render(palette_area, buf);
 
@@ -639,14 +662,6 @@ pub(crate) fn render_palette(
 
     let matches = palette.matches();
     let highlight_query = palette.highlight_query();
-    let note_lines: Vec<String> = palette
-        .context_note
-        .as_deref()
-        .map(split_note_lines)
-        .unwrap_or_default()
-        .into_iter()
-        .take(effective_notes)
-        .collect();
     let standing_lines: Vec<String> = palette
         .purpose
         .standing_note()

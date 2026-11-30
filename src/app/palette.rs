@@ -203,9 +203,7 @@ impl Purpose {
             ),
             Self::SavedQueries => None,
             Self::RemoveSavedQueries => Some("Review the file before moving it."),
-            Self::ConfirmSavedRemoval => {
-                Some("A removed file keeps its bytes in a .removed sibling.")
-            }
+            Self::ConfirmSavedRemoval => Some("Moves to a .removed sibling."),
             Self::PreparePsql => Some("Prepare the command here, then use Run when ready."),
             Self::RemovePsql => Some("Undo restores the directive."),
             Self::ResultControls => Some(

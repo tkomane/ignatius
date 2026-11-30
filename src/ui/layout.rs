@@ -400,7 +400,7 @@ fn render_overlays(
     }
     if let Some(snippet_lib) = &model.snippet_library {
         render_layer(false, &mut |b| {
-            render_snippet_library(snippet_lib, presentation, area, b);
+            render_snippet_library(snippet_lib, keymap, presentation, area, b);
         });
     }
     if let Some(lint) = &model.lint_findings {

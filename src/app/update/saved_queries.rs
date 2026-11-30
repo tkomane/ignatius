@@ -125,7 +125,15 @@ pub(super) fn finish_open(
 
 pub(super) fn review_removal(model: &mut Model, name: String, path: PathBuf) {
     let safe_name = sanitize_for_display(&redact_text(&name));
-    let file = sanitize_for_display(&redact_text(&path.display().to_string()));
+    let leaf = path
+        .file_name()
+        .and_then(|leaf| leaf.to_str())
+        .unwrap_or(&name);
+    let relative = name.split_once('/').map_or_else(
+        || leaf.to_owned(),
+        |(collection, _)| format!("{collection}/{leaf}"),
+    );
+    let file = sanitize_for_display(&redact_text(&relative));
     let mut palette = Palette::new(vec![
         PaletteEntry {
             label: format!("Keep {safe_name}"),

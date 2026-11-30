@@ -27,12 +27,15 @@
   editor revision govern async load and save acknowledgements. Save name
   defaults belong to each tab.
 - **Remove saved query** searches the same library. The review names the
-  selected file and defaults to keeping it. Explicit acceptance moves it to
-  a sibling ending in `.removed`, which can be renamed back. A collision
-  leaves both files available. Open editor copies remain usable.
+  selected file within its collection and defaults to keeping it. Explicit
+  acceptance after the full filename fits moves it to a sibling ending in
+  `.removed`, which can be renamed back. A collision leaves both files
+  available. Open editor copies remain usable.
 - The snippet library confirms removal by name and keeps a recoverable
-  sibling. Capturing the editor uses an unused snippet name and reports the
-  actual storage outcome. The configured directory controls both operations.
+  sibling. The review requires space for the complete filename. Capturing
+  the editor uses an unused snippet name, preserves the SQL byte for byte
+  and reports the actual storage outcome. The configured directory controls
+  both operations.
 
 ## QA acceptance
 

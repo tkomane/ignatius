@@ -357,3 +357,37 @@ fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
     }
     assert!(path.with_extension("sql.removed").is_file());
 }
+
+#[test]
+fn tui_snippet_removal_waits_for_a_frame_showing_the_full_filename() {
+    use ignatius::snippet::{SnippetCategory, SnippetLibrary};
+
+    let directory = temp_config_dir();
+    let id = format!("{}north", "quarterly-financial-reporting-".repeat(6));
+    let path = directory.path().join(format!("{id}.sql"));
+    std::fs::write(&path, "SELECT 1;\n").unwrap();
+    let mut library = SnippetLibrary::new();
+    library.load_user_directory(directory.path());
+    library.category_filter = SnippetCategory::User;
+    let mut model = connected_model();
+    open_snippets(&mut model, library);
+
+    update(&mut model, Message::Resized(40, 8));
+    update(&mut model, Message::Action(Action::Insert('d')));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        update(
+            &mut model,
+            Message::InputAtSize {
+                action: Action::Activate,
+                columns: 120,
+                rows: 32
+            }
+        )
+        .is_empty()
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(
+        matches!(effects.as_slice(), [Effect::RemoveSnippet { id: reviewed, path: selected, .. }] if reviewed == &id && selected == &path)
+    );
+}
