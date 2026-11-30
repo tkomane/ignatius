@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved: Press `Ctrl+K` then `Space` to show SQL completion in terminals
+  that reserve `Ctrl+Space`. The command palette also opens completion in an
+  offline editor.
 - New: Studio Preference Tuner for first-run setup and later changes. Preview
   glyphs, themes, density, mouse reporting, and motion, then review the `[ui]`
   settings before saving. `ignatius setup --install-font` installs the bundled

@@ -439,7 +439,7 @@ preserved. Rename the moved file to its original name to recover it.
 
 ## Adaptive chord guide and buffer tabs
 
-Pressing `Ctrl+K` renders `CHORDS` (58 two-key workbench actions) in 1, 2, or 3
+Pressing `Ctrl+K` renders `CHORDS` in 1, 2, or 3
 balanced columns selected dynamically from chord count, terminal width, and
 terminal height (`area.width >= 114` uses 3 columns when 2 columns exceed
 available inner height), truncating only overlong descriptions with ellipses

@@ -106,6 +106,34 @@ fn default_help_keeps_a_body_and_complete_rail_at_forty_by_eight() {
 }
 
 #[test]
+fn help_names_the_reachable_space_chord_and_legacy_direct_alias() {
+    use crate::config::schema::KeySpec;
+    for (prefix, space_bound, expected_chord) in [
+        (KeySpec::One("alt+k".into()), false, true),
+        (KeySpec::One("alt+k".into()), true, false),
+        (KeySpec::Many(Vec::new()), false, false),
+    ] {
+        let mut keys = std::collections::BTreeMap::from([("begin-prefix".into(), prefix)]);
+        if space_bound {
+            keys.insert("focus-next".into(), KeySpec::One("space".into()));
+        }
+        let keymap = crate::ui::Keymap::from_config(&keys).unwrap();
+        let mut model = Model::new(100);
+        model.keymap_snapshot = keymap.snapshot();
+        let view = build(&model, &model.presentation, Rect::new(0, 0, 40, 8));
+        let labels: Vec<_> = view
+            .rows
+            .iter()
+            .filter(|row| row.spans.len() == 2)
+            .map(|row| row.spans[0].content.trim())
+            .collect();
+        assert_eq!(labels.contains(&"Alt+K Space"), expected_chord);
+        assert!(labels.contains(&"Ctrl+Space"));
+        assert!(!labels.contains(&"Ctrl+K Space"));
+    }
+}
+
+#[test]
 fn undersized_help_prioritises_the_actual_close_key() {
     let model = Model::new(100);
     let view = build(&model, &model.presentation, Rect::new(0, 0, 20, 4));

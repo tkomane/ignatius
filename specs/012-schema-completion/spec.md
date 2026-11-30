@@ -123,8 +123,10 @@ Principle I, applied to the one feature most tempted to bluff.
   lexer already knows the difference and there is one implementation of it.
 - **FR-1207**: The list MUST be bounded, and a truncated list MUST say so with
   the true count, in the same words the result pane already uses.
-- **FR-1208**: Completion MUST be switchable off in configuration, and the key
-  that requests it explicitly MUST work whether or not the automatic offer is on.
+- **FR-1208**: Automatic completion MUST be switchable off. Explicit requests
+  MUST still work through `Ctrl+K`, then `Space`, through `Ctrl+Space` when
+  delivered by the terminal, and through the command palette in the editor.
+  `Tab` MUST continue to move focus between panes.
 - **FR-1209**: Catalogue acquisition MUST consume decoded rows as they arrive
   and publish a complete snapshot after all catalogue queries succeed. The
   snapshot retains the order and metadata of every mapped object and column.

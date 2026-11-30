@@ -1388,7 +1388,13 @@ pub(crate) fn render_chords(
 ) {
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
-    let chords = crate::ui::keymap::CHORDS;
+    let Some((prefix, _)) = keymap.contextual_hint(&crate::app::Action::BeginPrefix) else {
+        return;
+    };
+    let chords: Vec<_> = keymap
+        .chords()
+        .map(|(key, _, description)| (crate::ui::keymap::chord_key_label(*key), *description))
+        .collect();
     let single_col_height = u16::try_from(chords.len())
         .unwrap_or(u16::MAX)
         .saturating_add(2);
@@ -1396,10 +1402,6 @@ pub(crate) fn render_chords(
         .unwrap_or(u16::MAX)
         .saturating_add(2);
 
-    let prefix = keymap
-        .contextual_hint(&crate::app::Action::BeginPrefix)
-        .map(|(key, _)| key)
-        .unwrap_or_else(|| "Ctrl+K".to_owned());
     let title_line = Line::from(vec![
         Span::styled(
             presentation.icon(Icon::Key).to_owned(),
@@ -1412,7 +1414,7 @@ pub(crate) fn render_chords(
         Span::styled("then", theme.style(Token::Muted)),
     ]);
 
-    let push_keycap = |spans: &mut Vec<Span<'static>>, key: char| {
+    let push_keycap = |spans: &mut Vec<Span<'static>>, key: &str| {
         if unicode {
             spans.push(Span::styled(
                 format!(" {key} "),
@@ -1439,7 +1441,7 @@ pub(crate) fn render_chords(
         1
     };
 
-    let columns = split_chord_columns(chords, cols);
+    let columns = split_chord_columns(&chords, cols);
     let row_count = columns.iter().map(|col| col.len()).max().unwrap_or(0);
     let height = u16::try_from(row_count)
         .unwrap_or(u16::MAX)
@@ -1450,7 +1452,7 @@ pub(crate) fn render_chords(
         .iter()
         .map(|col| {
             col.iter()
-                .map(|(_, _, desc)| 4 + display_width(desc))
+                .map(|(key, desc)| display_width(key) + 3 + display_width(desc))
                 .max()
                 .unwrap_or(0)
         })
@@ -1498,9 +1500,9 @@ pub(crate) fn render_chords(
                 ));
             }
             let width = col_widths[col_idx];
-            let desc_budget = width.saturating_sub(4);
-            if let Some((key, _, description)) = col.get(i) {
-                push_keycap(&mut spans, *key);
+            if let Some((key, description)) = col.get(i) {
+                let desc_budget = width.saturating_sub(display_width(key) + 3);
+                push_keycap(&mut spans, key);
                 let text = truncate_to_width(description, desc_budget, unicode);
                 if col_idx + 1 < cols {
                     spans.push(Span::styled(

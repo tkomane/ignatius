@@ -10026,6 +10026,7 @@ fn begin_export_format(model: &mut Model, format: ExportFormat) -> Vec<Effect> {
 /// then every loaded object.
 fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     use crate::app::palette::{PaletteCommand, PaletteEntry};
+    use crate::ui::keymap::chord_key_label;
     // Unit models are intentionally constructible without the interactive
     // runtime. Their empty snapshot uses the built-in keymap only as a test
     // compatibility fallback; the live model always carries the configured
@@ -10079,11 +10080,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         .iter()
         .filter(|chord| chord.action == Action::SwitchTheme)
     {
-        let key = format!(
-            "{} {}",
-            snapshot.prefix.as_deref().unwrap_or("Ctrl+K"),
-            chord.key
-        );
+        let Some(prefix) = &snapshot.prefix else {
+            break;
+        };
+        let key = format!("{prefix} {}", chord_key_label(chord.key));
         if !theme_keys.contains(&key) {
             theme_keys.push(key);
         }
@@ -10132,19 +10132,41 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             .iter()
             .filter(|binding| binding.action == action)
             .collect();
-        let Some(first) = bindings.first() else {
+        let label = if action == Action::Complete {
+            "Show schema completion".to_owned()
+        } else if let Some(first) = bindings.first() {
+            first.description.clone()
+        } else {
             continue;
         };
-        let label = first.description.clone();
         let mut keys: Vec<&str> = Vec::new();
         for binding in &bindings {
             if !keys.contains(&binding.key.as_str()) {
                 keys.push(binding.key.as_str());
             }
         }
+        let chord_key = if action == Action::Complete
+            && let Some(prefix) = &snapshot.prefix
+            && let Some(chord) = snapshot.chords.iter().find(|chord| chord.action == action)
+        {
+            Some(format!("{prefix} {}", chord_key_label(chord.key)))
+        } else {
+            None
+        };
+        if let Some(key) = chord_key.as_deref() {
+            if bindings.first().is_some_and(|binding| binding.after_chord) {
+                keys.insert(0, key);
+            } else {
+                keys.push(key);
+            }
+        }
         entries.push(PaletteEntry {
             label,
-            detail: keys.join(" / "),
+            detail: if keys.is_empty() {
+                "At the editor cursor".to_owned()
+            } else {
+                keys.join(" / ")
+            },
             group: crate::app::discovery::palette_group(&action),
             command: PaletteCommand::Run(action),
         });
@@ -10256,19 +10278,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     // actions remain visible with an explicit prerequisite rather than a
     // selectable row that appears to do nothing.
     for chord in &snapshot.chords {
-        if entries
-            .iter()
-            .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
+        if chord.action == Action::Complete
+            || entries
+                .iter()
+                .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
         {
             continue;
         }
-        let prefix = snapshot.prefix.as_deref().unwrap_or("Ctrl+K");
+        let key = snapshot.prefix.as_ref().map_or_else(
+            || "Command palette".to_owned(),
+            |prefix| format!("{prefix} {}", chord_key_label(chord.key)),
+        );
         let detail = if crate::app::discovery::action_is_available(model, &chord.action) {
-            format!("{prefix} {}", chord.key)
+            key
         } else {
             format!(
-                "{prefix} {}; {}",
-                chord.key,
+                "{key}; {}",
                 crate::app::discovery::action_prerequisite(model, &chord.action)
                     .unwrap_or_else(|| "not useful in this state".to_owned())
             )

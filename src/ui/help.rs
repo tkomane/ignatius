@@ -99,6 +99,7 @@ pub(crate) fn build(model: &Model, presentation: &Presentation, area: Rect) -> V
     ) {
         rows.push(Line::styled(text, theme.style(Token::Muted)));
     }
+    let prefix = snapshot.prefix.as_deref().map(sanitize_for_display);
     let entries: Vec<(String, String)> = snapshot
         .bindings
         .iter()
@@ -108,19 +109,12 @@ pub(crate) fn build(model: &Model, presentation: &Presentation, area: Rect) -> V
                 sanitize_for_display(&binding.description),
             )
         })
-        .chain(snapshot.chords.iter().map(|chord| {
-            (
-                format!(
-                    "{} {}",
-                    snapshot
-                        .prefix
-                        .as_deref()
-                        .map(sanitize_for_display)
-                        .unwrap_or_else(|| "unbound".into()),
-                    chord.key
-                ),
+        .chain(snapshot.chords.iter().filter_map(|chord| {
+            let prefix = prefix.as_deref()?;
+            Some((
+                format!("{prefix} {}", crate::ui::keymap::chord_key_label(chord.key)),
                 sanitize_for_display(&chord.description),
-            )
+            ))
         }))
         .collect();
     let key_width = entries

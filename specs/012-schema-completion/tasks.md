@@ -174,6 +174,9 @@ explicit rather than per-keystroke.
 - [x] T035 Verify restricted-role completion against the plain and
   verified-TLS fixtures. Compare the granted and denied SELECT outcomes
   with the catalogue and visible candidate readability.
+- [x] T036 Advertise a portable completion chord and keep the direct alias,
+  configured discovery, pane focus, and the offline palette route. Verify
+  normal keyboard input in a PTY. Native Warp input remains unverified.
 
 ## Dependencies and execution order
 

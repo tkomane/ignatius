@@ -40,7 +40,8 @@ actions and keeps Quit available while a save is pending.
 | `Ctrl+Q` | Quit | Yes |
 | `F1` | Show or hide help | Yes |
 | `Ctrl+P` | Open the command palette | Yes |
-| `Ctrl+Space` | Show schema completion | Yes |
+| `Ctrl+K`, then `Space` | Show schema completion | Yes |
+| `Ctrl+Space` | Show schema completion when the terminal sends it | No |
 | `Ctrl+B` | Show or hide the object tree | No |
 | `Ctrl+K` | Start a chord and list what follows it | No |
 | `Ctrl+Enter` | Run the whole buffer, where the terminal can distinguish it | No |
@@ -102,6 +103,7 @@ timer: a popup that disappears while being read is worse than one that waits.
 
 | After `Ctrl+K` | Does |
 | --- | --- |
+| `Space` | Show schema completion |
 | `,` | Shrink the sidebar or editor share |
 | `.` | Grow the sidebar or editor share |
 | `z` | Zoom the focused pane or restore the layout |
@@ -547,11 +549,15 @@ One undo step is a word and the space after it. Character-at-a-time undo is
 tedious and whole-buffer undo is frightening, and the word is the unit people
 actually think in.
 
-`Ctrl+Space` opens completion explicitly at the cursor. When automatic
-completion is enabled, typing and deleting can also open the same local menu;
-the menu never changes the buffer until Enter accepts the visible selection.
-Esc dismisses it without changing the buffer, and Ctrl+Z undoes an accepted
-replacement in one step.
+With the SQL editor focused, press `Ctrl+K`, release it, then press `Space` to
+open completion at the cursor. `Ctrl+Space` remains a direct alias for
+terminals that send it. In Warp or another terminal that reserves an Ignatius
+shortcut, **Show schema completion** is also available in the command palette.
+The palette entry offers local suggestions before a database is connected.
+`keys.complete` sets the direct keys and `keys.begin-prefix` sets the first key
+of chords. When automatic completion is enabled, editing can also open the menu.
+Enter accepts the visible selection, Esc dismisses it, and Ctrl+Z undoes a
+replacement in one step. Tab moves focus between panes.
 
 `Ctrl+Shift+F` formats the complete editor buffer as one local edit. The footer
 reports whether it changed, did nothing, or refused safely, and `Ctrl+Z` undoes

@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Portable SQL completion shortcut (`012`) - 30 November 2026
+
+- `Ctrl+K`, then `Space`, opens completion in the SQL editor. The active prefix
+  appears in the chord guide, help, footer and palette. Configured direct keys
+  take precedence in hints. `Ctrl+Space` remains an alias when forwarded by
+  the terminal. **Show schema completion** in the palette also works offline.
+- A macOS arm64 PTY verified the new chord and the direct alias with automatic
+  completion disabled, ordinary Space insertion, Escape preserving SQL and the
+  caret, and terminal restoration on exit. Focused tests covered remaps, Tab
+  navigation, and the offline palette. Native Warp input remains unverified.
+  [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+- The SIGTERM test now waits for the chord guide in the reconstructed screen.
+  Local `xtask verify` and `xtask security` passed, with PostgreSQL 18.7 over
+  plain TCP and verified TLS. The local Unix-socket fixture was unset.
+
 ## Guided psql editing and workbench QA (`076`) - 30 November 2026
 
 - The command palette prepares supported psql commands for editing and removes

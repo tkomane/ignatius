@@ -25,8 +25,9 @@ These are internal, testable contracts rather than a public network API.
 
 ## TUI contract
 
-- `Ctrl+Space` opens completion in the editor and is listed in help and the
-  keymap document.
+- `Ctrl+K`, then `Space`, opens completion in the editor. `Ctrl+Space` remains
+  a direct alias where forwarded. Help and the palette show the active keys.
+  The palette can open completion before a database is connected.
 - Up/Down moves visibly; Enter accepts; Esc dismisses; printable keys edit the
   current prefix; no default selection is silently inserted.
 - The menu shows candidate name, kind, schema/source, and type/detail where
