@@ -110,11 +110,33 @@ struct BufferedQuery {
 
 impl QueryPrivacy {
     fn diagnostic(self, error: &tokio_postgres::Error, statement_number: usize) -> Diagnostic {
-        match self {
+        let mut diagnostic = match self {
             Self::Ordinary => from_query_error(error, statement_number),
             Self::Parameterized => from_parameterized_query_error(error, statement_number),
+        };
+        if backend_reported_termination(error) {
+            if matches!(self, Self::Ordinary) {
+                let message = std::mem::take(&mut diagnostic.headline);
+                diagnostic = diagnostic.technical("Server message", message);
+            }
+            diagnostic.kind = DiagnosticKind::Connection;
+            diagnostic.headline = "connection lost - statement outcome unknown".to_owned();
+            diagnostic = diagnostic
+                .likely_cause("the backend ended the session before confirming the statement's outcome")
+                .next_action("reconnect and check the data before running it again. Nothing is retried automatically.");
         }
+        diagnostic
     }
+}
+
+fn backend_reported_termination(error: &tokio_postgres::Error) -> bool {
+    use tokio_postgres::error::Severity;
+    // A terminal ErrorResponse can reach the statement before the connection
+    // task observes EOF. An ordinary ERROR can carry the same SQLSTATE.
+    matches!(
+        error.as_db_error().and_then(|db| db.parsed_severity()),
+        Some(Severity::Fatal | Severity::Panic)
+    )
 }
 
 pub(super) const PRIVATE_NOTICE_MESSAGE: &str =
@@ -2135,10 +2157,7 @@ impl Session {
             .await
             .map_err(|error| {
                 let mut diagnostic = from_parameterized_query_error(&error, statement_number);
-                // A fatal ErrorResponse can reach its waiter before the
-                // connection task has marked the socket closed. Its severity
-                // is used only for classification, never displayed.
-                if self.is_closed() || error.as_db_error().is_some_and(|db| matches!(db.severity(), "FATAL" | "PANIC")) {
+                if self.is_closed() || backend_reported_termination(&error) {
                     diagnostic.kind = DiagnosticKind::Connection;
                 }
                 diagnostic.attempted = format!(
@@ -2252,6 +2271,11 @@ impl Session {
                         {
                             diagnostic.attempted =
                                 "checking structured-edit posture before sending SQL".into();
+                            if diagnostic.kind == DiagnosticKind::Connection {
+                                diagnostic.headline = "the connection closed during the structured-edit posture check, before sending the requested statement".into();
+                                diagnostic = diagnostic
+                                    .likely_cause("the connection ended before SQL was sent");
+                            }
                             return self
                                 .failed_execution(job, started, results, diagnostic)
                                 .await;
@@ -2687,8 +2711,8 @@ fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Dia
         "one server-rendered value is {bytes} bytes; the retained-value limit is {limit} bytes"
     ))
     .next_action(
-        "use streaming export as csv, tsv, ndjson or insert, or select a smaller value before \
-         running it in the interactive result view",
+        "check the effects of any writes before running the statement again. For reads, use \
+         streaming export as csv, tsv, ndjson or insert, or select a smaller value.",
     )
     .technical("Limit", limit.to_string())
 }
