@@ -22,7 +22,7 @@
 
 <br />
 
-<img src="docs/assets/screenshots/workbench-atelier.png" alt="The Ignatius workbench in the atelier theme: multi-tab SQL buffers with matching bracket highlight, an overflowing object tree with hairline scrollbar on the left, and a locally sorted result grid with coordinate readout, inline chevron, and distinct [null], empty string, and literal NULL rendering." width="96%" />
+<img src="docs/assets/screenshots/workbench-atelier.png" alt="The Atelier workbench with SQL editor tabs, namespace braces for schemas, numbered-list icons for sequences, and a sorted result grid distinguishing null, empty text, and literal NULL." width="96%" />
 
 </div>
 
@@ -38,6 +38,16 @@ No Electron bloat, no account, no cloud sync, and zero telemetry. Everything is 
 
 ## Workbench tour
 
+### First-run Studio Preference Tuner
+
+<p align="center">
+  <img src="docs/assets/screenshots/studio-preference-tuner.png" alt="The Studio Preference Tuner review with the destination configuration file and the full UI settings patch." width="92%" />
+</p>
+
+Preview icons, theme, density, mouse support, and motion before reviewing the
+settings and saving. Reopen the tuner with `ignatius setup` or choose **Tune
+preferences** in the command palette.
+
 ### Fast startup and clear session posture
 
 <p align="center">
@@ -47,7 +57,9 @@ No Electron bloat, no account, no cloud sync, and zero telemetry. Everything is 
   </picture>
 </p>
 
-Connecting opens with a crisp 1.1-second wordmark reveal across the handshake stages before handing focus straight to the SQL editor. Any keypress skips straight in, and `ui.reduced-motion = true` jumps immediately to the resting frame.
+On a configured launch, connecting opens with a 1.1-second wordmark reveal
+across the handshake stages before handing focus to the SQL editor. A keypress
+skips the reveal, and `ui.reduced-motion = true` shows the resting frame.
 
 <p align="center">
   <img src="docs/assets/screenshots/workbench-overview.png" alt="The full workbench in the dark theme: top rail with role, host, database, and [PROD] marker, scrollable object tree, multi-line SQL editor with line count and focused title, and sorted result grid with coordinate readout." width="92%" />
@@ -115,6 +127,25 @@ PostgreSQL diagnostics preserve exact SQL whitespace so error carets line up und
 
 Press `Ctrl+P` for the Spotlight command palette with fuzzy match highlighting, proportional divider scrollbars, and live SQL preview cards across commands, saved query collections (`collection/name`, `-- @tag:`, `-- @description:`), statement history, and connection profiles. Press `Ctrl+K` to open the adaptive 1/2/3-column chord guide, leaving ordinary keys free for writing SQL. Floating modals cast a crisp 1-cell architectural drop shadow over the receded workspace while keeping the header and modal-scoped footer razor sharp. Mouse gestures work out of the box and can be turned off without losing any feature.
 
+### SQL completion
+
+<p align="center">
+  <img src="docs/assets/screenshots/completion-menu.png" alt="The Complete popup beside the SQL cursor, showing ranked PostgreSQL candidates and their source." width="92%" />
+</p>
+
+With the SQL editor focused, press and release `Ctrl+K`, then press `Space`
+to open **Complete**. The command palette offers **Show schema completion**.
+
+### Guided psql editing
+
+<p align="center">
+  <img src="docs/assets/screenshots/guided-psql-command.png" alt="The editor with \d staged in a scratch tab and a footer inviting the user to edit or run it." width="92%" />
+</p>
+
+Choose **Prepare psql command** in the palette to put a supported directive in
+the editor for review before you run it. **Remove psql command** previews a
+directive or trailing `\watch` and removes it in one undoable edit.
+
 ### Live theme previews and seven adaptive palettes
 
 <p align="center">
@@ -173,18 +204,6 @@ Seven curated built-in palettes (`atelier`, `paper`, `material`, `field-industri
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/assets/screenshots/completion-menu.png" alt="The schema completion popup open in the editor, showing CTEs, tables, views, functions, and keywords." />
-      <br />
-      <sub>Schema completion, <code>Ctrl+K</code> then <code>Space</code>.</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/screenshots/palette-preview.png" alt="The saved queries palette with SQL preview card and scroll thumb." />
-      <br />
-      <sub>Saved queries with SQL card, <code>Ctrl+K o</code>.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
       <img src="docs/assets/screenshots/plan-explorer.png" alt="The query plan explorer with KPI strip, self-time micro-bars, and mismatch markers." />
       <br />
       <sub>Query plans: <code>Ctrl+K l</code> estimates safely, <code>Ctrl+K a</code> measures after confirmation.</sub>
@@ -211,7 +230,9 @@ Seven curated built-in palettes (`atelier`, `paper`, `material`, `field-industri
 
 </details>
 
-Every image and animation above is captured deterministically from real Ratatui widget buffers over synthetic fixtures and framed in a 2x Retina studio window.
+Every image and animation above is captured deterministically from real Ratatui
+widget buffers over synthetic fixtures and framed in a 2x Retina studio window.
+[Capture and render commands](scripts/render-showcase.py)
 
 ---
 
