@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Show the active editor tab's Save default after loading or saving a query.
+  The editor keeps its title and uses a short cue for longer names.
 - Fixed compact Results hiding all data rows. When the warning and column
   names fit, the grid can defer optional details to show a row at 40x8.
 - Fixed the workbench after an interrupted PostgreSQL batch. It retains

@@ -1289,6 +1289,94 @@ fn editor_title_shows_line_count_modified_pill_focus_pulse_and_tab_glide() {
 }
 
 #[test]
+fn editor_save_default_uses_only_the_border_and_keeps_the_tab_title() {
+    const NAME: &str = "ops/monthly_reconciliation_with_long_collection_report_name";
+    let mut model = Model::new(10);
+    model.focus = crate::app::model::Focus::Editor;
+    model
+        .buffers
+        .new_buffer(Some("local-draft.sql".into()), Some("SELECT 1;".into()));
+    model.buffers.active_buffer_mut().file_path = Some("local-draft.sql".into());
+    model.sync_editor_from_active_buffer();
+    model.editor.set_position(1, 4);
+
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let keymap = Keymap::new();
+    let full = format!("Save default {NAME}");
+    for (width, height, expected) in [(40, 3, "Save default set"), (90, 12, full.as_str())] {
+        let area = Rect::new(0, 0, width, height);
+        let mut baseline = Buffer::empty(area);
+        render_editor(&model, &keymap, &presentation, area, &mut baseline);
+        model.buffers.active_buffer_mut().saved_query_name = Some(NAME.into());
+
+        let mut frame = Buffer::empty(area);
+        render_editor(&model, &keymap, &presentation, area, &mut frame);
+        let rows = rendered_rows(&frame, area);
+        assert!(rows.last().unwrap().contains(expected), "{rows:?}");
+        assert!(rows.last().unwrap().starts_with('+') && rows.last().unwrap().ends_with('+'));
+        for y in 0..height - 1 {
+            for x in 0..width {
+                assert_eq!(frame[(x, y)], baseline[(x, y)], "cell {x},{y}");
+            }
+        }
+        if width == 90 {
+            assert!(
+                rows.iter().any(|row| row.contains("local-draft.sql")),
+                "{rows:?}"
+            );
+        } else {
+            assert!(!rows.last().unwrap().contains("ops/"), "{rows:?}");
+        }
+
+        model.buffers.active_buffer_mut().saved_query_name = None;
+    }
+}
+
+#[test]
+fn editor_save_default_yields_to_running_actions_and_layout_notices() {
+    use crate::app::model::{LayoutNotice, QueryPhase};
+    use crate::query::result::JobId;
+
+    let mut model = Model::new(10);
+    model.buffers.active_buffer_mut().saved_query_name = Some("ops/monthly".into());
+    let presentation = presentation(ColorDepth::None);
+    let keymap = Keymap::new();
+    let area = Rect::new(0, 0, 40, 6);
+    for (phase, notice, visible) in [
+        (QueryPhase::Idle, None, true),
+        (QueryPhase::Idle, Some(LayoutNotice::SinglePane), false),
+        (
+            QueryPhase::Running {
+                job: JobId(1),
+                statements: 1,
+            },
+            None,
+            false,
+        ),
+        (
+            QueryPhase::CancellationRequested { job: JobId(1) },
+            None,
+            false,
+        ),
+    ] {
+        model.phase = phase;
+        model.layout_notice = notice;
+        let mut frame = Buffer::empty(area);
+        render_editor(&model, &keymap, &presentation, area, &mut frame);
+        let frame = buffer_to_string(&frame);
+        assert_eq!(
+            frame.contains("Save default ops/monthly"),
+            visible,
+            "{frame}"
+        );
+    }
+}
+
+#[test]
 fn pinned_tab_marker_renders_and_hit_testing_matches_rendered_columns() {
     let mut model = Model::new(100);
     model.connection = ConnectionState::Connected(session());

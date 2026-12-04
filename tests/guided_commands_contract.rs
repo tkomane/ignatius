@@ -879,6 +879,79 @@ fn compact_saved_query_review_responds_to_clicking_close() {
 }
 
 #[test]
+fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const ORIGINAL: &str = "SELECT 1 AS draft;";
+    const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
+    const SAVED: &str = "SELECT 2 AS saved_monthly;";
+    const NAME: &str = "ops/monthly";
+    const CUE: &str = "Save default ops/monthly";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), ORIGINAL, CONFIG);
+    let collection = root.path().join("config/queries/ops");
+    fs::create_dir_all(&collection).unwrap();
+    let source = collection.join("monthly.sql");
+    let recovery = collection.join("monthly.sql.removed");
+    let stored = format!("{SAVED}\n");
+    fs::write(&source, &stored).unwrap();
+
+    pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+    pty.send(b"\x1b[1;5H"); // Ctrl+Home
+    pty.send(b"/* draft */ ");
+    pty.expect_screen(&[DRAFT, "line 1, column 13"], &[CUE]);
+    pty.send(b"\x0bo"); // Ctrl+K then o, open a saved query
+    pty.expect_screen(&["Saved queries"], &[]);
+    pty.send(NAME.as_bytes());
+    pty.expect_screen(&["Query: ops/monthly", SAVED], &[]);
+    pty.send(b"\r");
+    pty.expect_screen(
+        &["buffer-2.sql", CUE, SAVED],
+        &["Saved queries", "Save default ops/monthly.sql"],
+    );
+    // Loading a file with a final newline leaves the caret on its empty last line.
+    pty.send(b"\x1b[1;5H");
+    pty.expect_screen(&[CUE, SAVED, "line 1, column 1"], &[]);
+
+    pty.resize("40", "8");
+    let compact = pty.expect_screen_at(COMPACT, &[CUE, SAVED], &[]);
+    assert!(compact.lines().nth(6).unwrap().contains(CUE), "{compact}");
+    pty.send(b"\x0b{"); // Ctrl+K then {, previous buffer
+    pty.expect_screen_at(COMPACT, &[DRAFT, "line 1, column 13"], &[CUE, SAVED]);
+    pty.send(b"\x0b}"); // Ctrl+K then }, next buffer
+    pty.expect_screen_at(COMPACT, &[CUE, SAVED], &[DRAFT]);
+
+    pty.send(b"\x0bw"); // Ctrl+K then w, save the active buffer
+    pty.expect_screen_at(
+        COMPACT,
+        &["Save the buffer as", "Name: ops/monthly"],
+        &["Name: ops/monthly.sql"],
+    );
+    pty.send(b"\x1b");
+    pty.expect_screen_at(COMPACT, &[CUE, SAVED], &["Save the buffer as"]);
+    assert_eq!(fs::read_to_string(&source).unwrap(), stored);
+
+    pty.resize("120", "32");
+    pty.expect_screen(&["buffer-2.sql", CUE, SAVED], &[]);
+    pty.find_saved_query(NAME, SAVED);
+    pty.review_saved_query(NAME);
+    pty.send(b"\x1b[B");
+    pty.expect_screen(&["Review saved query removal", "Move ops/monthly.sql"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen(
+        &["Saved query moved to", CUE, SAVED],
+        &["Review saved query removal"],
+    );
+    assert!(!source.try_exists().unwrap());
+    assert_eq!(fs::read_to_string(&recovery).unwrap(), stored);
+    assert_eq!(
+        fs::read_to_string(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL
+    );
+    pty.quit_with_mouse(false);
+}
+
+#[test]
 fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::start(root.path());

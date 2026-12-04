@@ -4,6 +4,27 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Save defaults in the editor (`076` T022) - 4 December 2026
+
+- An offline PTY on `703b414` opened the selected saved query beside a dirty
+  draft. The editor showed a generated buffer title, and the Save prompt
+  exposed the name it would use.
+- The idle editor border now shows the active tab's **Save default**. Long
+  names can use **Save default set**. The cue uses the existing border and
+  yields to running-query controls and layout notices.
+- 40 editor tests and 16 guided PTY contracts passed. The new PTY case opens
+  `ops/monthly.sql`, switches between the loaded tab and the earlier draft,
+  and checks that Save uses `ops/monthly`. Moving the library file preserved
+  the open copy's text and default. Ctrl+Q restored the terminal.
+- Separate offline macOS arm64 ASCII PTYs at 40x8 and 120x32 verified the
+  border caption, draft switch and identical Save prefill. The compact Save
+  title still named Esc when Ctrl+E dismissed the prompt. T023 tracks that
+  key hint.
+- The full locked verifier passed 2,775 tests over disposable plain TCP,
+  TLS and Unix socket fixtures. All eight locked security gates and four
+  isolated resource contracts passed. Input, palette and completion measured
+  4.56 ms p95. The 1,000-row grid measured 4.96 ms p95.
+
 ## Data rows in compact Results (`076` T021) - 4 December 2026
 
 - A typed SELECT on `703b414` showed its column name at 40x8 and hid its
@@ -65,6 +86,12 @@ before trusting anything else.
   passed. The local compiler was Homebrew Rust 1.100.1.
 - Four isolated resource contracts passed. Input, palette and completion
   measured 4.66 ms p95. The 1,000-row grid measured 5.00 ms p95.
+- PR #240 merged as `7defae8`. All 17 executed CI jobs and all three CodeQL
+  analyses passed on the merge commit. The reviewed PostgreSQL fixture drift
+  job was conditionally skipped. The corresponding local tracked tree passed
+  21 palette tests, 15 guided PTY contracts and the offline rendered replay.
+  [CI](https://github.com/tkomane/ignatius/actions/runs/47389872461)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/47389872425)
 
 ## Visible Cancel while a query runs (`076` T017) - 4 December 2026
 
