@@ -58,6 +58,12 @@ before trusting anything else.
 - All eight locked security gates and four isolated resource contracts
   passed. Input, palette and completion measured 4.53 ms p95. The
   1,000-row grid measured 4.99 ms p95.
+- PR #242 merged as `c559761`. All 17 executed CI jobs and all three CodeQL
+  analyses passed on the merge commit. Reviewed PostgreSQL fixture drift was
+  conditionally skipped. The matching local tracked tree passed the focused
+  layout and Results tests and both live 40x8 PTYs.
+  [CI](https://github.com/tkomane/ignatius/actions/runs/47398207985)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/47398208002)
 
 ## Connection loss and retained results (`076` T019-T020) - 4 December 2026
 
@@ -81,6 +87,12 @@ before trusting anything else.
   `314159` snapshot. Expanded diagnostics showed SQLSTATE `57P01` in both
   cases. The 40x8 ordinary batch showed Connection lost, the unknown query
   outcome and Transaction state unknown. Both PTYs restored the terminal.
+- PR #241 merged as `ddb8120`. All 17 executed CI jobs and all three CodeQL
+  analyses passed on the merge commit. Reviewed PostgreSQL fixture drift was
+  conditionally skipped. The matching local tracked tree also passed the
+  focused reducer and UI tests and both live recovery PTYs.
+  [CI](https://github.com/tkomane/ignatius/actions/runs/47394255627)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/47394255544)
 
 ## Saved-query review keys (`076` T018) - 4 December 2026
 
