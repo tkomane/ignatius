@@ -25,6 +25,11 @@ before trusting anything else.
   role and Ctrl+Q restored the terminal.
 - The locked verification suite passed with disposable plain TCP, TLS and
   Unix socket fixtures. All eight locked security gates passed.
+- The first hosted Linux run on `4fedf55` timed out at the test's first
+  Ctrl+P. The test sent it immediately after `stty` resized the PTY. The
+  follow-up waits for the disconnected workbench and the compact editor to
+  draw before sending that key. It also waits for the full removal notice
+  after expanding the editor. [Initial Linux job](https://github.com/tkomane/ignatius/actions/runs/47340024537/job/145065163387)
   [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
 
 ## Selected psql command destinations (`076` T013) - 4 December 2026
