@@ -190,6 +190,59 @@ fn schema_completion_respects_postgresql_identifier_case_and_quotes_each_compone
 }
 
 #[test]
+fn comments_around_a_schema_dot_keep_the_existing_qualifier() {
+    let catalog = catalog();
+    for sql in [
+        "SELECT * FROM public. /* report source */ ord",
+        "SELECT * FROM public /* report source */ .ord",
+        "SELECT * FROM public /* schema */ . -- table follows\n ord",
+    ] {
+        let result = complete(sql, sql.len(), Some(&catalog));
+        assert_eq!(result.scope, CompletionScope::Schema("public".into()));
+        let selected = result
+            .candidates
+            .iter()
+            .find(|candidate| candidate.label == "orders")
+            .expect("orders in the explicit schema");
+        assert_eq!(selected.insert_text, r#""orders""#);
+        let mut updated = sql.to_owned();
+        assert!(replace_range(
+            &mut updated,
+            result.replacement,
+            &selected.insert_text
+        ));
+        assert_eq!(
+            updated,
+            format!("{}\"orders\"", sql.strip_suffix("ord").unwrap())
+        );
+    }
+}
+
+#[test]
+fn quoted_relations_containing_a_dollar_keep_exact_column_lookup() {
+    let mut catalog = catalog();
+    for (name, column) in [
+        ("Orders$archive", "upper_only"),
+        ("orders$archive", "lower_only"),
+    ] {
+        catalog.relations.push(CatalogRelation {
+            schema: "public".into(),
+            name: name.into(),
+            columns: vec![CatalogColumn {
+                name: column.into(),
+                data_type: "integer".into(),
+            }],
+        });
+    }
+    let sql = r#"SELECT * FROM public."orders$archive" o WHERE o."#;
+    let result = complete(sql, sql.len(), Some(&catalog));
+    let [column] = result.candidates.as_slice() else {
+        panic!("expected the aliased relation's column: {result:?}");
+    };
+    assert_eq!(column.label, "lower_only");
+}
+
+#[test]
 fn a_relation_alias_shadows_a_schema_in_expressions() {
     let catalog = catalog();
     for (sql, qualifier) in [

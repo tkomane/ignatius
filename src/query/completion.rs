@@ -321,8 +321,7 @@ pub fn complete_with_prefix(
     let before = before_all[before_start..].to_vec();
     let refs = relation_refs(&before);
     let ctes = cte_names(&before);
-    let (scope, mut candidates) =
-        candidates_for_context(sql, &before, &context, &refs, &ctes, catalog);
+    let (scope, mut candidates) = candidates_for_context(&before, &refs, &ctes, catalog);
 
     let display_prefix = prefix_override.map_or_else(|| context.prefix.clone(), ToOwned::to_owned);
     let prefix = display_prefix.to_ascii_lowercase();
@@ -649,14 +648,12 @@ fn cte_names(lexemes: &[&Lexeme]) -> Vec<SqlIdentifier> {
 }
 
 fn candidates_for_context(
-    sql: &str,
     before: &[&Lexeme],
-    context: &CompletionContext,
     refs: &[RelationRef],
     ctes: &[SqlIdentifier],
     catalog: Option<&CompletionCatalog>,
 ) -> (CompletionScope, Vec<Candidate>) {
-    if let Some((qualifier, index)) = qualifier_before(sql, before, context) {
+    if let Some((qualifier, index)) = qualifier_before(before) {
         if let Some(catalog) = catalog {
             if !qualifier_in_relation_position(&before[..index])
                 && let Some(relation) = relation_for_qualifier(refs, &qualifier)
@@ -759,26 +756,18 @@ fn candidates_for_context(
     (scope, candidates)
 }
 
-fn qualifier_before(
-    sql: &str,
-    before: &[&Lexeme],
-    context: &CompletionContext,
-) -> Option<(SqlIdentifier, usize)> {
-    let mut index = before.len();
-    while index > 0 {
-        index -= 1;
-        let lexeme = before[index];
-        if lexeme.end <= context.replacement.start {
-            if lexeme.kind == LexemeKind::Symbol && &sql[lexeme.start..lexeme.end] == "." {
-                let previous = index.checked_sub(1)?;
-                return identifier_at(before, previous).map(|name| (name, previous));
-            }
-            if lexeme.end < context.replacement.start {
-                break;
-            }
-        }
+fn qualifier_before(before: &[&Lexeme]) -> Option<(SqlIdentifier, usize)> {
+    let mut preceding = before
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, lexeme)| !is_comment(lexeme));
+    let (_, dot) = preceding.next()?;
+    if dot.kind != LexemeKind::Symbol || dot.text != "." {
+        return None;
     }
-    None
+    let (index, _) = preceding.next()?;
+    identifier_at(before, index).map(|name| (name, index))
 }
 
 fn qualifier_in_relation_position(before: &[&Lexeme]) -> bool {
@@ -1018,11 +1007,13 @@ fn same_identifier(left: &str, right: &str) -> bool {
 }
 
 fn is_bare_identifier(value: &str) -> bool {
+    // Keep exact matching for names containing a dollar sign. This catalogue
+    // comparison has no quote metadata.
     let bytes = value.as_bytes();
     bytes
         .first()
         .is_some_and(|byte| highlight::is_word_start(*byte))
-        && unquoted_identifier_end(bytes, 0) == bytes.len()
+        && bytes.iter().all(|byte| highlight::is_word_byte(*byte))
 }
 
 fn clamp_cursor(sql: &str, cursor: usize) -> usize {

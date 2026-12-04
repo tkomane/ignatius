@@ -26,7 +26,8 @@ These are internal, testable contracts rather than a public network API.
   menu navigation.
 - A catalogue object choice inserts the quoted schema and object name unless
   the user has already typed a schema qualifier. A quoted schema is matched
-  exactly. An unquoted qualifier is folded to lowercase.
+  exactly. An unquoted qualifier is folded to lowercase. SQL comments on
+  either side of the dot preserve the qualifier.
 
 ## TUI contract
 

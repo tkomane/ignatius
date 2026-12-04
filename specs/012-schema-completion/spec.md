@@ -143,7 +143,8 @@ Principle I, applied to the one feature most tempted to bluff.
   snapshot retains the order and metadata of every mapped object and column.
 - **FR-1210**: A catalogue object accepted in an unqualified position MUST
   insert its quoted schema and name. After a schema qualifier, insert only
-  the object name. Match quoted schema names exactly and fold unquoted schema
+  the object name, including when a comment separates the schema, dot or
+  object name. Match quoted schema names exactly and fold unquoted schema
   names to lowercase.
 - **FR-1211**: TUI acceptance requires a visible candidate row. If Enter first
   observes a changed viewport, paint it before accepting the next Enter.

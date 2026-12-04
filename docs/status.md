@@ -10,10 +10,14 @@ before trusting anything else.
   quoted identifier. Database object choices insert the quoted schema and name
   when the editor has no schema qualifier. Plain mode asks for the list number
   when a name matches several candidates.
+- A comment beside a schema dot preserves the typed qualifier. Alias
+  completion keeps exact lookup for quoted relation names containing a
+  dollar sign.
 - The completion row must be visible before Enter can apply the selection.
   Enter that first observes a resize leaves the draft alone while the new frame
   draws. The selected candidate and caret survive a shrink and restore.
-- The 50 focused library tests and five editor contracts passed. Rendered
+- The 52 focused library tests and five editor contracts passed. The two review
+  regressions failed on the first PR head and passed after the fixes. Rendered
   macOS arm64 PTY frames at 120x32, 60x20 and 30x6 showed compact reflow,
   hidden Enter preserving the draft, visible acceptance and a single undo
   restoring both text and caret. With two same-named relations in disposable
@@ -26,6 +30,8 @@ before trusting anything else.
 - Local `xtask verify` and all eight `xtask security` gates passed. The
   verifier used PostgreSQL 18.7 over plain TCP and verified TLS. The local
   Unix-socket fixture URI was unset.
+- Regenerated 16 showcase still buffers and 151 motion frames. All matched
+  the buffers used for the 1 December README gallery.
 
 ## README workbench showcase - 1 December 2026
 
