@@ -30,6 +30,12 @@ before trusting anything else.
 - The mouse completion PTY test now waits for the settled offline workbench and
   the actual SET cell before clicking. The six-test editor contract passed
   five consecutive runs with six test threads.
+- The first Linux run on merge commit `81acb2c` timed out in the stale-snippet
+  review. The title and filename could satisfy the test before the compact
+  frame painted, leaving Enter to observe the resize. The test now waits for
+  the full 40x8 review border and Move key before confirming. All 12 guided
+  PTY contracts passed five consecutive runs with 12 test threads.
+  [Linux job](https://github.com/tkomane/ignatius/actions/runs/47360518653/job/145136462048)
 - T017 tracks the running-query footer, where the search path can crowd out
   Cancel at 40x8. [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
 
