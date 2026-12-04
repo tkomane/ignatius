@@ -622,7 +622,8 @@ without executing SQL automatically:
 From the Command Palette (or configurable `[keys]` bindings), `set-search-path`
 opens a session prompt (prefilled with the selected schema in Objects or the
 current `search_path`) that validates schema names and updates PostgreSQL's
-session `search_path` safely via `SET search_path TO ...`.
+session `search_path` safely via `SET search_path TO ...`. Its read-back keeps
+`SET TRANSACTION` available before the first query.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a

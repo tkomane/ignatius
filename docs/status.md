@@ -4,6 +4,23 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Search-path editor preserves transaction setup (`072` T008) - 4 December 2026
+
+- The catalogue candidate reproduced a first-query failure after a live
+  search-path change. The workbench reported the new path in an active
+  transaction, then a separate `SET TRANSACTION` failed. Direct PostgreSQL
+  controls reproduced SQLSTATE `25001` with the original read-back.
+- The editor reads back the setting with `SHOW search_path` under the user
+  SQL gate. The live session test verifies the quoted path, the open
+  transaction, a separate isolation change, and restoration on rollback.
+- macOS arm64 PTYs on plain TCP and verified TLS against PostgreSQL 18.7
+  observed `SHOW search_path` on the query backend, read back `serializable`
+  after the separate isolation change, then recovered the server's original
+  path and `read committed`. Both PTYs restored terminal modes.
+- T009 tracks the stale path in the footer after rollback. Feature 012
+  T043/T044 track effective namespace evidence for completion.
+  [Feature 072 tasks](../specs/072-session-search-path-and-idle-tx-timeout/tasks.md)
+
 ## Keep the resize warning visible (`001` T064) - 4 December 2026
 
 - The catalogue candidate from PR #226 reproduced a hidden chord at 30x6.

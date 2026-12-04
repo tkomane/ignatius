@@ -236,6 +236,61 @@ async fn cell_update_metadata_errors_report_the_query_transaction_state() {
 }
 
 #[tokio::test]
+async fn set_search_path_readback_preserves_transaction_setup_boundary() {
+    use crate::query::result::TransactionState;
+
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    let initial = single_row(&session.client, "SHOW search_path")
+        .await
+        .expect("read initial search_path")
+        .expect("initial search_path row")
+        .get(0)
+        .expect("initial search_path value")
+        .to_owned();
+
+    session
+        .client
+        .simple_query("BEGIN")
+        .await
+        .expect("begin synthetic transaction");
+    let path = ["ignatius readback fixture", "public"].map(str::to_owned);
+    let updated = session
+        .set_search_path(&path)
+        .await
+        .expect("set search_path through the public session API");
+    assert_ne!(updated, initial);
+    assert_eq!(
+        crate::connection::parse_search_path(&updated).expect("reported path"),
+        path
+    );
+    assert_eq!(session.transaction_state().await, TransactionState::Open);
+
+    session
+        .client
+        .simple_query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        .await
+        .expect("transaction setup remains first-query safe");
+    let isolation = single_row(&session.client, "SHOW transaction_isolation")
+        .await
+        .expect("read isolation")
+        .expect("isolation row");
+    assert_eq!(isolation.get("transaction_isolation"), Some("serializable"));
+
+    session
+        .client
+        .simple_query("ROLLBACK")
+        .await
+        .expect("rollback synthetic transaction");
+    let restored = single_row(&session.client, "SHOW search_path")
+        .await
+        .expect("read restored search_path")
+        .expect("restored search_path row");
+    assert_eq!(restored.get("search_path"), Some(initial.as_str()));
+}
+
+#[tokio::test]
 async fn cell_update_checks_effective_read_only_before_replacement_input() {
     use crate::app::model::{ConnectionState, Focus};
     use crate::app::{Action, Effect, Message, Model, update};

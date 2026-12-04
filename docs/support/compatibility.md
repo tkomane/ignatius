@@ -224,8 +224,9 @@ segments or control characters and applies `SET search_path TO ...` using
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
 current `search_path`) and refuses updates while disconnected, busy, or inside
-a failed transaction. Internal object-tree connections keep their default
-`search_path`.
+a failed transaction. The live editor confirms the setting with
+`SHOW search_path`, preserving isolation setup before the first query. Internal
+object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
 `PGPASSWORD`, `PGAPPNAME`, `PGSSLMODE`, `PGTARGETSESSIONATTRS`,
