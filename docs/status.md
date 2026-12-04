@@ -32,6 +32,9 @@ before trusting anything else.
   Unix-socket fixture URI was unset.
 - Regenerated 16 showcase still buffers and 151 motion frames. All matched
   the buffers used for the 1 December README gallery.
+- The first hosted dependency audit rejected yanked `pin-project-lite`
+  0.2.17. Cargo resolved the targeted lockfile update to registry-verified
+  0.2.19. [Hosted dependency audit](https://github.com/tkomane/ignatius/actions/runs/47251584096/job/144768389516)
 
 ## README workbench showcase - 1 December 2026
 
