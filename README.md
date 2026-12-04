@@ -651,6 +651,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - Enter with no match keeps the search active in **Prepare psql command**, **Saved queries** and **Remove saved query**.
 - An interrupted PostgreSQL batch keeps its completed results. The workbench shows the unknown statement and transaction outcomes at compact sizes. The diagnostic details retain any SQLSTATE delivered by PostgreSQL.
 - At the minimum terminal height, Results makes space for a data row beneath the column names when warnings and notices leave room.
+- The idle workbench adapts to the current terminal size if it misses a resize notification.
 - At 40x8, **Open a saved query** keeps two choices in view when available. Long names show both ends, and search uses the whole name.
 - The idle editor border shows the active tab's **Save default** for the saved-query library. The Save prompt shows the active confirm and Cancel keys.
 - Query plans, estimated (`Ctrl+K l`) or measured (`Ctrl+K a`) with KPI strip and exclusive self-time bottleneck micro-bars, plus extended `EXPLAIN (BUFFERS, WAL)` A/B plan comparison (`Ctrl+K /`, `ignatius plan-diff`).

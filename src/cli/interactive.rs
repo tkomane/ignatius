@@ -896,7 +896,8 @@ async fn event_loop(
                 continue;
             },
             _=notice_tick.tick()=> {
-                if poll_notice_sources(&mut model,&session,&metadata).await {draw(&mut terminal,&mut model,&keymap)?;}
+                let notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
+                refresh_idle_frame(&mut terminal,&mut model,&keymap,&rx,notices_changed)?;
                 // A burst of typing followed by an idle terminal still needs a
                 // checkpoint; this tick is the only wakeup guaranteed to run.
                 if model.recovery_banner.is_none()
@@ -2076,6 +2077,26 @@ fn draw<B: ratatui::backend::Backend>(
             )
             .likely_cause(err.to_string())
         })
+}
+
+fn refresh_idle_frame<B: ratatui::backend::Backend>(
+    terminal: &mut ratatui::Terminal<B>,
+    model: &mut Model,
+    keymap: &Keymap,
+    messages: &mpsc::UnboundedReceiver<Message>,
+    notices_changed: bool,
+) -> Result<(), Diagnostic> {
+    // Let a queued event reach its normal geometry checks. At idle, a size
+    // probe can recover a missed resize notification through the usual draw.
+    if notices_changed
+        || (messages.is_empty()
+            && terminal
+                .size()
+                .is_ok_and(|size| model.size != (size.width, size.height)))
+    {
+        draw(terminal, model, keymap)?;
+    }
+    Ok(())
 }
 
 /// Reads input on its own thread so a slow key never blocks rendering.

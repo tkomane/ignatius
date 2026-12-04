@@ -4,6 +4,29 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Idle viewport recovery (`076` T028) - 5 December 2026
+
+- The existing notice tick checks the actual terminal dimensions when the
+  event queue is empty. A size change takes the ordinary draw path. Queued
+  events take their normal input path before an idle size probe.
+- Seven runtime geometry tests, 20 guided PTY contracts and 13 focused
+  terminal-restoration contracts passed. The new TestBackend regression
+  checks the frame count at a stable size, queued input, the compact Menu,
+  notice redraws and the preserved editor draft and caret.
+- In an isolated macOS 27.2.1 arm64 PTY with SIGWINCH masked at client startup,
+  the previous build emitted no repaint for 1,535 ms after the kernel recorded
+  40x8. One cursor key brought up the compact layout. The fixed build painted
+  40x8, the 30x6 warning and the restored 120x32 layout in 24, 245 and 257 ms
+  respectively, without keys between resizes. Both the normal and masked
+  controls kept the draft and caret through the fixed sequence. Ctrl+Q
+  restored terminal modes.
+- The full locked verifier passed 2,794 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  passed.
+- All four isolated resource contracts passed. Input, palette and completion
+  measured 4.52 ms p95 in the debug build. The 1,000-row grid measured
+  5.24 ms p95.
+
 ## Empty guided picker focus (`076` T027) - 5 December 2026
 
 - Enter with zero matches keeps the filter active in Prepare psql command,

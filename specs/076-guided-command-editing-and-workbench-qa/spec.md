@@ -44,6 +44,8 @@
 - Below 40x8, the resize warning replaces the picker and suspends editing in
   it. The configured dismissal key still closes the picker, the configured
   quit key exits, and resizing to a supported size resumes the selection.
+  If an idle workbench misses a resize notification, it refreshes from the
+  current terminal dimensions. Queued input follows its existing size checks.
 - An empty scratch tab without a file or saved-query name can receive the
   command. When the active tab contains text or has either association, use a
   new scratch tab. At the 16-tab limit, tell the user when the selected command
