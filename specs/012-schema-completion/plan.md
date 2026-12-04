@@ -86,10 +86,15 @@ response under the query backend's SQL gate.
 Mark old evidence stale at user SQL admission. The workbench observes after
 the gate is released and a short quiet period, and pauses observations during
 a watch. Accept a result only for the current connection, catalogue and SQL
-revision. The same observation updates the declared path in session details.
-Plain completion observes on an explicit `\complete` while idle and reuses the
-result until user SQL advances its revision. Column selection and editor undo
-use the local snapshots.
+revision. A replaced observer lets admitted work drain through ReadyForQuery
+under the same gate, including when the projection fails. A Data Browser
+read uses the gate because a view or filter can change session state.
+The same observation updates the declared path in session details.
+Plain completion attempts an observation on explicit `\complete` when idle
+with a catalogue snapshot available, then waits for a new SQL revision before
+trying again. If the new revision changes the selected row while Enter is
+pending, draw the resulting menu or editor before another Enter can act.
+Column selection and editor undo use the local snapshots.
 
 Load the root tree and completion catalogue as one request. The runtime
 chooses an installed metadata session for the current connection generation

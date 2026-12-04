@@ -596,6 +596,56 @@ async fn namespace_observation_uses_the_query_backends_temp_schema_and_defers_tr
 }
 
 #[tokio::test]
+async fn browsing_a_view_invalidates_the_observed_query_namespace() {
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    session
+        .client
+        .batch_execute(
+            "SET search_path TO public; \
+             CREATE TEMP VIEW namespace_browse_probe AS SELECT \
+             pg_catalog.set_config('search_path', 'pg_catalog, public', false) AS declared_path",
+        )
+        .await
+        .expect("create a session-local view that updates the declared path");
+    let schema: String = session
+        .client
+        .query_one(
+            "SELECT nspname::text FROM pg_catalog.pg_namespace \
+             WHERE oid = pg_catalog.pg_my_temp_schema()",
+            &[],
+        )
+        .await
+        .expect("read the actual temporary schema name")
+        .get(0);
+    let names = vec!["pg_class".to_owned()];
+    let (before_epoch, before) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("observe the initial namespace");
+    assert_eq!(before.expect("initial namespace").declared_path, "public");
+
+    let mut request = crate::crud::BrowseRequest::new(schema, "namespace_browse_probe");
+    request.pk_columns.push("declared_path".to_owned());
+    session
+        .browse_table_page(&request)
+        .await
+        .expect("evaluate the synthetic view through the data browser");
+
+    let (after_epoch, after) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("observe the changed namespace");
+    assert_ne!(before_epoch, after_epoch);
+    assert_eq!(after_epoch, session.user_sql_epoch());
+    assert_eq!(
+        after.expect("changed namespace").declared_path,
+        "pg_catalog, public"
+    );
+}
+
+#[tokio::test]
 async fn cancelling_workbench_sql_waiting_behind_catalogue_withdraws_the_job() {
     use crate::query::result::TransactionState;
 

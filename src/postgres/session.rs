@@ -780,9 +780,17 @@ impl Session {
             let observed =
                 crate::postgres::metadata::effective_completion_namespace(&self.client, names)
                     .await;
-            (epoch, observed)
+            // Successful row-stream exhaustion already consumed ReadyForQuery.
+            // An error can end the read earlier, so drain it under the gate.
+            if observed.is_err() {
+                self.check_catalogue_autocommit().await?;
+            }
+            if self.is_closed() {
+                return Err(CatalogueDeferral::StateUnknown);
+            }
+            Ok((epoch, observed))
         })
-        .await
+        .await?
     }
 
     /// Polls a catalogue read on the user connection only with verified autocommit.
@@ -791,13 +799,18 @@ impl Session {
         &self,
         read: impl std::future::Future<Output = T>,
     ) -> Result<T, CatalogueDeferral> {
-        use crate::query::result::TransactionState;
         let _gate = self
             .user_sql_gate
             .try_lock()
             .map_err(|_| CatalogueDeferral::Busy)?;
+        self.check_catalogue_autocommit().await?;
+        Ok(read.await)
+    }
+
+    async fn check_catalogue_autocommit(&self) -> Result<(), CatalogueDeferral> {
+        use crate::query::result::TransactionState;
         match self.transaction_state().await {
-            TransactionState::Autocommit => Ok(read.await),
+            TransactionState::Autocommit => Ok(()),
             TransactionState::Open | TransactionState::Failed => {
                 Err(CatalogueDeferral::Transaction)
             }
@@ -870,6 +883,8 @@ impl Session {
         &self,
         request: &crate::crud::BrowseRequest,
     ) -> Result<crate::postgres::crud::BrowsePageResult, Diagnostic> {
+        // A view or filter can evaluate functions in the user session.
+        let _gate = self.user_sql_gate.lock().await;
         crate::postgres::crud::browse_table_page(&self.client, request).await
     }
 

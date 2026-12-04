@@ -2,19 +2,43 @@
 
 use super::{ConnectionScope, InstalledSession, send_connection_message};
 use crate::app::Message;
-use crate::postgres::session::CatalogueDeferral;
+use crate::postgres::session::{CatalogueDeferral, UserSqlActivity};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
 
 const QUIET_PERIOD: Duration = Duration::from_millis(75);
 
 pub(super) struct NamespaceObserver {
-    session: Arc<InstalledSession>,
-    paused: watch::Sender<bool>,
+    activity: watch::Receiver<UserSqlActivity>,
+    control: watch::Sender<ObserverMode>,
     published_epoch: Option<u64>,
-    task: JoinHandle<()>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ObserverMode {
+    Observing,
+    Watching,
+    Retired,
+}
+
+impl ObserverMode {
+    fn from_watching(is_watching: bool) -> Self {
+        if is_watching {
+            Self::Watching
+        } else {
+            Self::Observing
+        }
+    }
+}
+
+/// Serialize publication with retirement. The send is synchronous and the
+/// watch read guard never crosses an await.
+fn publish_while_live(control: &watch::Receiver<ObserverMode>, publish: impl FnOnce()) {
+    let mode = control.borrow();
+    if *mode != ObserverMode::Retired {
+        publish();
+    }
 }
 
 impl NamespaceObserver {
@@ -26,15 +50,19 @@ impl NamespaceObserver {
         names: Vec<String>,
         is_watching: bool,
     ) -> Self {
-        let (paused, mut watching) = watch::channel(is_watching);
-        let current = Arc::clone(&session);
-        let mut activity = current.user_sql_activity();
-        let task = tokio::spawn(async move {
+        let mut activity = session.user_sql_activity();
+        Self::spawn(activity.clone(), is_watching, |mut watching| async move {
             let mut attempted = None;
-            while scope.is_current() && !current.is_closed() {
+            while scope.is_current() && !session.is_closed() {
                 let state = *activity.borrow_and_update();
-                let suspended = *watching.borrow_and_update();
-                if !state.active && !suspended && attempted != Some(state.epoch) {
+                let mode = *watching.borrow_and_update();
+                if mode == ObserverMode::Retired {
+                    return;
+                }
+                if !state.active
+                    && mode == ObserverMode::Observing
+                    && attempted != Some(state.epoch)
+                {
                     // A burst of user SQL needs one observation after it ends.
                     // Foreground jobs already queued take precedence at the gate.
                     let quiet = tokio::select! {
@@ -49,25 +77,27 @@ impl NamespaceObserver {
                         }
                         () = tokio::time::sleep(QUIET_PERIOD) => true,
                     };
-                    if !quiet {
+                    if !quiet || *watching.borrow() != ObserverMode::Observing {
                         continue;
                     }
-                    match current.read_effective_namespace(&names).await {
+                    match session.read_effective_namespace(&names).await {
                         Ok((epoch, result)) => {
                             attempted = Some(epoch);
                             if let Ok(namespace) = result
                                 && scope.is_current()
-                                && current.user_sql_epoch() == epoch
+                                && session.user_sql_epoch() == epoch
                             {
-                                send_connection_message(
-                                    &tx,
-                                    scope.request,
-                                    Message::EffectiveNamespaceObserved {
-                                        request,
-                                        epoch,
-                                        namespace: Box::new(namespace),
-                                    },
-                                );
+                                publish_while_live(&watching, || {
+                                    send_connection_message(
+                                        &tx,
+                                        scope.request,
+                                        Message::EffectiveNamespaceObserved {
+                                            request,
+                                            epoch,
+                                            namespace: Box::new(namespace),
+                                        },
+                                    )
+                                });
                             }
                         }
                         Err(CatalogueDeferral::Busy) => {}
@@ -84,26 +114,38 @@ impl NamespaceObserver {
                     return;
                 }
             }
-        });
+        })
+    }
+
+    fn spawn<F>(
+        activity: watch::Receiver<UserSqlActivity>,
+        is_watching: bool,
+        run: impl FnOnce(watch::Receiver<ObserverMode>) -> F,
+    ) -> Self
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let (control, receiver) = watch::channel(ObserverMode::from_watching(is_watching));
+        tokio::spawn(run(receiver));
         Self {
-            session,
-            paused,
+            activity,
+            control,
             published_epoch: None,
-            task,
         }
     }
 
     pub(super) fn changed_epoch(&mut self) -> Option<u64> {
-        let epoch = self.session.user_sql_epoch();
+        let epoch = self.activity.borrow().epoch;
         (self.published_epoch.replace(epoch) != Some(epoch)).then_some(epoch)
     }
 
     pub(super) fn set_watching(&self, is_watching: bool) {
-        self.paused.send_if_modified(|paused| {
-            if *paused == is_watching {
+        let mode = ObserverMode::from_watching(is_watching);
+        self.control.send_if_modified(|current| {
+            if *current == mode {
                 return false;
             }
-            *paused = is_watching;
+            *current = mode;
             true
         });
     }
@@ -111,6 +153,11 @@ impl NamespaceObserver {
 
 impl Drop for NamespaceObserver {
     fn drop(&mut self) {
-        self.task.abort();
+        // The sender then closes. Idle workers wake; a worker already reading
+        // keeps the query gate until PostgreSQL finishes the admitted request.
+        self.control.send_replace(ObserverMode::Retired);
     }
 }
+
+#[cfg(test)]
+mod tests;

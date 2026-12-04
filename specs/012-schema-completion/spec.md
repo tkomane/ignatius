@@ -169,7 +169,8 @@ Principle I, applied to the one feature most tempted to bluff.
   and update workbench evidence outside key handling. Until an identity can be
   proven, withhold the unqualified columns and show how to qualify the relation.
   Observation MUST preserve the user's transaction setup, state and statement
-  outcomes.
+  outcomes. If invalidation changes or closes the current completion selection
+  as Enter arrives, the workbench MUST redraw before a later Enter can act.
 - **FR-1215**: For a duplicate column in a join expression, each proven
   source choice MUST display and insert its valid qualified reference. A
   proven `USING` or `NATURAL` merge MUST offer the merged output as one choice

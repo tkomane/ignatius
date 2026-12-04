@@ -932,13 +932,19 @@ async fn event_loop(
         }
         let motion_frame = matches!(message, Message::MotionFrame { .. });
         poll_notice_sources(&mut model,&session,&metadata).await;
-        if let Some(observer) = namespace_observer.as_mut()
-            && let Some(epoch) = observer.changed_epoch()
-        {
-            update(&mut model, Message::UserSqlEpoch(epoch));
-        }
+        let namespace_epoch = namespace_observer
+            .as_mut()
+            .and_then(namespace::NamespaceObserver::changed_epoch);
+        let repaint_completion = namespace_epoch
+            .is_some_and(|epoch| update_epoch_before_input(&mut model, epoch, &message));
         let had_recovery_banner = model.recovery_banner.is_some();
-        let effects = reduce_terminal_input(&terminal, &mut model, message)?;
+        let effects = if repaint_completion {
+            // Enter belongs to the previous frame. The normal draw below
+            // observes terminal geometry and paints the new completion state.
+            Vec::new()
+        } else {
+            reduce_terminal_input(&terminal, &mut model, message)?
+        };
         if let Some(observer) = &namespace_observer {
             observer.set_watching(model.watch.is_some());
         }
@@ -1886,6 +1892,29 @@ fn spawn_motion_ticker(
             }
         }
     });
+}
+
+/// Returns whether Enter needs a new frame before it can act on completion.
+fn update_epoch_before_input(model: &mut Model, epoch: u64, input: &Message) -> bool {
+    let previous = matches!(input, Message::Action(crate::app::Action::Activate))
+        .then(|| completion_selection(model));
+    update(model, Message::UserSqlEpoch(epoch));
+    previous.is_some_and(|selection| selection != completion_selection(model))
+}
+
+fn completion_selection(
+    model: &Model,
+) -> Option<(
+    usize,
+    Option<crate::query::completion::Candidate>,
+    std::ops::Range<usize>,
+)> {
+    let menu = model.completion.menu.as_ref()?;
+    Some((
+        menu.selected,
+        menu.selected_candidate().cloned(),
+        menu.result.replacement.clone(),
+    ))
 }
 
 fn reduce_terminal_input<B: ratatui::backend::Backend>(

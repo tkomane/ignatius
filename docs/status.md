@@ -24,6 +24,13 @@ before trusting anything else.
   an idle path change, preserved transaction isolation setup during deferral,
   and recovered after rollback. The footer also reconciled the declared path
   after rollback and retained a committed palette change (Feature 072 T009).
+  A separate plain TCP PTY held the old observer's final ReadyForQuery during
+  a dedicated catalogue reload. Ctrl+C withdrew the queued INSERT before
+  submission with no server cancellation request. After release, the new
+  observer ran, the witness table remained empty, and terminal modes restored.
+  The plain and one-shot CLI interrupt contracts waited for PostgreSQL to
+  confirm the active statement before sending SIGINT. Both passed on plain
+  TCP and verified TLS.
   [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
 
 ## Search-path editor preserves transaction setup (`072` T008) - 4 December 2026
@@ -235,8 +242,8 @@ before trusting anything else.
 - PostgreSQL 18.7 reported effective namespaces in the same SELECT as the
   existing transaction timestamp expression. The probe observed the order
   after `SET LOCAL`, its restoration on rollback and a temporary namespace
-  taking precedence. Wiring those observations into completion is still
-  open in T043/T044. [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+  taking precedence. T043/T044 wired those observations into both completion
+  routes. [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
 - A rolled-back ACL probe with a synthetic role rejected a `CASE`-guarded
   `current_schemas(true)` projection and left the transaction failed. After
   rollback to the fixture savepoint, the state-only probe still reported an

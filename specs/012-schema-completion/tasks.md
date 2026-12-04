@@ -200,7 +200,8 @@ explicit rather than per-keystroke.
   observation outside key handling and query outcome handling.
 - [x] T044 Exercise startup and live path changes, `SET LOCAL` and rollback,
   and implicit namespace shadowing with distinct disposable relations through
-  the workbench and plain mode.
+  the workbench and plain mode. Cover observer retirement, queued cancellation,
+  Data Browser invalidation and Enter during completion refresh.
 - [x] T045 Insert the selected source for duplicate `JOIN ... ON` columns and
   preserve merged `USING` and `NATURAL` columns. Verify quoted qualifiers,
   join-list context, catalogue refresh, plain numbered choices and one-step
