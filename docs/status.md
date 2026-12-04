@@ -4,6 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Prepare PTY waits for compact layout (`076` T029) - 5 December 2026
+
+- The two 80x8 Prepare waits now require the compact Editor header before
+  input continues. The test's terminal renderer had replayed both 120x32
+  captures at 80x8 and satisfied the old checks. The header distinguished
+  the fresh frame in both cases.
+- All 20 guided PTY contracts passed in eight consecutive macOS 27.2.1 arm64
+  runs after the change. The two Stage actions still use their reviewed
+  current or new scratch tab.
+- The full locked verifier passed 2,794 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  passed.
+
 ## Idle viewport recovery (`076` T028) - 5 December 2026
 
 - The existing notice tick checks the actual terminal dimensions when the
