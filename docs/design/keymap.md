@@ -561,7 +561,10 @@ least 30 cells for the main column. Otherwise they change editor height by
 the body; Tab changes the visible zoomed pane, and repeat zoom restores the
 saved shape. A split key while zoomed restores before adjusting. Resizing
 clamps the visible panes without discarding the preferred shape. Compact
-terminals explain that the layout is already single-pane.
+terminals explain that the layout is already single-pane. In short Results
+panes, the grid can defer optional spacing and metadata so one row fits
+beneath the column names. Paging and pointer targets follow the visible
+rows. Widening or increasing the height restores details when they fit.
 Active diagnostics and failed transactions keep their Results safety surface
 visible: zooming another pane is refused with an explanation, and a new failure
 restores the ordinary layout outside Results focus. A chord retains its current

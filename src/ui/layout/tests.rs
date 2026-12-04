@@ -1398,6 +1398,119 @@ fn hostile_type_labels_cannot_emit_terminal_controls() {
 }
 
 #[test]
+fn minimum_results_keep_a_typed_row_and_match_pointer_and_page_geometry() {
+    use crate::config::Density;
+    use crate::ui::widgets::{Region, region_at};
+
+    for density in [Density::Comfortable, Density::Compact] {
+        let mut model = connected_model(Environment::Local);
+        model.size = (40, 8);
+        model.focus = Focus::Results;
+        model.presentation =
+            presentation(ThemeChoice::Dark, false, GlyphTier::Ascii).with_density(density);
+        with_rows(
+            &mut model,
+            &["batch_prefix"],
+            &[
+                &[Cell::Text("271828".into())],
+                &[Cell::Text("314159".into())],
+            ],
+        );
+        model.last_execution.as_mut().unwrap().statements[0]
+            .result_set
+            .as_mut()
+            .unwrap()
+            .set_column_types(vec![Some("int4".into())]);
+
+        let area = Rect::new(0, 0, 40, 8);
+        let keymap = Keymap::new();
+        let compact = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+        let lines: Vec<_> = compact.lines().collect();
+        let header = lines
+            .iter()
+            .position(|line| line.contains("# batch_prefix"))
+            .unwrap_or_else(|| panic!("missing column header: {compact}"))
+            as u16;
+        let data = lines
+            .iter()
+            .position(|line| line.contains("271828"))
+            .unwrap_or_else(|| panic!("missing data row: {compact}")) as u16;
+        assert!(compact.contains("int4"), "{compact}");
+        assert!(!compact.contains("314159"), "{compact}");
+        assert_eq!(results_page(&model), 1);
+        assert_eq!(
+            region_at(&model, area, 6, header),
+            Some(Region::ResultsHeaderCell { column: 0 }),
+        );
+        assert_eq!(
+            region_at(&model, area, 6, data),
+            Some(Region::ResultsCell { row: 0, column: 0 }),
+        );
+        assert_eq!(
+            region_at(&model, area, 38, data),
+            Some(Region::ResultsScrollbar)
+        );
+
+        crate::app::update(
+            &mut model,
+            crate::app::Message::Action(crate::app::Action::MovePage(
+                crate::app::message::Direction::Down,
+            )),
+        );
+        let paged = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+        assert!(paged.contains("314159"), "{paged}");
+        assert!(!paged.contains("271828"), "{paged}");
+        assert_eq!(
+            region_at(&model, area, 6, data),
+            Some(Region::ResultsCell { row: 1, column: 0 }),
+        );
+
+        model.size = (120, 32);
+        let wide = render_to_string(&model, &keymap, &model.presentation, 120, 32);
+        for expected in ["1 column | types: available", "int4", "271828", "314159"] {
+            assert!(wide.contains(expected), "missing {expected}: {wide}");
+        }
+    }
+}
+
+#[test]
+fn minimum_results_show_the_completed_prefix_after_connection_loss() {
+    let mut model = connected_model(Environment::Local);
+    model.size = (40, 8);
+    model.focus = Focus::Results;
+    model.presentation = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    with_rows(
+        &mut model,
+        &["batch_prefix"],
+        &[&[Cell::Text("271828".into())]],
+    );
+    let execution = model.last_execution.as_mut().unwrap();
+    execution.status = ExecutionStatus::ConnectionLost;
+    execution.transaction = crate::query::result::TransactionState::Unknown;
+    execution.statements[0]
+        .result_set
+        .as_mut()
+        .unwrap()
+        .set_column_types(vec![Some("int4".into())]);
+    let ConnectionState::Connected(info) = model.connection else {
+        unreachable!("the fixture was connected");
+    };
+    model.connection = ConnectionState::Lost { info };
+    model.transaction = crate::query::result::TransactionState::Unknown;
+
+    let compact = render_to_string(&model, &Keymap::new(), &model.presentation, 40, 8);
+    for expected in [
+        "Connection lost",
+        "Query outcome unknown",
+        "Transaction state unknown",
+        "batch_prefix",
+        "271828",
+    ] {
+        assert!(compact.contains(expected), "missing {expected}: {compact}");
+    }
+}
+
+#[test]
 fn result_outcomes_keep_failure_cancellation_and_connection_loss_distinct() {
     for (status, expected) in [
         (ExecutionStatus::Failed, "Failed"),
@@ -3984,6 +4097,30 @@ fn retained_result_unavailable_is_truthful_at_minimum_and_enlarged_in_all_presen
             }
         }
     }
+}
+
+#[test]
+fn minimum_results_keep_retention_warnings_and_active_notices() {
+    let mut model = retained_loss_model(false);
+    model.size = (40, 8);
+    model.presentation = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let keymap = Keymap::new();
+    let warning = "Data limited in 1 result set(s)";
+    let notice = "Keep this grid notice";
+
+    let compact = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+    assert!(compact.contains(warning), "{compact}");
+    assert!(compact.contains("bound-row-0"), "{compact}");
+
+    model.result_grid.note = Some(notice.into());
+    let crowded = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+    assert!(crowded.contains(warning), "{crowded}");
+    assert!(crowded.contains(notice), "{crowded}");
+
+    model.retained_data_loss = Default::default();
+    let notice_only = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+    assert!(notice_only.contains(notice), "{notice_only}");
+    assert!(notice_only.contains("bound-row-0"), "{notice_only}");
 }
 
 #[test]

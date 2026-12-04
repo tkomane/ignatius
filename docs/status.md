@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Data rows in compact Results (`076` T021) - 4 December 2026
+
+- A typed SELECT on `703b414` showed its column name at 40x8 and hid its
+  numbered data row. Results now defers optional grid details when the
+  column names and a value can fit after warnings and notices. Painting,
+  paging and mouse targeting use the same row allocation.
+- 146 layout tests and 48 Results tests passed. They cover both densities,
+  paging, mouse header and cell targets, the scrollbar, retention warnings,
+  notices and restoration of the ordinary grid on resize.
+- Two macOS 27.2.1 arm64 PTYs used PostgreSQL 18.7 over a private Unix
+  socket. At 40x8 the ordinary SELECT showed its numbered `271828` row.
+  The interrupted batch showed the same completed row alongside connection
+  loss, the unknown query outcome and the unknown transaction state.
+- The full locked verifier passed 2,772 tests with disposable plain TCP,
+  TLS and Unix socket fixtures.
+- All eight locked security gates and four isolated resource contracts
+  passed. Input, palette and completion measured 4.53 ms p95. The
+  1,000-row grid measured 4.99 ms p95.
+
 ## Connection loss and retained results (`076` T019-T020) - 4 December 2026
 
 - On `703b414` and `2e48e9c`, the 40x8 workbench could read Ready after
@@ -26,9 +45,6 @@ before trusting anything else.
   `314159` snapshot. Expanded diagnostics showed SQLSTATE `57P01` in both
   cases. The 40x8 ordinary batch showed Connection lost, the unknown query
   outcome and Transaction state unknown. Both PTYs restored the terminal.
-- A separate live SELECT on `703b414` reproduced a layout issue where the
-  numbered row was hidden at 40x8 and reappeared after widening. T021 tracks
-  that Results layout.
 
 ## Saved-query review keys (`076` T018) - 4 December 2026
 

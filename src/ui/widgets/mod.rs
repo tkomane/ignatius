@@ -811,9 +811,9 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
     }
 
     let rows = model.displayed_rows();
-    let header_rows = results::grid_header_rows(model, set, model.presentation.spacing(), inner);
-    let footer_rows = results::grid_footer_rows(model, set, model.presentation.spacing(), inner);
-    let drawable_rows = (inner.height as usize).saturating_sub(header_rows + footer_rows);
+    let layout = results::grid_rows(model, set, model.presentation.spacing(), inner, rows.len());
+    let header_rows = layout.header();
+    let drawable_rows = layout.drawable;
     let visible_rows = drawable_rows.max(1);
     let needs_scrollbar = drawable_rows > 0 && rows.len() > drawable_rows;
     let grid_width = (inner.width as usize).saturating_sub(usize::from(needs_scrollbar));
@@ -855,7 +855,7 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
         .x
         .saturating_add(u16::try_from(gutter.saturating_add(1)).unwrap_or(u16::MAX));
 
-    if top == results::grid_column_header_row(model, model.presentation.spacing(), inner) {
+    if top == layout.column_header() {
         if let Some(column) = column_at(&window, &widths, content_x, column) {
             return Some(Region::ResultsHeaderCell { column });
         }

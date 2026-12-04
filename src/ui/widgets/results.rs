@@ -21,38 +21,32 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
-/// Grid prelude rows, shared with paging and hit testing.
-pub(crate) fn grid_header_rows(
-    model: &Model,
-    set: &crate::query::result::ResultSet,
-    spacing: crate::app::model::Spacing,
-    area: Rect,
-) -> usize {
-    // The column header row, then the optional types row and the rule.
-    grid_column_header_row(model, spacing, area)
-        + 2
-        + usize::from(model.result_grid.show_types && set.column_types.iter().any(Option::is_some))
+/// The grid's rows, shared by paint, paging and pointer hit testing.
+#[derive(Debug)]
+pub(super) struct GridRows {
+    warning: Vec<String>,
+    notice: Option<String>,
+    blanks: u16,
+    state: bool,
+    types: bool,
+    rule: bool,
+    pub(super) footer: usize,
+    pub(super) drawable: usize,
 }
 
-/// The inner row the column header is painted on, shared with hit testing.
-///
-/// The rows above it are, in paint order: the retention warning, the order
-/// line, the state line, and either one notice or the density's blank rows.
-/// A click handler that assumed a fixed row would land on the rule or the
-/// types row in compact density and under a warning.
-pub(crate) fn grid_column_header_row(
-    model: &Model,
-    spacing: crate::app::model::Spacing,
-    area: Rect,
-) -> usize {
-    let notice = model.cell_update_notice.is_some()
-        || model.clipboard_notice.is_some()
-        || model.refresh_notice.is_some()
-        || model.result_diff_notice.is_some()
-        || model.result_grid.note.is_some();
-    retention_warning_lines(model, area).len()
-        + 2
-        + usize::from(u16::from(notice).max(spacing.toolbar_blank_rows))
+impl GridRows {
+    pub(super) fn column_header(&self) -> usize {
+        // Retention warnings, order, state, then a real notice or spacing.
+        self.warning.len()
+            + 1
+            + usize::from(self.state)
+            + usize::from(self.notice.is_some())
+            + usize::from(self.blanks)
+    }
+
+    pub(super) fn header(&self) -> usize {
+        self.column_header() + 1 + usize::from(self.types) + usize::from(self.rule)
+    }
 }
 
 /// Wrap fixed client prose without splitting a numeric token. An indivisible
@@ -126,6 +120,73 @@ fn retention_warning_lines(model: &Model, area: Rect) -> Vec<String> {
     rows
 }
 
+/// Allocate a row for a retained value when the full prelude would hide it.
+pub(super) fn grid_rows(
+    model: &Model,
+    set: &crate::query::result::ResultSet,
+    spacing: crate::app::model::Spacing,
+    area: Rect,
+    row_count: usize,
+) -> GridRows {
+    let clipboard = model
+        .clipboard_notice
+        .as_ref()
+        .map(|notice| notice.message());
+    let notice = model
+        .cell_update_notice
+        .as_deref()
+        .or(clipboard.as_deref())
+        .or(model.refresh_notice.as_deref())
+        .or(model.result_diff_notice.as_deref())
+        .or(model.result_grid.note.as_deref())
+        .map(sanitize_for_display);
+    let height = usize::from(area.height);
+    let mut layout = GridRows {
+        warning: retention_warning_lines(model, area),
+        blanks: if notice.is_some() {
+            0
+        } else {
+            spacing.toolbar_blank_rows
+        },
+        notice,
+        state: true,
+        types: model.result_grid.show_types && set.column_types.iter().any(Option::is_some),
+        rule: true,
+        footer: 0,
+        drawable: 0,
+    };
+
+    // Keep the warning and notice, order, column names, and one value row.
+    // Leave room for the scrollbar when checking whether a notice fits.
+    let required = layout.warning.len() + usize::from(layout.notice.is_some()) + 3;
+    let notice_width = usize::from(area.width).saturating_sub(usize::from(row_count > 1));
+    if row_count > 0
+        && height <= layout.header()
+        && required <= height
+        && layout
+            .notice
+            .as_deref()
+            .is_none_or(|note| display_width(note) <= notice_width)
+    {
+        let spare = height - required;
+        let type_rows = usize::from(layout.types);
+        layout.blanks = 0;
+        layout.rule = spare > type_rows + 1;
+        layout.state = spare > type_rows;
+        layout.types &= spare > 0;
+    }
+
+    let header = layout.header();
+    layout.footer = usize::from(
+        model.result_grid.show_quick_stats
+            && !set.columns.is_empty()
+            && row_count > 0
+            && height >= header + 2,
+    );
+    layout.drawable = height.saturating_sub(header + layout.footer);
+    layout
+}
+
 /// Actual drawable rows, before imposing the navigation minimum of one.
 pub(crate) fn grid_capacity(
     model: &Model,
@@ -140,29 +201,13 @@ pub(crate) fn grid_capacity(
         .visible_result()
         .filter(|set| set.is_available())
         .map_or(0, |set| {
-            let header = grid_header_rows(model, set, spacing, inner);
-            let footer = grid_footer_rows(model, set, spacing, inner);
-            usize::from(inner.height).saturating_sub(header + footer)
+            let row_count = if model.result_filter.trim().is_empty() {
+                set.rows.len()
+            } else {
+                model.filtered_rows().len()
+            };
+            grid_rows(model, set, spacing, inner, row_count).drawable
         })
-}
-
-/// Optional 1-line column quick-stats footer rows reserved inside `inner`.
-pub(crate) fn grid_footer_rows(
-    model: &Model,
-    set: &crate::query::result::ResultSet,
-    spacing: crate::app::model::Spacing,
-    area: Rect,
-) -> usize {
-    if !model.result_grid.show_quick_stats
-        || !set.is_available()
-        || set.columns.is_empty()
-        || model.displayed_rows().is_empty()
-        || area.width == 0
-    {
-        return 0;
-    }
-    let header_rows = grid_header_rows(model, set, spacing, area);
-    usize::from(usize::from(area.height) >= header_rows + 2)
 }
 
 pub(crate) fn render_results(
@@ -1289,10 +1334,10 @@ fn render_grid(
     // gutter stay those rows' own, so a sorted or filtered view still says where
     // each row is in the server result.
     let rows = model.displayed_rows();
-    let has_type_row = model.result_grid.show_types && set.column_types.iter().any(Option::is_some);
-    let header_rows = grid_header_rows(model, set, presentation.spacing(), area);
-    let footer_rows = grid_footer_rows(model, set, presentation.spacing(), area);
-    let drawable_rows = (area.height as usize).saturating_sub(header_rows + footer_rows);
+    let layout = grid_rows(model, set, presentation.spacing(), area, rows.len());
+    let header_rows = layout.header();
+    let footer_rows = layout.footer;
+    let drawable_rows = layout.drawable;
     let visible_rows = drawable_rows.max(1);
     let needs_scrollbar = drawable_rows > 0 && rows.len() > drawable_rows;
     let grid_width = (area.width as usize).saturating_sub(usize::from(needs_scrollbar));
@@ -1440,9 +1485,10 @@ fn render_grid(
 
     let mut lines: Vec<Line> = Vec::with_capacity(visible_rows + header_rows);
     lines.extend(
-        retention_warning_lines(model, area)
-            .into_iter()
-            .map(|line| Line::from(Span::styled(line, theme.style(Token::Warning)))),
+        layout
+            .warning
+            .iter()
+            .map(|line| Line::from(Span::styled(line.as_str(), theme.style(Token::Warning)))),
     );
     let order = first_fitting(order_candidates, grid_width);
     let mut order_line = styled_toolbar_line(&order, Token::Info, Some("selected column"), theme);
@@ -1473,33 +1519,17 @@ fn render_grid(
         }
     }
     lines.push(order_line);
-    let state_line = first_fitting(state_candidates, grid_width);
-    lines.push(styled_toolbar_line(&state_line, Token::Muted, None, theme));
-    let clipboard_note = model
-        .clipboard_notice
-        .as_ref()
-        .map(|notice| notice.message());
-    if let Some(note) = model
-        .cell_update_notice
-        .as_deref()
-        .or(clipboard_note.as_deref())
-        .or(model.refresh_notice.as_deref())
-        .or(model.result_diff_notice.as_deref())
-        .or(model.result_grid.note.as_deref())
-    {
+    if layout.state {
+        let state_line = first_fitting(state_candidates, grid_width);
+        lines.push(styled_toolbar_line(&state_line, Token::Muted, None, theme));
+    }
+    if let Some(notice) = &layout.notice {
         lines.push(Line::from(Span::styled(
-            truncate_to_width(
-                &sanitize_for_display(note),
-                grid_width,
-                !presentation.glyphs.is_ascii(),
-            ),
+            truncate_to_width(notice, grid_width, !presentation.glyphs.is_ascii()),
             theme.style(Token::Warning),
         )));
     } else {
-        // Keep the row/header offsets deterministic even when there is no
-        // limitation note. The blank line gives a little breathing room between
-        // state and values, like a compact GUI toolbar.
-        lines.extend((0..presentation.spacing().toolbar_blank_rows).map(|_| Line::from("")));
+        lines.extend((0..layout.blanks).map(|_| Line::from("")));
     }
 
     let mut header_spans = vec![Span::styled(
@@ -1564,7 +1594,7 @@ fn render_grid(
     }
     lines.push(Line::from(header_spans).style(theme.stripe()));
 
-    if has_type_row {
+    if layout.types {
         let mut type_spans = vec![Span::styled(
             format!("{}{padding}", " ".repeat(gutter)),
             theme.style(Token::Muted),
@@ -1626,7 +1656,9 @@ fn render_grid(
         Some(ink) => theme.style(Token::Border).fg(ink),
         None => theme.style(Token::Border),
     };
-    lines.push(Line::from(Span::styled(grid_rule, rule_style)));
+    if layout.rule {
+        lines.push(Line::from(Span::styled(grid_rule, rule_style)));
+    }
 
     let gutter_settle = settle.filter(|_| gutter_settle_inks_are_legible(theme));
     let total_visible = rendered_rows.max(1);

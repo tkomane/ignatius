@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed compact Results hiding all data rows. When the warning and column
+  names fit, the grid can defer optional details to show a row at 40x8.
 - Fixed the workbench after an interrupted PostgreSQL batch. It retains
   completed statement results and states the unknown query and transaction
   outcomes at compact sizes.
