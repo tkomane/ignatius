@@ -108,21 +108,32 @@ before=$(stty -g) &&
 
     fn expect_screen_at(
         &mut self,
-        (columns, rows): (usize, usize),
+        size: (usize, usize),
         present: &[&str],
         absent: &[&str],
+    ) -> String {
+        let expectation = format!("expected {present:?}, excluding {absent:?}");
+        self.expect_screen_matching_at(size, &expectation, |screen| {
+            present.iter().all(|s| screen.contains(*s))
+                && absent.iter().all(|s| !screen.contains(*s))
+        })
+    }
+
+    fn expect_screen_matching_at(
+        &mut self,
+        (columns, rows): (usize, usize),
+        expectation: &str,
+        matches: impl Fn(&str) -> bool,
     ) -> String {
         let deadline = Instant::now() + STEP_LIMIT;
         loop {
             let screen = pty_screen::rendered_screen(&self.transcript(), columns, rows).join("\n");
-            if present.iter().all(|s| screen.contains(*s))
-                && absent.iter().all(|s| !screen.contains(*s))
-            {
+            if matches(&screen) {
                 return screen;
             }
             assert!(
                 Instant::now() < deadline && self.child.try_wait().unwrap().is_none(),
-                "expected {present:?}, excluding {absent:?}; last frame:\n{screen}"
+                "{expectation}; last frame:\n{screen}"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -259,34 +270,38 @@ fn mouse_accept(pty: &mut Workbench, screen: &str, label: &str) {
     pty.send(sgr_click(column, row).repeat(2).as_bytes());
 }
 
+fn selected_command_preview(screen: &str) -> Option<&str> {
+    screen.lines().find_map(|line| {
+        let (_, title) = line
+            .split_once("Command: ")
+            .or_else(|| line.split_once("Theme: "))?;
+        let title = title.split('|').next()?.trim_end();
+        (!title.is_empty()).then_some(title)
+    })
+}
+
 fn mouse_choose_command(pty: &mut Workbench, label: &str) {
+    const SIZE: (usize, usize) = (120, 32);
     let workbench = pty.expect_screen(&["[Palette]"], &[]);
     mouse_click(pty, &workbench, "[Palette]");
-    let initial = pty.expect_screen(&[COMMANDS], &[]);
+    let mut frame = pty.expect_screen_matching_at(SIZE, "expected a selected command", |screen| {
+        screen.contains(COMMANDS) && selected_command_preview(screen).is_some()
+    });
     // This cell stays in the match list as a full page scrolls underneath it.
-    let (column, row) = cell_for(&initial, "Connection and auth details");
+    let (column, row) = cell_for(&frame, "Connection and auth details");
     let wheel = format!("\x1b[<65;{column};{row}M");
-    let mut transcript = pty.transcript();
     for _ in 0..40 {
-        let frame = pty_screen::rendered_screen(&transcript, 120, 32).join("\n");
         if frame.contains(label) {
             mouse_accept(pty, &frame, label);
             return;
         }
-        let previous_len = transcript.len();
+        let previous = selected_command_preview(&frame).expect("painted command preview");
+        let expectation = format!("expected the wheel to select a new preview after {previous}");
         pty.send(wheel.as_bytes());
-        let deadline = Instant::now() + STEP_LIMIT;
-        loop {
-            transcript = pty.transcript();
-            if transcript.len() > previous_len {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "wheel stopped before {label}:\n{frame}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        frame = pty.expect_screen_matching_at(SIZE, &expectation, |screen| {
+            screen.contains(COMMANDS)
+                && selected_command_preview(screen).is_some_and(|current| current != previous)
+        });
     }
     panic!("could not reach {label} with the mouse wheel");
 }
@@ -395,7 +410,19 @@ fn prepare_palette_scroll_and_double_click_keep_the_same_command_target() {
 fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::start(root.path());
-    pty.expect_screen(&["SELECT current_database()"], &[]);
+    let wide = pty.expect_screen(
+        &[
+            "Connection failed",
+            "SELECT current_database()",
+            "[Palette]",
+        ],
+        &[],
+    );
+    // Confirm the input loop is active before sending the first resize.
+    mouse_click(&mut pty, &wide, "[Palette]");
+    let menu = pty.expect_screen(&[COMMANDS, "[Close]"], &[]);
+    mouse_click(&mut pty, &menu, "[Close]");
+    pty.expect_screen(&["[Palette]"], &[COMMANDS]);
 
     // The smallest workbench still has a mouse entry and dismissal route.
     pty.resize("40", "8");
@@ -438,7 +465,7 @@ fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
 fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::with_sql(root.path(), "SELECT 1;");
-    pty.expect_screen(&["SELECT 1;"], &[]);
+    pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
     mouse_choose_command(&mut pty, "Editor  Prepare psql command");
     pty.expect_screen(&[r"Append \watch to current tab"], &[]);
     pty.resize("40", "8");

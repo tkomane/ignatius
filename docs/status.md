@@ -14,6 +14,9 @@ before trusting anything else.
   38 footer tests and 20 guided PTY contracts passed. The 40x8 contract
   corrects each filter and completes Stage, Open or Keep, preserving the
   original draft and caret.
+- The mouse fixture confirms an input round trip before its first resize and
+  waits for the painted command preview to change after each wheel step.
+  All 20 guided contracts passed in eight consecutive runs after this change.
 - macOS 27.2.1 arm64 PTY captures showed the empty and recovered states
   at 40x8 and the Close-only saved-query footer at 120x32. Keeping
   the reviewed file preserved its original bytes. Normal quit restored
