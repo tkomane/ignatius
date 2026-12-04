@@ -879,6 +879,58 @@ fn compact_saved_query_review_responds_to_clicking_close() {
 }
 
 #[test]
+fn compact_saved_query_picker_distinguishes_names_before_opening() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const ORIGINAL: &str = "SELECT 1 AS draft;";
+    const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
+    const EAST: &str = "ops/monthly_reconciliation_east";
+    const WEST: &str = "ops/monthly_reconciliation_west";
+    const EAST_SQL: &str = "SELECT 2 AS east_query;";
+    const WEST_SQL: &str = "SELECT 3 AS west_query;";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), ORIGINAL, CONFIG);
+    let queries = root.path().join("config/queries");
+    fs::create_dir_all(queries.join("ops")).unwrap();
+    fs::write(queries.join(format!("{WEST}.sql")), WEST_SQL).unwrap();
+    fs::write(queries.join(format!("{EAST}.sql")), EAST_SQL).unwrap();
+
+    pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+    pty.send(b"\x1b[1;5H"); // Ctrl+Home
+    pty.send(b"/* draft */ ");
+    pty.expect_screen(&[DRAFT, "line 1, column 13"], &[]);
+    pty.resize("40", "8");
+    // The compact editor's left edge confirms that resize has been painted.
+    pty.expect_screen_at(COMPACT, &["| 1 |/* draft */ SELECT 1 AS draft;"], &[]);
+
+    pty.send(b"\x0bo"); // Ctrl+K then o, open a saved query
+    pty.expect_screen_at(COMPACT, &["Saved queries", "2 matches"], &[]);
+    let picker = pty.expect_screen_at(
+        COMPACT,
+        &["Saved queries  Enter opens it", EAST, WEST, "Esc Close"],
+        &["Enter opens it,"],
+    );
+    let (_, east_row) = cell_for(&picker, EAST);
+    let (_, west_row) = cell_for(&picker, WEST);
+    assert_eq!(west_row, east_row + 1, "{picker}");
+
+    // The unfiltered list starts on its first row. Send Down and Enter in
+    // input order since the selection style need not change the ASCII text.
+    pty.send(b"\x1b[B\r");
+    pty.expect_screen_at(
+        COMPACT,
+        &["| 1 |SELECT 3 AS west_query;"],
+        &["Saved queries", EAST_SQL, DRAFT],
+    );
+    pty.resize("120", "32");
+    pty.expect_screen(&["buffer-2.sql", WEST_SQL], &[EAST_SQL]);
+    pty.send(b"\x0b{"); // Ctrl+K then {, previous buffer
+    pty.expect_screen(&[DRAFT, "line 1, column 13"], &[WEST_SQL, EAST_SQL]);
+    pty.quit_with_mouse(false);
+}
+
+#[test]
 fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
     const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
     const COMPACT: (usize, usize) = (40, 8);

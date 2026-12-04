@@ -52,6 +52,9 @@
   preserves the draft and stays with an open copy when its saved file moves.
 - [x] T023 Show the active confirm and dismissal keys in named prompts at
   40x8. Verify remapped and unbound keys and preserve a usable input row.
+- [x] T024 Distinguish similar filenames when opening saved queries in a
+  40x8 workbench. Verify compact ASCII and Unicode rendering, exact open
+  identity, and preservation of the earlier draft.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -68,3 +71,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Compact Results verification](../../docs/status.md#data-rows-in-compact-results-076-t021---4-december-2026)
 [Editor Save default verification](../../docs/status.md#save-defaults-in-the-editor-076-t022---4-december-2026)
 [Named prompt key verification](../../docs/status.md#named-prompt-keys-076-t023---4-december-2026)
+[Compact saved-query verification](../../docs/status.md#compact-saved-query-choices-076-t024---4-december-2026)

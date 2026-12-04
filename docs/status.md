@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Compact saved-query choices (`076` T024) - 4 December 2026
+
+- At 40x8, Saved Queries keeps room for two choices and gives their names the
+  space used by the repeated category. Long names show both ends. The title
+  fits complete instructions, and filtering still uses the full name.
+- 24 palette widget tests and 17 guided PTY contracts passed. They cover
+  matching painted rows to pointer targets, highlights over combining
+  characters, and a full filename suffix after halfwidth Katakana.
+- A macOS arm64 ASCII PTY at 40x8 showed both reconciliation queries before
+  activation. Down and Enter opened the west query in a new tab, and the
+  earlier draft and caret were still available. A separate capture checked
+  the selected SQL preview after resizing to 120x32 and search by the hidden
+  middle of an abbreviated name after resizing back.
+- The full locked verifier passed 2,781 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  and four isolated resource contracts passed. Input, palette and completion
+  measured 4.39 ms p95. The 1,000-row grid measured 6.20 ms p95.
+
 ## Named prompt keys (`076` T023) - 4 December 2026
 
 - The T022 Save prompt advertised Esc at 40x8 while Ctrl+E was the configured

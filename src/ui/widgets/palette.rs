@@ -14,7 +14,7 @@ use crate::ui::layout::Presentation;
 use crate::ui::layout::{LayoutMode, OverlayAnchor, body_area, layout_mode, overlay_box};
 use crate::ui::theme::{ColorDepth, Theme, Token};
 use crate::ui::widgets::footer::PaletteFooterKeys;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -147,9 +147,15 @@ fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) ->
                 .map_or(0, |note| split_note_lines(note).len())
         };
         let standing = standing_rows(palette.purpose);
+        // Keep two filenames available for comparison at the smallest size.
+        let frame_and_matches = if palette.purpose == Purpose::SavedQueries {
+            5
+        } else {
+            4
+        };
         u16::try_from(notes + standing)
             .unwrap_or(u16::MAX)
-            .saturating_add(4)
+            .saturating_add(frame_and_matches)
     };
     let target_height = ((u32::from(area.height) * 4 / 5) as u16).max(minimum);
     let wide = palette.supports_preview() || palette.purpose == Purpose::RemovePsql;
@@ -457,10 +463,11 @@ fn render_palette_frame(
     let control = mouse_enabled
         .then(|| dismiss_control(palette.purpose, frame))
         .flatten();
-    let budget = control.map_or(usize::MAX, |(control, _)| {
-        usize::from(control.x.saturating_sub(frame.x))
-            .saturating_sub(2 + 2 * usize::from(presentation.spacing().title_padding))
+    let title_width = control.map_or(frame.width, |(control, _)| {
+        control.x.saturating_sub(frame.x)
     });
+    let budget = usize::from(title_width)
+        .saturating_sub(2 + 2 * usize::from(presentation.spacing().title_padding));
     overlay_block_line(
         palette_title_line(palette, presentation, budget),
         presentation,
@@ -648,6 +655,20 @@ fn matched_label_spans(label: &str, query: &str, theme: &Theme) -> Vec<Span<'sta
         }
     }
 
+    if !label.is_ascii() {
+        // Ratatui shapes each span separately, so style the whole grapheme.
+        let source = Span::raw(label);
+        let mut start = 0;
+        for grapheme in source.styled_graphemes(Style::default()) {
+            let end = start + grapheme.symbol.chars().count();
+            let cluster = &mut matched[start..end];
+            if cluster.iter().any(|&is_match| is_match) {
+                cluster.fill(true);
+            }
+            start = end;
+        }
+    }
+
     let highlight_style = theme
         .style(Token::Focus)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
@@ -805,27 +826,83 @@ fn push_wrapped_stripe_sql_lines(
     }
 }
 
+fn compact_saved_query_name(label: String, budget: usize, unicode: bool) -> (String, usize) {
+    let byte_count = label.len();
+    if label.is_ascii() && byte_count <= budget {
+        return (label, byte_count);
+    }
+    let source = Span::raw(label.as_str());
+    let graphemes: Vec<_> = source
+        .styled_graphemes(Style::default())
+        .map(|grapheme| {
+            let symbol = grapheme.symbol;
+            (symbol.len(), usize::from(symbol.cell_width()))
+        })
+        .collect();
+    let full_width = graphemes.iter().map(|(_, width)| width).sum();
+    if full_width <= budget {
+        return (label, full_width);
+    }
+
+    let marker = if unicode { "\u{2026}" } else { "..." };
+    let marker_width = usize::from(marker.cell_width());
+    if budget <= marker_width {
+        return (marker.chars().take(budget).collect(), budget);
+    }
+    let visible = budget - marker_width;
+    let head_budget = visible / 2;
+    let (head_bytes, head_width) = fitting_name_part(graphemes.iter().copied(), head_budget);
+    let (tail_bytes, tail_width) =
+        fitting_name_part(graphemes.iter().rev().copied(), visible - head_width);
+    let head = &label[..head_bytes];
+    let tail = &label[byte_count - tail_bytes..];
+    (
+        format!("{head}{marker}{tail}"),
+        head_width + marker_width + tail_width,
+    )
+}
+
+fn fitting_name_part(
+    graphemes: impl Iterator<Item = (usize, usize)>,
+    budget: usize,
+) -> (usize, usize) {
+    let mut bytes = 0;
+    let mut width = 0;
+    for (length, cells) in graphemes {
+        if cells > budget - width {
+            break;
+        }
+        bytes += length;
+        width += cells;
+    }
+    (bytes, width)
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "match line rendering needs entry, query, selection, layout widths, glyph tier and theme"
+    reason = "match line rendering needs entry, query, selection, layout, glyph tier and theme"
 )]
 fn build_palette_match_line(
     entry: &PaletteEntry,
     query: &str,
     selected: bool,
     detail: &str,
-    text_budget: usize,
     row_width_target: usize,
+    compact_open: bool,
     unicode: bool,
     theme: &Theme,
 ) -> Line<'static> {
+    let text_budget = row_width_target.saturating_sub(1).max(1);
     let selection = if selected {
         theme.style(Token::Selection)
     } else {
         Style::default()
     };
-    let group_raw = format!(" {:<8}", entry.group);
-    let group_str = truncate_to_width(&group_raw, text_budget, unicode);
+    let group_str = if compact_open {
+        " ".to_owned()
+    } else {
+        truncate_to_width(&format!(" {:<8}", entry.group), text_budget, unicode)
+    };
     let mut used = display_width(&group_str);
     let mut spans = vec![Span::styled(
         group_str,
@@ -835,26 +912,32 @@ fn build_palette_match_line(
     let label_budget = text_budget.saturating_sub(used);
     if label_budget > 0 {
         let clean_label = sanitize_for_display(&entry.label);
-        let label_width = display_width(&clean_label);
-        if selected {
+        let (clean_label, label_width) = if compact_open {
+            compact_saved_query_name(clean_label, label_budget, unicode)
+        } else {
+            let width = display_width(&clean_label);
+            (clean_label, width)
+        };
+        if label_width <= label_budget {
+            used += label_width;
+            if selected {
+                spans.push(Span::styled(clean_label, selection));
+            } else {
+                spans.extend(matched_label_spans(&clean_label, query, theme));
+            }
+        } else if selected {
             let label_str = truncate_to_width(&clean_label, label_budget, unicode);
             used += display_width(&label_str);
-            spans.push(Span::styled(label_str, theme.style(Token::Selection)));
+            spans.push(Span::styled(label_str, selection));
         } else {
-            let full_spans = matched_label_spans(&clean_label, query, theme);
-            if label_width <= label_budget {
-                used += label_width;
-                spans.extend(full_spans);
-            } else {
-                let (clipped, clipped_w) = truncate_styled_spans(
-                    full_spans,
-                    label_budget,
-                    unicode,
-                    theme.style(Token::Text),
-                );
-                used += clipped_w;
-                spans.extend(clipped);
-            }
+            let (clipped, clipped_w) = truncate_styled_spans(
+                matched_label_spans(&clean_label, query, theme),
+                label_budget,
+                unicode,
+                theme.style(Token::Text),
+            );
+            used += clipped_w;
+            spans.extend(clipped);
         }
     }
 
@@ -936,6 +1019,7 @@ pub(crate) fn render_palette(
 
     let show_preview =
         palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS && inner.width >= 56;
+    let compact_open = palette.purpose == Purpose::SavedQueries && !show_preview;
 
     let matches = palette.matches();
     let preparing_psql = palette.purpose == Purpose::PreparePsql;
@@ -1002,8 +1086,8 @@ pub(crate) fn render_palette(
             &highlight_query,
             selected,
             detail,
-            width.saturating_sub(1).max(1),
             width,
+            compact_open,
             unicode,
             theme,
         )

@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed compact Saved Queries making similar names hard to tell apart. The
+  picker keeps room for two choices at 40x8 and shows both ends of long names.
 - Fixed stale dismissal hints in named prompts. Compact Save, Rename and
   other name prompts show their active keys and keep the input visible.
 - Show the active editor tab's Save default after loading or saving a query.
