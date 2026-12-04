@@ -10,7 +10,7 @@ before trusting anything else.
   the renderer's grapheme widths. Invisible and oversized graphemes use
   Unicode escapes. Command removal waits for the end of the review, and Move
   waits for the full filename to fit.
-- Three reducer and rendering regressions, 273 widget tests and 19 guided
+- Three reducer and rendering regressions, 274 widget tests and 19 guided
   PTY contracts passed. They cover the exact review gate, original command
   text and caret after Undo, and the reviewed file's original path and
   version. The wrapper tests cover graphemes beyond the renderer's width
@@ -21,12 +21,16 @@ before trusting anything else.
 - An isolated GNU Screen 4.00.03 session at 40x8 confirmed blocked Enter, the
   suffix at the end of the review and successful Undo. Its hardcopy garbled
   the Katakana, leaving the full glyph rendering unverified there.
-- The full locked verifier passed 2,790 tests with PostgreSQL 18.7 over
+- Printable ASCII uses its one-byte cell widths directly. At 256 KiB, the
+  median of five End-key replays was 53 ms with the final debug build, 63 ms
+  on the previous main and 240 ms in the first draft of this fix. At 1 MiB,
+  the final median was 201 ms and opening the review took about 4 seconds.
+- The full locked verifier passed 2,791 tests with PostgreSQL 18.7 over
   plain TCP, verified TLS and Unix socket. All eight locked security gates
   passed.
 - All four isolated resource contracts passed. Input, palette and completion
-  measured 4.59 ms p95 in the debug build. The 1,000-row grid measured
-  4.94 ms p95.
+  measured 4.67 ms p95 in the debug build. The 1,000-row grid measured
+  5.61 ms p95.
 
 ## Prepare dismissal at 40x8 (`076` T025) - 4 December 2026
 

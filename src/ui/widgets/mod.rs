@@ -53,6 +53,16 @@ fn wrap_review_text(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return Vec::new();
     }
+    // Sanitized ASCII is printable, with one cell and one byte per grapheme.
+    if text.is_ascii() && !text.is_empty() {
+        return (0..text.len())
+            .step_by(width)
+            .map(|start| {
+                let end = start.saturating_add(width).min(text.len());
+                text[start..end].to_owned()
+            })
+            .collect();
+    }
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut used = 0;

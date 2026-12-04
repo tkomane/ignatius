@@ -22,6 +22,19 @@ use ratatui::style::Color;
 use std::time::Duration;
 
 #[test]
+fn removal_review_preserves_every_printable_ascii_cell() {
+    use super::wrap_review_text;
+    use crate::query::value::sanitize_for_display;
+
+    let target = sanitize_for_display("Command  \\d \"sales\tarchive\" ");
+    let rows = wrap_review_text(&target, 8);
+    assert_eq!(rows, ["Command ", " \\d \"sal", "es\\tarch", "ive\" "]);
+    assert_eq!(rows.concat(), target);
+    assert_eq!(wrap_review_text("", 8), [""]);
+    assert!(wrap_review_text(&target, 0).is_empty());
+}
+
+#[test]
 fn removal_review_wraps_complete_graphemes_and_escapes_unpaintable_ones() {
     use super::{painted_width, wrap_review_text};
 

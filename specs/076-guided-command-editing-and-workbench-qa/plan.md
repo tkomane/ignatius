@@ -19,7 +19,9 @@
    it has no cells or cannot fit one row. Use the wrapped command rows for
    the scroll and accept gate, and require room for all filename rows before
    offering Move. Verify the compact gates, the editor undo and the
-   recoverable file moves.
+   recoverable file moves. Wrap printable ASCII in byte slices, where each
+   byte occupies one cell. Replay long ASCII command reviews to compare
+   navigation responsiveness with the previous main.
    Use the same match window for drawing and hit testing regular palettes.
    Retain the window when a visible match receives a click. Move up to three
    matches per wheel notch, limited by the drawn list height. Preserve the
