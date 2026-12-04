@@ -647,6 +647,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - Use the **Palette** key in the idle footer when mouse capture is off, or click **Palette** or **Menu** in the header when it is on. Choose **Prepare psql command**, search by intent, preview the exact command and its destination, and use the displayed **Stage** key. **Remove psql command** reviews and removes a standalone command or trailing watch in one undoable edit. Scroll to the end of a long review to reach the **Remove command** key. **Remove saved query** shows the active Close and selected Keep or Move key in the compact review. Move takes the reviewed file to its recoverable `.removed` sibling.
 - In the snippet library (`Ctrl+K ;`), press `a` to save the current editor as a new snippet or `d` to review moving a user snippet to its `.removed` sibling. If a saved query or snippet changes after the preview loads, reopen its library to review the updated file before removing it.
 - An interrupted PostgreSQL batch keeps its completed results. The workbench shows the unknown statement and transaction outcomes at compact sizes. The diagnostic details retain any SQLSTATE delivered by PostgreSQL.
+- At the minimum terminal height, Results makes space for a data row beneath the column names when warnings and notices leave room.
 - Query plans, estimated (`Ctrl+K l`) or measured (`Ctrl+K a`) with KPI strip and exclusive self-time bottleneck micro-bars, plus extended `EXPLAIN (BUFFERS, WAL)` A/B plan comparison (`Ctrl+K /`, `ignatius plan-diff`).
 
 **Schema and data**

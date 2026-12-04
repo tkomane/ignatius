@@ -86,7 +86,12 @@
    compact connection, diagnostic and transaction wording, then expand the
    diagnostic at full size to verify SQLSTATE. Exercise the oversized
    write-result diagnostic with a session-local temporary table.
-5. Record focused unit and contract checks, rendered PTY and live PostgreSQL
+5. Use one Results row allocation for painting, paging and hit-testing.
+   Reclaim optional grid rows only when ordinary sizing would hide all data.
+   Preserve retention warnings and notices, and restore grid metadata at a
+   larger viewport. Check both display densities and live typed results,
+   including the interrupted batch with its unknown outcome.
+6. Record focused unit and contract checks, rendered PTY and live PostgreSQL
    outcomes, resource timings, and remaining platform gaps. Run `cargo fmt`,
    `cargo --locked xtask verify`, `cargo --locked xtask security`, and
    `diff -u AGENTS.md CLAUDE.md` before the hosted merge gates.

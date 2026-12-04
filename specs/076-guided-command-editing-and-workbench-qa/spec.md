@@ -108,3 +108,7 @@
   retained-result refresh keeps its previous snapshot and reports the unknown
   outcome without retrying. A local oversized-cell refusal advises verifying
   write effects before attempting another execution.
+- At 40x8, show a retained value under the column names where there is room
+  after the retention warning and active notice. Defer optional grid spacing
+  and metadata before losing the data row. Use the visible rows for keyboard
+  paging, mouse hit targets and scrollbar placement.

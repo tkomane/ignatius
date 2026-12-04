@@ -44,7 +44,7 @@
 - [x] T020 Preserve completed batch results and the delivered SQLSTATE when
   the current connection and job end during a later statement. Verify no
   replay, stale event rejection and retention of the previous refresh snapshot.
-- [ ] T021 Keep a retained data row visible at 40x8 when the result grid
+- [x] T021 Keep a retained data row visible at 40x8 when the result grid
   can fit the column names and the row after safety disclosures. Verify
   keyboard paging, pointer geometry, both densities and resizing.
 
@@ -60,3 +60,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Running Cancel verification](../../docs/status.md#visible-cancel-while-a-query-runs-076-t017---4-december-2026)
 [Saved-query review key verification](../../docs/status.md#saved-query-review-keys-076-t018---4-december-2026)
 [Connection-loss verification](../../docs/status.md#connection-loss-and-retained-results-076-t019-t020---4-december-2026)
+[Compact Results verification](../../docs/status.md#data-rows-in-compact-results-076-t021---4-december-2026)

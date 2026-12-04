@@ -68,15 +68,15 @@ fn text_rows(count: usize) -> Vec<Vec<Cell>> {
 fn a_pane_with_no_room_for_a_data_row_states_no_range() {
     let model = model_with(&["value"], &text_rows(30));
     let presentation = presentation_at(ColorDepth::TrueColor);
-    // Four inner rows cannot carry the five prelude rows and a data row, so the
-    // range must be absent rather than claiming a row that was never drawn.
-    let buf = render(&model, &presentation, Rect::new(0, 0, 60, 6));
+    // Two inner rows cannot fit the order, column names and a value.
+    let buf = render(&model, &presentation, Rect::new(0, 0, 60, 4));
     let text = buffer_to_string(&buf);
     assert!(
         !text.contains("rows 1-"),
         "a range was stated for a pane with no data row: {text}"
     );
     assert!(!text.contains("rows 0-0"), "{text}");
+    assert!(!text.contains("r0"), "{text}");
 }
 
 #[test]
