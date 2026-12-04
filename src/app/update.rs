@@ -148,7 +148,11 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             column,
             row,
             modifiers,
+            observed_at,
         } => {
+            if let Some(observed_at) = observed_at {
+                model.mouse.clock = model.mouse.clock.max(observed_at);
+            }
             model.banner.finish();
             handle_mouse(model, kind, column, row, modifiers)
         }
@@ -890,13 +894,6 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::Tick { running_for } => {
-            let tick_delta = match (model.running_for, running_for) {
-                (Some(previous), Some(current)) if current > previous => {
-                    current.saturating_sub(previous)
-                }
-                _ => std::time::Duration::from_millis(90),
-            };
-            model.advance_mouse_clock(tick_delta);
             model.frame = model.frame.wrapping_add(1);
             model.running_for = running_for;
             if matches!(model.connection, ConnectionState::Connecting { .. }) {
@@ -3163,6 +3160,7 @@ fn refresh_completion_menu(model: &mut Model) {
     let Some(menu) = model.completion.menu.take() else {
         return;
     };
+    cancel_completion_click(model);
     let result = model
         .completion
         .candidates_at(model.editor.text(), model.editor.cursor());
@@ -3170,6 +3168,17 @@ fn refresh_completion_menu(model: &mut Model) {
         return;
     }
     model.completion.menu = Some(menu.refreshed(result));
+}
+
+fn cancel_completion_click(model: &mut Model) {
+    if model.mouse.last_click.is_some_and(|click| {
+        matches!(
+            click.region,
+            crate::ui::widgets::Region::CompletionCandidate { .. }
+        )
+    }) {
+        model.mouse.last_click = None;
+    }
 }
 
 /// Automatic completion must not steal Enter after the user has already typed
@@ -6793,6 +6802,18 @@ fn handle_mouse(
             }
             return Vec::new();
         }
+        if model.completion.menu.is_some()
+            && let Some(
+                Region::CompletionCandidate { first_visible, .. }
+                | Region::CompletionChrome { first_visible },
+            ) = region_at(model, area, column, row)
+            && let Some(menu) = model.completion.menu.as_mut()
+        {
+            model.mouse.last_click = None;
+            menu.preserve_window(first_visible);
+            menu.move_selection(if direction == Direction::Down { 3 } else { -3 });
+            return Vec::new();
+        }
         if let Some(target_pane) = pane_at(model, area, column, row) {
             model.layout_notice = None;
             model.buffer_notice = None;
@@ -6810,6 +6831,7 @@ fn handle_mouse(
         if button != MouseButton::Left {
             return Vec::new();
         }
+        cancel_completion_click(model);
         let Some(drag) = model.mouse.drag else {
             return Vec::new();
         };
@@ -6891,7 +6913,10 @@ fn handle_mouse(
     let is_double_clickable = |candidate: Region| {
         matches!(
             candidate,
-            Region::SidebarRow { .. } | Region::ResultsCell { .. } | Region::OverlayItem { .. }
+            Region::SidebarRow { .. }
+                | Region::ResultsCell { .. }
+                | Region::OverlayItem { .. }
+                | Region::CompletionCandidate { .. }
         )
     };
     let is_double = region.is_some_and(|current| {
@@ -7063,7 +7088,21 @@ fn handle_mouse(
             }
             Vec::new()
         }
-        Some(Region::Header | Region::Footer) => Vec::new(),
+        Some(Region::CompletionCandidate {
+            index,
+            first_visible,
+        }) => {
+            let Some(menu) = model.completion.menu.as_mut() else {
+                return Vec::new();
+            };
+            menu.preserve_window(first_visible);
+            menu.selected = index;
+            if is_double {
+                return completion_action(model, Action::Activate);
+            }
+            Vec::new()
+        }
+        Some(Region::Header | Region::Footer | Region::CompletionChrome { .. }) => Vec::new(),
         Some(Region::EditorGutter { .. } | Region::ResultsScrollbar) | None => {
             if let Some(pane) = pane_at(model, area, column, row) {
                 model.prefix_pending = false;

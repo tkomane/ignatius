@@ -116,6 +116,85 @@ fn namespace_epoch_refresh_preserves_input_when_the_popup_closes_or_stays_the_sa
     assert!(unchanged.completion.menu.is_some());
 }
 
+fn completion_candidate_click(model: &Model) -> Message {
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use crate::ui::widgets::{Region, region_at};
+    use ratatui::layout::Rect;
+
+    let (width, height) = model.size;
+    let area = Rect::new(0, 0, width, height);
+    let selected = model.completion.menu.as_ref().unwrap().selected;
+    let (column, row) = (0..height)
+        .flat_map(|row| (0..width).map(move |column| (column, row)))
+        .find(|&(column, row)| {
+            matches!(
+                region_at(model, area, column, row),
+                Some(Region::CompletionCandidate { index, .. }) if index == selected
+            )
+        })
+        .expect("the selected completion row is visible");
+    Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: MouseModifiers::default(),
+        observed_at: None,
+    }
+}
+
+#[test]
+fn completion_pointer_epoch_refresh_clears_the_click_and_repaints_before_acceptance() {
+    let sql = "SELECT * FROM orders WHERE ord";
+    let mut model = model_with_observed_completion(sql, true);
+    let click = completion_candidate_click(&model);
+    assert!(update(&mut model, click.clone()).is_empty());
+    assert!(model.mouse.last_click.is_some());
+
+    assert!(update_epoch_before_input(&mut model, 1, &click));
+    assert!(model.mouse.last_click.is_none());
+    assert_eq!(model.editor.text(), sql);
+
+    let fresh_click = completion_candidate_click(&model);
+    assert!(!update_epoch_before_input(&mut model, 1, &fresh_click));
+    assert!(update(&mut model, fresh_click).is_empty());
+    assert_eq!(model.editor.text(), sql);
+}
+
+#[test]
+fn completion_pointer_resize_requires_a_painted_viewport_before_selection() {
+    use ratatui::layout::Size;
+
+    let mut model = model_with_observed_completion("SEL", true);
+    let click = completion_candidate_click(&model);
+    update(&mut model, click.clone());
+    assert!(model.mouse.last_click.is_some());
+
+    assert!(
+        reduce_input_with_size(&mut model, click.clone(), || Ok(Size::new(30, 6)))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(model.size, (30, 6));
+    assert!(model.mouse.last_click.is_none());
+
+    assert!(
+        reduce_input_with_size(&mut model, click.clone(), || Ok(Size::new(120, 32)))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(model.size, (120, 32));
+    assert!(model.mouse.last_click.is_none());
+    assert_eq!(model.editor.text(), "SEL");
+
+    assert!(
+        reduce_input_with_size(&mut model, click, || Ok(Size::new(120, 32)))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(model.mouse.last_click.is_some());
+    assert_eq!(model.editor.text(), "SEL");
+}
+
 fn configured_colour_facts(is_terminal: bool) -> crate::diagnostics::doctor::TerminalFacts {
     crate::diagnostics::doctor::TerminalFacts {
         is_terminal,

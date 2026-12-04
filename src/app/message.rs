@@ -561,6 +561,9 @@ pub enum Message {
         row: u16,
         /// Modifiers held during the event.
         modifiers: MouseModifiers,
+        /// Elapsed time at the terminal reader. Synthetic events may use the
+        /// model's current mouse clock.
+        observed_at: Option<Duration>,
     },
     /// Text pasted into the terminal.
     Pasted(String),

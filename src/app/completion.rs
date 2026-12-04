@@ -4,6 +4,7 @@ use crate::postgres::session::CatalogueDeferral;
 use crate::query::completion::{
     self, Candidate, CatalogObjectKind, CompletionCatalog, CompletionResult, EffectiveNamespace,
 };
+use std::ops::Range;
 
 pub(crate) fn namespace_names(catalog: &CompletionCatalog) -> Vec<String> {
     catalog
@@ -132,6 +133,7 @@ pub struct CompletionMenu {
     /// Whether the person explicitly requested the list. Automatic lists with
     /// a short or already-exact prefix are suppressed to keep typing quiet.
     pub explicit: bool,
+    pointer_window_start: Option<usize>,
 }
 
 impl CompletionMenu {
@@ -142,6 +144,7 @@ impl CompletionMenu {
             selected: 0,
             result,
             explicit,
+            pointer_window_start: None,
         }
     }
 
@@ -149,6 +152,25 @@ impl CompletionMenu {
     #[must_use]
     pub fn selected_candidate(&self) -> Option<&Candidate> {
         self.result.candidates.get(self.selected)
+    }
+
+    /// Keeps the current page in place when a visible row receives a click.
+    pub(crate) fn preserve_window(&mut self, first_visible: usize) {
+        self.pointer_window_start = Some(first_visible);
+    }
+
+    pub(crate) fn visible_rows(&self, slots: usize) -> Range<usize> {
+        let count = self.result.candidates.len();
+        let max_start = count.saturating_sub(slots);
+        let min_start = self
+            .selected
+            .saturating_sub(slots.saturating_sub(1))
+            .min(max_start);
+        let start = self
+            .pointer_window_start
+            .unwrap_or(min_start)
+            .clamp(min_start, self.selected.min(max_start));
+        start..(start + slots).min(count)
     }
 
     /// Moves the visible selection, clamping at the visible list boundaries.
@@ -170,21 +192,19 @@ impl CompletionMenu {
     /// Keeps the selected source when a local refresh changes the result list.
     #[must_use]
     pub fn refreshed(&self, result: CompletionResult) -> Self {
-        let selected = self
-            .selected_candidate()
-            .and_then(|previous| {
-                result.candidates.iter().position(|candidate| {
-                    candidate.kind == previous.kind
-                        && candidate.label == previous.label
-                        && candidate.schema == previous.schema
-                        && candidate.source == previous.source
-                })
+        let selected = self.selected_candidate().and_then(|previous| {
+            result.candidates.iter().position(|candidate| {
+                candidate.kind == previous.kind
+                    && candidate.label == previous.label
+                    && candidate.schema == previous.schema
+                    && candidate.source == previous.source
             })
-            .unwrap_or(0);
+        });
         Self {
             result,
-            selected,
+            selected: selected.unwrap_or(0),
             explicit: self.explicit,
+            pointer_window_start: selected.and(self.pointer_window_start),
         }
     }
 }

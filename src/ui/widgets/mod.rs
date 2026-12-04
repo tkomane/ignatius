@@ -455,6 +455,18 @@ pub enum Region {
         /// Zero-based item index.
         index: usize,
     },
+    /// One drawn row of the editor completion popup.
+    CompletionCandidate {
+        /// Zero-based index in the completion result.
+        index: usize,
+        /// The first candidate displayed in the popup's current viewport.
+        first_visible: usize,
+    },
+    /// The popup outside candidate rows. The wheel still owns this area.
+    CompletionChrome {
+        /// The first candidate displayed in the popup's current viewport.
+        first_visible: usize,
+    },
     /// The rule cell between two result columns, for resizing.
     ColumnEdge {
         /// Zero-based source column to the left of the edge.
@@ -464,9 +476,8 @@ pub enum Region {
 
 /// Resolves a screen cell to the region under it.
 ///
-/// Returns `None` for a border, blank space, the wrong layout, or any position
-/// an open overlay owns, so a click can never fall through to a pane the user
-/// cannot see.
+/// Unowned cells return `None`. An open overlay takes precedence over the
+/// panes behind it.
 #[must_use]
 pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Region> {
     if !in_rect(area, column, row) {
@@ -524,8 +535,11 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
     {
         return None;
     }
-    if model.completion.menu.is_some() || model.find_replace.is_some() {
+    if model.find_replace.is_some() || model.setup.is_some() {
         return None;
+    }
+    if let Some(menu) = &model.completion.menu {
+        return editor::completion_region_at(model, menu, area, column, row);
     }
 
     let geometry = pane_geometry(model, area);

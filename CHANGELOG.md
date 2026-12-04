@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved SQL completion with click selection, double-click acceptance and
+  wheel navigation in the editor popup.
+- Fixed workbench double-click timing while a query is running.
 - Fixed unqualified column completion to follow the query session's effective
   schema order, including temporary and system relations.
 - Fixed the search-path editor consuming the first query after `BEGIN`.

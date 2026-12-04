@@ -4528,7 +4528,7 @@ impl Model {
                 .is_some_and(|wizard| wizard.step == ImportWizardStep::Execute)
     }
 
-    /// Advances the pure monotonic mouse clock by `elapsed`.
+    /// Advances the mouse clock for synthetic events without reader timestamps.
     pub fn advance_mouse_clock(&mut self, elapsed: Duration) {
         self.mouse.clock = self.mouse.clock.saturating_add(elapsed);
     }
