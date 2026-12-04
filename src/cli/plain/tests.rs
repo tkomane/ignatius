@@ -90,6 +90,52 @@ fn plain_completion_commands_keep_the_sql_buffer_and_replace_only_on_use() {
 }
 
 #[test]
+fn plain_completion_name_choice_prefers_case_exact_then_unique_case_insensitive() {
+    use crate::query::completion::{Candidate, CandidateKind, CompletionResult, CompletionScope};
+
+    let candidate = |label: &str| Candidate {
+        label: label.into(),
+        insert_text: format!("\"{label}\""),
+        kind: CandidateKind::Keyword,
+        schema: None,
+        source: None,
+        detail: None,
+    };
+    let result = CompletionResult {
+        replacement: 0..0,
+        prefix: String::new(),
+        scope: CompletionScope::Keywords,
+        candidates: vec![candidate("Orders"), candidate("orders")],
+        matching_count: 2,
+        total_count: 2,
+    };
+
+    assert!(matches!(
+        choose_plain_completion(&result, "Orders"),
+        PlainChoice::Selected(candidate) if candidate.label == "Orders"
+    ));
+    assert!(matches!(
+        choose_plain_completion(&result, "ORDERS"),
+        PlainChoice::Ambiguous
+    ));
+
+    let unique = CompletionResult {
+        candidates: vec![candidate("Orders")],
+        matching_count: 1,
+        total_count: 1,
+        ..result
+    };
+    assert!(matches!(
+        choose_plain_completion(&unique, "orders"),
+        PlainChoice::Selected(candidate) if candidate.label == "Orders"
+    ));
+    assert!(matches!(
+        choose_plain_completion(&unique, "missing"),
+        PlainChoice::Invalid
+    ));
+}
+
+#[test]
 fn plain_format_command_keeps_pending_sql_and_replaces_only_on_success() {
     let mut reader = Reader::default();
     reader.feed("select o.id,o.total from orders o where o.total>0");

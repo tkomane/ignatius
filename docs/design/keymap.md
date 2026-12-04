@@ -559,8 +559,10 @@ shortcut, **Show schema completion** is also available in the command palette.
 The palette entry offers local suggestions before a database is connected.
 `keys.complete` sets the direct keys and `keys.begin-prefix` sets the first key
 of chords. When automatic completion is enabled, editing can also open the menu.
-Enter accepts the visible selection, Esc dismisses it, and Ctrl+Z undoes a
-replacement in one step. Tab moves focus between panes.
+Enter accepts a visible selection and replaces the entire word or quoted
+identifier at the caret. Esc dismisses the popup and Ctrl+Z undoes an accepted
+replacement in one step. If the terminal shrinks until the popup is hidden,
+expand it to see and accept the selection. Tab moves focus between panes.
 
 `Ctrl+Shift+F` formats the complete editor buffer as one local edit. The footer
 reports whether it changed, did nothing, or refused safely, and `Ctrl+Z` undoes

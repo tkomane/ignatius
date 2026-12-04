@@ -7,7 +7,7 @@
 //! plain mode.
 
 use crate::query::highlight::{self, TokenKind};
-use crate::query::identifiers::quote_identifier;
+use crate::query::identifiers::{quote_identifier, unquoted_identifier_end};
 use std::cmp::Ordering;
 use std::ops::Range;
 
@@ -120,16 +120,14 @@ pub struct CompletionCatalog {
 }
 
 impl CompletionCatalog {
-    /// Whether a schema exists in this snapshot.
+    /// Whether an exact catalogue schema name exists in this snapshot.
     #[must_use]
     pub fn has_schema(&self, name: &str) -> bool {
-        self.objects
-            .iter()
-            .any(|object| same_identifier(&object.schema, name))
+        self.objects.iter().any(|object| object.schema == name)
             || self
                 .relations
                 .iter()
-                .any(|relation| same_identifier(&relation.schema, name))
+                .any(|relation| relation.schema == name)
     }
 
     /// Finds a relation by schema and name using SQL's bare-name comparison.
@@ -312,7 +310,10 @@ pub fn complete_with_prefix(
     }
 
     let lexemes = lexemes(sql);
-    let before_all = lexemes_before(&lexemes, context.cursor);
+    let before_all: Vec<_> = lexemes
+        .iter()
+        .take_while(|lexeme| lexeme.end <= context.replacement.start)
+        .collect();
     let before_start = before_all
         .iter()
         .rposition(|lexeme| lexeme.kind == LexemeKind::Symbol && lexeme.text == ";")
@@ -320,8 +321,7 @@ pub fn complete_with_prefix(
     let before = before_all[before_start..].to_vec();
     let refs = relation_refs(&before);
     let ctes = cte_names(&before);
-    let (scope, mut candidates) =
-        candidates_for_context(sql, &before, &context, &refs, &ctes, catalog);
+    let (scope, mut candidates) = candidates_for_context(&before, &refs, &ctes, catalog);
 
     let display_prefix = prefix_override.map_or_else(|| context.prefix.clone(), ToOwned::to_owned);
     let prefix = display_prefix.to_ascii_lowercase();
@@ -392,9 +392,12 @@ pub fn context(sql: &str, cursor: usize) -> CompletionContext {
     let (replacement, prefix) = match current {
         Some(lexeme) if lexeme.kind == LexemeKind::Quoted => {
             let raw = &sql[lexeme.start..cursor];
-            (lexeme.start..cursor, quoted_prefix(raw))
+            (lexeme.start..lexeme.end, unquote_identifier(raw))
         }
-        Some(lexeme) => (lexeme.start..cursor, sql[lexeme.start..cursor].to_owned()),
+        Some(lexeme) => (
+            lexeme.start..lexeme.end,
+            sql[lexeme.start..cursor].to_owned(),
+        ),
         None => (cursor..cursor, String::new()),
     };
 
@@ -494,10 +497,7 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
         if byte.is_ascii_whitespace() {
             i += 1;
         } else if highlight::is_word_start(byte) {
-            let mut end = i + 1;
-            while end < bytes.len() && highlight::is_word_byte(bytes[end]) {
-                end += 1;
-            }
+            let end = unquoted_identifier_end(bytes, i);
             result.push(Lexeme {
                 start: i,
                 end,
@@ -528,13 +528,6 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
         }
     }
     result
-}
-
-fn lexemes_before(lexemes: &[Lexeme], cursor: usize) -> Vec<&Lexeme> {
-    lexemes
-        .iter()
-        .filter(|lexeme| lexeme.start < cursor || lexeme.end <= cursor)
-        .collect()
 }
 
 fn relation_refs(lexemes: &[&Lexeme]) -> Vec<RelationRef> {
@@ -655,14 +648,12 @@ fn cte_names(lexemes: &[&Lexeme]) -> Vec<SqlIdentifier> {
 }
 
 fn candidates_for_context(
-    sql: &str,
     before: &[&Lexeme],
-    context: &CompletionContext,
     refs: &[RelationRef],
     ctes: &[SqlIdentifier],
     catalog: Option<&CompletionCatalog>,
 ) -> (CompletionScope, Vec<Candidate>) {
-    if let Some((qualifier, index)) = qualifier_before(sql, before, context) {
+    if let Some((qualifier, index)) = qualifier_before(before) {
         if let Some(catalog) = catalog {
             if !qualifier_in_relation_position(&before[..index])
                 && let Some(relation) = relation_for_qualifier(refs, &qualifier)
@@ -682,8 +673,13 @@ fn candidates_for_context(
                     candidates,
                 );
             }
-            if catalog.has_schema(&qualifier.text) {
-                let candidates = objects_in_schema(catalog, &qualifier.text);
+            let schema = if qualifier.quoted {
+                qualifier.text.clone()
+            } else {
+                qualifier.text.to_ascii_lowercase()
+            };
+            if catalog.has_schema(&schema) {
+                let candidates = objects_in_schema(catalog, &schema);
                 return (CompletionScope::Schema(qualifier.text), candidates);
             }
         }
@@ -760,26 +756,18 @@ fn candidates_for_context(
     (scope, candidates)
 }
 
-fn qualifier_before(
-    sql: &str,
-    before: &[&Lexeme],
-    context: &CompletionContext,
-) -> Option<(SqlIdentifier, usize)> {
-    let mut index = before.len();
-    while index > 0 {
-        index -= 1;
-        let lexeme = before[index];
-        if lexeme.end <= context.replacement.start {
-            if lexeme.kind == LexemeKind::Symbol && &sql[lexeme.start..lexeme.end] == "." {
-                let previous = index.checked_sub(1)?;
-                return identifier_at(before, previous).map(|name| (name, previous));
-            }
-            if lexeme.end < context.replacement.start {
-                break;
-            }
-        }
+fn qualifier_before(before: &[&Lexeme]) -> Option<(SqlIdentifier, usize)> {
+    let mut preceding = before
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, lexeme)| !is_comment(lexeme));
+    let (_, dot) = preceding.next()?;
+    if dot.kind != LexemeKind::Symbol || dot.text != "." {
+        return None;
     }
-    None
+    let (index, _) = preceding.next()?;
+    identifier_at(before, index).map(|name| (name, index))
 }
 
 fn qualifier_in_relation_position(before: &[&Lexeme]) -> bool {
@@ -858,8 +846,8 @@ fn objects_in_schema(catalog: &CompletionCatalog, schema: &str) -> Vec<Candidate
     catalog
         .objects
         .iter()
-        .filter(|object| same_identifier(&object.schema, schema))
-        .map(object_candidate)
+        .filter(|object| object.schema == schema)
+        .map(|object| object_candidate(object, false))
         .collect()
 }
 
@@ -868,14 +856,20 @@ fn relation_objects(catalog: &CompletionCatalog) -> Vec<Candidate> {
         .objects
         .iter()
         .filter(|object| object.kind != CatalogObjectKind::Function || object.readable)
-        .map(object_candidate)
+        .map(|object| object_candidate(object, true))
         .collect()
 }
 
-fn object_candidate(object: &CatalogObject) -> Candidate {
+fn object_candidate(object: &CatalogObject, include_schema: bool) -> Candidate {
+    let name = quote_identifier(&object.name);
+    let insert_text = if include_schema {
+        format!("{}.{name}", quote_identifier(&object.schema))
+    } else {
+        name
+    };
     Candidate {
         label: object.name.clone(),
-        insert_text: quote_identifier(&object.name),
+        insert_text,
         kind: CandidateKind::Object(object.kind),
         schema: Some(object.schema.clone()),
         source: None,
@@ -991,20 +985,18 @@ fn lexeme_text(lexeme: &Lexeme) -> String {
 }
 
 fn unquote_identifier(value: &str) -> String {
-    if value.starts_with('"') {
-        value
-            .strip_prefix('"')
-            .unwrap_or(value)
-            .strip_suffix('"')
-            .unwrap_or(value)
-            .replace("\"\"", "\"")
-    } else {
-        value.to_owned()
+    let Some(inner) = value.strip_prefix('"') else {
+        return value.to_owned();
+    };
+    let mut chars = inner.chars().peekable();
+    let mut identifier = String::with_capacity(inner.len());
+    while let Some(character) = chars.next() {
+        if character == '"' && chars.next_if_eq(&'"').is_none() {
+            break;
+        }
+        identifier.push(character);
     }
-}
-
-fn quoted_prefix(value: &str) -> String {
-    unquote_identifier(value)
+    identifier
 }
 
 fn same_identifier(left: &str, right: &str) -> bool {
@@ -1015,14 +1007,13 @@ fn same_identifier(left: &str, right: &str) -> bool {
 }
 
 fn is_bare_identifier(value: &str) -> bool {
-    value
-        .as_bytes()
+    // Keep exact matching for names containing a dollar sign. This catalogue
+    // comparison has no quote metadata.
+    let bytes = value.as_bytes();
+    bytes
         .first()
         .is_some_and(|byte| highlight::is_word_start(*byte))
-        && value
-            .as_bytes()
-            .iter()
-            .all(|byte| highlight::is_word_byte(*byte))
+        && bytes.iter().all(|byte| highlight::is_word_byte(*byte))
 }
 
 fn clamp_cursor(sql: &str, cursor: usize) -> usize {

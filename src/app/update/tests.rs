@@ -3024,19 +3024,48 @@ fn completion_acceptance_is_explicit_quoted_and_undoable_once() {
         catalog: completion_catalog(),
         loaded_at: "2026-09-04 10:00:00 +02:00".into(),
     };
-    model.editor.set_text("SELECT * FROM ord");
+    model.editor.set_text("SELECT * FROM order LIMIT 1");
+    model.editor.set_cursor("SELECT * FROM ord".len());
     let before = model.editor.text().to_owned();
+    let before_cursor = model.editor.cursor();
 
     assert!(update(&mut model, Message::Action(Action::Complete)).is_empty());
     assert_eq!(model.editor.text(), before, "opening never edits SQL");
     assert!(model.completion.menu.is_some());
 
-    update(&mut model, Message::Action(Action::Activate));
-    assert_eq!(model.editor.text(), "SELECT * FROM \"orders\"");
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        r#"SELECT * FROM "public"."orders" LIMIT 1"#
+    );
     assert!(model.completion.menu.is_none());
 
     update(&mut model, Message::Action(Action::Undo));
     assert_eq!(model.editor.text(), before);
+    assert_eq!(model.editor.cursor(), before_cursor);
+}
+
+#[test]
+fn completion_enter_waits_for_a_frame_in_the_new_viewport() {
+    let mut model = connected();
+    model.size = (120, 32);
+    model.editor.set_text("SEL");
+    update(&mut model, Message::Action(Action::Complete));
+
+    let observed_enter = Message::InputAtSize {
+        action: Action::Activate,
+        columns: 100,
+        rows: 30,
+    };
+    assert!(update(&mut model, observed_enter).is_empty());
+    assert_eq!(model.size, (100, 30));
+    assert_eq!(model.editor.text(), "SEL");
+    assert!(model.completion.menu.is_some());
+
+    assert!(!split_frame(&model).is_empty());
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT");
+    assert!(model.completion.menu.is_none());
 }
 
 #[test]

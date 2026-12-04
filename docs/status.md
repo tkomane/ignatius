@@ -1,8 +1,40 @@
 # Status
 
-**Updated: 2026-12-01.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-04.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Completion at the caret and after resize (`012`) - 4 December 2026
+
+- Completion matches the prefix up to the caret and replaces the whole word or
+  quoted identifier. Database object choices insert the quoted schema and name
+  when the editor has no schema qualifier. Plain mode asks for the list number
+  when a name matches several candidates.
+- A comment beside a schema dot preserves the typed qualifier. Alias
+  completion keeps exact lookup for quoted relation names containing a
+  dollar sign.
+- The completion row must be visible before Enter can apply the selection.
+  Enter that first observes a resize leaves the draft alone while the new frame
+  draws. The selected candidate and caret survive a shrink and restore.
+- The 52 focused library tests and five editor contracts passed. The two review
+  regressions failed on the first PR head and passed after the fixes. Rendered
+  macOS arm64 PTY frames at 120x32, 60x20 and 30x6 showed compact reflow,
+  hidden Enter preserving the draft, visible acceptance and a single undo
+  restoring both text and caret. With two same-named relations in disposable
+  PostgreSQL 18.7, plain mode asked for a number and selected the second
+  relation by number. The fixture transaction rolled back.
+- Four resource and recovery contracts passed. On the local synthetic debug
+  run, p95 was 4.38 ms for input, palette and completion, and 5.17 ms
+  for grid interaction at the 1,000-row cap. Physical Warp key delivery
+  remains open. [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+- Local `xtask verify` and all eight `xtask security` gates passed. The
+  verifier used PostgreSQL 18.7 over plain TCP and verified TLS. The local
+  Unix-socket fixture URI was unset.
+- Regenerated 16 showcase still buffers and 151 motion frames. All matched
+  the buffers used for the 1 December README gallery.
+- The first hosted dependency audit rejected yanked `pin-project-lite`
+  0.2.17. Cargo resolved the targeted lockfile update to registry-verified
+  0.2.19. [Hosted dependency audit](https://github.com/tkomane/ignatius/actions/runs/47251584096/job/144768389516)
 
 ## README workbench showcase - 1 December 2026
 

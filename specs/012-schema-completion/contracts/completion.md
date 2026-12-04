@@ -12,6 +12,8 @@ These are internal, testable contracts rather than a public network API.
 - A catalogue response is advisory UI state. Its failure does not mark the
   database connection failed, and an old response cannot replace a newer reload
   state.
+- Candidate matching uses the prefix up to the caret. Acceptance replaces the
+  whole word or quoted identifier at the caret.
 
 ## Catalogue contract
 
@@ -22,6 +24,10 @@ These are internal, testable contracts rather than a public network API.
 - Functions carry schema, exact name, execute/readability fact, and return detail.
 - The result is a snapshot. No catalogue query runs on `Insert`, `Backspace`, or
   menu navigation.
+- A catalogue object choice inserts the quoted schema and object name unless
+  the user has already typed a schema qualifier. A quoted schema is matched
+  exactly. An unquoted qualifier is folded to lowercase. SQL comments on
+  either side of the dot preserve the qualifier.
 
 ## TUI contract
 
@@ -30,6 +36,8 @@ These are internal, testable contracts rather than a public network API.
   The palette can open completion before a database is connected.
 - Up/Down moves visibly; Enter accepts; Esc dismisses; printable keys edit the
   current prefix; no default selection is silently inserted.
+- Accept only when the popup can display a candidate. Enter that first
+  observes a resized viewport leaves the buffer intact until another press.
 - The menu shows candidate name, kind, schema/source, and type/detail where
   available. It says loading, unavailable, stale timestamp, and `shown of
   matching/total` states in words.
@@ -43,8 +51,9 @@ These are internal, testable contracts rather than a public network API.
   not inside a literal or comment. Other meta commands remain start-only.
 - Output is ASCII, line-oriented, and sent to the message stream.
 - `\complete [prefix]` prints one candidate per line with a stable number.
-- `\use <number|exact-name>` accepts only one printed candidate. Invalid choices
-  do not mutate SQL or execute anything.
+- `\use <number|exact-name>` accepts one printed candidate. If multiple match
+  the name, it asks for a number and retains the list. Invalid or ambiguous
+  choices leave the SQL buffer intact.
 - Existing `\q`, `\?`, `\c`, semicolon boundaries, and production confirmation
   behavior remain unchanged.
 

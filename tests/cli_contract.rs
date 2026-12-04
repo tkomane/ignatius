@@ -2645,6 +2645,88 @@ mod with_server {
     }
 
     #[test]
+    fn plain_mode_keeps_ambiguous_same_named_relations_pending_for_number_choice() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let fixture = tempfile::tempdir().expect("private fixture state");
+        let suffix: String = fixture
+            .path()
+            .file_name()
+            .expect("fixture directory name")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let first_schema = format!("a_choice_{suffix}");
+        let second_schema = format!("b_choice_{suffix}");
+        let input = format!(
+            r"BEGIN;
+CREATE SCHEMA {first_schema};
+CREATE SCHEMA {second_schema};
+CREATE TABLE {first_schema}.ignatius_choice (value text);
+CREATE TABLE {second_schema}.ignatius_choice (value text);
+INSERT INTO {first_schema}.ignatius_choice VALUES ('first');
+INSERT INTO {second_schema}.ignatius_choice VALUES ('second');
+SELECT value FROM ignatius_cho
+\complete
+\use ignatius_choice
+\use 2
+;
+ROLLBACK;
+\q
+"
+        );
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write");
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let messages = stderr(&output);
+        assert!(
+            messages.contains("More than one completion candidate has that name"),
+            "{messages}"
+        );
+        assert!(
+            messages.contains(&format!("1  ignatius_choice  table, schema {first_schema}")),
+            "{messages}"
+        );
+        assert!(
+            messages.contains(&format!(
+                "2  ignatius_choice  table, schema {second_schema}"
+            )),
+            "{messages}"
+        );
+        assert_eq!(
+            messages.matches("Completion inserted").count(),
+            1,
+            "{messages}"
+        );
+        assert!(!messages.contains("Query error"), "{messages}");
+        assert!(
+            stdout(&output).contains("second"),
+            "number 2 must select the second printed relation: {}",
+            stdout(&output)
+        );
+        assert!(messages.is_ascii(), "{messages:?}");
+        assert!(stdout(&output).is_ascii(), "{}", stdout(&output));
+    }
+
+    #[test]
     fn plain_mode_formats_pending_sql_on_the_message_stream_without_running_until_finished() {
         use std::io::Write;
         use std::process::Stdio;

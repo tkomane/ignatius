@@ -45,6 +45,9 @@ Someone starts typing a query against a database they do not know well.
    the columns of `orders` are offered and nothing else.
 5. **Given** a schema name and a dot, **When** `public.` is typed, **Then** the
    objects of that schema are offered and nothing else.
+6. **Given** a table suggestion from a different schema, **When** it is
+   accepted in an unqualified position, **Then** the inserted name identifies
+   the selected schema and table even when they are outside `search_path`.
 
 ### User Story 2 - Never insert what was not chosen (Priority: P1)
 
@@ -64,6 +67,11 @@ text changed for them.
 5. **Given** an identifier that needs quoting - mixed case, a space, a reserved
    word - **When** it is accepted, **Then** it is inserted correctly quoted,
    because an offered name that produces a syntax error is worse than no offer.
+6. **Given** a caret inside a word or quoted identifier, **When** a candidate
+   is accepted, **Then** it replaces the whole token using only the prefix to
+   the left of the caret for matching.
+7. **Given** an open menu that becomes hidden after a resize, **When** Enter
+   arrives, **Then** it leaves the buffer unchanged.
 
 ### User Story 3 - Say where the list came from (Priority: P1)
 
@@ -89,6 +97,9 @@ Principle I, applied to the one feature most tempted to bluff.
    the candidates are printed as lines and one is chosen by name or number. A
    line-oriented surface gets the capability in a line-oriented shape rather
    than not at all.
+3. **Given** multiple printed candidates match a name, **When** that spelling
+   cannot identify one row, **Then** ask for a list number and keep the buffer
+   and list available for another choice.
 
 ### Edge Cases
 
@@ -130,6 +141,16 @@ Principle I, applied to the one feature most tempted to bluff.
 - **FR-1209**: Catalogue acquisition MUST consume decoded rows as they arrive
   and publish a complete snapshot after all catalogue queries succeed. The
   snapshot retains the order and metadata of every mapped object and column.
+- **FR-1210**: A catalogue object accepted in an unqualified position MUST
+  insert its quoted schema and name. After a schema qualifier, insert only
+  the object name, including when a comment separates the schema, dot or
+  object name. Match quoted schema names exactly and fold unquoted schema
+  names to lowercase.
+- **FR-1211**: TUI acceptance requires a visible candidate row. If Enter first
+  observes a changed viewport, paint it before accepting the next Enter.
+- **FR-1212**: Plain-mode name selection prefers one exact-case match, then
+  accepts one case-insensitive match if there is no exact match. If several
+  candidates match at the applicable level, require a list number.
 
 ### Security
 

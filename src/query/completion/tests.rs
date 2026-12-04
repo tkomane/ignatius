@@ -57,6 +57,8 @@ fn relation_completion_is_prefix_ordered_and_bounded() {
     assert_eq!(result.prefix, "ord");
     assert_eq!(result.candidates[0].label, "order_items");
     assert_eq!(result.candidates[1].label, "orders");
+    assert_eq!(result.candidates[1].insert_text, r#""public"."orders""#);
+    assert_eq!(result.candidates[2].insert_text, r#""sales"."orders""#);
     assert!(result.candidates[0].kind != CandidateKind::Keyword);
     assert_eq!(
         result
@@ -65,6 +67,58 @@ fn relation_completion_is_prefix_ordered_and_bounded() {
             .map(|candidate| candidate.label.as_str()),
         Some("ORDER")
     );
+}
+
+#[test]
+fn completion_mid_token_matches_the_prefix_and_replaces_the_whole_token() {
+    let catalog = catalog();
+    for (sql, before_caret, token, label, expected) in [
+        (
+            "SELECT * FROM order LIMIT 1",
+            "SELECT * FROM ord",
+            "order",
+            "orders",
+            r#"SELECT * FROM "public"."orders" LIMIT 1"#,
+        ),
+        (
+            "SELECT * FROM ord$archive LIMIT 1",
+            "SELECT * FROM ord",
+            "ord$archive",
+            "orders",
+            r#"SELECT * FROM "public"."orders" LIMIT 1"#,
+        ),
+        (
+            r#"SELECT * FROM public."we""ïrd old" LIMIT 1"#,
+            r#"SELECT * FROM public."we"#,
+            r#""we""ïrd old""#,
+            "we\"ird name",
+            r#"SELECT * FROM public."we""ird name" LIMIT 1"#,
+        ),
+        (
+            r#"SELECT * FROM public."we""ïrd old" LIMIT 1"#,
+            r#"SELECT * FROM public."we"""#,
+            r#""we""ïrd old""#,
+            "we\"ird name",
+            r#"SELECT * FROM public."we""ird name" LIMIT 1"#,
+        ),
+    ] {
+        let result = complete(sql, before_caret.len(), Some(&catalog));
+        assert_eq!(&sql[result.replacement.clone()], token);
+        let candidate = result
+            .candidates
+            .iter()
+            .find(|candidate| {
+                candidate.label == label && candidate.schema.as_deref() == Some("public")
+            })
+            .unwrap_or_else(|| panic!("missing matching candidate in {result:?} for {sql}"));
+        let mut updated = sql.to_owned();
+        assert!(replace_range(
+            &mut updated,
+            result.replacement,
+            &candidate.insert_text
+        ));
+        assert_eq!(updated, expected);
+    }
 }
 
 #[test]
@@ -94,6 +148,98 @@ fn schema_completion_restricts_objects_to_that_schema() {
             .iter()
             .all(|candidate| candidate.schema.as_deref() == Some("public"))
     );
+}
+
+#[test]
+fn schema_completion_respects_postgresql_identifier_case_and_quotes_each_component() {
+    let mut catalog = catalog();
+    catalog.objects.extend([
+        CatalogObject {
+            kind: CatalogObjectKind::Table,
+            schema: "Sales".into(),
+            name: "orders".into(),
+            readable: true,
+            detail: None,
+        },
+        CatalogObject {
+            kind: CatalogObjectKind::Table,
+            schema: "Ops\"west".into(),
+            name: "table name".into(),
+            readable: true,
+            detail: None,
+        },
+    ]);
+    for (sql, schema) in [
+        ("SELECT * FROM SALES.or", "sales"),
+        (r#"SELECT * FROM "Sales".or"#, "Sales"),
+    ] {
+        let result = complete(sql, sql.len(), Some(&catalog));
+        let [candidate] = result.candidates.as_slice() else {
+            panic!("expected one object for {sql}: {result:?}");
+        };
+        assert_eq!(candidate.schema.as_deref(), Some(schema));
+        assert_eq!(candidate.insert_text, r#""orders""#);
+    }
+
+    let sql = r#"SELECT * FROM "table na"#;
+    let result = complete(sql, sql.len(), Some(&catalog));
+    assert_eq!(
+        result.candidates[0].insert_text,
+        r#""Ops""west"."table name""#
+    );
+}
+
+#[test]
+fn comments_around_a_schema_dot_keep_the_existing_qualifier() {
+    let catalog = catalog();
+    for sql in [
+        "SELECT * FROM public. /* report source */ ord",
+        "SELECT * FROM public /* report source */ .ord",
+        "SELECT * FROM public /* schema */ . -- table follows\n ord",
+    ] {
+        let result = complete(sql, sql.len(), Some(&catalog));
+        assert_eq!(result.scope, CompletionScope::Schema("public".into()));
+        let selected = result
+            .candidates
+            .iter()
+            .find(|candidate| candidate.label == "orders")
+            .expect("orders in the explicit schema");
+        assert_eq!(selected.insert_text, r#""orders""#);
+        let mut updated = sql.to_owned();
+        assert!(replace_range(
+            &mut updated,
+            result.replacement,
+            &selected.insert_text
+        ));
+        assert_eq!(
+            updated,
+            format!("{}\"orders\"", sql.strip_suffix("ord").unwrap())
+        );
+    }
+}
+
+#[test]
+fn quoted_relations_containing_a_dollar_keep_exact_column_lookup() {
+    let mut catalog = catalog();
+    for (name, column) in [
+        ("Orders$archive", "upper_only"),
+        ("orders$archive", "lower_only"),
+    ] {
+        catalog.relations.push(CatalogRelation {
+            schema: "public".into(),
+            name: name.into(),
+            columns: vec![CatalogColumn {
+                name: column.into(),
+                data_type: "integer".into(),
+            }],
+        });
+    }
+    let sql = r#"SELECT * FROM public."orders$archive" o WHERE o."#;
+    let result = complete(sql, sql.len(), Some(&catalog));
+    let [column] = result.candidates.as_slice() else {
+        panic!("expected the aliased relation's column: {result:?}");
+    };
+    assert_eq!(column.label, "lower_only");
 }
 
 #[test]

@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed SQL completion when the caret is inside a word or the popup is hidden
+  after resizing. Database suggestions use their selected schema. Plain mode
+  asks for a list number when several suggestions share the requested name.
 - Fixed: Nerd Font object glyphs now use namespace braces for schemas, a
   numbered list for sequences, layers for materialized views, and blocks for
   extensions. The shield and open-lock glyph mappings also match the font.

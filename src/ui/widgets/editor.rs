@@ -4,6 +4,7 @@ use super::{
     action_key_label, bound_key, focus_accent_style, hairline_rule, inset_empty_area,
     overlay_block_line, pane_block_line_with_motion, row_wave_progress, syntax_token,
 };
+use crate::app::completion::CompletionMenu;
 use crate::app::model::{Focus, Model};
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
@@ -17,6 +18,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
+use std::ops::Range;
 
 /// The primary editor buffer's drawable text rectangle inside a pane rectangle.
 pub(crate) fn primary_text_area(model: &Model, editor: Rect) -> Rect {
@@ -54,40 +56,48 @@ pub(crate) fn primary_text_area(model: &Model, editor: Rect) -> Rect {
 }
 
 /// The editor's content rectangle in the current layout.
-fn editor_content_area(model: &Model, _presentation: &Presentation, area: Rect) -> Rect {
+fn editor_content_area(model: &Model, area: Rect) -> Rect {
     pane_geometry(model, area)
         .editor
         .map_or_else(Rect::default, |pane| primary_text_area(model, pane))
 }
 
-/// Draws the local completion menu next to the editor caret.
-///
-/// This is deliberately a static overlay. Completion is frequent keyboard
-/// feedback, not a transition that needs to take attention away from the text
-/// being written. The status lines carry the catalogue facts that colour or an
-/// icon must never be asked to carry alone.
-pub(crate) fn render_completion(
+struct CompletionLayout {
+    popup: Rect,
+    name_width: usize,
+    use_rules: bool,
+    candidates: Range<usize>,
+}
+
+impl CompletionLayout {
+    fn candidate_row(&self, index: usize) -> Option<u16> {
+        if !self.candidates.contains(&index) {
+            return None;
+        }
+        let offset = u16::try_from(index - self.candidates.start).ok()?;
+        Some(self.popup.y + 2 + u16::from(self.use_rules) + offset)
+    }
+}
+
+fn completion_layout(
     model: &Model,
+    menu: &CompletionMenu,
     presentation: &Presentation,
     area: Rect,
-    buf: &mut Buffer,
-) {
-    let Some(menu) = &model.completion.menu else {
-        return;
-    };
-    if layout_mode(area) == LayoutMode::TooSmall || area.width < 12 || area.height < 5 {
-        return;
+) -> Option<CompletionLayout> {
+    if layout_mode(area) == LayoutMode::TooSmall {
+        return None;
     }
 
-    let inner = editor_content_area(model, presentation, area);
+    let inner = editor_content_area(model, area);
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return None;
     }
     let (line, _) = model.editor.position();
     let gutter = model.editor.line_count().to_string().len().max(2);
     let capacity = usize::from(inner.width).saturating_sub(gutter + 2);
     if capacity == 0 {
-        return;
+        return None;
     }
     let view = view::viewport(&model.editor, capacity);
     let offset = (line.saturating_sub(1)).saturating_sub((inner.height as usize).saturating_sub(1));
@@ -100,16 +110,11 @@ pub(crate) fn render_completion(
         .saturating_add(u16::try_from(gutter + 2 + view.caret_cell).unwrap_or(u16::MAX))
         .min(inner.x.saturating_add(inner.width.saturating_sub(1)));
 
-    let unicode = !presentation.glyphs.is_ascii();
-    let safe_names = menu
+    let name_width = menu
         .result
         .candidates
         .iter()
-        .map(|candidate| sanitize_for_display(&candidate.label))
-        .collect::<Vec<_>>();
-    let name_width = safe_names
-        .iter()
-        .map(|name| display_width(name))
+        .map(|candidate| display_width(&sanitize_for_display(&candidate.label)))
         .max()
         .unwrap_or(12)
         .clamp(12, 28);
@@ -151,18 +156,59 @@ pub(crate) fn render_completion(
     let inner_rows = usize::from(height.saturating_sub(2));
     let use_rules = inner_rows >= 6;
     let chrome_rows = 3 + if use_rules { 2 } else { 0 };
-    let visible_candidates = inner_rows.saturating_sub(chrome_rows).max(1);
-    let scroll_offset = if menu.result.candidates.len() > visible_candidates {
-        menu.selected
-            .saturating_sub(visible_candidates.saturating_sub(1))
-            .min(menu.result.candidates.len() - visible_candidates)
-    } else {
-        0
+    let candidate_rows = inner_rows.saturating_sub(1 + usize::from(use_rules));
+    let visible_candidates = inner_rows
+        .saturating_sub(chrome_rows)
+        .max(1)
+        .min(candidate_rows);
+    let count = menu.result.candidates.len();
+    let scroll_offset = menu
+        .selected
+        .saturating_sub(visible_candidates.saturating_sub(1))
+        .min(count.saturating_sub(visible_candidates));
+    Some(CompletionLayout {
+        popup: Rect::new(x, y, width, height),
+        name_width,
+        use_rules,
+        candidates: scroll_offset..(scroll_offset + visible_candidates).min(count),
+    })
+}
+
+/// Whether the selected suggestion has a drawable row in the current viewport.
+pub(crate) fn completion_candidate_visible(model: &Model, menu: &CompletionMenu) -> bool {
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    completion_layout(model, menu, &model.presentation, area)
+        .is_some_and(|layout| layout.candidate_row(menu.selected).is_some())
+}
+
+/// Draws the local completion menu next to the editor caret.
+///
+/// This is deliberately a static overlay. Completion is frequent keyboard
+/// feedback, not a transition that needs to take attention away from the text
+/// being written. The status lines carry the catalogue facts that colour or an
+/// icon must never be asked to carry alone.
+pub(crate) fn render_completion(
+    model: &Model,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    let Some(menu) = &model.completion.menu else {
+        return;
     };
-    let popup = Rect::new(x, y, width, height);
+    let Some(layout) = completion_layout(model, menu, presentation, area) else {
+        return;
+    };
+    let CompletionLayout {
+        popup,
+        name_width,
+        use_rules,
+        ..
+    } = layout;
+    let unicode = !presentation.glyphs.is_ascii();
     ratatui::widgets::Clear.render(popup, buf);
 
-    let content_width = width.saturating_sub(2) as usize;
+    let content_width = usize::from(popup.width.saturating_sub(2));
     let mut lines = vec![Line::from(Span::styled(
         truncate_to_width(
             &sanitize_for_display(&menu.result.scope.label()),
@@ -177,14 +223,8 @@ pub(crate) fn render_completion(
             presentation.theme.style(Token::Border),
         )));
     }
-    for (index, candidate) in menu
-        .result
-        .candidates
-        .iter()
-        .enumerate()
-        .skip(scroll_offset)
-        .take(visible_candidates)
-    {
+    for index in layout.candidates.clone() {
+        let candidate = &menu.result.candidates[index];
         let marker = if index == menu.selected {
             if unicode { "▸" } else { ">" }
         } else {
@@ -193,7 +233,11 @@ pub(crate) fn render_completion(
         let kind_icon = presentation.icon(candidate_kind_icon(candidate.kind));
         let icon_w = display_width(&kind_icon);
         let label_width = name_width.min(content_width.saturating_sub(8 + icon_w));
-        let name = truncate_to_width(&safe_names[index], label_width, unicode);
+        let name = truncate_to_width(
+            &sanitize_for_display(&candidate.label),
+            label_width,
+            unicode,
+        );
         let name = pad_to_width(&name, label_width);
         let detail = truncate_to_width(
             &sanitize_for_display(&candidate.plain_detail()),
@@ -268,20 +312,10 @@ pub(crate) fn render_completion(
         .block(overlay_block_line(title_line, presentation))
         .render(popup, buf);
 
-    if menu.selected >= scroll_offset
-        && menu.selected < scroll_offset + visible_candidates
-        && menu.selected < menu.result.candidates.len()
-    {
-        let candidate_offset = 2 + u16::from(use_rules);
-        let sel_y = popup
-            .y
-            .saturating_add(candidate_offset)
-            .saturating_add(u16::try_from(menu.selected - scroll_offset).unwrap_or(0));
-        if sel_y < popup.bottom().saturating_sub(1) {
-            let sel_style = presentation.theme.style(Token::Selection);
-            for cx in (popup.x + 1)..popup.x.saturating_add(popup.width.saturating_sub(1)) {
-                buf[(cx, sel_y)].set_style(sel_style);
-            }
+    if let Some(sel_y) = layout.candidate_row(menu.selected) {
+        let sel_style = presentation.theme.style(Token::Selection);
+        for cx in (popup.x + 1)..popup.right().saturating_sub(1) {
+            buf[(cx, sel_y)].set_style(sel_style);
         }
     }
 }
