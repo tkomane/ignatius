@@ -56,6 +56,10 @@
    by the footer to fill the palette's guidance rows with any missing active
    keys. Reserve the filter and one match or empty state before adding guidance.
    Verify remapped dismissal and mouse selection across resizes.
+   Keep Prepare and both saved-query filters in focus on activation with no
+   choice. Share the empty-choice rule between the displayed instructions and
+   the reducer. Preserve an in-flight saved-query listing and the editor
+   draft while the user corrects a filter.
    Resolve the ordinary running query's Cancel shortcut from the active
    keymap. Fit the pair after the clock and transaction state, ahead of the
    search path. Use the bottom pane border when the footer is full. Give a

@@ -686,6 +686,97 @@ fn keyboard_only_compact_prepare_keeps_its_configured_close_available() {
 }
 
 #[test]
+fn compact_empty_pickers_keep_typing_in_the_filter_until_a_match_returns() {
+    const SIZE: (usize, usize) = (40, 8);
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
+    const DRAFT: &str = "/* draft */ SELECT 1;";
+    const DRAFT_ROW: &str = "| 1 |/* draft */ SELECT 1;";
+    const CARET: &str = "line 1, column 13";
+    const SAVED: &str = "SELECT 42 AS report_data;";
+
+    for (title, filter, matched, empty, unavailable) in [
+        (
+            "Prepare psql command",
+            "timing",
+            r"New scratch tab: \timing",
+            "No psql command matches that.",
+            "[Enter] Stage",
+        ),
+        (
+            "Saved queries",
+            "report",
+            "ops/report",
+            "No saved query matches that.",
+            "Enter opens it",
+        ),
+        (
+            "Remove saved query",
+            "report",
+            "ops/report",
+            "No saved query matches that.",
+            "Choose a file to review",
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+        let collection = root.path().join("config/queries/ops");
+        fs::create_dir_all(&collection).unwrap();
+        let saved = collection.join("report.sql");
+        fs::write(&saved, SAVED).unwrap();
+        pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+        pty.send(b"\x1b[1;5H/* draft */ "); // Ctrl+Home, then insert the draft prefix
+        pty.expect_screen(&[DRAFT, CARET], &[]);
+        pty.resize("40", "8");
+        pty.expect_screen_at(SIZE, &[DRAFT_ROW, CARET], &[]);
+
+        if title == "Saved queries" {
+            pty.send(b"\x0bo"); // Ctrl+K then o opens the saved-query picker
+        } else {
+            pty.choose_action_at(SIZE, title);
+        }
+        pty.expect_screen_at(SIZE, &[title], &[]);
+        pty.send(filter.as_bytes());
+        pty.expect_screen_at(SIZE, &[title, filter, matched], &[]);
+        pty.send(b"zz");
+        let typo = format!("{filter}zz");
+        pty.expect_screen_at(SIZE, &[title, &typo, "0 matches", empty], &[unavailable]);
+        // The recovered match acknowledges all three keys in input order.
+        pty.send(b"\r\x7f\x7f");
+        pty.expect_screen_at(SIZE, &[title, filter, matched], &[empty, &typo]);
+        pty.send(b"\r");
+
+        if title == "Remove saved query" {
+            pty.expect_screen_at(
+                SIZE,
+                &["Selected file  ops/report.sql", "[Enter] Keep"],
+                &[],
+            );
+            pty.send(b"\r");
+        } else {
+            let opened = if title == "Saved queries" {
+                SAVED
+            } else {
+                r"\timing"
+            };
+            pty.expect_screen_at(SIZE, &[&format!("| 1 |{opened}")], &[title, DRAFT_ROW]);
+            pty.resize("120", "32");
+            pty.expect_screen(&["buffer-2.sql", opened], &[DRAFT]);
+            pty.send(b"\x0b{"); // Ctrl+K then { returns to the draft
+            pty.expect_screen(&[DRAFT, CARET], &[opened]);
+            pty.resize("40", "8");
+        }
+        pty.expect_screen_at(
+            SIZE,
+            &[DRAFT_ROW, CARET],
+            &[title, "Review saved query removal"],
+        );
+        assert_eq!(fs::read(&saved).unwrap(), SAVED.as_bytes());
+        assert!(!collection.join("report.sql.removed").try_exists().unwrap());
+        pty.quit_with_mouse(false);
+    }
+}
+
+#[test]
 fn keyboard_only_compact_palette_entry_uses_the_configured_binding() {
     const CONFIG: &str =
         "[ui]\ncompletion = false\nmouse = false\n[keys]\nopen-palette = \"ctrl+e\"\n";

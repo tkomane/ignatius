@@ -9666,6 +9666,9 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             let chosen = palette.selected_entry();
+            if chosen.is_none() && palette.purpose.requires_match_to_accept() {
+                return Vec::new();
+            }
             if chosen.as_ref().is_some_and(|entry| {
                 matches!(entry.command, PaletteCommand::RemoveSavedQuery { .. })
             }) && !crate::ui::widgets::palette::saved_removal_visible(

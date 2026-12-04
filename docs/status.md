@@ -1,8 +1,29 @@
 # Status
 
-**Updated: 2026-12-04.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-05.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Empty guided picker focus (`076` T027) - 5 December 2026
+
+- Enter with zero matches keeps the filter active in Prepare psql command,
+  Saved Queries and Remove Saved Query. A loading saved-query list retains
+  the request and typed filter. The saved-query footer offers Close when
+  there are no choices and restores Choose when a match appears.
+- The pending-listing reducer and rendering regression, 88 palette tests,
+  38 footer tests and 20 guided PTY contracts passed. The 40x8 contract
+  corrects each filter and completes Stage, Open or Keep, preserving the
+  original draft and caret.
+- macOS 27.2.1 arm64 PTY captures showed the empty and recovered states
+  at 40x8 and the Close-only saved-query footer at 120x32. Keeping
+  the reviewed file preserved its original bytes. Normal quit restored
+  the alternate screen.
+- The full locked verifier passed 2,793 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  passed.
+- All four isolated resource contracts passed. Input, palette and completion
+  measured 4.60 ms p95 in the debug build. The 1,000-row grid measured
+  5.00 ms p95.
 
 ## Complete removal reviews (`076` T026) - 4 December 2026
 

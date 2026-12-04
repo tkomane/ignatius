@@ -648,6 +648,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - In the snippet library (`Ctrl+K ;`), press `a` to save the current editor as a new snippet or `d` to review moving a user snippet to its `.removed` sibling. If a saved query or snippet changes after the preview loads, reopen its library to review the updated file before removing it.
 - Removal reviews wrap command text and filenames using terminal cell widths. Resize when prompted so the full filename fits before moving a saved query or snippet.
 - At 40x8, **Prepare psql command** shows its active **Close** key even when the filter has no matches.
+- Enter with no match keeps the search active in **Prepare psql command**, **Saved queries** and **Remove saved query**.
 - An interrupted PostgreSQL batch keeps its completed results. The workbench shows the unknown statement and transaction outcomes at compact sizes. The diagnostic details retain any SQLSTATE delivered by PostgreSQL.
 - At the minimum terminal height, Results makes space for a data row beneath the column names when warnings and notices leave room.
 - At 40x8, **Open a saved query** keeps two choices in view when available. Long names show both ends, and search uses the whole name.
