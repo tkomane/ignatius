@@ -48,7 +48,9 @@ tables in two schemas and choose the second table by its printed number.
 Use the same completion layout to map pointer coordinates to visible rows
 and popup chrome. Follow the command palette convention of one click to
 select and two clicks to accept. Preserve the visible page when a row is
-selected, and move selection three rows per wheel notch inside the popup.
+selected, and move selection up to three rows per wheel notch inside the popup.
+Limit each step to the number of visible candidates so a narrow popup shows
+every intervening candidate.
 Reuse the existing reducer, editor replacement and undo transitions. Clear
 the completion double-click tracker on refresh, wheel, drag or resize. Drop
 a pending pointer gesture if the runtime first notices a new layout or

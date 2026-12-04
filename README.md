@@ -155,9 +155,13 @@ In plain mode, repeat a deferred `\complete` after the transaction ends.
 </p>
 
 Choose **Prepare psql command** in the palette to put a supported directive in
-the editor for review before you run it. **Remove psql command** previews a
-directive or trailing `\watch`. Scroll to the end of a long review to see
+the editor for review before you run it. Browse matches with the arrow keys or
+mouse wheel. Press Enter or double-click a row to stage the command.
+**Remove psql command** previews a directive or trailing `\watch`.
+Scroll to the end of a long review to see
 **Remove command**. The edit keeps the caret at its place in the remaining SQL.
+The wheel moves one match at a time when the picker shows one match. Below
+40x8, resize the terminal to resume the picker.
 
 ### Live theme previews and seven adaptive palettes
 

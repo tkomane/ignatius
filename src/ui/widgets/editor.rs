@@ -196,11 +196,16 @@ pub(super) fn completion_region_at(
     Some(Region::CompletionChrome { first_visible })
 }
 
-/// Whether the selected suggestion has a drawable row in the current viewport.
-pub(crate) fn completion_candidate_visible(model: &Model, menu: &CompletionMenu) -> bool {
+/// The completion candidates that have a drawable row in the current viewport.
+pub(crate) fn completion_visible_rows(model: &Model, menu: &CompletionMenu) -> Range<usize> {
     let area = Rect::new(0, 0, model.size.0, model.size.1);
     completion_layout(model, menu, &model.presentation, area)
-        .is_some_and(|layout| layout.candidate_row(menu.selected).is_some())
+        .map_or(0..0, |layout| layout.candidates)
+}
+
+/// Whether the selected suggestion has a drawable row in the current viewport.
+pub(crate) fn completion_candidate_visible(model: &Model, menu: &CompletionMenu) -> bool {
+    completion_visible_rows(model, menu).contains(&menu.selected)
 }
 
 /// Draws the local completion menu next to the editor caret.

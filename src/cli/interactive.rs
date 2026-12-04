@@ -1990,15 +1990,31 @@ fn reduce_input_with_size(
             synchronize_model_size(model, size.width, size.height);
             Ok(Vec::new())
         }
-        Message::Mouse { .. } => {
+        Message::Pasted(_) if model.palette.is_some() => {
+            let size = read_size()?;
+            synchronize_model_size(model, size.width, size.height);
+            Ok(update(model, message))
+        }
+        Message::Mouse { kind, .. } => {
+            use crate::app::message::{MouseButton, MouseKind};
+
             let size = read_size()?;
             let resized = model.size != (size.width, size.height);
+            let palette_position_changed = resized
+                && model.palette.is_some()
+                && matches!(
+                    kind,
+                    MouseKind::Down(MouseButton::Left)
+                        | MouseKind::ScrollUp
+                        | MouseKind::ScrollDown
+                );
             let previously_hit_completion =
                 resized && completion_menu_at_pointer(model, &message).is_some();
             synchronize_model_size(model, size.width, size.height);
-            if resized
-                && (previously_hit_completion
-                    || completion_menu_at_pointer(model, &message).is_some())
+            if palette_position_changed
+                || resized
+                    && (previously_hit_completion
+                        || completion_menu_at_pointer(model, &message).is_some())
             {
                 return Ok(Vec::new());
             }

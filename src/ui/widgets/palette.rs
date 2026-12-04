@@ -220,7 +220,6 @@ pub(crate) fn psql_removal_scroll(
 }
 
 /// The number of visible match rows in the palette overlay.
-#[cfg(test)]
 pub(crate) fn visible_rows(
     palette: &crate::app::palette::Palette,
     presentation: &Presentation,
@@ -240,6 +239,9 @@ pub(crate) fn hit_row(
     column: u16,
     row: u16,
 ) -> Option<usize> {
+    if layout_mode(area) == LayoutMode::TooSmall {
+        return None;
+    }
     if palette.purpose == Purpose::RemovePsql {
         let layout = psql_removal_layout(palette, presentation, area)?;
         let action = layout.action_row();
@@ -270,7 +272,7 @@ pub(crate) fn hit_row(
     }
 
     let matches = palette.matches();
-    let offset = palette.selected.saturating_sub(visible.saturating_sub(1));
+    let offset = palette.window_start(visible);
     let first_item = inner
         .y
         .saturating_add(1)
@@ -761,6 +763,9 @@ pub(crate) fn render_palette(
     area: Rect,
     buf: &mut Buffer,
 ) {
+    if layout_mode(area) == LayoutMode::TooSmall {
+        return;
+    }
     if palette.purpose == Purpose::RemovePsql {
         render_psql_removal(palette, presentation, area, buf);
         return;
@@ -823,7 +828,7 @@ pub(crate) fn render_palette(
             })
             .collect();
 
-        let offset = palette.selected.saturating_sub(visible.saturating_sub(1));
+        let offset = palette.window_start(visible);
         let target_width = usize::from(inner.width);
         let text_budget = target_width.saturating_sub(1).max(1);
         for (index, entry) in matches.iter().enumerate().skip(offset).take(visible) {
@@ -900,7 +905,7 @@ pub(crate) fn render_palette(
     let preview_x = divider_x + 2;
     let preview_w = inner.width.saturating_sub(list_width + 2);
 
-    let offset = palette.selected.saturating_sub(visible.saturating_sub(1));
+    let offset = palette.window_start(visible);
     let divider_glyph = presentation.glyphs.column_rule();
     let divider_style = theme
         .surface(Token::SurfaceOverlay)

@@ -41,11 +41,12 @@ mean two things.
 | Results column edge (the header rule cell) | left Drag | - | resize that column within the grid contract's bounds | `Ctrl+K [` / `Ctrl+K ]` |
 | Vertical split bar | left Drag | - | move the sidebar split within documented minimums | `Ctrl+K ,` / `Ctrl+K .` |
 | Horizontal split bar | left Drag | - | move the editor/results split within documented minimums | `Ctrl+K ,` / `Ctrl+K .` |
-| Overlay item | left Down | - | select that item | arrows |
+| Overlay item | left Down | - | select that item in the current window | arrows |
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
+| Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
 | Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |
-| Completion popup | ScrollDown / ScrollUp | - | move selection three rows per notch | arrows |
+| Completion popup | ScrollDown / ScrollUp | - | move selection up to three visible candidates per notch | arrows |
 | Pane under pointer | ScrollDown / ScrollUp | - | scroll that pane three rows per notch; keyboard focus does not move | `PageDown` / `PageUp`, arrows |
 | Results under pointer | ScrollDown / ScrollUp | Shift | scroll visible columns | the existing column scroll keys |
 | Header, footer, borders outside the regions above | any | any | nothing | not applicable |
@@ -76,6 +77,10 @@ mean two things.
   count, and any non-mouse user input or click on a different region clears
   the tracker. Resizing, dragging, scrolling the popup or refreshing its
   candidates clears a pending completion click.
+- A wheel event over a palette clears its pending double-click. The psql
+  directive removal review uses the wheel to read the directive. The saved
+  query removal confirmation changes its selected action with a click or
+  navigation key.
 - Wheel scrolling (`ScrollDown` / `ScrollUp` with no modifiers) over any
   pane interior steps that pane three rows per notch through the existing
   pane movement rules while preserving `model.focus`. `Shift` plus

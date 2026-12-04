@@ -83,6 +83,7 @@ text changed for them.
    a candidate is clicked, **Then** it is selected and stays at the same
    screen position. A double-click accepts that candidate as one undoable
    edit. The wheel moves through candidates while it is over the popup.
+   In a one-row popup, one notch moves one candidate so every row is reachable.
 9. **Given** a pending pointer selection, **When** a resize or catalogue
    refresh changes the candidates or their positions, **Then** only gestures
    against the newly rendered popup can select or accept a candidate.

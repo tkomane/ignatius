@@ -9964,6 +9964,52 @@ fn mouse_verb_table_overlay_item_single_and_double_click() {
     assert_mouse_keyboard_equivalence(&mouse_double, &keyboard_double);
 }
 
+#[test]
+fn mouse_palette_wheel_and_click_keep_the_drawn_row_under_the_pointer() {
+    let mut model = connected();
+    model.size = (70, 14);
+    model.editor.set_text("SELECT 1;".to_owned());
+    model.focus = Focus::Objects;
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+
+    let first = find_region(&model, |region| {
+        region == (Region::OverlayItem { index: 1 })
+    });
+    for _ in 0..4 {
+        assert!(
+            update(
+                &mut model,
+                mouse_wheel(MouseKind::ScrollDown, first.0, first.1, false)
+            )
+            .is_empty()
+        );
+    }
+    assert_eq!(model.palette.as_ref().unwrap().selected, 12);
+    assert_eq!(model.focus, Focus::Objects);
+    assert_eq!(model.editor.text(), "SELECT 1;");
+
+    let target = Region::OverlayItem { index: 11 };
+    let (column, row) = find_region(&model, |region| region == target);
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert!(model.mouse.last_click.is_some());
+    assert_eq!(model.editor.text(), "SELECT 1;");
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    assert_eq!(region_at(&model, area, column, row), Some(target));
+
+    let mut interrupted = model.clone();
+    update(
+        &mut interrupted,
+        mouse_wheel(MouseKind::ScrollUp, column, row, false),
+    );
+    assert!(interrupted.mouse.last_click.is_none());
+    assert_eq!(interrupted.palette.as_ref().unwrap().selected, 8);
+
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(model.editor.text(), r"\ds");
+    assert_eq!(model.focus, Focus::Editor);
+}
+
 fn compact_completion() -> Model {
     let mut model = connected();
     model.size = (60, 20);
@@ -9971,6 +10017,33 @@ fn compact_completion() -> Model {
     model.editor.set_text("SELECT ");
     assert!(update(&mut model, Message::Action(Action::Complete)).is_empty());
     model
+}
+
+#[test]
+fn completion_mouse_wheel_reaches_each_candidate_in_a_one_row_popup() {
+    let mut model = compact_completion();
+    model.size = (60, 8);
+    let menu = model.completion.menu.as_ref().unwrap();
+    assert_eq!(
+        crate::ui::widgets::editor::completion_visible_rows(&model, menu),
+        0..1
+    );
+    let (column, row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionCandidate { index: 0, .. })
+    });
+    for index in 1..=4 {
+        update(
+            &mut model,
+            mouse_wheel(MouseKind::ScrollDown, column, row, false),
+        );
+        assert_eq!(model.completion.menu.as_ref().unwrap().selected, index);
+    }
+    update(
+        &mut model,
+        mouse_wheel(MouseKind::ScrollUp, column, row, false),
+    );
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, 3);
+    assert_eq!(model.editor.text(), "SELECT ");
 }
 
 #[test]
