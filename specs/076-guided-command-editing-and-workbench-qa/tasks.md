@@ -38,6 +38,15 @@
 - [x] T018 Show the active dismissal and selected Keep or Move key for saved
   query removal at 40x8. Keep the exact target reviewable, preserve click
   and resize behavior, and verify stale-file and recovery safeguards.
+- [x] T019 Keep connection loss, the unknown query outcome and the unknown
+  transaction state visible at 40x8. Verify the diagnostic route against a
+  disposable session that disconnects during execution.
+- [x] T020 Preserve completed batch results and the delivered SQLSTATE when
+  the current connection and job end during a later statement. Verify no
+  replay, stale event rejection and retention of the previous refresh snapshot.
+- [ ] T021 Keep a retained data row visible at 40x8 when the result grid
+  can fit the column names and the row after safety disclosures. Verify
+  keyboard paging, pointer geometry, both densities and resizing.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -50,3 +59,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Compact command palette controls verification](../../docs/status.md#compact-command-palette-controls-076-t016---4-december-2026)
 [Running Cancel verification](../../docs/status.md#visible-cancel-while-a-query-runs-076-t017---4-december-2026)
 [Saved-query review key verification](../../docs/status.md#saved-query-review-keys-076-t018---4-december-2026)
+[Connection-loss verification](../../docs/status.md#connection-loss-and-retained-results-076-t019-t020---4-december-2026)

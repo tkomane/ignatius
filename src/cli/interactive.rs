@@ -21,9 +21,7 @@ use crate::diagnostics::doctor::{Check, CheckStatus};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::session::{CatalogueDeferral, StatementCancellation};
 use crate::postgres::{Session, session};
-use crate::query::result::{
-    Execution, ExecutionStatus, JobId, NoticeCounts, NoticeReport, Reported,
-};
+use crate::query::result::{Execution, JobId, NoticeCounts, NoticeReport, Reported};
 use crate::ui::keymap::Keymap;
 use crate::ui::layout;
 use crossterm::event::{self, Event};
@@ -2554,9 +2552,6 @@ fn spawn_execute(
             return;
         };
         send_operation_notice(&tx, &session, &execution.notice_report);
-        if execution.status == ExecutionStatus::ConnectionLost {
-            send_connection_message(&tx, scope.request, Message::ConnectionLost);
-        }
         send_connection_message(
             &tx,
             scope.request,

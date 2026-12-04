@@ -4,6 +4,32 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Connection loss and retained results (`076` T019-T020) - 4 December 2026
+
+- On `703b414` and `2e48e9c`, the 40x8 workbench could read Ready after
+  losing the connection. Losing it during statement two discarded the
+  completed prefix and left the previous result on screen.
+- The workbench now accepts the loss outcome for the current connection and
+  job before retiring server-bound state. It preserves completed batch results
+  and any delivered diagnostic. A lost retained-result refresh preserves the
+  previous snapshot, filter and selection. The query outcome stays unknown.
+- 412 reducer tests and 592 UI tests passed. The full locked verifier passed
+  2,769 tests with disposable plain TCP, TLS and Unix socket fixtures. The
+  database contract verified that the completed prefix ran once and the
+  suffix did not run.
+- All eight locked security gates and four isolated resource contracts
+  passed. Input, palette and completion measured 4.51 ms p95. The
+  1,000-row grid measured 4.96 ms p95.
+- Two live macOS arm64 PTYs used a private PostgreSQL 18.7 Unix socket. An
+  independent observer waited for PgSleep on the exact fixture PID before
+  ending it. The ordinary batch kept `271828`. A refresh kept the prior
+  `314159` snapshot. Expanded diagnostics showed SQLSTATE `57P01` in both
+  cases. The 40x8 ordinary batch showed Connection lost, the unknown query
+  outcome and Transaction state unknown. Both PTYs restored the terminal.
+- A separate live SELECT on `703b414` reproduced a layout issue where the
+  numbered row was hidden at 40x8 and reappeared after widening. T021 tracks
+  that Results layout.
+
 ## Saved-query review keys (`076` T018) - 4 December 2026
 
 - An offline 40x8 PTY on `703b414` showed the exact saved-query target and
@@ -45,6 +71,12 @@ before trusting anything else.
   TLS and Unix socket fixtures. All eight locked security gates passed. Four
   isolated resource contracts passed, with 4.61 ms p95 for input, palette and
   completion and 5.13 ms p95 for the 1,000-row grid.
+- PR #239 merged as `356ea0c`. All 17 executed CI jobs and all three CodeQL
+  analyses passed on the merge commit. The reviewed PostgreSQL fixture drift
+  job was conditionally skipped. Five disposable macOS arm64 cancellation PTYs
+  also passed against the matching local tracked tree.
+  [CI](https://github.com/tkomane/ignatius/actions/runs/47385105555)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/47385105199)
 
 ## Compact command palette controls (`076` T016) - 4 December 2026
 

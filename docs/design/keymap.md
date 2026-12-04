@@ -20,6 +20,10 @@ While a query is running, the workbench shows a complete active **Cancel**
 key beside status and transaction state. At 40x8 the search path yields to a
 fitting alias. If the footer is full, find **Cancel** on a pane border. Once
 the request is pending, the status reports **Cancellation requested**.
+If PostgreSQL disconnects during the statement, the workbench reports the
+connection loss and unknown outcome. Use the displayed detail key to see any
+SQLSTATE delivered by PostgreSQL. Closing the diagnostic leaves the completed
+part of the batch available in Results.
 
 Help lists every active binding/chord with wrapped labels and descriptions.
 Up/Down, PageUp/PageDown, Home/End and Ctrl+Home/Ctrl+End scroll within it.

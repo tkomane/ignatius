@@ -272,10 +272,15 @@ pub(crate) fn render_results(
             }
         },
     );
+    let compact_loss =
+        execution.status == ExecutionStatus::ConnectionLost && area.width < crate::ui::MIN_COLUMNS;
     let status = if model.running_refresh {
         "Refreshing retained result".to_owned()
     } else if previous_cancellation {
         "Previous result".to_owned()
+    } else if compact_loss {
+        // The compact workbench header already identifies the lost connection.
+        "Query outcome unknown".to_owned()
     } else {
         execution.status.label().to_owned()
     };
@@ -299,10 +304,12 @@ pub(crate) fn render_results(
     let settle = result_settle_progress(model, presentation);
     title_spans.push(Span::styled("  ", theme.style(Token::Muted)));
     title_spans.push(Span::styled(status, status_word_style(theme, settle)));
-    title_spans.push(Span::styled(
-        format!("  {summary}"),
-        theme.style(Token::Muted),
-    ));
+    if !compact_loss {
+        title_spans.push(Span::styled(
+            format!("  {summary}"),
+            theme.style(Token::Muted),
+        ));
+    }
     // What the filter admits is stated in full: how many match, of how many are
     // held, of how many the server sent. Collapsing those into one number is
     // the lie this pane exists not to tell.
@@ -337,7 +344,7 @@ pub(crate) fn render_results(
             theme.style(Token::Focus),
         ));
     }
-    if focused {
+    if focused && !compact_loss {
         title_spans.push(Span::styled("  [focused]", focus_style));
         title_spans.push(Span::styled(
             format!(
@@ -2112,11 +2119,19 @@ pub(crate) fn render_error(
             value,
         ])
     };
+    let headline = sanitize_for_display(&error.headline);
+    let headline = if !model.error_expanded
+        && display_width(&headline) > inner_width
+        && model.last_execution.as_ref().is_some_and(|execution| {
+            execution.status == ExecutionStatus::ConnectionLost
+                && execution.error.as_ref() == Some(error)
+        }) {
+        "Statement outcome unknown".to_owned()
+    } else {
+        headline
+    };
     let mut lines = vec![
-        Line::from(Span::styled(
-            sanitize_for_display(&error.headline),
-            theme.style(Token::Danger),
-        )),
+        Line::from(Span::styled(headline, theme.style(Token::Danger))),
         labelled(
             "While: ",
             Token::Header,
