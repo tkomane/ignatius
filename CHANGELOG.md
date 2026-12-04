@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Keep the configured Close key visible in compact Prepare psql command,
+  including when the filter has no matches.
 - Fixed compact Saved Queries making similar names hard to tell apart. The
   picker keeps room for two choices at 40x8 and shows both ends of long names.
 - Fixed stale dismissal hints in named prompts. Compact Save, Rename and

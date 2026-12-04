@@ -31,6 +31,10 @@
   key inside the palette if the footer lacks room. Show **Choose** beside the
   matches if a selection is available and the footer omits its key. Dismissing
   the palette restores the previous surface and preserves the editor.
+- **Prepare psql command** shows a complete configured **Close** shortcut
+  at 40x8. Use a dismissal alias that fits in the footer or show the binding
+  in the picker border when the footer is full. Keep Close visible while
+  a filter has no matches and preserve the current draft on dismissal.
 - While the workbench owns input and a query is running, show a complete
   active **Cancel** shortcut at 40x8. An alias that fits takes priority over
   the search path. If the footer is full, use a pane border and preserve the

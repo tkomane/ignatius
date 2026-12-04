@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Prepare dismissal at 40x8 (`076` T025) - 4 December 2026
+
+- Prepare shows a complete configured Close shortcut when a long preferred
+  key or a footer notice takes up space. A fitting alias can use the footer.
+  The picker border carries the shortcut when the footer has no room.
+- 27 footer tests, 24 palette tests, 147 layout tests and 18 guided PTY
+  contracts passed. They cover the connected search path, a layout notice,
+  Unicode widths, an unbound Dismiss and the mouse Close control.
+- macOS 27.2.1 arm64 PTYs showed `Ctrl+E Close` in the footer and
+  `[Ctrl+Alt+Shift+PageDown] Close` in the border. Each stayed visible after a
+  no-match filter hid Stage. Pressing the displayed key returned to the dirty
+  draft at its earlier caret. Normal quit restored the terminal.
+- The full locked verifier passed 2,784 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  passed.
+- All four isolated resource contracts passed with debug symbols omitted to
+  fit the SSD. In that unoptimized build, input, palette and completion
+  measured 3.42 ms p95. The 1,000-row grid measured 4.35 ms p95.
+
 ## Compact saved-query choices (`076` T024) - 4 December 2026
 
 - At 40x8, Saved Queries keeps room for two choices and gives their names the

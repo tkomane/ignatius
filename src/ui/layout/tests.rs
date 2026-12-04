@@ -4879,6 +4879,68 @@ fn compact_commands_preserve_workbench_rails_above_help_and_notice_details() {
 }
 
 #[test]
+fn compact_prepare_keeps_stage_and_close_when_a_layout_notice_owns_the_footer() {
+    use crate::app::{Action, Message, update};
+    use crate::config::schema::KeySpec;
+    use crate::ui::widgets::palette::palette_box;
+    use ratatui::buffer::CellWidth;
+
+    let mut model = connected_model(Environment::Local);
+    let area = Rect::new(0, 0, 40, 8);
+    model.size = (area.width, area.height);
+    let ascii = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    model.layout_notice = Some(LayoutNotice::SinglePane);
+    let frame = palette_box(model.palette.as_ref().unwrap(), &ascii, area);
+
+    for (mouse, binding) in [
+        (false, KeySpec::One("ctrl+e".into())),
+        (true, KeySpec::Many(Vec::new())),
+    ] {
+        model.mouse_enabled = mouse;
+        let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+            "dismiss".into(),
+            binding,
+        )]))
+        .unwrap();
+        let text = render_to_string(&model, &keymap, &ascii, area.width, area.height);
+        let rows: Vec<_> = text.lines().collect();
+        let title = rows[usize::from(frame.y)];
+        let border = rows[usize::from(frame.bottom() - 1)];
+        let footer = rows.last().unwrap();
+        assert!(
+            footer.contains("Ready|Autocommit Already single-pane."),
+            "{text}"
+        );
+        assert!(text.contains(r"Append \watch to current tab"), "{text}");
+        assert!(text.contains("[Enter] Stage"), "{text}");
+        assert_eq!(text.matches("Close").count(), 1, "{text}");
+        if mouse {
+            assert!(title.contains("[Close]"), "{text}");
+        } else {
+            assert!(border.contains("[Ctrl+E] Close"), "{text}");
+        }
+    }
+
+    model.mouse_enabled = false;
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "dismiss".into(),
+        KeySpec::One("ctrl+\u{ff9e}".into()),
+    )]))
+    .unwrap();
+    let mut buf = Buffer::empty(area);
+    render_with(&model, &keymap, &ascii, area, &mut buf);
+    let mut border = String::new();
+    let mut x = frame.x;
+    while x < frame.right() {
+        let cell = &buf[(x, frame.bottom() - 1)];
+        border.push_str(cell.symbol());
+        x += cell.cell_width().max(1);
+    }
+    assert!(border.contains("[Ctrl+\u{ff9e}] Close"), "{border}");
+}
+
+#[test]
 fn compact_commands_show_complete_missing_keys_with_a_match_or_empty_state() {
     use crate::config::schema::KeySpec;
     use crate::query::result::TransactionState;

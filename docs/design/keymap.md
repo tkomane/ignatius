@@ -423,6 +423,8 @@ or a new scratch tab. The preview tells you when you need to close a tab. A
 compatible read statement also offers **Append to editor SQL** for `\watch` in
 the current tab.
 If Enter first detects a resize, review the new frame and press Enter again.
+At 40x8, find the configured **Close** key in the footer or picker border.
+Close stays available when the filter has no matches.
 **Remove psql command** previews an existing directive. Use the arrow keys,
 page keys or mouse wheel to reach the end of a long review. Press the displayed
 **Remove command** key or double-click the row. Use the displayed **Keep** key

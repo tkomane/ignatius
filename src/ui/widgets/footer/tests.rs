@@ -661,6 +661,47 @@ fn idle_lost_footer_keeps_the_loss_and_full_transaction_state_at_40_columns() {
 }
 
 #[test]
+fn prepare_footer_fits_the_dismiss_alias_without_hiding_a_short_search_path() {
+    use crate::app::{Message, palette::Purpose, update};
+    use crate::config::schema::KeySpec;
+
+    let mut model = connected_editor_model();
+    model.mouse_enabled = false;
+    model.size = (40, 8);
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    assert_eq!(
+        model.palette.as_ref().unwrap().purpose,
+        Purpose::PreparePsql
+    );
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "dismiss".into(),
+        KeySpec::Many(vec!["ctrl+alt+shift+backspace".into(), "ctrl+e".into()]),
+    )]))
+    .unwrap();
+
+    for (width, close, unused_alias) in [
+        (40, "Ctrl+E Close", "Ctrl+Alt+Shift+Backspace"),
+        (80, "Ctrl+Alt+Shift+Backspace Close", "Ctrl+E"),
+    ] {
+        let footer = draw_footer(&model, &keymap, &p, width);
+        for expected in ["Ready", "Autocommit", "public", close] {
+            assert!(footer.contains(expected), "width {width}: {footer}");
+        }
+        assert!(!footer.contains(unused_alias), "width {width}: {footer}");
+    }
+
+    let ConnectionState::Connected(info) = &mut model.connection else {
+        unreachable!("the fixture is connected");
+    };
+    info.search_path = "ｶﾞ".repeat(4);
+    let footer = draw_footer(&model, &keymap, &p, 40);
+    for expected in ["Ready", "Autocommit", "Ctrl+E Close"] {
+        assert!(footer.contains(expected), "missing {expected}: {footer}");
+    }
+}
+
+#[test]
 fn keyboard_only_palette_hint_shares_the_footer_budget_with_session_status() {
     use crate::app::model::ConnectionState;
     use crate::config::{Density, schema::KeySpec};

@@ -1,5 +1,7 @@
+use super::painted_width;
 use crate::app::Action;
 use crate::app::model::{ConnectionState, Model, QueryPhase};
+use crate::app::palette::Purpose;
 use crate::diagnostics::DiagnosticKind;
 use crate::query::result::ExecutionStatus;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
@@ -53,7 +55,7 @@ struct FooterHint {
     rank: usize,
 }
 
-/// Reports feedback that needs the pane border and the keys drawn for Commands.
+/// Reports feedback that needs a pane border and the keys drawn for palettes.
 pub(crate) fn render_footer(
     model: &Model,
     keymap: &Keymap,
@@ -169,7 +171,7 @@ pub(crate) fn render_footer(
     } else {
         reserve_palette.then_some(Action::OpenPalette)
     };
-    let status_width: usize = spans.iter().map(|span| display_width(&span.content)).sum();
+    let status_width: usize = spans.iter().map(|span| painted_width(&span.content)).sum();
     let reserved_hint = priority_action.as_ref().and_then(|action| {
         let (key, label) = keymap.fitting_shortcut_hint(action, |key, label| {
             status_width + 1 + hint_width(key, label) <= usize::from(area.width)
@@ -187,6 +189,22 @@ pub(crate) fn render_footer(
         " \u{00b7} "
     };
     let hint_separator_width = display_width(hint_separator);
+    let preparing_psql = !model.connection_details
+        && model
+            .palette
+            .as_ref()
+            .is_some_and(|palette| palette.purpose == Purpose::PreparePsql);
+    let resolve_overlay_key = |action: &Action, label: &str, used: usize| {
+        if preparing_psql && matches!((action, label), (Action::Dismiss, "Close")) {
+            keymap
+                .fitting_shortcut_hint(action, |key, _| {
+                    used + 1 + hint_width(key, label) <= usize::from(area.width)
+                })
+                .map(|(key, _)| key)
+        } else {
+            overlay_key(keymap, action)
+        }
+    };
     // The way out of an overlay outranks the search path: on a rail too short
     // for both, the path gives way so the key that closes (or cancels) shows.
     let way_out_width = overlay_hints.as_ref().and_then(|hints| {
@@ -201,7 +219,7 @@ pub(crate) fn render_footer(
                     || (is_running_bench && *action == Action::Cancel)
             })
             .filter_map(|(action, label)| {
-                overlay_key(keymap, action).map(|key| hint_width(&key, label))
+                resolve_overlay_key(action, label, status_width).map(|key| hint_width(&key, label))
             })
             .collect();
         (!widths.is_empty()).then(|| {
@@ -229,12 +247,12 @@ pub(crate) fn render_footer(
         } else {
             raw_path
         };
+        let path_width = painted_width(&path);
         let crowds_priority_hint = priority_hint_width.is_some_and(|priority| {
-            status_width + divider_width + display_width(&path) + 1 + priority
-                > usize::from(area.width)
+            status_width + divider_width + path_width + 1 + priority > usize::from(area.width)
         });
-        let clips_lost_path = idle_lost
-            && status_width + divider_width + display_width(&path) > usize::from(area.width);
+        let clips_lost_path =
+            idle_lost && status_width + divider_width + path_width > usize::from(area.width);
         if !crowds_priority_hint && !clips_lost_path {
             spans.push(Span::styled(divider, theme.on_stripe(Token::Border)));
             spans.push(Span::styled(path, theme.on_stripe(Token::Muted)));
@@ -245,7 +263,7 @@ pub(crate) fn render_footer(
     // from focus and state, while the keymap supplies the exact active key.
     // Stop before the next complete pair would be clipped so every shown hint
     // retains both its key and its meaning in a narrow terminal.
-    let mut used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+    let mut used: usize = spans.iter().map(|span| painted_width(&span.content)).sum();
 
     if let Some(badge) =
         crate::ui::notices::badge(model, usize::from(area.width).saturating_sub(used + 1))
@@ -424,7 +442,7 @@ pub(crate) fn render_footer(
         }
     }
 
-    let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+    let used: usize = spans.iter().map(|span| painted_width(&span.content)).sum();
     let separator = hint_separator;
     let separator_width = hint_separator_width;
     let keycap_style = theme.keycap(Token::Focus);
@@ -466,7 +484,7 @@ pub(crate) fn render_footer(
                         Action::Activate | Action::Cancel => 1,
                         _ => 2,
                     };
-                    let key = overlay_key(keymap, &action)?;
+                    let key = resolve_overlay_key(&action, label, used)?;
                     Some(FooterHint {
                         action,
                         key,
@@ -540,7 +558,7 @@ pub(crate) fn render_footer(
 }
 
 fn hint_width(key: &str, label: &str) -> usize {
-    display_width(key) + 2 + display_width(label)
+    painted_width(key) + 2 + painted_width(label)
 }
 
 /// The key the keymap binds to an overlay action. Vertical movement names
