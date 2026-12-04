@@ -66,12 +66,17 @@
   filenames such as `report.sql.sql` and files with an uppercase extension.
   A saved file fits the library's documented read limit after newline
   normalization. Listing errors are visible.
-- Open a saved query from the existing searchable list. Preserve a draft and
-  an associated file by opening a new tab when necessary. Tab identity and
-  editor revision govern async load and save acknowledgements. Save name
-  defaults belong to each tab. The idle editor shows the active default on
-  its bottom border, where space allows. A complete **Save default set** cue
-  stands in for a long name. Preserve the tab title, caret and edit area.
+- Open a saved query from the existing searchable list. When the SQL preview
+  has no room, give the name the space used by the repeated category. Keep
+  at least two match rows available at 40x8. Show the full name when it fits
+  and keep both ends visible when it needs to be shortened. Fit complete
+  instructions in the title. Search the full name and open the selected
+  file. Preserve a draft and an associated file by opening a new tab when
+  necessary. Tab identity and editor revision govern async load and save
+  acknowledgements. Save name defaults belong to each tab. The idle editor
+  shows the active default on its bottom border, where space allows. A
+  complete **Save default set** cue stands in for a long name. Preserve the
+  tab title, caret and edit area.
   The default follows the tab and stays visible for an open copy after the
   library file is moved. Layout notices and running-query controls take
   priority over the cue.

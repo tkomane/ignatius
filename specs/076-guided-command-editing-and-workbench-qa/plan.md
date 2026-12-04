@@ -79,6 +79,15 @@
    Fit the named prompt's direct bindings in the border. Use the active
    dismissal route and let the field take priority over blank spacing at
    the shortest height.
+   Give the Open Saved Queries rows the category's width when the preview
+   pane cannot fit. Reserve room for two matches at 40x8 through the shared
+   palette frame used for rendering and hit-testing. Shorten only the
+   display label, in the middle at a grapheme boundary, using the active
+   glyph tier and the renderer's cell widths. Keep highlighted glyphs intact.
+   Bound title instructions by the frame and its padding. Keep matching,
+   selection geometry and the library identity in the existing picker.
+   Confirm the choice between adjacent names and the dirty draft in a
+   40x8 PTY.
    Give snippet capture and removal their own persistence effects and report
    success after the filesystem acknowledges the change. Use the current
    setup's resolved directory and the same no-replace publication policy.

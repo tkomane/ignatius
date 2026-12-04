@@ -462,6 +462,135 @@ fn selected_palette_match_row_pads_full_width_with_selection_background() {
 }
 
 #[test]
+fn compact_saved_query_rows_preserve_both_ends_and_hit_targets() {
+    let area = Rect::new(0, 0, 40, 8);
+    let shared = "monthly_reconciliation_".repeat(4);
+    let hidden = "internalmarker";
+    for (tier, prefix, suffixes, ellipsis) in [
+        (GlyphTier::Ascii, "ops/report_", ["_east", "_west"], "..."),
+        (
+            GlyphTier::Unicode,
+            "会計/cafe\u{301}_",
+            ["月_east", "月_west"],
+            "…",
+        ),
+    ] {
+        let names = suffixes.map(|suffix| format!("{prefix}{shared}{hidden}{shared}{suffix}"));
+        let mut palette = Palette::over_saved_queries(
+            names
+                .iter()
+                .map(|name| PaletteEntry {
+                    label: name.clone(),
+                    detail: "SELECT 1;".into(),
+                    group: "Saved",
+                    command: PaletteCommand::Open(name.clone()),
+                })
+                .collect(),
+        );
+        palette.query = hidden.into();
+        palette.selected = 1;
+        let presentation = Presentation::new(
+            Theme::new(ThemeChoice::Dark, false),
+            Glyphs::new(tier),
+            true,
+        );
+        let mut buf = Buffer::empty(area);
+        render_palette(&palette, &presentation, area, &mut buf);
+        let text = buffer_to_string(&buf);
+        let frame = super::palette_box(&palette, &presentation, area);
+        for (index, suffix) in suffixes.into_iter().enumerate() {
+            let y = frame.y + 2 + u16::try_from(index).unwrap();
+            let row = text.lines().nth(usize::from(y)).unwrap();
+            let (left, right) = row.split_once(ellipsis).unwrap_or_else(|| panic!("{text}"));
+            assert!(left.contains(prefix), "{text}");
+            assert!(right.contains(suffix), "{text}");
+            assert!(!row.contains(hidden), "{text}");
+            assert_eq!(
+                super::hit_row(&palette, &presentation, area, frame.x + 2, y),
+                Some(index),
+            );
+        }
+        assert_eq!(
+            palette.selected_entry().unwrap().command,
+            PaletteCommand::Open(names[1].clone()),
+        );
+    }
+}
+
+#[test]
+fn compact_saved_query_match_highlights_the_complete_combining_glyph() {
+    let area = Rect::new(0, 0, 40, 8);
+    let mut palette = Palette::over_saved_queries(
+        ["e", "ops/cafe\u{301}"]
+            .into_iter()
+            .map(|name| PaletteEntry {
+                label: name.into(),
+                detail: String::new(),
+                group: "Saved",
+                command: PaletteCommand::Open(name.into()),
+            })
+            .collect(),
+    );
+    palette.query = "e".into();
+    assert_eq!(palette.selected_entry().unwrap().label, "e");
+
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, true).with_depth(ColorDepth::TrueColor),
+        Glyphs::new(GlyphTier::Unicode),
+        true,
+    );
+    let mut buf = Buffer::empty(area);
+    render_palette(&palette, &presentation, area, &mut buf);
+    let frame = super::palette_box(&palette, &presentation, area);
+    let row = frame.y + 3;
+    let glyph = (frame.x + 1..frame.right() - 1)
+        .map(|x| &buf[(x, row)])
+        .find(|cell| cell.symbol().starts_with('e'))
+        .expect("the matching letter is on the unselected row");
+    assert_eq!(glyph.symbol(), "e\u{301}");
+    assert_eq!(Some(glyph.fg), presentation.theme.color(Token::Focus));
+    assert!(
+        glyph
+            .modifier
+            .contains(Modifier::BOLD | Modifier::UNDERLINED)
+    );
+}
+
+#[test]
+fn compact_saved_query_keeps_the_suffix_after_halfwidth_katakana() {
+    let area = Rect::new(0, 0, 40, 8);
+    let name = format!("会計/{}_east", "ｶﾞ".repeat(20));
+    let palette = Palette::over_saved_queries(vec![PaletteEntry {
+        label: name.clone(),
+        detail: String::new(),
+        group: "Saved",
+        command: PaletteCommand::Open(name),
+    }]);
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Unicode),
+        true,
+    );
+    let mut buf = Buffer::empty(area);
+    render_palette(&palette, &presentation, area, &mut buf);
+    let frame = super::palette_box(&palette, &presentation, area);
+    let row = frame.y + 2;
+    let symbols: Vec<_> = (frame.x + 1..frame.right() - 1)
+        .map(|x| buf[(x, row)].symbol())
+        .collect();
+    let ellipsis = symbols
+        .iter()
+        .position(|symbol| *symbol == "…")
+        .unwrap_or_else(|| panic!("missing ellipsis: {symbols:?}"));
+    assert!(
+        symbols[ellipsis + 1..]
+            .windows(5)
+            .any(|part| part == ["_", "e", "a", "s", "t"]),
+        "missing complete suffix: {symbols:?}",
+    );
+}
+
+#[test]
 fn saved_query_preview_pane_highlights_sql_syntax_and_styles_headers() {
     let p = Presentation::new(
         Theme::new(ThemeChoice::Dark, true),

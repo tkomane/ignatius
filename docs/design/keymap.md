@@ -431,6 +431,11 @@ The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's
 **Undo** entry restores the directive and caret. Below 40x8, the palette pauses
 on the resize warning. The configured dismissal and quit keys still work.
 
+Use `Ctrl+K o` or **Open a saved query** to search and open saved SQL. At
+40x8 the picker keeps room for two matches. Names that fit appear in full.
+Long names keep both ends visible, and typing any part of the full name
+still filters the list.
+
 The idle editor border shows the active tab's **Save default**. This is the
 name prefilled by Save. After moving a saved query, an open editor copy keeps
 its default. A long name can show **Save default set** until the editor has
