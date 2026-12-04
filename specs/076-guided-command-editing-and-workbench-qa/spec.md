@@ -4,8 +4,9 @@
 
 - **Prepare psql command** in the command palette lists supported commands by
   plain-language intent and syntax. Selection shows the exact command and the
-  editor destination. The user can edit the prepared command and choose when
-  to run it.
+  editor destination together, including at 40x8 and in a wide terminal with
+  only eight rows. The user can edit the prepared command and choose when to
+  run it.
 - The command palette and psql picker support arrow or wheel navigation.
   Clicking a visible match selects it in place. A second click on that row
   within the double-click interval stages the same command as Enter. A wheel
@@ -19,10 +20,14 @@
 - Below 40x8, the resize warning replaces the picker and suspends editing in
   it. Escape dismisses the picker, the configured quit key exits, and resizing
   to a supported size resumes the selection.
-- A blank scratch tab can receive the command. When the active tab contains
-  text or belongs to a file, use a new scratch tab. Respect the 16-tab limit.
+- An empty scratch tab without a file or saved-query name can receive the
+  command. When the active tab contains text or has either association, use a
+  new scratch tab. At the 16-tab limit, tell the user when the selected command
+  needs a free tab.
   Provide an explicit choice to append a watch directive to a compatible
-  editor statement.
+  editor statement in the current tab. If the reviewed scratch destination
+  changes while the picker is open, require a fresh selection. If Enter first
+  detects a resize, draw the new frame before accepting another activation.
 - **Remove psql command** offers the recognized standalone directive or
   trailing watch directive for review. Accepting the row removes the exact
   source range as one undoable edit and preserves surrounding SQL and line

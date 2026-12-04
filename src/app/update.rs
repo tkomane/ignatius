@@ -93,7 +93,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 && model.palette.as_ref().is_some_and(|palette| {
                     matches!(
                         palette.purpose,
-                        Purpose::ConfirmSavedRemoval | Purpose::RemovePsql
+                        Purpose::ConfirmSavedRemoval | Purpose::PreparePsql | Purpose::RemovePsql
                     ) || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
                 });
             let accepting_review = (matches!(action, Action::Activate | Action::RunBuffer)
@@ -9671,6 +9671,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ) {
                 return Vec::new();
             }
+            let reviewed_psql_target = palette.psql_scratch_target;
             model.palette = None;
             let had_help = model.help_open;
             let had_notice_details = model.notice_details.is_some();
@@ -9724,7 +9725,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }]
                 }
                 Some(crate::app::palette::PaletteCommand::EditPsql { source, edit }) => {
-                    guided_commands::apply(model, source, edit);
+                    guided_commands::apply(model, source, edit, reviewed_psql_target);
                     Vec::new()
                 }
                 Some(crate::app::palette::PaletteCommand::ReviewSavedRemoval {

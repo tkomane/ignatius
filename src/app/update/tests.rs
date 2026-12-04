@@ -5338,7 +5338,18 @@ fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
     assert_eq!(model.buffers.count(), crate::buffer::MAX_EDITOR_BUFFERS);
     model.editor.set_text("local draft");
     let current = model.editor_submission(None);
+    update(&mut model, Message::Resized(40, 8));
     update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let area = ratatui::layout::Rect::new(0, 0, 40, 8);
+    let mut rendered = ratatui::buffer::Buffer::empty(area);
+    crate::ui::layout::render(
+        &model,
+        &crate::ui::keymap::Keymap::new(),
+        area,
+        &mut rendered,
+    );
+    let screen = crate::ui::layout::buffer_to_string(&rendered);
+    assert!(screen.contains(r"Close a tab to stage \d"), "{screen}");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.editor_submission(None), current);
     assert_eq!(model.editor.text(), "local draft");
@@ -5349,6 +5360,97 @@ fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
             .unwrap()
             .contains("Close a tab")
     );
+
+    model.editor.set_text("");
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), crate::buffer::MAX_EDITOR_BUFFERS);
+    assert_eq!(model.editor.text(), r"\d");
+}
+
+#[test]
+fn preparing_psql_requires_a_new_preview_when_an_empty_saved_query_loads() {
+    let mut model = connected();
+    let source = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+
+    // Loading a saved query with identical text changes its association and
+    // leaves the reviewed editor revision unchanged.
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: "empty query".to_owned(),
+            source,
+            result: Box::new(Ok(String::new())),
+        },
+    );
+    assert_eq!(model.editor_submission(None), source);
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), 1);
+    assert!(model.editor.text().is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Tab target changed. Reopen the picker.")
+    );
+
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(
+        model.buffers.buffers[0].saved_query_name.as_deref(),
+        Some("empty query")
+    );
+    assert!(model.buffers.buffers[0].editor.text().is_empty());
+    assert_eq!(model.editor.text(), r"\d");
+}
+
+#[test]
+fn preparing_psql_waits_for_a_new_frame_when_enter_first_observes_resize() {
+    let mut model = connected();
+    update(&mut model, Message::Resized(120, 32));
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+
+    let enter = Message::InputAtSize {
+        action: Action::Activate,
+        columns: 80,
+        rows: 8,
+    };
+    assert!(update(&mut model, enter.clone()).is_empty());
+    assert_eq!(model.size, (80, 8));
+    assert!(model.palette.is_some());
+    assert!(model.editor.text().is_empty());
+
+    assert!(update(&mut model, enter).is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(model.editor.text(), r"\d");
+}
+
+#[test]
+fn preparing_psql_keeps_the_destinations_searchable() {
+    use crate::app::palette::{PaletteCommand, PsqlEdit};
+
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let palette = model.palette.as_mut().unwrap();
+
+    palette.query = "current tab".to_owned();
+    assert!(palette.matches().iter().any(|entry| matches!(
+        entry.command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::AppendWatch(_),
+            ..
+        }
+    )));
+
+    palette.query = r"new scratch tab \watch stop".to_owned();
+    assert!(palette.matches().iter().any(|entry| matches!(
+        entry.command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::Prepare(r"\watch stop"),
+            ..
+        }
+    )));
 }
 
 #[test]

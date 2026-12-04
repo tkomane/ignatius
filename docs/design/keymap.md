@@ -399,10 +399,13 @@ Click **Palette** in the workbench header, or **Menu** in a narrow terminal.
 The default keyboard route is `Ctrl+P`. Choose **Prepare psql command** from
 the palette. **Close** dismisses the picker.
 Search by name, for example `List user tables`, or move through matches with
-the arrow keys or mouse wheel. Click a row to preview it and press Enter or
-double-click to stage it in the editor. A standalone command goes into an empty
-scratch tab or a new tab. A compatible read statement also offers
-**Append to editor SQL** for `\watch`. **Remove psql command** previews an
+the arrow keys or mouse wheel. Click a row to select it. Check the exact command
+and destination above the matches, then press Enter or double-click to stage
+it. A standalone command uses the current empty scratch tab or a new scratch
+tab. The preview tells you when you need to close a tab. A compatible read
+statement also offers **Append to editor SQL** for `\watch` in the current tab.
+If Enter first detects a resize, review the new frame and press Enter again.
+**Remove psql command** previews an
 existing directive. Use the arrow keys, page keys or mouse wheel to reach the
 end of a long review. When **Remove command** appears, press Enter or
 double-click the row. **Keep** closes the review with the directive in place.

@@ -74,6 +74,23 @@ pub enum PsqlEdit {
     Remove(std::ops::Range<usize>),
 }
 
+/// Where a standalone psql command can be staged when the picker opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PsqlScratchTarget {
+    Current,
+    New,
+    AtLimit,
+}
+
+impl PsqlScratchTarget {
+    pub(crate) const fn tab_label(self) -> &'static str {
+        match self {
+            Self::Current => "Current scratch tab",
+            Self::New | Self::AtLimit => "New scratch tab",
+        }
+    }
+}
+
 /// One entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaletteEntry {
@@ -113,6 +130,8 @@ pub struct Palette {
     pub purpose: Purpose,
     /// Context for a picker, or the display-safe target of a removal review.
     pub context_note: Option<String>,
+    /// Scratch destination reviewed by the guided prepare picker.
+    pub(crate) psql_scratch_target: Option<PsqlScratchTarget>,
     /// Rich saved-query metadata when populated from `Library::list()`.
     saved_queries: Vec<crate::queries::SavedQuery>,
     /// Rich local history metadata when opened from `Action::OpenHistory`.
@@ -217,7 +236,7 @@ impl Purpose {
             Self::SavedQueries | Self::RemovePsql => None,
             Self::RemoveSavedQueries => Some("Review the file before moving it."),
             Self::ConfirmSavedRemoval => Some("Moves to a .removed sibling."),
-            Self::PreparePsql => Some("Prepare the command here, then use Run when ready."),
+            Self::PreparePsql => Some("Use Run when ready."),
             Self::ResultControls => Some(
                 "These controls only change the current retained result view. They never rerun SQL.",
             ),
@@ -253,6 +272,7 @@ impl Palette {
             loading: false,
             purpose: Purpose::GoTo,
             context_note: None,
+            psql_scratch_target: None,
             saved_queries: Vec::new(),
             history_entries: Vec::new(),
         }
@@ -586,6 +606,24 @@ impl Palette {
         self.entries.get(orig_idx).cloned()
     }
 
+    /// The exact directive and destination for a prepare entry.
+    pub(crate) fn psql_prepare_summary(&self, entry: &PaletteEntry) -> Option<String> {
+        let PaletteCommand::EditPsql { edit, .. } = &entry.command else {
+            return None;
+        };
+        match edit {
+            PsqlEdit::Prepare(literal) => Some(match self.psql_scratch_target? {
+                PsqlScratchTarget::AtLimit => format!("Close a tab to stage {literal}"),
+                target => format!("{}: {literal}", target.tab_label()),
+            }),
+            PsqlEdit::AppendWatch(suffix) => {
+                let literal = suffix.trim_start_matches(['\r', '\n']);
+                Some(format!("Append {literal} to current tab"))
+            }
+            PsqlEdit::Remove(_) => None,
+        }
+    }
+
     /// Distinguishes an empty library from a search with no matches.
     #[must_use]
     pub fn empty_message(&self) -> &'static str {
@@ -904,12 +942,27 @@ impl PaletteEntry {
                 }
                 lines
             }
-            Purpose::PreparePsql | Purpose::ConfirmSavedRemoval => vec![
+            Purpose::PreparePsql => vec![
+                sanitize_for_display(self.visible_detail(purpose)),
+                sanitize_for_display(&self.label),
+            ],
+            Purpose::ConfirmSavedRemoval => vec![
                 sanitize_for_display(&self.label),
                 sanitize_for_display(&self.detail),
             ],
             _ => Vec::new(),
         }
+    }
+
+    pub(crate) fn visible_detail(&self, purpose: Purpose) -> &str {
+        // Keep the destination searchable. The prepare picker renders it in
+        // the full-width selected preview instead of repeating it here.
+        if purpose == Purpose::PreparePsql
+            && let Some((_, detail)) = self.detail.split_once(" | ")
+        {
+            return detail;
+        }
+        &self.detail
     }
 }
 

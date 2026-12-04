@@ -36,15 +36,16 @@ fn palette_row_layout(
     let box_area = palette_box(palette, presentation, area);
     let inner_h = usize::from(box_area.height.saturating_sub(2));
     let confirm_removal = palette.purpose == Purpose::ConfirmSavedRemoval;
-    let mut notes = if confirm_removal {
-        saved_removal_lines(palette, box_area)
-            .unwrap_or_else(|| vec!["Resize to see the full filename".into()])
-    } else {
-        palette
+    let mut notes = match palette.purpose {
+        Purpose::ConfirmSavedRemoval => saved_removal_lines(palette, box_area)
+            .unwrap_or_else(|| vec!["Resize to see the full filename".into()]),
+        // Keep the preview row in the same place while selection and filtering change.
+        Purpose::PreparePsql => vec![String::new()],
+        _ => palette
             .context_note
             .as_deref()
             .map(split_note_lines)
-            .unwrap_or_default()
+            .unwrap_or_default(),
     };
     let standing = palette
         .purpose
@@ -107,10 +108,14 @@ fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) ->
     ) {
         crate::ui::USABLE_ROWS
     } else {
-        let notes = palette
-            .context_note
-            .as_deref()
-            .map_or(0, |note| split_note_lines(note).len());
+        let notes = if palette.purpose == Purpose::PreparePsql {
+            1
+        } else {
+            palette
+                .context_note
+                .as_deref()
+                .map_or(0, |note| split_note_lines(note).len())
+        };
         let standing = palette
             .purpose
             .standing_note()
@@ -769,7 +774,7 @@ fn build_palette_match_line(
     entry: &crate::app::palette::PaletteEntry,
     query: &str,
     selected: bool,
-    show_detail: bool,
+    detail: &str,
     text_budget: usize,
     row_width_target: usize,
     unicode: bool,
@@ -814,11 +819,11 @@ fn build_palette_match_line(
         }
     }
 
-    if show_detail && !entry.detail.is_empty() {
+    if !detail.is_empty() {
         let detail_budget = text_budget.saturating_sub(used + 2);
         if detail_budget >= 3 {
             let detail_str =
-                truncate_to_width(&sanitize_for_display(&entry.detail), detail_budget, unicode);
+                truncate_to_width(&sanitize_for_display(detail), detail_budget, unicode);
             used += 2 + display_width(&detail_str);
             spans.push(Span::styled(
                 format!("  {detail_str}"),
@@ -856,7 +861,7 @@ pub(crate) fn render_palette(
     }
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
-    let (palette_area, note_lines, effective_standing, visible) =
+    let (palette_area, mut note_lines, effective_standing, visible) =
         palette_row_layout(palette, presentation, area);
     ratatui::widgets::Clear.render(palette_area, buf);
 
@@ -876,6 +881,19 @@ pub(crate) fn render_palette(
         palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS && inner.width >= 56;
 
     let matches = palette.matches();
+    let preparing_psql = palette.purpose == Purpose::PreparePsql;
+    if preparing_psql
+        && let Some(note) = note_lines.first_mut()
+        && let Some(entry) = matches.get(palette.selected.min(matches.len().saturating_sub(1)))
+        && let Some(summary) = palette.psql_prepare_summary(entry)
+    {
+        *note = summary;
+    }
+    let note_style = theme.style(if preparing_psql {
+        Token::Text
+    } else {
+        Token::Muted
+    });
     let highlight_query = palette.highlight_query();
     let standing_lines: Vec<String> = palette
         .purpose
@@ -906,7 +924,7 @@ pub(crate) fn render_palette(
             .map(|note| {
                 Line::from(Span::styled(
                     format!(" {}", sanitize_for_display(note)),
-                    theme.style(Token::Muted),
+                    note_style,
                 ))
             })
             .collect();
@@ -919,7 +937,7 @@ pub(crate) fn render_palette(
                 entry,
                 &highlight_query,
                 index == palette.selected,
-                true,
+                entry.visible_detail(palette.purpose),
                 text_budget,
                 target_width,
                 unicode,
@@ -955,7 +973,7 @@ pub(crate) fn render_palette(
     for note in &note_lines {
         let note_line = Line::from(Span::styled(
             format!(" {}", sanitize_for_display(note)),
-            theme.style(Token::Muted),
+            note_style,
         ));
         Paragraph::new(note_line)
             .style(theme.surface(Token::SurfaceOverlay))
@@ -1022,7 +1040,7 @@ pub(crate) fn render_palette(
             entry,
             &highlight_query,
             index == palette.selected,
-            false,
+            "",
             text_budget,
             target_width,
             unicode,

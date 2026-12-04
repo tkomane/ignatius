@@ -279,9 +279,19 @@ fn prepare_cancel_remove_and_undo_a_psql_command_in_a_real_pty() {
     let mut pty = Workbench::start(root.path());
     pty.expect_screen(&["SELECT current_database()"], &[]);
     pty.choose_action("Prepare psql command");
-    pty.expect_screen(&["Choose a command to edit", "New scratch tab"], &[]);
+    pty.expect_screen(
+        &["Choose a command to edit", r"Append \watch to current tab"],
+        &[],
+    );
     pty.send(b"List user tables");
-    pty.expect_screen(&["> List user tables", r"\dt [pattern]"], &[]);
+    pty.expect_screen(
+        &[
+            "> List user tables",
+            r"New scratch tab: \dt",
+            r"\dt [pattern]",
+        ],
+        &[],
+    );
     pty.send(b"\r");
     pty.expect_screen(&["buffer-1.sql", "buffer-2.sql", EDITOR_DT], &[]);
 
@@ -312,11 +322,7 @@ fn prepare_palette_scroll_and_double_click_keep_the_same_command_target() {
     );
     pty.resize("40", "8");
     let one_row = pty.expect_screen_at((40, 8), &[r"\watch  Append"], &[r"\d  List"]);
-    let (column, row) = one_row
-        .lines()
-        .enumerate()
-        .find_map(|(row, line)| line.find(r"\watch").map(|column| (column + 1, row + 1)))
-        .expect("a single visible match at the minimum footprint");
+    let (column, row) = cell_for(&one_row, r"psql    \watch");
     pty.send(format!("\x1b[<65;{column};{row}M").as_bytes());
     pty.expect_screen_at((40, 8), &[r"\d  List"], &[r"\watch  Append"]);
     pty.send(format!("\x1b[<64;{column};{row}M").as_bytes());
@@ -407,6 +413,52 @@ fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
 
     mouse_choose_command(&mut pty, "Editor  Undo");
     pty.expect_screen(&[EDITOR_DT], &[COMMANDS]);
+    pty.quit();
+}
+
+#[test]
+fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), "SELECT 1;");
+    pty.expect_screen(&["SELECT 1;"], &[]);
+    mouse_choose_command(&mut pty, "Editor  Prepare psql command");
+    pty.expect_screen(&[r"Append \watch to current tab"], &[]);
+    pty.resize("40", "8");
+    let prepare = pty.expect_screen_at(
+        (40, 8),
+        &[r"Append \watch to current tab", r"psql    \watch"],
+        &[],
+    );
+    mouse_accept(&mut pty, &prepare, r"psql    \watch");
+    pty.expect_screen_at((40, 8), &["Watch added"], &["Prepare psql command"]);
+    pty.resize("120", "32");
+    pty.expect_screen(&["SELECT 1;", r" 2 |\watch "], &["buffer-2.sql"]);
+
+    pty.send(b"\x0b="); // Ctrl+K then =, new scratch tab
+    pty.expect_screen(&["buffer-2.sql"], &[r" 2 |\watch "]);
+    pty.choose_action("Prepare psql command");
+    pty.expect_screen(&[r"Current scratch tab: \d"], &[]);
+    pty.resize("80", "8");
+    pty.expect_screen_at((80, 8), &[r"Current scratch tab: \d", r"psql    \d"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen_at((80, 8), &[r"Prepared \d."], &["Prepare psql command"]);
+    pty.resize("120", "32");
+    pty.expect_screen(&["buffer-2.sql", r" 1 |\d "], &["buffer-3.sql"]);
+
+    pty.choose_action("Prepare psql command");
+    pty.expect_screen(&[r"New scratch tab: \d"], &[]);
+    pty.resize("80", "8");
+    pty.expect_screen_at((80, 8), &[r"New scratch tab: \d"], &[]);
+    pty.send(br"\watch stop");
+    pty.expect_screen_at((80, 8), &[r"New scratch tab: \watch stop"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        (80, 8),
+        &[r"Prepared \watch stop."],
+        &["Prepare psql command"],
+    );
+    pty.resize("120", "32");
+    pty.expect_screen(&["buffer-3.sql", r" 1 |\watch stop "], &[]);
     pty.quit();
 }
 
