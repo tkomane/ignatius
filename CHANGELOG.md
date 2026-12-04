@@ -32,6 +32,8 @@ source can generate user-facing notes.
 - New: Prepare psql commands from a searchable picker, append a watch to a
   compatible statement, and remove an existing directive in one undoable
   edit. Remove a reviewed saved-query file to a recoverable sibling.
+- Fixed: Guided psql removal preserves the caret in the remaining SQL and
+  reveals the remove action at the end of a wrapped, scrollable review.
 - Fixed: Saved-query previews and loads identify the same file. Saves enforce
   the read limit and acknowledge the initiating editor tab. A PostgreSQL
   backend-ending response now reports connection loss and retains SQLSTATE.

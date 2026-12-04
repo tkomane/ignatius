@@ -394,8 +394,10 @@ Choose **Prepare psql command** from the command palette (`Ctrl+P` by default).
 Search by name, for example `List user tables`, then select to stage `\dt`
 in the editor. A standalone command goes into an empty scratch tab or a new
 tab. A compatible read statement also offers **Append to editor SQL** for
-`\watch`. **Remove psql command** previews an existing directive and removes
-it in one edit. `Ctrl+Z` restores it.
+`\watch`. **Remove psql command** previews an existing directive. Use the
+arrow keys, page keys or mouse wheel to reach the end of a long review. When
+**Remove command** appears, press Enter or double-click the row. The edit keeps
+the caret with the remaining SQL. `Ctrl+Z` restores the directive and caret.
 
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Select **Keep** or

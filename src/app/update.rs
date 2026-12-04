@@ -86,16 +86,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.mouse.drag = None;
             model.mouse.last_click = None;
             let changed = model.size != (columns, rows);
-            let accepting_review =
-                (matches!(action, Action::Activate | Action::RunBuffer)
-                    && crate::ui::review::active_kind(model).is_some())
-                    || (action == Action::Activate
-                        && (model.palette.as_ref().is_some_and(|palette| {
-                            palette.purpose == Purpose::ConfirmSavedRemoval
-                        }) || model
-                            .snippet_library
-                            .as_ref()
-                            .is_some_and(|state| state.pending_remove.is_some())));
+            let accepting_review = (matches!(action, Action::Activate | Action::RunBuffer)
+                && crate::ui::review::active_kind(model).is_some())
+                || (action == Action::Activate
+                    && (model.palette.as_ref().is_some_and(|palette| {
+                        matches!(
+                            palette.purpose,
+                            Purpose::ConfirmSavedRemoval | Purpose::RemovePsql
+                        )
+                    }) || model
+                        .snippet_library
+                        .as_ref()
+                        .is_some_and(|state| state.pending_remove.is_some())));
             let accepting_completion = action == Action::Activate
                 && model
                     .completion
@@ -120,6 +122,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.size = (columns, rows);
                 model.review_scroll = 0;
                 model.help_scroll = 0;
+                if let Some(palette) = model.palette.as_mut() {
+                    palette.review_scroll = 0;
+                }
                 if let Some(details) = model.notice_details.as_mut() {
                     details.scroll = 0;
                 }
@@ -6658,14 +6663,30 @@ fn handle_mouse(
         return handle_setup_mouse(model, kind, column, row, area);
     }
     if matches!(kind, MouseKind::ScrollDown | MouseKind::ScrollUp) {
+        let direction = if kind == MouseKind::ScrollDown {
+            Direction::Down
+        } else {
+            Direction::Up
+        };
+        if let Some(palette) = model
+            .palette
+            .as_ref()
+            .filter(|palette| palette.purpose == Purpose::RemovePsql)
+        {
+            let review =
+                crate::ui::widgets::palette::palette_box(palette, &model.presentation, area);
+            if column >= review.x
+                && column < review.right()
+                && row >= review.y
+                && row < review.bottom()
+            {
+                return apply_action(model, Action::Move(direction));
+            }
+            return Vec::new();
+        }
         if let Some(target_pane) = pane_at(model, area, column, row) {
             model.layout_notice = None;
             model.buffer_notice = None;
-            let direction = if matches!(kind, MouseKind::ScrollDown) {
-                Direction::Down
-            } else {
-                Direction::Up
-            };
             let saved_focus = model.focus;
             model.focus = target_pane;
             for _ in 0..3 {
@@ -9391,7 +9412,21 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
     let Some(palette) = model.palette.as_mut() else {
         return Vec::new();
     };
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    let reviewing_command = palette.purpose == Purpose::RemovePsql;
+    if reviewing_command
+        && let Some(scroll) = crate::ui::widgets::palette::psql_removal_scroll(
+            palette,
+            &model.presentation,
+            area,
+            &action,
+        )
+    {
+        palette.review_scroll = scroll;
+        return Vec::new();
+    }
     match action {
+        Action::Insert(_) | Action::Backspace if reviewing_command => Vec::new(),
         Action::Insert(ch) => {
             palette.push(ch);
             Vec::new()
@@ -9432,9 +9467,17 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     palette.purpose,
                     Purpose::PreparePsql | Purpose::RemovePsql | Purpose::ConfirmSavedRemoval
                 );
-            let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
             if reviewed
                 && crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall
+            {
+                return Vec::new();
+            }
+            if reviewing_command
+                && !crate::ui::widgets::palette::psql_removal_ready(
+                    palette,
+                    &model.presentation,
+                    area,
+                )
             {
                 return Vec::new();
             }
@@ -9694,8 +9737,10 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         return Vec::new();
     }
     if let Some(palette) = model.palette.as_mut() {
-        for character in text.chars() {
-            palette.push(character);
+        if palette.purpose != Purpose::RemovePsql {
+            for character in text.chars() {
+                palette.push(character);
+            }
         }
         model.paste_notice = None;
         return Vec::new();

@@ -6,7 +6,7 @@ mod pty_screen;
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use tempfile::{NamedTempFile, TempDir};
 
 const STEP_LIMIT: Duration = Duration::from_secs(8);
 const COMMANDS: &str = "Command palette  Type to search";
-const REMOVE_PREVIEW: &str = "Choose the edit to apply";
+const REMOVE_PREVIEW: &str = "Remove psql command";
 // ASCII editor line number, statement marker, and literal. A palette preview
 // or footer notice containing the same command cannot satisfy this marker.
 const EDITOR_DT: &str = r" 1 |\dt ";
@@ -22,21 +22,42 @@ const EDITOR_DT: &str = r" 1 |\dt ";
 struct Workbench {
     child: Child,
     display: NamedTempFile,
+    tty: PathBuf,
 }
 
 impl Workbench {
     fn start(root: &Path) -> Self {
+        Self::start_with_file(root, None)
+    }
+
+    fn with_sql(root: &Path, sql: &str) -> Self {
+        let path = root.join("fixture.sql");
+        fs::write(&path, sql).unwrap();
+        Self::start_with_file(root, Some(&path))
+    }
+
+    fn start_with_file(root: &Path, preload: Option<&Path>) -> Self {
         let config = root.join("config");
         let data = root.join("data");
         fs::create_dir(&config).unwrap();
         fs::create_dir(&data).unwrap();
+        fs::write(config.join("config.toml"), "[ui]\ncompletion = false\n").unwrap();
         let display = NamedTempFile::new_in(root).unwrap();
+        let tty = root.join("tty-path");
         let mut command = Command::new("script");
         // stty runs on the same slave on both sides of the client. The marker
         // also checks the client exit status on BSD script, which can mask it.
         const INNER: &str = r#"stty sane rows 32 cols 120 &&
+tty > "$TTY_RECORD" &&
 before=$(stty -g) &&
-"$CLIENT" --ascii --color never --no-history connect 'postgres://someone@127.0.0.1:1/nothing?connect_timeout=2' &&
+{
+    if [ -n "$PRELOAD_SQL" ]; then
+        set -- --file "$PRELOAD_SQL"
+    else
+        set --
+    fi
+    "$CLIENT" --ascii --color never --no-history connect 'postgres://someone@127.0.0.1:1/nothing?connect_timeout=2' "$@"
+} &&
 [ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
         if cfg!(target_os = "linux") {
             command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
@@ -55,11 +76,17 @@ before=$(stty -g) &&
             .env("IGNATIUS_NO_SETUP", "1")
             .env("NO_COLOR", "1")
             .env("CLIENT", env!("CARGO_BIN_EXE_ignatius"))
+            .env("TTY_RECORD", &tty)
+            .env("PRELOAD_SQL", preload.unwrap_or_else(|| Path::new("")))
             .stdin(Stdio::piped())
             .stdout(display.reopen().unwrap())
             .spawn()
             .expect("start the guided-command contract under script(1)");
-        Self { child, display }
+        Self {
+            child,
+            display,
+            tty,
+        }
     }
 
     fn send(&mut self, input: &[u8]) {
@@ -71,9 +98,18 @@ before=$(stty -g) &&
     }
 
     fn expect_screen(&mut self, present: &[&str], absent: &[&str]) -> String {
+        self.expect_screen_at((120, 32), present, absent)
+    }
+
+    fn expect_screen_at(
+        &mut self,
+        (columns, rows): (usize, usize),
+        present: &[&str],
+        absent: &[&str],
+    ) -> String {
         let deadline = Instant::now() + STEP_LIMIT;
         loop {
-            let screen = pty_screen::rendered_screen(&self.transcript(), 120, 32).join("\n");
+            let screen = pty_screen::rendered_screen(&self.transcript(), columns, rows).join("\n");
             if present.iter().all(|s| screen.contains(*s))
                 && absent.iter().all(|s| !screen.contains(*s))
             {
@@ -94,9 +130,32 @@ before=$(stty -g) &&
         self.send(b"\r");
     }
 
+    fn resize(&mut self, columns: &str, rows: &str) {
+        let terminal = fs::read_to_string(&self.tty).unwrap();
+        let device = fs::File::open(terminal.trim()).unwrap();
+        let status = Command::new("stty")
+            .args(["rows", rows, "cols", columns])
+            .stdin(Stdio::from(device))
+            .status()
+            .unwrap();
+        assert!(status.success(), "resize PTY to {columns}x{rows}");
+    }
+
     fn review_removal(&mut self) {
+        self.review_removal_for(r"\dt");
+    }
+
+    fn review_removal_for(&mut self, target: &str) {
         self.choose_action("Remove psql command");
-        self.expect_screen(&[REMOVE_PREVIEW, r"Remove \dt", "Undo restores"], &[]);
+        self.expect_screen(
+            &[
+                REMOVE_PREVIEW,
+                &format!("Command  {target}"),
+                "Remove command",
+                "Undo restores",
+            ],
+            &[],
+        );
     }
 
     fn review_saved_report(&mut self) -> String {
@@ -178,6 +237,75 @@ fn prepare_cancel_remove_and_undo_a_psql_command_in_a_real_pty() {
     pty.expect_screen(&["psql command removed"], &[REMOVE_PREVIEW, EDITOR_DT]);
     pty.send(b"\x1a"); // Ctrl+Z
     pty.expect_screen(&["buffer-2.sql", EDITOR_DT], &[REMOVE_PREVIEW]);
+    pty.quit();
+}
+
+#[test]
+fn remove_watch_keeps_caret_and_undoes_the_splice_before_typing() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), "SELECT (1 + 2) AS total;\n\\watch 3");
+    pty.expect_screen(&[r" 1 |SELECT (1 + 2)", r"\watch 3"], &[]);
+    pty.send(b"\x1b[1;5H");
+    pty.send(&b"\x1b[C".repeat(7));
+    pty.expect_screen(&["line 1, column 8"], &[]);
+    pty.review_removal_for(r"\watch 3");
+    pty.send(b"\r");
+    pty.expect_screen(
+        &["psql command removed", r" 1 |SELECT (1 + 2)"],
+        &[r"\watch 3"],
+    );
+
+    // The caret remains before the opening parenthesis, so the marker is
+    // inserted at the reviewed splice rather than at the end of the buffer.
+    pty.send(b"X");
+    pty.expect_screen(&[r" 1 |SELECT X(1 + 2)"], &[]);
+    pty.send(b"\x1a");
+    pty.expect_screen(&[r" 1 |SELECT (1 + 2)"], &[r"\watch 3"]);
+    pty.send(b"\x1a");
+    pty.expect_screen(
+        &[r" 1 |SELECT (1 + 2)", r"\watch 3", "line 1, column 8"],
+        &[],
+    );
+    pty.quit();
+}
+
+#[test]
+fn narrow_wrapped_psql_review_blocks_enter_until_the_suffix_is_visible() {
+    let root = TempDir::new().unwrap();
+    let command = format!(r#"\dt "{}final-suffix""#, "quarterly_reporting_".repeat(12));
+    let mut pty = Workbench::with_sql(root.path(), &command);
+    pty.expect_screen(&["final-suffix\""], &[]);
+    pty.choose_action("Remove psql command");
+    pty.expect_screen(&[REMOVE_PREVIEW, r"Command  \dt ", "Remove command"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        (40, 8),
+        &["Scroll to end to remove", "[Esc] Keep"],
+        &["Remove command"],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at((40, 8), &["Scroll to end to remove"], &["Remove command"]);
+
+    // End moves the review to its final wrapped line. The suffix and action
+    // row then become visible and Enter is allowed to remove the directive.
+    pty.send(b"\x1b[1;5F");
+    pty.expect_screen_at(
+        (40, 8),
+        &["suffix\"", "Remove command"],
+        &["Scroll to end to remove"],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at((40, 8), &["psql command remove"], &["Remove command"]);
+    pty.resize("120", "32");
+    pty.expect_screen(&["psql command removed"], &["final-suffix\""]);
+    assert_eq!(
+        fs::read_to_string(root.path().join("fixture.sql")).unwrap(),
+        command
+    );
+    pty.send(b"\x1a");
+    pty.expect_screen(&["final-suffix\""], &[]);
+    pty.send(b"\x1b[1;5H");
+    pty.expect_screen(&[r" 1 |\dt "], &[]);
     pty.quit();
 }
 

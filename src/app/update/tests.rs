@@ -5028,13 +5028,109 @@ fn preparing_and_removing_a_watch_are_each_one_undoable_local_edit() {
     assert_eq!(model.editor.text(), sql);
 
     let watched = format!("{sql}\\watch 2\r\n");
-    model.editor.set_text(&watched);
+    let remaining = format!("{sql}\r\n");
+    for (before, after) in [
+        (4, 4),
+        (sql.len() + 3, sql.len()),
+        (watched.len(), remaining.len()),
+    ] {
+        model.editor.set_text(&watched);
+        model.editor.set_cursor(before);
+        update(&mut model, Message::Action(Action::RemovePsqlCommand));
+        assert_eq!(model.palette.as_ref().unwrap().purpose, Purpose::RemovePsql);
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert_eq!(model.editor.text(), remaining);
+        assert_eq!(model.editor.cursor(), after);
+        update(&mut model, Message::Action(Action::Undo));
+        assert_eq!(model.editor.text(), watched);
+        assert_eq!(model.editor.cursor(), before);
+        update(&mut model, Message::Action(Action::Redo));
+        assert_eq!(model.editor.text(), remaining);
+        assert_eq!(model.editor.cursor(), after);
+    }
+}
+
+#[test]
+fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use crate::ui::{keymap::Keymap, layout};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let mut model = connected();
+    let command = format!(r#"\dt "{}tail_marker""#, "regional_reporting_".repeat(12));
+    model.editor.set_text(&command);
+    update(&mut model, Message::Resized(40, 8));
     update(&mut model, Message::Action(Action::RemovePsqlCommand));
-    assert_eq!(model.palette.as_ref().unwrap().purpose, Purpose::RemovePsql);
+    let screen = |model: &Model| {
+        let area = Rect::new(0, 0, model.size.0, model.size.1);
+        let mut buf = Buffer::empty(area);
+        layout::render(model, &Keymap::new(), area, &mut buf);
+        layout::buffer_to_string(&buf)
+    };
+
+    let initial = screen(&model);
+    assert!(initial.contains("Scroll to end to remove"), "{initial}");
+    assert!(!initial.contains("Remove command"), "{initial}");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
-    assert_eq!(model.editor.text(), format!("{sql}\r\n"));
+    assert!(model.palette.is_some());
+    assert_eq!(model.editor.text(), command);
+    assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+    assert_eq!(model.editor.text(), command);
+
+    let review = crate::ui::widgets::palette::palette_box(
+        model.palette.as_ref().unwrap(),
+        &model.presentation,
+        Rect::new(0, 0, 40, 8),
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Mouse {
+                kind: MouseKind::ScrollDown,
+                column: review.x + 1,
+                row: review.y + 1,
+                modifiers: MouseModifiers::default(),
+            }
+        )
+        .is_empty()
+    );
+    assert!(model.palette.as_ref().unwrap().review_scroll > 0);
+    update(&mut model, Message::Action(Action::MoveBufferEnd));
+    let end = screen(&model);
+    assert!(
+        end.contains("tail_marker") && end.contains("Remove command"),
+        "{end}"
+    );
+
+    assert!(
+        update(
+            &mut model,
+            Message::InputAtSize {
+                action: Action::Activate,
+                columns: 120,
+                rows: 32,
+            }
+        )
+        .is_empty()
+    );
+    assert!(model.palette.is_some());
+    assert_eq!(model.editor.text(), command);
+    let (column, row) = find_region(&model, |region| {
+        region == (Region::OverlayItem { index: 0 })
+    });
+    let click = Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: MouseModifiers::default(),
+    };
+    assert!(update(&mut model, click.clone()).is_empty());
+    assert_eq!(model.editor.text(), command);
+    assert!(update(&mut model, click).is_empty());
+    assert!(model.palette.is_none());
+    assert!(model.editor.text().is_empty());
     update(&mut model, Message::Action(Action::Undo));
-    assert_eq!(model.editor.text(), watched);
+    assert_eq!(model.editor.text(), command);
 }
 
 #[test]

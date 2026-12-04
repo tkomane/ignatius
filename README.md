@@ -146,7 +146,8 @@ the schema when you select a database object at an unqualified reference.
 
 Choose **Prepare psql command** in the palette to put a supported directive in
 the editor for review before you run it. **Remove psql command** previews a
-directive or trailing `\watch` and removes it in one undoable edit.
+directive or trailing `\watch`. Scroll to the end of a long review to see
+**Remove command**. The edit keeps the caret at its place in the remaining SQL.
 
 ### Live theme previews and seven adaptive palettes
 
@@ -619,7 +620,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - Object tree across schemas, tables, views, functions, indexes, constraints, and sequences, with fuzzy filter highlighting, hairline scrollbars, definitions (`Ctrl+K d`), reverse dependencies (`Ctrl+K y`), live `search_path` switching (`set-search-path`), and safe non-executing quick SQL builders (`object-select-preview`, `object-count-rows`, `object-insert-template`, `object-column-list`).
 - Up to 16 SQL editor buffers with tab pills, session tab pinning (`Ctrl+K 9`) and renaming (`Ctrl+K 0`), vertical/horizontal split views (`Ctrl+K =`, `Ctrl+K \`), SQL-aware delimiter matching, local formatting with statement gutter ripples, line ops (`Ctrl+/` comment, `Ctrl+Shift+D` duplicate, `Alt+Up`/`Alt+Down` move, `Ctrl+L` jump to line), bounded UTF-8-safe literal Find & Replace (`Ctrl+F` / `Ctrl+H`, `F3` / `Shift+F3`), snippet library (`Ctrl+K ;`), saved query collections with `-- @tag:` / `-- @description:` headers (`Ctrl+K w`, `Ctrl+K o`, `ignatius queries`), History Spotlight preview with `@db:`/`@env:`/`@status:` filters (`Ctrl+K s`, `ignatius history search|stats|export`), and bounded bracketed paste.
 - Result grid with inline sort chevrons, toolbar coordinate readout (`row/total · column`), hairline scrollbars, live column quick-stats (`toggle-column-stats`), query-ready SQL/JSON builders (`insert-where-clause`, `insert-in-list`, opt-in OSC 52 `copy-row-json`), structured column filtering (`/` predicates, `!negation`, `col:null`, numeric ops, `filter-by-cell`), frozen and hidden columns (`Ctrl+K g`), expanded row inspection (`Ctrl+K x`), structured tree inspection of JSONB, arrays, ranges, PostGIS geometry/geography, and pgvector types (`Ctrl+K i`), optimistic cell-update conflict guards (`Ctrl+K u`), and pinned in-memory result-set A/B diffing (`pin-result`, `compare-result`, `ignatius result-diff`).
-- Open the command palette and choose **Prepare psql command**. Search by intent, preview the command, then edit and run it from the editor. **Remove psql command** removes a standalone command or a trailing watch in one undoable edit. **Remove saved query** moves a reviewed file to its recoverable `.removed` sibling.
+- Open the command palette and choose **Prepare psql command**. Search by intent, preview the command, then edit and run it from the editor. **Remove psql command** reviews and removes a standalone command or trailing watch in one undoable edit. Scroll to the end if the review fills the terminal. **Remove saved query** moves a reviewed file to its recoverable `.removed` sibling.
 - In the snippet library (`Ctrl+K ;`), press `a` to save the current editor as a new snippet or `d` to review moving a user snippet to its `.removed` sibling.
 - Query plans, estimated (`Ctrl+K l`) or measured (`Ctrl+K a`) with KPI strip and exclusive self-time bottleneck micro-bars, plus extended `EXPLAIN (BUFFERS, WAL)` A/B plan comparison (`Ctrl+K /`, `ignatius plan-diff`).
 

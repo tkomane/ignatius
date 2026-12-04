@@ -84,7 +84,9 @@ states that prerequisite instead of silently doing nothing.
 2. With a compatible read statement in the editor, choose **Append to editor
    SQL** to add `\watch` to that statement.
 3. Choose **Remove psql command** to review a standalone directive or trailing
-   watch directive. Confirm to remove it in one edit. `Ctrl+Z` restores it.
+   watch directive. Scroll to the end if the review fills the terminal, then
+   choose **Remove command**. One `Ctrl+Z` restores the directive and the
+   original caret.
 
 ## When one template needs rerunning
 
