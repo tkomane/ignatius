@@ -10,6 +10,7 @@ use crate::query::highlight::{self, TokenKind};
 use crate::query::identifiers::{quote_identifier, unquoted_identifier_end};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 mod joins;
@@ -120,6 +121,22 @@ pub struct CompletionCatalog {
     pub objects: Vec<CatalogObject>,
     /// Relations and their columns.
     pub relations: Vec<CatalogRelation>,
+}
+
+/// Server-observed namespace winners for unqualified relation names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EffectiveNamespace {
+    /// The server-declared search path before implicit namespaces are added.
+    pub(crate) declared_path: String,
+    /// Exact unqualified relation winners, with unavailable winners retained.
+    pub(crate) relations: BTreeMap<String, Option<NamespaceRelation>>,
+}
+
+/// One authoritative relation winner and the columns visible to this role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamespaceRelation {
+    pub(crate) relation: CatalogRelation,
+    pub(crate) selectable_columns: BTreeSet<String>,
 }
 
 impl CompletionCatalog {
@@ -318,6 +335,38 @@ pub fn complete_with_prefix(
     catalog: Option<&CompletionCatalog>,
     prefix_override: Option<&str>,
 ) -> CompletionResult {
+    complete_from_snapshot(sql, cursor, catalog, prefix_override, None)
+}
+
+/// Computes completion using server-observed winners for unqualified names.
+#[must_use]
+pub(crate) fn complete_with_namespace(
+    sql: &str,
+    cursor: usize,
+    catalog: Option<&CompletionCatalog>,
+    prefix_override: Option<&str>,
+    namespace: Option<&EffectiveNamespace>,
+) -> CompletionResult {
+    const PENDING: EffectiveNamespace = EffectiveNamespace {
+        declared_path: String::new(),
+        relations: std::collections::BTreeMap::new(),
+    };
+    complete_from_snapshot(
+        sql,
+        cursor,
+        catalog,
+        prefix_override,
+        Some(namespace.unwrap_or(&PENDING)),
+    )
+}
+
+fn complete_from_snapshot(
+    sql: &str,
+    cursor: usize,
+    catalog: Option<&CompletionCatalog>,
+    prefix_override: Option<&str>,
+    namespace: Option<&EffectiveNamespace>,
+) -> CompletionResult {
     let context = context(sql, cursor);
     if context.in_literal_or_comment {
         return CompletionResult {
@@ -348,11 +397,18 @@ pub fn complete_with_prefix(
     let before = &statement[..caret];
     let ctes = cte_names(before);
     let joined = catalog.and_then(|catalog| {
-        joins::candidates(&statement, caret, &context.replacement, &ctes, catalog)
+        joins::candidates(
+            &statement,
+            caret,
+            &context.replacement,
+            &ctes,
+            catalog,
+            namespace,
+        )
     });
     let (scope, mut candidates) = joined.unwrap_or_else(|| {
         let refs = relation_refs(before);
-        candidates_for_context(before, &refs, &ctes, catalog)
+        candidates_for_context(before, &refs, &ctes, catalog, namespace)
     });
 
     let display_prefix = prefix_override.map_or_else(|| context.prefix.clone(), ToOwned::to_owned);
@@ -723,10 +779,18 @@ fn candidates_for_context(
     refs: &[RelationRef],
     ctes: &[SqlIdentifier],
     catalog: Option<&CompletionCatalog>,
+    namespace: Option<&EffectiveNamespace>,
 ) -> (CompletionScope, Vec<Candidate>) {
     if let Some(qualifier) = qualifier_before(before) {
         let relation_position = qualifier_in_relation_position(&before[..qualifier.start]);
-        return candidates_for_qualifier(qualifier, relation_position, refs, ctes, catalog);
+        return candidates_for_qualifier(
+            qualifier,
+            relation_position,
+            refs,
+            ctes,
+            catalog,
+            namespace,
+        );
     }
 
     let relation_position = last_context_keyword(before).is_some_and(|keyword| {
@@ -757,14 +821,14 @@ fn candidates_for_context(
     let mut ambiguous = None;
     if let Some(catalog) = catalog {
         for relation_ref in refs {
-            match bind_relation(catalog, relation_ref, ctes) {
-                RelationBinding::Bound(relation) => {
+            match bind_relation(catalog, relation_ref, ctes, namespace) {
+                RelationBinding::Bound(bound) => {
                     let source = relation_ref
                         .alias
                         .as_ref()
                         .or(relation_ref.name.as_ref())
-                        .map_or(relation.name.as_str(), |name| name.text.as_str());
-                    candidates.extend(columns_for_relation(relation, source));
+                        .map_or(bound.relation.name.as_str(), |name| name.text.as_str());
+                    candidates.extend(columns_for_relation(&bound, source));
                 }
                 RelationBinding::Ambiguous(name) => {
                     ambiguous.get_or_insert(name);
@@ -788,6 +852,7 @@ fn candidates_for_qualifier(
     refs: &[RelationRef],
     ctes: &[SqlIdentifier],
     catalog: Option<&CompletionCatalog>,
+    namespace: Option<&EffectiveNamespace>,
 ) -> (CompletionScope, Vec<Candidate>) {
     let label = qualifier.label();
     let scope = CompletionScope::QualifiedColumns(label.clone());
@@ -798,13 +863,13 @@ fn candidates_for_qualifier(
                 return (CompletionScope::AmbiguousRelation(name), Vec::new());
             }
             (QualifierMatch::Relation(relation), Some(catalog)) => {
-                return match bind_relation(catalog, relation, ctes) {
-                    RelationBinding::Bound(relation)
+                return match bind_relation(catalog, relation, ctes, namespace) {
+                    RelationBinding::Bound(bound)
                         if qualifier.schema.as_ref().is_none_or(|schema| {
-                            relation.schema == schema.canonical_name().as_ref()
+                            bound.relation.schema == schema.canonical_name().as_ref()
                         }) =>
                     {
-                        (scope, columns_for_relation(relation, &label).collect())
+                        (scope, columns_for_relation(&bound, &label))
                     }
                     RelationBinding::Ambiguous(name) => {
                         (CompletionScope::AmbiguousRelation(name), Vec::new())
@@ -949,8 +1014,13 @@ fn relation_for_qualifier<'a>(
     QualifierMatch::Relation(relation)
 }
 
+struct BoundRelation<'a> {
+    relation: &'a CatalogRelation,
+    selectable_columns: Option<&'a BTreeSet<String>>,
+}
+
 enum RelationBinding<'a> {
-    Bound(&'a CatalogRelation),
+    Bound(BoundRelation<'a>),
     Ambiguous(String),
     Unavailable,
 }
@@ -959,6 +1029,7 @@ fn bind_relation<'a>(
     catalog: &'a CompletionCatalog,
     relation: &RelationRef,
     ctes: &[SqlIdentifier],
+    namespace: Option<&'a EffectiveNamespace>,
 ) -> RelationBinding<'a> {
     let Some(name) = &relation.name else {
         return RelationBinding::Unavailable;
@@ -968,6 +1039,20 @@ fn bind_relation<'a>(
     }
 
     let name = name.canonical_name();
+    if relation.schema.is_none()
+        && let Some(namespace) = namespace
+    {
+        return match namespace.relations.get(name.as_ref()) {
+            Some(Some(winner)) if winner.relation.name == name.as_ref() => {
+                RelationBinding::Bound(BoundRelation {
+                    relation: &winner.relation,
+                    selectable_columns: Some(&winner.selectable_columns),
+                })
+            }
+            Some(_) => RelationBinding::Unavailable,
+            None => RelationBinding::Ambiguous(name.into_owned()),
+        };
+    }
     let mut relations = catalog
         .relations
         .iter()
@@ -976,7 +1061,12 @@ fn bind_relation<'a>(
         let schema = schema.canonical_name();
         return relations
             .find(|relation| relation.schema == schema.as_ref())
-            .map_or(RelationBinding::Unavailable, RelationBinding::Bound);
+            .map_or(RelationBinding::Unavailable, |relation| {
+                RelationBinding::Bound(BoundRelation {
+                    relation,
+                    selectable_columns: None,
+                })
+            });
     }
 
     // The object list can reveal a competing identity even when it has no
@@ -995,7 +1085,12 @@ fn bind_relation<'a>(
     {
         return RelationBinding::Ambiguous(name.to_string());
     }
-    first_relation.map_or(RelationBinding::Unavailable, RelationBinding::Bound)
+    first_relation.map_or(RelationBinding::Unavailable, |relation| {
+        RelationBinding::Bound(BoundRelation {
+            relation,
+            selectable_columns: None,
+        })
+    })
 }
 
 fn objects_in_schema(catalog: &CompletionCatalog, schema: &str) -> Vec<Candidate> {
@@ -1038,19 +1133,29 @@ fn object_candidate(object: &CatalogObject, include_schema: bool) -> Candidate {
     }
 }
 
-fn columns_for_relation<'a>(
-    relation: &'a CatalogRelation,
-    source: &'a str,
-) -> impl Iterator<Item = Candidate> + 'a {
-    relation.columns.iter().map(move |column| Candidate {
-        label: column.name.clone(),
-        insert_text: quote_identifier(&column.name),
-        qualified: false,
-        kind: CandidateKind::Column,
-        schema: Some(relation.schema.clone()),
-        source: Some(source.to_owned()),
-        detail: Some(column.data_type.clone()),
-    })
+fn columns_for_relation(bound: &BoundRelation<'_>, source: &str) -> Vec<Candidate> {
+    bound
+        .relation
+        .columns
+        .iter()
+        .filter_map(|column| {
+            if bound
+                .selectable_columns
+                .is_some_and(|columns| !columns.contains(&column.name))
+            {
+                return None;
+            }
+            Some(Candidate {
+                label: column.name.clone(),
+                insert_text: quote_identifier(&column.name),
+                qualified: false,
+                kind: CandidateKind::Column,
+                schema: Some(bound.relation.schema.clone()),
+                source: Some(source.to_owned()),
+                detail: Some(column.data_type.clone()),
+            })
+        })
+        .collect()
 }
 
 fn keyword_candidates() -> Vec<Candidate> {

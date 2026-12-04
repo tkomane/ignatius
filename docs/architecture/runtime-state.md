@@ -133,6 +133,13 @@ on the query connection. History status occupies a separate part of the header.
 `ignatius connect --check` states that the interactive client opens this second
 connection, since a second connection is a real cost on a constrained server.
 
+Unqualified column completion observes effective schema order on the query
+backend after it returns to idle. The observation belongs to the same
+connection, catalogue and SQL revision. If a user statement supersedes it,
+qualified suggestions can continue to use the catalogue while the workbench
+waits for fresh evidence. The session details show the declared path returned
+by that observation.
+
 ## Terminal lifecycle
 
 Acquisition happens once, guarded by RAII, after a panic hook is installed.

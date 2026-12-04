@@ -596,6 +596,118 @@ pub async fn completion_catalog(
     Ok(crate::query::completion::CompletionCatalog { objects, relations })
 }
 
+/// Resolves catalogue names and the query backend's temporary names in one
+/// server snapshot. The caller holds the idle query connection's SQL gate.
+pub(crate) async fn effective_completion_namespace(
+    client: &Client,
+    names: &[String],
+) -> Result<crate::query::completion::EffectiveNamespace, Diagnostic> {
+    use crate::query::completion::{
+        CatalogColumn, CatalogRelation, EffectiveNamespace, NamespaceRelation,
+    };
+    use futures_util::StreamExt;
+    use std::collections::BTreeSet;
+
+    // Rank every pg_class kind before filtering for column completion. An
+    // earlier index or unreadable table still shadows a later readable table.
+    // A NULL type modifier avoids invoking a type-specific typmodout function
+    // in the user's session merely to display a completion.
+    const NAMESPACE: &str = r#"
+        WITH namespace_info AS MATERIALIZED (
+            SELECT pg_catalog.current_setting('search_path') AS declared_path,
+                   pg_catalog.current_schemas(true) AS effective_schemas,
+                   pg_catalog.pg_my_temp_schema() AS temporary_schema
+        ), namespace_order AS MATERIALIZED (
+            SELECT n.oid, p.priority
+            FROM namespace_info AS ns
+            CROSS JOIN LATERAL pg_catalog.unnest(ns.effective_schemas)
+                WITH ORDINALITY AS p(name, priority)
+            JOIN pg_catalog.pg_namespace AS n ON n.nspname OPERATOR(pg_catalog.=) p.name
+        ), requested(name) AS MATERIALIZED (
+            SELECT pg_catalog.unnest($1::pg_catalog.text[])::pg_catalog.name
+            UNION
+            SELECT c.relname
+            FROM pg_catalog.pg_class AS c
+            CROSS JOIN namespace_info AS ns
+            WHERE c.relnamespace OPERATOR(pg_catalog.=) ns.temporary_schema
+        ), winner AS MATERIALIZED (
+            SELECT DISTINCT ON (req.name) req.name::pg_catalog.text AS name, c.oid
+            FROM requested AS req
+            LEFT JOIN (
+                pg_catalog.pg_class AS c
+                JOIN namespace_order AS p ON p.oid OPERATOR(pg_catalog.=) c.relnamespace
+            ) ON c.relname OPERATOR(pg_catalog.=) req.name
+            ORDER BY req.name, p.priority NULLS LAST
+        )
+        SELECT declared_path, NULL::pg_catalog.text AS name,
+               NULL::pg_catalog.text AS schema_name, NULL::pg_catalog.int2 AS position,
+               NULL::pg_catalog.text AS column_name, NULL::pg_catalog.text AS column_type,
+               NULL::pg_catalog.bool AS column_readable
+        FROM namespace_info
+        UNION ALL
+        SELECT NULL, win.name, n.nspname::pg_catalog.text, a.attnum, a.attname::pg_catalog.text,
+               CASE WHEN a.attnum IS NOT NULL THEN pg_catalog.format_type(a.atttypid, NULL) END,
+               CASE WHEN a.attnum IS NOT NULL THEN
+                   pg_catalog.has_column_privilege(c.oid, a.attnum, 'SELECT')
+               END
+        FROM winner AS win
+        LEFT JOIN pg_catalog.pg_class AS c ON c.oid OPERATOR(pg_catalog.=) win.oid
+         AND c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r','p','v','m','f']::pg_catalog."char"[])
+        LEFT JOIN pg_catalog.pg_namespace AS n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+        LEFT JOIN pg_catalog.pg_attribute AS a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
+         AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+        ORDER BY position NULLS FIRST
+    "#;
+
+    let rows = client
+        .query_raw(NAMESPACE, [&names])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    tokio::pin!(rows);
+    let mut declared_path = None;
+    let mut relations = BTreeMap::new();
+    while let Some(row) = rows.next().await {
+        let row = row.map_err(|err| from_query_error(&err, 0))?;
+        let Some(name) = row.get::<_, Option<&str>>("name") else {
+            declared_path = row.get("declared_path");
+            continue;
+        };
+        let winner = relations.entry(name.to_owned()).or_insert_with(|| {
+            row.get::<_, Option<String>>("schema_name")
+                .map(|schema| NamespaceRelation {
+                    relation: CatalogRelation {
+                        schema,
+                        name: name.to_owned(),
+                        columns: Vec::new(),
+                    },
+                    selectable_columns: BTreeSet::new(),
+                })
+        });
+        if let Some(winner) = winner
+            && let Some(column) = row.get::<_, Option<String>>("column_name")
+        {
+            if row.get::<_, Option<bool>>("column_readable") == Some(true) {
+                winner.selectable_columns.insert(column.clone());
+            }
+            winner.relation.columns.push(CatalogColumn {
+                name: column,
+                data_type: row.get("column_type"),
+            });
+        }
+    }
+    let declared_path = declared_path.ok_or_else(|| {
+        Diagnostic::new(
+            DiagnosticKind::Query,
+            "PostgreSQL did not report the session search path",
+            "reading the completion namespace",
+        )
+    })?;
+    Ok(EffectiveNamespace {
+        declared_path,
+        relations,
+    })
+}
+
 /// Lists the indexes on a relation.
 pub async fn indexes(
     client: &Client,

@@ -4,6 +4,35 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Completion follows the query backend's schema order (`012` T043/T044) - 4 December 2026
+
+- The earlier plain candidate offered columns from a cached table while
+  an implicit system or temporary relation owned the name. Selecting a
+  wrong column produced SQLSTATE `42703`. In the workbench, a dedicated
+  catalogue also left two known relations unresolved even when the query
+  backend's idle search path selected one.
+- Completion now ranks names using one idle observation on the query
+  backend. It uses the first relation in the effective schema order and
+  includes the session's temporary relations. Workbench results expire when
+  user SQL advances the backend revision. The editor can ask for schema
+  qualification until current evidence arrives.
+- The focused plain client executed the selected columns after an idle path
+  change, `SET LOCAL` and rollback, and a temporary table shadowed its
+  persistent namesake. PostgreSQL 18.7 passed on plain TCP and verified TLS.
+- macOS arm64 workbench PTYs on both transports observed the separate
+  catalogue connection. They chose the correct column at startup and after
+  an idle path change, preserved transaction isolation setup during deferral,
+  and recovered after rollback. The footer also reconciled the declared path
+  after rollback and retained a committed palette change (Feature 072 T009).
+  A separate plain TCP PTY held the old observer's final ReadyForQuery during
+  a dedicated catalogue reload. Ctrl+C withdrew the queued INSERT before
+  submission with no server cancellation request. After release, the new
+  observer ran, the witness table remained empty, and terminal modes restored.
+  The plain and one-shot CLI interrupt contracts waited for PostgreSQL to
+  confirm the active statement before sending SIGINT. Both passed on plain
+  TCP and verified TLS.
+  [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+
 ## Search-path editor preserves transaction setup (`072` T008) - 4 December 2026
 
 - The catalogue candidate reproduced a first-query failure after a live
@@ -17,8 +46,8 @@ before trusting anything else.
   observed `SHOW search_path` on the query backend, read back `serializable`
   after the separate isolation change, then recovered the server's original
   path and `read committed`. Both PTYs restored terminal modes.
-- T009 tracks the stale path in the footer after rollback. Feature 012
-  T043/T044 track effective namespace evidence for completion.
+- This check also identified the stale footer after rollback. T009 covers
+  footer reconciliation in the query backend observation above.
   [Feature 072 tasks](../specs/072-session-search-path-and-idle-tx-timeout/tasks.md)
 
 ## Keep the resize warning visible (`001` T064) - 4 December 2026
@@ -57,7 +86,7 @@ before trusting anything else.
   recovered `read committed` and restored terminal modes on exit.
 - Separate workbench PTYs cancelled an active statement on both transports,
   showed SQLSTATE `57014` and executed a recovery query on the same connection.
-- Server-observed effective namespace binding remains open in T043/T044.
+- T043/T044 carry the effective namespace evidence above.
   [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
 
 ## Ctrl+Q exits from the chord guide (`001` T063) - 4 December 2026
@@ -213,8 +242,8 @@ before trusting anything else.
 - PostgreSQL 18.7 reported effective namespaces in the same SELECT as the
   existing transaction timestamp expression. The probe observed the order
   after `SET LOCAL`, its restoration on rollback and a temporary namespace
-  taking precedence. Wiring those observations into completion is still
-  open in T043/T044. [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+  taking precedence. T043/T044 wired those observations into both completion
+  routes. [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
 - A rolled-back ACL probe with a synthetic role rejected a `CASE`-guarded
   `current_schemas(true)` projection and left the transaction failed. After
   rollback to the fixture savepoint, the state-only probe still reported an

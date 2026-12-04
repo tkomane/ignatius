@@ -36,6 +36,7 @@ use secrecy::ExposeSecret;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, MutexGuard, TryLockError, watch};
 use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres::{
     AsyncMessage, Client, SimpleColumn, Socket, Transaction, config::SslMode as PgSslMode,
@@ -54,7 +55,7 @@ pub struct SessionInfo {
     pub server_version: String,
     /// Backend process id, useful when asking a DBA about a session.
     pub backend_pid: String,
-    /// Effective `search_path`.
+    /// The server's declared `search_path` setting.
     pub search_path: String,
     /// Whether the session is read-only at the server.
     pub read_only: bool,
@@ -87,7 +88,7 @@ impl SessionInfo {
 pub struct Session {
     client: Client,
     /// Serializes user SQL and opportunistic reads on the shared connection.
-    user_sql_gate: tokio::sync::Mutex<()>,
+    user_sql_gate: UserSqlGate,
     info: SessionInfo,
     connected_endpoint: Endpoint,
     tls: crate::postgres::tls::TlsOptions,
@@ -95,6 +96,66 @@ pub struct Session {
     notifications: Arc<tokio::sync::Mutex<Vec<crate::ops::PubSubNotification>>>,
     notice_privacy: Arc<AtomicBool>,
     connection_lost: Arc<AtomicBool>,
+}
+
+/// The revision of user SQL on one backend and whether it still holds the gate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UserSqlActivity {
+    pub(crate) epoch: u64,
+    pub(crate) active: bool,
+}
+
+#[derive(Debug, Default)]
+struct UserSqlGate {
+    mutex: Mutex<()>,
+    activity: watch::Sender<UserSqlActivity>,
+}
+
+impl UserSqlGate {
+    async fn lock(&self) -> UserSqlGuard<'_> {
+        let guard = self.mutex.lock().await;
+        let epoch = self.activity.borrow().epoch.wrapping_add(1);
+        self.activity.send_replace(UserSqlActivity {
+            epoch,
+            active: true,
+        });
+        UserSqlGuard {
+            guard: Some(guard),
+            activity: &self.activity,
+            epoch: Some(epoch),
+        }
+    }
+
+    fn try_lock(&self) -> Result<UserSqlGuard<'_>, TryLockError> {
+        Ok(UserSqlGuard {
+            guard: Some(self.mutex.try_lock()?),
+            activity: &self.activity,
+            epoch: None,
+        })
+    }
+}
+
+struct UserSqlGuard<'a> {
+    guard: Option<MutexGuard<'a, ()>>,
+    activity: &'a watch::Sender<UserSqlActivity>,
+    epoch: Option<u64>,
+}
+
+impl Drop for UserSqlGuard<'_> {
+    fn drop(&mut self) {
+        // A woken observer can attempt the gate immediately. A new user job
+        // may acquire it first and announce a newer epoch in the meantime.
+        drop(self.guard.take());
+        self.activity.send_if_modified(|activity| match self.epoch {
+            Some(epoch) if epoch == activity.epoch => {
+                activity.active = false;
+                true
+            }
+            Some(_) => false,
+            // An observer deferred by a catalogue reader also needs a wakeup.
+            None => true,
+        });
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -695,19 +756,61 @@ impl Session {
         crate::postgres::metadata::completion_catalog(&self.client).await
     }
 
+    pub(crate) fn user_sql_activity(&self) -> watch::Receiver<UserSqlActivity> {
+        self.user_sql_gate.activity.subscribe()
+    }
+
+    pub(crate) fn user_sql_epoch(&self) -> u64 {
+        self.user_sql_gate.activity.borrow().epoch
+    }
+
+    /// Observes effective resolution on the user backend with T046 admission.
+    pub(crate) async fn read_effective_namespace(
+        &self,
+        names: &[String],
+    ) -> Result<
+        (
+            u64,
+            Result<crate::query::completion::EffectiveNamespace, Diagnostic>,
+        ),
+        CatalogueDeferral,
+    > {
+        self.read_shared_catalogue(async {
+            let epoch = self.user_sql_epoch();
+            let observed =
+                crate::postgres::metadata::effective_completion_namespace(&self.client, names)
+                    .await;
+            // Successful row-stream exhaustion already consumed ReadyForQuery.
+            // An error can end the read earlier, so drain it under the gate.
+            if observed.is_err() {
+                self.check_catalogue_autocommit().await?;
+            }
+            if self.is_closed() {
+                return Err(CatalogueDeferral::StateUnknown);
+            }
+            Ok((epoch, observed))
+        })
+        .await?
+    }
+
     /// Polls a catalogue read on the user connection only with verified autocommit.
     /// The gate covers both the status response and every query in the read.
     pub(crate) async fn read_shared_catalogue<T>(
         &self,
         read: impl std::future::Future<Output = T>,
     ) -> Result<T, CatalogueDeferral> {
-        use crate::query::result::TransactionState;
         let _gate = self
             .user_sql_gate
             .try_lock()
             .map_err(|_| CatalogueDeferral::Busy)?;
+        self.check_catalogue_autocommit().await?;
+        Ok(read.await)
+    }
+
+    async fn check_catalogue_autocommit(&self) -> Result<(), CatalogueDeferral> {
+        use crate::query::result::TransactionState;
         match self.transaction_state().await {
-            TransactionState::Autocommit => Ok(read.await),
+            TransactionState::Autocommit => Ok(()),
             TransactionState::Open | TransactionState::Failed => {
                 Err(CatalogueDeferral::Transaction)
             }
@@ -780,6 +883,8 @@ impl Session {
         &self,
         request: &crate::crud::BrowseRequest,
     ) -> Result<crate::postgres::crud::BrowsePageResult, Diagnostic> {
+        // A view or filter can evaluate functions in the user session.
+        let _gate = self.user_sql_gate.lock().await;
         crate::postgres::crud::browse_table_page(&self.client, request).await
     }
 
@@ -2003,7 +2108,7 @@ impl Session {
     async fn wait_for_user_sql(
         &self,
         cancellation: &StatementCancellation,
-    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    ) -> Option<UserSqlGuard<'_>> {
         let notified = cancellation.state.notify.notified();
         tokio::pin!(notified);
         // Register before checking the flag, so a cancellation in between the
@@ -3056,7 +3161,7 @@ async fn connect_candidate(
     }
     Ok(Session {
         client,
-        user_sql_gate: tokio::sync::Mutex::new(()),
+        user_sql_gate: UserSqlGate::default(),
         info,
         connected_endpoint: Endpoint {
             host: target.host.clone(),

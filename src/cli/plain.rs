@@ -322,6 +322,8 @@ pub fn run(
     let mut reader = Reader::default();
     let mut transaction = TransactionState::Autocommit;
     let mut completion_catalog: Option<Option<crate::query::completion::CompletionCatalog>> = None;
+    let mut namespace_names = Vec::new();
+    let mut namespace: Option<(u64, Option<crate::query::completion::EffectiveNamespace>)> = None;
     let mut pending_completion: Option<crate::query::completion::CompletionResult> = None;
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
@@ -409,7 +411,10 @@ pub fn run(
                     writeln!(err, "Loading schema snapshot for completion...").ok();
                     let loaded = runtime.block_on(session.completion_catalog());
                     match loaded {
-                        Ok(catalog) => completion_catalog = Some(Some(catalog)),
+                        Ok(catalog) => {
+                            namespace_names = crate::app::completion::namespace_names(&catalog);
+                            completion_catalog = Some(Some(catalog));
+                        }
                         Err(error) => {
                             writeln!(err, "Schema completion unavailable: {}", error.headline).ok();
                             completion_catalog = Some(None);
@@ -417,11 +422,32 @@ pub fn run(
                     }
                 }
                 let catalog = completion_catalog.as_ref().and_then(Option::as_ref);
-                let result = crate::query::completion::complete_with_prefix(
+                let effective_namespace =
+                    if transaction == TransactionState::Autocommit && catalog.is_some() {
+                        let epoch = session.user_sql_epoch();
+                        if namespace
+                            .as_ref()
+                            .is_none_or(|(attempted, _)| *attempted != epoch)
+                        {
+                            // Denied or unavailable observations stay unresolved until user SQL
+                            // gives us a new reason to query PostgreSQL again.
+                            let observation = runtime
+                                .block_on(session.read_effective_namespace(&namespace_names))
+                                .map_or((epoch, None), |(epoch, result)| (epoch, result.ok()));
+                            namespace = Some(observation);
+                        }
+                        namespace
+                            .as_ref()
+                            .and_then(|(_, snapshot)| snapshot.as_ref())
+                    } else {
+                        None
+                    };
+                let result = crate::query::completion::complete_with_namespace(
                     reader.buffer(),
                     reader.completion_cursor(),
                     catalog,
                     prefix.as_deref(),
+                    effective_namespace,
                 );
                 write_plain_completion(
                     err,

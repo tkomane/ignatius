@@ -2229,22 +2229,22 @@ mod with_server {
         use std::process::Stdio;
 
         let uri = uri_or_skip!();
-        let child = binary()
-            .args(["query", &uri, "-c", "SELECT pg_sleep(30)"])
+        let marker = format!("ignatius-cli-cancel-{}", std::process::id());
+        let sql = format!("SELECT pg_sleep(30) /* {marker} */");
+        let mut child = binary()
+            .args(["query", &uri, "-c", &sql])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn");
 
-        // Give it time to reach the server, then interrupt it the way a person
-        // at a terminal would.
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        wait_for_server_activity(&mut child, &uri, &marker);
         unsafe_free_interrupt(child.id());
 
         let output = child.wait_with_output().expect("wait");
         assert_eq!(
-            code(&output),
-            8,
+            output.status.code(),
+            Some(8),
             "an interrupted statement exits 8 rather than dying on a signal: {}",
             stderr(&output)
         );
@@ -2261,6 +2261,76 @@ mod with_server {
             .status()
             .expect("send SIGINT");
         assert!(status.success(), "could not interrupt the child");
+    }
+
+    /// Waits until the unique sleep statement is visible in PostgreSQL before
+    /// sending SIGINT. A fixed delay can interrupt connection setup instead of
+    /// the statement, especially on TLS or a busy hosted runner.
+    fn wait_for_server_activity(child: &mut std::process::Child, uri: &str, marker: &str) {
+        use std::time::Duration;
+
+        use ignatius::config::Config;
+        use ignatius::connection::{ConnectionArgs, EnvSnapshot, resolve};
+        use ignatius::postgres::session;
+        use ignatius::query::result::{ExecutionStatus, JobId};
+
+        let ready = (|| {
+            let target = resolve(
+                Some(uri),
+                &ConnectionArgs::default(),
+                &EnvSnapshot::default(),
+                &Config::default().connection,
+            )
+            .map_err(|_| "could not resolve the readiness fixture")?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "could not start the readiness monitor")?;
+            let probe = format!(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity \
+                 WHERE pid <> pg_catalog.pg_backend_pid() AND state = 'active' \
+                 AND wait_event = 'PgSleep' AND query LIKE '%{marker}%')"
+            );
+            runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let observer = session::connect(&target, Duration::ZERO)
+                        .await
+                        .map_err(|_| "could not connect the readiness monitor")?;
+                    loop {
+                        if child
+                            .try_wait()
+                            .map_err(|_| "could not poll the query child")?
+                            .is_some()
+                        {
+                            return Err("query child exited before PostgreSQL reported the sleep");
+                        }
+                        let execution = observer.execute(&probe, 1, JobId(90_001)).await;
+                        if execution.status != ExecutionStatus::Succeeded {
+                            return Err("the readiness monitor could not read PostgreSQL activity");
+                        }
+                        let active = execution
+                            .statements
+                            .first()
+                            .and_then(|statement| statement.result_set.as_ref())
+                            .and_then(|result| result.rows.first())
+                            .and_then(|row| row.first())
+                            .and_then(|cell| cell.raw())
+                            == Some("t");
+                        if active {
+                            return Ok(());
+                        }
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .map_err(|_| "query did not become active within the readiness deadline")?
+            })
+        })();
+        if let Err(reason) = ready {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{reason}");
+        }
     }
 
     #[test]
@@ -3058,6 +3128,107 @@ ROLLBACK;
     }
 
     #[test]
+    fn plain_mode_completion_tracks_idle_search_path_and_temporary_shadowing() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private completion fixture state");
+        let suffix = state
+            .path()
+            .file_name()
+            .expect("private fixture name")
+            .to_string_lossy();
+        let suffix: String = suffix
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let alpha = format!("scope_a_{suffix}");
+        let zulu = format!("scope_z_{suffix}");
+        let relation = format!("scope_choice_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {alpha}; CREATE SCHEMA {zulu}; \
+                 CREATE TABLE {alpha}.{relation} (marker text, alpha_pick integer); \
+                 CREATE TABLE {zulu}.{relation} (marker text, zulu_pick integer); \
+                 INSERT INTO {alpha}.{relation} VALUES ('alpha-row', 10); \
+                 INSERT INTO {zulu}.{relation} VALUES ('zulu-row', 20);"
+            ),
+            format!("DROP SCHEMA {alpha} CASCADE; DROP SCHEMA {zulu} CASCADE;"),
+        );
+        let sql = format!(
+            r"SET search_path TO {zulu}, {alpha}, public;
+SELECT marker FROM {relation} AS src WHERE src.zulu_
+\complete
+\use zulu_pick
+ = 20;
+SET search_path TO {alpha}, {zulu}, public;
+SELECT marker FROM {relation} AS src WHERE src.alpha_
+\complete
+\use alpha_pick
+ = 10;
+BEGIN;
+SET LOCAL search_path TO {zulu}, {alpha}, public;
+SELECT marker FROM {relation} AS src WHERE src.
+\complete
+zulu_pick = 20;
+ROLLBACK;
+SELECT marker FROM {relation} AS src WHERE src.alpha_
+\complete
+\use alpha_pick
+ = 10;
+CREATE TEMP TABLE {relation} (marker text, temp_pick integer);
+INSERT INTO {relation} VALUES ('temp-row', 30);
+SELECT marker FROM {relation} AS src WHERE src.temp_
+\complete
+\use temp_pick
+ = 30;
+\q
+"
+        );
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .env("IGNATIUS_CONFIG_DIR", state.path().join("config"))
+            .env("IGNATIUS_DATA_DIR", state.path().join("data"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plain client");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(sql.as_bytes())
+            .expect("write SQL");
+        let output = child.wait_with_output().expect("plain completion output");
+        let messages = stderr(&output);
+        let data = stdout(&output);
+        assert_eq!(code(&output), 0, "{messages}");
+        assert!(!messages.contains("Query error"), "{messages}");
+        assert!(
+            messages.contains(&format!("qualify {relation} with its schema")),
+            "{messages}"
+        );
+        assert_eq!(
+            messages.matches("Completion inserted").count(),
+            4,
+            "{messages}"
+        );
+        assert_eq!(
+            data.lines()
+                .map(str::trim)
+                .filter(|line| line.ends_with("-row"))
+                .collect::<Vec<_>>(),
+            ["zulu-row", "alpha-row", "zulu-row", "alpha-row", "temp-row"],
+            "{data}"
+        );
+    }
+
+    #[test]
     fn plain_mode_join_columns_qualify_on_and_merge_using_columns() {
         use std::io::Write;
         use std::process::Stdio;
@@ -3250,6 +3421,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         use std::process::Stdio;
 
         let uri = uri_or_skip!();
+        let marker = format!("ignatius-plain-cancel-{}", std::process::id());
         let mut child = binary()
             .args(["--plain", "connect", &uri])
             .env("TERM", "dumb")
@@ -3263,19 +3435,16 @@ SELECT shared_id, right_marker FROM {schema}.using_left
             .stdin
             .as_mut()
             .expect("stdin")
-            .write_all(b"SELECT pg_sleep(30);\n\\q\n")
+            .write_all(format!("SELECT pg_sleep(30) /* {marker} */;\n\\q\n").as_bytes())
             .expect("write");
 
-        // The plain client must ask the server to stop the statement rather
-        // than dying directly from SIGINT. The existing one-shot query test
-        // uses the same server-side timing convention.
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        wait_for_server_activity(&mut child, &uri, &marker);
         unsafe_free_interrupt(child.id());
 
         let output = child.wait_with_output().expect("wait");
         assert_eq!(
-            code(&output),
-            0,
+            output.status.code(),
+            Some(0),
             "plain mode leaves after \\q: {}",
             stderr(&output)
         );

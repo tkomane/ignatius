@@ -1,5 +1,121 @@
 use super::*;
 
+fn model_with_observed_completion(sql: &str, explicit: bool) -> Model {
+    use crate::app::completion::CatalogStatus;
+    use crate::query::completion::{
+        CatalogColumn, CatalogRelation, CompletionCatalog, EffectiveNamespace, NamespaceRelation,
+    };
+
+    let mut model = Model::new(10);
+    model.size = (120, 32);
+    model.editor.set_text(sql);
+    let relation = CatalogRelation {
+        schema: "public".into(),
+        name: "orders".into(),
+        columns: vec![CatalogColumn {
+            name: "order_count".into(),
+            data_type: "bigint".into(),
+        }],
+    };
+    model.completion.catalog = CatalogStatus::Ready {
+        catalog: CompletionCatalog {
+            objects: Vec::new(),
+            relations: vec![relation.clone()],
+        },
+        loaded_at: "fixture".into(),
+    };
+    model.completion.observe_namespace_for(1);
+    assert!(
+        model.completion.accept_namespace(
+            1,
+            0,
+            EffectiveNamespace {
+                declared_path: "public".into(),
+                relations: [(
+                    "orders".into(),
+                    Some(NamespaceRelation {
+                        relation,
+                        selectable_columns: ["order_count".into()].into(),
+                    }),
+                )]
+                .into(),
+            },
+        )
+    );
+    let candidates = model.completion.candidates_at(sql, model.editor.cursor());
+    let mut menu = crate::app::completion::CompletionMenu::new(candidates, explicit);
+    if let Some(position) = menu
+        .result
+        .candidates
+        .iter()
+        .position(|candidate| candidate.label == "order_count")
+    {
+        menu.selected = position;
+    }
+    model.completion.menu = Some(menu);
+    model
+}
+
+#[test]
+fn namespace_epoch_refresh_requires_another_enter_for_a_changed_completion() {
+    use crate::app::Action;
+
+    let sql = "SELECT * FROM orders WHERE ord";
+    let mut model = model_with_observed_completion(sql, true);
+    assert_eq!(
+        model
+            .completion
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.selected_candidate())
+            .map(|candidate| candidate.label.as_str()),
+        Some("order_count")
+    );
+
+    let enter = Message::Action(Action::Activate);
+    assert!(update_epoch_before_input(&mut model, 1, &enter));
+    let changed = model
+        .completion
+        .menu
+        .as_ref()
+        .and_then(|menu| menu.selected_candidate())
+        .expect("a keyword still matches the prefix")
+        .insert_text
+        .clone();
+    assert_ne!(changed, "order_count");
+    assert_eq!(model.editor.text(), sql);
+    assert!(!update_epoch_before_input(&mut model, 1, &enter));
+    update(&mut model, enter);
+    assert_eq!(
+        model.editor.text(),
+        format!("SELECT * FROM orders WHERE {changed}")
+    );
+}
+
+#[test]
+fn namespace_epoch_refresh_preserves_input_when_the_popup_closes_or_stays_the_same() {
+    use crate::app::Action;
+
+    let enter = Message::Action(Action::Activate);
+    let sql = "SELECT * FROM orders WHERE order_c";
+    let mut closed = model_with_observed_completion(sql, false);
+    assert!(update_epoch_before_input(&mut closed, 1, &enter));
+    assert!(closed.completion.menu.is_none());
+    assert_eq!(closed.editor.text(), sql);
+
+    let mut typing = model_with_observed_completion(sql, false);
+    assert!(!update_epoch_before_input(
+        &mut typing,
+        1,
+        &Message::Action(Action::Insert('x')),
+    ));
+    assert!(typing.completion.menu.is_none());
+
+    let mut unchanged = model_with_observed_completion("SEL", true);
+    assert!(!update_epoch_before_input(&mut unchanged, 1, &enter));
+    assert!(unchanged.completion.menu.is_some());
+}
+
 fn configured_colour_facts(is_terminal: bool) -> crate::diagnostics::doctor::TerminalFacts {
     crate::diagnostics::doctor::TerminalFacts {
         is_terminal,

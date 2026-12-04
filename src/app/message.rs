@@ -682,6 +682,17 @@ pub enum Message {
         /// Independent read results, or why neither read was admitted.
         result: Box<Result<CatalogueRefresh, CatalogueDeferral>>,
     },
+    /// An observed change to the current backend's user SQL revision.
+    UserSqlEpoch(u64),
+    /// The idle query backend proved the current source identities.
+    EffectiveNamespaceObserved {
+        /// Identity of the catalogue used to request names.
+        request: u64,
+        /// SQL revision of the observed backend.
+        epoch: u64,
+        /// Verified source identities and the declared path.
+        namespace: Box<crate::query::completion::EffectiveNamespace>,
+    },
     /// A node's children finished loading. Carries the request identity so a
     /// stale answer can be discarded.
     MetadataLoaded {
@@ -1195,6 +1206,13 @@ pub enum Effect {
         outcome: crate::history::Outcome,
         /// How long it took.
         elapsed: std::time::Duration,
+    },
+    /// Observe name resolution on the idle query backend for this snapshot.
+    ObserveEffectiveNamespace {
+        /// Identity of the published catalogue.
+        request: u64,
+        /// Canonical relation names to resolve on the query backend.
+        names: Vec<String>,
     },
     /// Load a node's children.
     LoadMetadata {

@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed unqualified column completion to follow the query session's effective
+  schema order, including temporary and system relations.
 - Fixed the search-path editor consuming the first query after `BEGIN`.
 - Fixed the chord guide covering the resize warning. The warning now shows
   the usable 40x8 minimum.

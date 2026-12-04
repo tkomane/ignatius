@@ -135,12 +135,16 @@ Press `Ctrl+P` for the Spotlight command palette with fuzzy match highlighting, 
 
 With the SQL editor focused, press and release `Ctrl+K`, then press `Space`
 to open **Complete**. The command palette offers **Show schema completion**.
-Choose a visible suggestion to replace the word at the caret. Completion adds
-the schema when you select a database object at an unqualified reference.
+Press Enter on a visible suggestion to replace the word at the caret. If a
+session change alters the selection on that keystroke, the editor redraws
+before a later Enter can act. Completion adds the schema when you select a
+database object at an unqualified reference.
 When joined inputs share a column name, choose the qualified source you want.
 `USING` and `NATURAL JOIN` offer a merged column when its bare name is unique.
+Column suggestions for bare relation names follow the query session's effective
+schema order. Qualify the relation if completion asks for its schema.
 When a shared connection is busy, completion can keep using the previous
-catalogue. Choose **Reload objects** when the session is idle to refresh it.
+catalogue. Choose **Reload the object tree** when the session is idle to refresh it.
 In plain mode, repeat a deferred `\complete` after the transaction ends.
 
 ### Guided psql editing

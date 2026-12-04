@@ -11,6 +11,39 @@ fn target(uri: &str) -> ConnectionTarget {
     .expect("resolve")
 }
 
+#[tokio::test]
+async fn user_sql_activity_notifies_after_passive_and_foreground_gate_releases() {
+    let gate = UserSqlGate::default();
+    let mut activity = gate.activity.subscribe();
+    let read = gate.try_lock().expect("idle gate");
+    assert!(!activity.has_changed().expect("activity channel"));
+    drop(read);
+    assert!(
+        activity
+            .has_changed()
+            .expect("catalogue release wakes other readers")
+    );
+    assert_eq!(*activity.borrow_and_update(), UserSqlActivity::default());
+
+    let user = gate.lock().await;
+    assert_eq!(
+        *activity.borrow_and_update(),
+        UserSqlActivity {
+            epoch: 1,
+            active: true
+        }
+    );
+    drop(user);
+    assert!(activity.has_changed().expect("user release wakes readers"));
+    assert_eq!(
+        *activity.borrow_and_update(),
+        UserSqlActivity {
+            epoch: 1,
+            active: false
+        }
+    );
+}
+
 #[test]
 fn the_driver_configuration_mirrors_the_resolved_target() {
     let target = target("postgres://app@db.example.net:6432/orders?sslmode=require");
@@ -179,7 +212,7 @@ async fn live_session(startup_setting: Option<&str>) -> Option<Session> {
         .expect("session facts");
     Some(Session {
         client,
-        user_sql_gate: tokio::sync::Mutex::new(()),
+        user_sql_gate: UserSqlGate::default(),
         info,
         connected_endpoint: Endpoint {
             host: target.host.clone(),
@@ -477,6 +510,139 @@ async fn shared_catalogue_defers_open_and_failed_transactions() {
         .expect("idle catalogue is admitted")
         .expect("catalogue query succeeds");
     assert!(schemas.iter().any(|schema| schema.name == "public"));
+}
+
+#[tokio::test]
+async fn namespace_observation_uses_the_query_backends_temp_schema_and_defers_transactions() {
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    let names = vec!["orders".to_owned(), "pg_class".to_owned()];
+    let run = |sql, job| session.execute(sql, 10, JobId(job));
+    assert_eq!(
+        run("SET search_path TO public", 870).await.status,
+        ExecutionStatus::Succeeded
+    );
+    let (before_epoch, original) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("idle probe");
+    let original = original.expect("read namespace");
+    assert_eq!(original.declared_path, "public");
+    assert_eq!(
+        original.relations["orders"]
+            .as_ref()
+            .expect("durable orders")
+            .relation
+            .schema,
+        "public"
+    );
+    assert_eq!(
+        original.relations["pg_class"]
+            .as_ref()
+            .expect("system relation")
+            .relation
+            .schema,
+        "pg_catalog"
+    );
+
+    assert_eq!(
+        run("CREATE TEMP TABLE orders (temp_marker integer)", 871)
+            .await
+            .status,
+        ExecutionStatus::Succeeded
+    );
+    let (temp_epoch, observed) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("idle probe");
+    let observed = observed.expect("read namespace with local temp table");
+    let temp = observed.relations["orders"].as_ref().expect("temp orders");
+    assert_ne!(temp_epoch, before_epoch);
+    assert_eq!(temp_epoch, session.user_sql_epoch());
+    assert!(temp.relation.schema.starts_with("pg_temp_"), "{temp:?}");
+    assert!(temp.selectable_columns.contains("temp_marker"));
+    assert!(!temp.selectable_columns.contains("order_id"));
+
+    assert_eq!(run("BEGIN", 872).await.status, ExecutionStatus::Succeeded);
+    assert_eq!(
+        run("SET LOCAL search_path TO pg_catalog, public", 873)
+            .await
+            .status,
+        ExecutionStatus::Succeeded
+    );
+    assert_eq!(
+        session.read_effective_namespace(&names).await,
+        Err(CatalogueDeferral::Transaction)
+    );
+    assert_eq!(
+        run("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", 874)
+            .await
+            .status,
+        ExecutionStatus::Succeeded
+    );
+    assert_eq!(
+        run("ROLLBACK", 875).await.status,
+        ExecutionStatus::Succeeded
+    );
+    let (_, restored) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("after rollback");
+    assert_eq!(
+        restored.expect("read restored setting").declared_path,
+        original.declared_path
+    );
+}
+
+#[tokio::test]
+async fn browsing_a_view_invalidates_the_observed_query_namespace() {
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    session
+        .client
+        .batch_execute(
+            "SET search_path TO public; \
+             CREATE TEMP VIEW namespace_browse_probe AS SELECT \
+             pg_catalog.set_config('search_path', 'pg_catalog, public', false) AS declared_path",
+        )
+        .await
+        .expect("create a session-local view that updates the declared path");
+    let schema: String = session
+        .client
+        .query_one(
+            "SELECT nspname::text FROM pg_catalog.pg_namespace \
+             WHERE oid = pg_catalog.pg_my_temp_schema()",
+            &[],
+        )
+        .await
+        .expect("read the actual temporary schema name")
+        .get(0);
+    let names = vec!["pg_class".to_owned()];
+    let (before_epoch, before) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("observe the initial namespace");
+    assert_eq!(before.expect("initial namespace").declared_path, "public");
+
+    let mut request = crate::crud::BrowseRequest::new(schema, "namespace_browse_probe");
+    request.pk_columns.push("declared_path".to_owned());
+    session
+        .browse_table_page(&request)
+        .await
+        .expect("evaluate the synthetic view through the data browser");
+
+    let (after_epoch, after) = session
+        .read_effective_namespace(&names)
+        .await
+        .expect("observe the changed namespace");
+    assert_ne!(before_epoch, after_epoch);
+    assert_eq!(after_epoch, session.user_sql_epoch());
+    assert_eq!(
+        after.expect("changed namespace").declared_path,
+        "pg_catalog, public"
+    );
 }
 
 #[tokio::test]

@@ -66,28 +66,35 @@ by source and column identity. Keep the analysis local to the editor buffer
 and snapshot, with the existing acceptance effects and undo step.
 [PostgreSQL 18 table expressions](https://www.postgresql.org/docs/18/queries-table-expressions.html)
 
-Observe effective namespace order from the backend that executes SQL. The
-object-tree metadata backend can have a different path and temporary schema.
-Use existing session observations where possible, validate startup, path
-changes and transaction rollback, and test shadowing by an earlier relation
-whose columns are unavailable. Preserve the original query outcome and the
-one local completion snapshot while resolving the relation.
+Observe the effective namespace on the query backend with `current_schemas(true)`.
+Rank matching `pg_class` entries by the returned schema order before checking
+relation kind or column privileges. Keep an earlier system, temporary,
+unreadable or unsupported winner in the result. Keep its structural columns
+for join analysis and offer columns only where the query role can read them.
+The observer batches known catalogue names and this backend's temporary names.
+On the two PostgreSQL 18.7 fixtures, ranking 10,000 synthetic missing names
+took 17.7 to 18.8 ms of server execution. The per-name `to_regclass` prototype
+took 338 to 347 ms for the same witness.
+[PostgreSQL search-path rules](https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-SEARCH-PATH)
 
-Read transaction state through Feature 001 T062's empty Query exchange.
-Isolate namespace reads from that exchange and from the user's first-query
-boundary. On PostgreSQL 18.7, a restricted role's `current_schemas` projection
-failed its transaction even inside a `CASE` guard. A successful `current_schemas`
-read consumed the first-query slot even after rollback to a savepoint. Keep
-unqualified completion unresolved until a safe observation proves the binding.
+Use Feature 001 T062's empty Query and Feature 012 T046's idle admission.
+On PostgreSQL 18.7 a successful `current_schemas` projection occupied the
+first-query slot even after rollback to a savepoint. The same projection could
+fail a transaction with restricted credentials. Observe only after an idle
+response under the query backend's SQL gate.
 
-PostgreSQL 18 reports changes to the `search_path` setting through
-`ParameterStatus`, including rollback. On PostgreSQL 18.7, `SHOW search_path`
-preserved the ability to set transaction isolation. Creating a temporary
-relation added an implicit namespace to the effective path and left the
-reported setting intact. Treat either setting observation as input to namespace
-resolution, including schema visibility and implicit namespaces. Verify the
-`SHOW` observation route on earlier supported servers.
-[PostgreSQL 18 parameter status](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-ASYNC)
+Mark old evidence stale at user SQL admission. The workbench observes after
+the gate is released and a short quiet period, and pauses observations during
+a watch. Accept a result only for the current connection, catalogue and SQL
+revision. A replaced observer lets admitted work drain through ReadyForQuery
+under the same gate, including when the projection fails. A Data Browser
+read uses the gate because a view or filter can change session state.
+The same observation updates the declared path in session details.
+Plain completion attempts an observation on explicit `\complete` when idle
+with a catalogue snapshot available, then waits for a new SQL revision before
+trying again. If the new revision changes the selected row while Enter is
+pending, draw the resulting menu or editor before another Enter can act.
+Column selection and editor undo use the local snapshots.
 
 Load the root tree and completion catalogue as one request. The runtime
 chooses an installed metadata session for the current connection generation

@@ -32,6 +32,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+mod namespace;
+
 /// How often the input thread checks whether it should stop.
 const INPUT_POLL: Duration = Duration::from_millis(100);
 
@@ -856,6 +858,7 @@ async fn event_loop(
     let mut watch_next_at: Option<(u64, u64, tokio::time::Instant)> = None;
     let active_bench_cancel: ActiveBenchCancel = Arc::new(std::sync::Mutex::new(None));
     let mut active_workbench_cancel = None;
+    let mut namespace_observer: Option<namespace::NamespaceObserver> = None;
 
     loop {
         for (index,pending) in pending_installs.iter_mut().enumerate() {
@@ -929,8 +932,22 @@ async fn event_loop(
         }
         let motion_frame = matches!(message, Message::MotionFrame { .. });
         poll_notice_sources(&mut model,&session,&metadata).await;
+        let namespace_epoch = namespace_observer
+            .as_mut()
+            .and_then(namespace::NamespaceObserver::changed_epoch);
+        let repaint_completion = namespace_epoch
+            .is_some_and(|epoch| update_epoch_before_input(&mut model, epoch, &message));
         let had_recovery_banner = model.recovery_banner.is_some();
-        let effects = reduce_terminal_input(&terminal, &mut model, message)?;
+        let effects = if repaint_completion {
+            // Enter belongs to the previous frame. The normal draw below
+            // observes terminal geometry and paints the new completion state.
+            Vec::new()
+        } else {
+            reduce_terminal_input(&terminal, &mut model, message)?
+        };
+        if let Some(observer) = &namespace_observer {
+            observer.set_watching(model.watch.is_some());
+        }
         // Start or stop motion frames before any effect is awaited, so a slow
         // effect cannot collect frames for a transition that already settled.
         sync_ticker(&motion_activity, model.is_in_motion());
@@ -965,6 +982,7 @@ async fn event_loop(
                     // 002; the initial connect is started above.
                 }
                 Effect::Reconnect { password } => {
+                    namespace_observer = None;
                     // The password goes straight into a connection attempt and
                     // is dropped with it. Nothing keeps it: not the model, not
                     // configuration, not the history.
@@ -987,6 +1005,7 @@ async fn event_loop(
                 }
                 Effect::ConnectProfile { profile } => {
                     active_workbench_cancel = None;
+                    namespace_observer = None;
                     *active_bench_cancel
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -1119,6 +1138,28 @@ async fn event_loop(
                         CatalogueRoute::new(&session, &metadata, &connection_generation),
                         request,
                     );
+                }
+                Effect::ObserveEffectiveNamespace { request, names } => {
+                    let generation = connection_generation.load(std::sync::atomic::Ordering::SeqCst);
+                    let opened = session.read().await.clone();
+                    namespace_observer = opened
+                        .filter(|opened| {
+                            opened.generation == generation
+                                && !opened.retired.load(std::sync::atomic::Ordering::SeqCst)
+                        })
+                        .map(|opened| {
+                            namespace::NamespaceObserver::start(
+                                tx.clone(),
+                                ConnectionScope {
+                                    generation: Arc::clone(&connection_generation),
+                                    request: generation,
+                                },
+                                opened,
+                                request,
+                                names,
+                                model.watch.is_some(),
+                            )
+                        });
                 }
                 Effect::LoadMetadata {
                     request,
@@ -1851,6 +1892,29 @@ fn spawn_motion_ticker(
             }
         }
     });
+}
+
+/// Returns whether Enter needs a new frame before it can act on completion.
+fn update_epoch_before_input(model: &mut Model, epoch: u64, input: &Message) -> bool {
+    let previous = matches!(input, Message::Action(crate::app::Action::Activate))
+        .then(|| completion_selection(model));
+    update(model, Message::UserSqlEpoch(epoch));
+    previous.is_some_and(|selection| selection != completion_selection(model))
+}
+
+fn completion_selection(
+    model: &Model,
+) -> Option<(
+    usize,
+    Option<crate::query::completion::Candidate>,
+    std::ops::Range<usize>,
+)> {
+    let menu = model.completion.menu.as_ref()?;
+    Some((
+        menu.selected,
+        menu.selected_candidate().cloned(),
+        menu.result.replacement.clone(),
+    ))
 }
 
 fn reduce_terminal_input<B: ratatui::backend::Backend>(

@@ -195,12 +195,13 @@ explicit rather than per-keystroke.
 - [x] T042 Refuse to guess between same-named relations when binding is
   ambiguous. Verify the qualification hint and successful explicit selection
   through the live plain client and the full local gates.
-- [ ] T043 Bind unqualified names using server-observed effective namespace
+- [x] T043 Bind unqualified names using server-observed effective namespace
   order from the query backend. Preserve metadata isolation and keep
   observation outside key handling and query outcome handling.
-- [ ] T044 Exercise startup and live path changes, `SET LOCAL` and rollback,
+- [x] T044 Exercise startup and live path changes, `SET LOCAL` and rollback,
   and implicit namespace shadowing with distinct disposable relations through
-  the workbench and plain mode.
+  the workbench and plain mode. Cover observer retirement, queued cancellation,
+  Data Browser invalidation and Enter during completion refresh.
 - [x] T045 Insert the selected source for duplicate `JOIN ... ON` columns and
   preserve merged `USING` and `NATURAL` columns. Verify quoted qualifiers,
   join-list context, catalogue refresh, plain numbered choices and one-step
@@ -215,6 +216,7 @@ explicit rather than per-keystroke.
 [Column binding verification](../../docs/status.md#column-completion-follows-the-named-relation-012---4-december-2026)
 [Join completion verification](../../docs/status.md#join-completion-inserts-the-selected-source-012-t045---4-december-2026)
 [Transaction-safe catalogue verification](../../docs/status.md#catalogue-reads-preserve-transaction-setup-012-t046---4-december-2026)
+[Effective namespace verification](../../docs/status.md#completion-follows-the-query-backends-schema-order-012-t043t044---4-december-2026)
 
 ## Dependencies and execution order
 

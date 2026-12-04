@@ -163,12 +163,14 @@ Principle I, applied to the one feature most tempted to bluff.
   comments cannot change the binding. A CTE shadows a same-named unqualified
   relation. Treat a schema-qualified column reference as a reference to the
   named unaliased relation.
-- **FR-1214**: Unqualified relations with duplicate names MUST be resolved
-  using effective namespace evidence from the query backend. Acquire and
-  update that evidence outside key handling. Until an identity can be proven
-  from the available snapshot, omit the ambiguous columns and show how to
-  qualify the relation. Observation MUST preserve the user's transaction setup,
-  state and statement outcomes.
+- **FR-1214**: Unqualified relation names MUST bind using effective namespace
+  evidence from the query backend. This covers implicit system and temporary
+  schemas, including an earlier winner whose columns are unavailable. Acquire
+  and update workbench evidence outside key handling. Until an identity can be
+  proven, withhold the unqualified columns and show how to qualify the relation.
+  Observation MUST preserve the user's transaction setup, state and statement
+  outcomes. If invalidation changes or closes the current completion selection
+  as Enter arrives, the workbench MUST redraw before a later Enter can act.
 - **FR-1215**: For a duplicate column in a join expression, each proven
   source choice MUST display and insert its valid qualified reference. A
   proven `USING` or `NATURAL` merge MUST offer the merged output as one choice

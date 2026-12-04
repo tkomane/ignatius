@@ -845,3 +845,170 @@ fn join_completion_keeps_sampled_sources_and_bounds_the_visible_list() {
     assert_eq!(result.candidates.len(), MAX_VISIBLE_CANDIDATES);
     assert_eq!(result.candidates[0].insert_text, r#""s000"."shared_id""#);
 }
+
+fn namespace_for(relations: &[(&str, &str, &[&str])]) -> EffectiveNamespace {
+    let mut winners = std::collections::BTreeMap::new();
+    for (schema, name, columns) in relations {
+        let relation = CatalogRelation {
+            schema: (*schema).into(),
+            name: (*name).into(),
+            columns: columns
+                .iter()
+                .map(|column| CatalogColumn {
+                    name: (*column).into(),
+                    data_type: "text".into(),
+                })
+                .collect(),
+        };
+        winners.insert(
+            (*name).into(),
+            Some(NamespaceRelation {
+                selectable_columns: relation
+                    .columns
+                    .iter()
+                    .map(|column| column.name.clone())
+                    .collect(),
+                relation,
+            }),
+        );
+    }
+    EffectiveNamespace {
+        declared_path: "public".into(),
+        relations: winners,
+    }
+}
+
+#[test]
+fn namespace_binding_uses_the_server_winner_even_when_catalogue_order_is_reversed() {
+    let catalog = CompletionCatalog {
+        relations: vec![
+            CatalogRelation {
+                schema: "first".into(),
+                name: "orders".into(),
+                columns: vec![CatalogColumn {
+                    name: "first_only".into(),
+                    data_type: "text".into(),
+                }],
+            },
+            CatalogRelation {
+                schema: "second".into(),
+                name: "orders".into(),
+                columns: vec![CatalogColumn {
+                    name: "second_only".into(),
+                    data_type: "text".into(),
+                }],
+            },
+        ],
+        ..CompletionCatalog::default()
+    };
+    let namespace = namespace_for(&[("second", "orders", &["second_only"])]);
+    let sql = "SELECT * FROM orders WHERE second_";
+    let result = complete_with_namespace(sql, sql.len(), Some(&catalog), None, Some(&namespace));
+    assert_eq!(inserted_columns(&result), ["\"second_only\""]);
+}
+
+#[test]
+fn namespace_binding_keeps_implicit_temp_shadow_and_fails_closed_without_proof() {
+    let catalog = CompletionCatalog {
+        relations: vec![CatalogRelation {
+            schema: "public".into(),
+            name: "items".into(),
+            columns: vec![CatalogColumn {
+                name: "public_only".into(),
+                data_type: "text".into(),
+            }],
+        }],
+        ..CompletionCatalog::default()
+    };
+    let namespace = namespace_for(&[("pg_temp_7", "items", &["temp_only"])]);
+    let mut temp_catalog = catalog.clone();
+    temp_catalog.relations.push(CatalogRelation {
+        schema: "pg_temp_7".into(),
+        name: "items".into(),
+        columns: vec![CatalogColumn {
+            name: "temp_only".into(),
+            data_type: "text".into(),
+        }],
+    });
+    let sql = "SELECT * FROM items WHERE temp_";
+    let result =
+        complete_with_namespace(sql, sql.len(), Some(&temp_catalog), None, Some(&namespace));
+    assert_eq!(inserted_columns(&result), ["\"temp_only\""]);
+
+    let unknown = EffectiveNamespace {
+        declared_path: "public".into(),
+        relations: std::collections::BTreeMap::new(),
+    };
+    let sql = "SELECT * FROM items WHERE public_";
+    let result = complete_with_namespace(sql, sql.len(), Some(&catalog), None, Some(&unknown));
+    assert!(inserted_columns(&result).is_empty(), "{result:?}");
+}
+
+#[test]
+fn namespace_binding_does_not_make_unselectable_join_columns_unique() {
+    let relations = [
+        CatalogRelation {
+            schema: "public".into(),
+            name: "left_items".into(),
+            columns: vec![
+                CatalogColumn {
+                    name: "shared_id".into(),
+                    data_type: "int".into(),
+                },
+                CatalogColumn {
+                    name: "left_only".into(),
+                    data_type: "text".into(),
+                },
+            ],
+        },
+        CatalogRelation {
+            schema: "public".into(),
+            name: "right_items".into(),
+            columns: vec![
+                CatalogColumn {
+                    name: "shared_id".into(),
+                    data_type: "int".into(),
+                },
+                CatalogColumn {
+                    name: "right_only".into(),
+                    data_type: "text".into(),
+                },
+            ],
+        },
+    ];
+    let catalog = CompletionCatalog {
+        relations: relations.to_vec(),
+        ..CompletionCatalog::default()
+    };
+    let mut namespace = namespace_for(&[
+        ("public", "left_items", &["shared_id", "left_only"]),
+        ("public", "right_items", &["shared_id", "right_only"]),
+    ]);
+    namespace
+        .relations
+        .get_mut("left_items")
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .selectable_columns
+        .remove("shared_id");
+    let sql = "SELECT * FROM left_items l JOIN right_items r ON shared_id = 1";
+    let result = complete_with_namespace(
+        sql,
+        sql.find("shared_id").unwrap() + "shared_".len(),
+        Some(&catalog),
+        None,
+        Some(&namespace),
+    );
+    assert_eq!(inserted_columns(&result), ["\"r\".\"shared_id\""]);
+
+    let sql = "SELECT shared_id FROM left_items NATURAL FULL JOIN right_items";
+    let result = complete_with_namespace(
+        sql,
+        "SELECT shared_".len(),
+        Some(&catalog),
+        None,
+        Some(&namespace),
+    );
+    assert!(inserted_columns(&result).is_empty(), "{result:?}");
+}
