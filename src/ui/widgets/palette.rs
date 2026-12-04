@@ -1,6 +1,6 @@
 use super::{
     Region, hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
-    painted_width,
+    painted_width, wrap_review_text,
 };
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
@@ -8,7 +8,7 @@ use crate::app::palette::{
     Palette, PaletteCommand, PaletteEntry, PsqlEditBlock, Purpose, theme_family_label,
 };
 use crate::config::ThemeChoice;
-use crate::query::value::{display_width, sanitize_for_display, truncate_to_width, wrap_to_width};
+use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::Presentation;
@@ -86,7 +86,7 @@ fn palette_row_layout(
 
 fn saved_removal_lines(palette: &Palette, box_area: Rect) -> Option<Vec<String>> {
     let name = palette.context_note.as_deref()?;
-    let lines = wrap_to_width(name, usize::from(box_area.width.saturating_sub(3)));
+    let lines = wrap_review_text(name, usize::from(box_area.width.saturating_sub(3)));
     (!lines.is_empty() && lines.len() <= usize::from(box_area.height.saturating_sub(5)))
         .then_some(lines)
 }
@@ -219,7 +219,7 @@ fn psql_removal_layout(
     if command_width == 0 || bounds.height <= CHROME_ROWS {
         return None;
     }
-    let lines = wrap_to_width(&format!("Command  {directive}"), usize::from(command_width));
+    let lines = wrap_review_text(&format!("Command  {directive}"), usize::from(command_width));
     let required = u16::try_from(lines.len())
         .unwrap_or(u16::MAX)
         .saturating_add(CHROME_ROWS);

@@ -58,6 +58,9 @@
 - [x] T025 Keep the active Close key visible in Prepare at 40x8. Verify a shorter
   configured alias, a long border fallback, a footer notice and no-match
   filtering. Press the advertised keys and confirm the draft survives.
+- [x] T026 Render the full removal target using actual cell widths. Verify
+  that compact command review waits for the last row, Undo restores text
+  and caret, and saved-query and snippet Move wait for all filename rows to fit.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -76,3 +79,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Named prompt key verification](../../docs/status.md#named-prompt-keys-076-t023---4-december-2026)
 [Compact saved-query verification](../../docs/status.md#compact-saved-query-choices-076-t024---4-december-2026)
 [Prepare dismissal verification](../../docs/status.md#prepare-dismissal-at-40x8-076-t025---4-december-2026)
+[Complete removal review verification](../../docs/status.md#complete-removal-reviews-076-t026---4-december-2026)

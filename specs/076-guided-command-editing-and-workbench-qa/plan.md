@@ -14,6 +14,12 @@
    action are visible. If activation first observes a resize, draw the new
    review before accepting another activation. Map the caret through the
    removed span as part of the existing undoable edit.
+   Wrap command, saved-query and snippet removal targets by the cells the
+   renderer actually paints. Spell out a grapheme in Unicode escapes when
+   it has no cells or cannot fit one row. Use the wrapped command rows for
+   the scroll and accept gate, and require room for all filename rows before
+   offering Move. Verify the compact gates, the editor undo and the
+   recoverable file moves.
    Use the same match window for drawing and hit testing regular palettes.
    Retain the window when a visible match receives a click. Move up to three
    matches per wheel notch, limited by the drawn list height. Preserve the

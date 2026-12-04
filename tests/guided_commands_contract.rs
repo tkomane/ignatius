@@ -890,6 +890,78 @@ fn wrapped_saved_query_review_waits_for_the_exact_target_and_move_key() {
 }
 
 #[test]
+fn halfwidth_saved_query_removal_requires_the_full_filename() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const REVIEW: &str = "Review saved query removal";
+    const HIDDEN: &str = "Resize to see the full filename";
+    const CLOSE: &str = "[Esc] Close";
+    const MOVE: &str = "[Enter] Move";
+    const SUFFIX: &str = "_west.sql";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    let stem = "\u{ff76}\u{ff9e}".repeat(18);
+    let collection = root.path().join("config/queries").join(&stem);
+    fs::create_dir_all(&collection).unwrap();
+    let filename = format!("{stem}{SUFFIX}");
+    let source = collection.join(&filename);
+    let recovery = collection.join(format!("{filename}.removed"));
+    let original = b"SELECT 2 AS halfwidth_review;\r\n";
+    fs::write(&source, original).unwrap();
+
+    pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+    pty.choose_action("Remove saved query");
+    pty.expect_screen(
+        &[
+            "Choose a file to review",
+            "1 match",
+            "Query:",
+            "SELECT 2 AS halfwidth_review",
+        ],
+        &[],
+    );
+    pty.send(b"\r");
+    pty.expect_screen(&[REVIEW, "Selected file  "], &[]);
+
+    pty.resize("40", "8");
+    pty.expect_screen_at(COMPACT, &[REVIEW, HIDDEN, CLOSE, "[Enter] Keep"], &[MOVE]);
+    pty.send(b"\x1b[B");
+    pty.expect_screen_at(COMPACT, &[REVIEW, HIDDEN, CLOSE], &["[Enter] Keep", MOVE]);
+    // A subsequent Up repaint confirms that the refused Enter was handled.
+    pty.send(b"\r\x1b[A");
+    pty.expect_screen_at(COMPACT, &[REVIEW, HIDDEN, CLOSE, "[Enter] Keep"], &[MOVE]);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(!recovery.try_exists().unwrap());
+    pty.send(b"\x1b[B");
+    pty.expect_screen_at(COMPACT, &[REVIEW, HIDDEN, CLOSE], &["[Enter] Keep", MOVE]);
+
+    pty.resize("120", "32");
+    let visible = pty.expect_screen(&[REVIEW, "Selected file  ", "Move "], &[HIDDEN]);
+    let title = visible.lines().find(|line| line.contains(REVIEW)).unwrap();
+    let left = title.find("+ Review saved query removal").unwrap();
+    let right = left + 1 + title[left + 1..].find('+').unwrap();
+    // The suffix can straddle two review rows. Check the ASCII characters in
+    // the target area, independent of how the screen replay represents katakana.
+    let target: String = visible
+        .lines()
+        .skip_while(|line| !line.contains("Selected file  "))
+        .take_while(|line| !line.contains("Keep "))
+        .flat_map(|line| line.chars().skip(left + 1).take(right - left - 1))
+        .filter(char::is_ascii_graphic)
+        .collect();
+    assert!(
+        target.ends_with(SUFFIX),
+        "reviewed suffix is missing: {visible}"
+    );
+
+    pty.send(b"\r");
+    pty.expect_screen(&["Saved query moved to"], &[REVIEW]);
+    assert!(!source.try_exists().unwrap());
+    assert_eq!(fs::read(&recovery).unwrap(), original);
+    pty.quit_with_mouse(false);
+}
+
+#[test]
 fn compact_saved_query_review_responds_to_clicking_close() {
     const COMPACT: (usize, usize) = (40, 8);
     const CLOSE: &str = "[Esc] Close";

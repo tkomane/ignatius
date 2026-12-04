@@ -48,6 +48,43 @@ pub(crate) fn painted_width(text: &str) -> usize {
         .sum()
 }
 
+/// Wraps a sanitized removal target using the same graphemes and cells as Paragraph.
+fn wrap_review_text(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    let mut push = |text: &str, cells| {
+        if used + cells > width {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        line.push_str(text);
+        used += cells;
+    };
+    let span = Span::raw(text);
+    for grapheme in span.styled_graphemes(Style::default()) {
+        let symbol = grapheme.symbol;
+        // Ratatui narrows its width counters to u16.
+        if symbol.len() <= usize::from(u16::MAX) {
+            let cells = usize::from(symbol.cell_width());
+            if cells > 0 && cells <= width {
+                push(symbol, cells);
+                continue;
+            }
+        }
+        // Spell out a grapheme the review cannot paint as one unit.
+        let mut encoded = [0; 4];
+        for ascii in symbol.chars().flat_map(char::escape_unicode) {
+            push(ascii.encode_utf8(&mut encoded), 1);
+        }
+    }
+    lines.push(line);
+    lines
+}
+
 /// A visible text cursor that belongs to the selected glyph tier.
 pub(crate) fn input_cursor(presentation: &Presentation) -> &'static str {
     if presentation.glyphs.is_ascii() {
