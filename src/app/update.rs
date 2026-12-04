@@ -121,6 +121,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
         Message::Resized(columns, rows) => {
             let was_dragging = model.mouse.drag.take().is_some();
             model.mouse.last_click = None;
+            let too_small = !crate::ui::layout::usable_terminal_size(columns, rows);
             if model.size != (columns, rows) {
                 model.size = (columns, rows);
                 model.review_scroll = 0;
@@ -131,6 +132,11 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 if let Some(details) = model.notice_details.as_mut() {
                     details.scroll = 0;
                 }
+            }
+            if too_small {
+                // The minimum-size warning replaces the workbench, so do not
+                // retain a hidden chord owner across the unsupported viewport.
+                model.prefix_pending = false;
             }
             if was_dragging {
                 clamp_splits(model);
@@ -2072,6 +2078,11 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     model.layout_notice = None;
     model.buffer_notice = None;
     model.find_notice = None;
+    if action == Action::BeginPrefix
+        && !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+    {
+        return Vec::new();
+    }
     // Reshaping a pane must not dismiss an input owner and act underneath it.
     if (model.help_open || pane_input_owned(model))
         && matches!(

@@ -6444,6 +6444,66 @@ fn a_chord_shows_its_continuations_and_the_next_key_ends_it() {
 }
 
 #[test]
+fn too_small_resize_cancels_chords_and_allows_a_fresh_one_after_growth() {
+    let mut model = connected();
+    model.size = (40, 8);
+    update(&mut model, Message::Action(Action::BeginPrefix));
+    assert!(model.prefix_pending);
+
+    update(
+        &mut model,
+        Message::InputAtSize {
+            action: Action::BeginPrefix,
+            columns: 30,
+            rows: 6,
+        },
+    );
+    assert!(
+        !model.prefix_pending,
+        "unsupported viewport must not hide a chord"
+    );
+
+    update(&mut model, Message::Resized(40, 8));
+    model.editor.set_text("SELECT ");
+    update(&mut model, Message::Action(Action::Insert('b')));
+    assert_eq!(model.editor.text(), "SELECT b");
+    update(&mut model, Message::Action(Action::BeginPrefix));
+    assert!(
+        model.prefix_pending,
+        "the chord can be armed after recovery"
+    );
+    update(&mut model, Message::Action(Action::Insert('z')));
+    assert!(
+        !model.prefix_pending,
+        "the ordinary continuation still resolves"
+    );
+}
+
+#[test]
+fn too_small_viewport_refuses_to_arm_a_new_chord_without_swallowing_text() {
+    let mut model = connected();
+    model.size = (30, 6);
+    model.editor.set_text("SELECT ");
+
+    update(&mut model, Message::Action(Action::BeginPrefix));
+    assert!(!model.prefix_pending);
+    update(&mut model, Message::Action(Action::Insert('x')));
+    assert_eq!(model.editor.text(), "SELECT x");
+
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(
+        !model.prefix_pending,
+        "Escape remains an ordinary dismissal"
+    );
+
+    let mut quit_model = connected();
+    quit_model.size = (30, 6);
+    let effects = update(&mut quit_model, Message::Action(Action::Quit));
+    assert_eq!(effects, vec![Effect::Quit]);
+    assert!(quit_model.should_quit);
+}
+
+#[test]
 fn a_pending_chord_swallows_the_next_key_instead_of_typing_it() {
     let mut model = with_tree();
     model.focus = Focus::Editor;

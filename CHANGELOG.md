@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed the chord guide covering the resize warning. The warning now shows
+  the usable 40x8 minimum.
 - Fixed shared-connection catalogue reads consuming the first statement after
   `BEGIN`. A deferred reload keeps the previous completion snapshot available.
 - Fixed quitting with a single `Ctrl+Q` while the chord guide is open.

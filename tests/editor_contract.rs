@@ -200,7 +200,7 @@ fn wait_for_editor_frame(
     expected: &str,
     ready: impl Fn(&str) -> bool,
 ) -> io::Result<()> {
-    wait_for_editor_frame_at_size(child, display, (100, 30), expected, ready)
+    wait_for_editor_frame_at_size(child, display, (100, 30), None, expected, ready)
 }
 
 #[cfg(unix)]
@@ -208,6 +208,7 @@ fn wait_for_editor_frame_at_size(
     child: &mut Child,
     display: &Path,
     (columns, rows): (usize, usize),
+    draw_after: Option<usize>,
     expected: &str,
     ready: impl Fn(&str) -> bool,
 ) -> io::Result<()> {
@@ -219,9 +220,19 @@ fn wait_for_editor_frame_at_size(
             )));
         }
         let display = std::fs::read(display)?;
+        // The warning hides the cursor on every draw, including when its text
+        // is unchanged. Wait for the post-input draw before resizing again.
+        const CURSOR_HIDDEN: &[u8] = b"\x1b[?25l";
+        let drew_frame = draw_after.is_none_or(|offset| {
+            display.get(offset..).is_some_and(|bytes| {
+                bytes
+                    .windows(CURSOR_HIDDEN.len())
+                    .any(|window| window == CURSOR_HIDDEN)
+            })
+        });
         let screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&display), columns, rows);
         let rendered = screen.join("\n");
-        if ready(&rendered) {
+        if drew_frame && ready(&rendered) {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -481,7 +492,13 @@ fn resize_editor_pty(tty_record: &Path, columns: &str, rows: &str) -> io::Result
 fn drive_hidden_completion(child: &mut Child, display: &Path, tty_record: &Path) -> io::Result<()> {
     const TOO_SMALL: (usize, usize) = (30, 6);
     const SMALL_FRAME: &str = "Terminal too small";
-    const GUIDE: &str = "Ctrl+K then";
+    let warning = |screen: &str| {
+        screen.contains(SMALL_FRAME)
+            && screen.contains("Now 30x6, need 40x8")
+            && screen.contains("Run: ignatius query")
+            && !screen.contains("Ctrl+K then")
+            && !screen.contains("> SELECT ")
+    };
     let selected = |screen: &str| {
         screen.contains(" 1 |SEL ")
             && screen.contains("line 1, column 4")
@@ -494,19 +511,29 @@ fn drive_hidden_completion(child: &mut Child, display: &Path, tty_record: &Path)
     wait_for_editor_frame(child, display, "the selected SELECT candidate", selected)?;
 
     resize_editor_pty(tty_record, "30", "6")?;
-    wait_for_editor_frame_at_size(child, display, TOO_SMALL, "the small viewport", |screen| {
-        screen.contains(SMALL_FRAME) && !screen.contains("> SELECT ")
-    })?;
-    // The chord guide acknowledges input after Enter arrives. Escape closes
-    // the guide without closing the completion underneath.
-    send_editor_keys(child, b"\r\x0b")?;
-    wait_for_editor_frame_at_size(child, display, TOO_SMALL, "the chord guide", |screen| {
-        screen.contains(GUIDE)
-    })?;
-    send_editor_keys(child, b"\x1b")?;
-    wait_for_editor_frame_at_size(child, display, TOO_SMALL, "the dismissed guide", |screen| {
-        screen.contains(SMALL_FRAME) && !screen.contains(GUIDE)
-    })?;
+    wait_for_editor_frame_at_size(
+        child,
+        display,
+        TOO_SMALL,
+        None,
+        "the small viewport",
+        warning,
+    )?;
+    for (key, expected) in [
+        (b"\r", "the warning after Enter"),
+        (b"\x0b", "the warning after Ctrl+K"),
+    ] {
+        let draw_after = std::fs::read(display)?.len();
+        send_editor_keys(child, key)?;
+        wait_for_editor_frame_at_size(
+            child,
+            display,
+            TOO_SMALL,
+            Some(draw_after),
+            expected,
+            warning,
+        )?;
+    }
 
     resize_editor_pty(tty_record, "100", "30")?;
     wait_for_editor_frame(
@@ -538,5 +565,8 @@ fn drive_hidden_completion(child: &mut Child, display: &Path, tty_record: &Path)
 #[cfg(unix)]
 #[test]
 fn a_real_pty_can_accept_completion_only_while_the_candidate_is_visible() {
-    let _ = run_editor_in_pty(Some("[ui]\ncompletion = false\n"), drive_hidden_completion);
+    let _ = run_editor_in_pty(
+        Some("[ui]\ncompletion = false\nreduced-motion = true\n"),
+        drive_hidden_completion,
+    );
 }

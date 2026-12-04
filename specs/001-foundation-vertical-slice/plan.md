@@ -168,6 +168,7 @@ existing hosted Unix-socket fixture.
 | UX-004 | `ui::layout::tests::a_production_connection_is_unmistakable_without_colour`, `every_theme_and_colour_mode_renders_the_same_meaning` |
 | UX-005 | `cli::interactive::tests::the_starter_buffer_is_useful_and_names_the_run_key`, `ui::layout::tests::an_empty_state_says_what_to_do_next` |
 | UX-006 | `query::value::tests::null_is_distinguishable_from_empty_string_and_from_the_text_null`, `postgres_integration::null_is_distinguishable_from_an_empty_string_over_the_wire` |
+| UX-008 | `app::update::tests::too_small_resize_cancels_chords_and_allows_a_fresh_one_after_growth`, `ui::layout::tests::a_stale_pending_chord_cannot_cover_the_too_small_warning`, `editor_contract::a_real_pty_can_accept_completion_only_while_the_candidate_is_visible` |
 | SEC-001 | `diagnostics::redaction::tests::*` (10 tests), `cli_contract::secrets_never_appear_in_output_even_when_the_connection_fails`, `postgres_integration::a_wrong_password_is_reported_as_authentication_not_as_a_generic_failure` |
 | SEC-002 | `postgres_integration::requiring_tls_against_a_server_without_it_fails_rather_than_downgrading`, `postgres::error::tests::tls_advice_never_suggests_connecting_without_tls_when_it_was_required` |
 | SEC-003 | `postgres_integration::the_session_reports_what_the_server_says_about_itself`, `postgres::tls::tests::an_unconfirmable_tls_state_is_reported_as_unknown_not_as_encrypted` |
@@ -466,3 +467,12 @@ Clear the pending chord and send the quit action through ordinary input
 dispatch. The revealed overlay keeps its normal quit handling, and Escape
 still dismisses the chord. In an isolated Unix PTY, wait for the chord guide
 to render, send the quit key once, and check exit and terminal restoration.
+
+## Chords below the usable terminal size
+
+Use the same width and height checks for layout and chord admission. Clear the
+pending chord when either dimension falls below the usable minimum, including
+geometry observed with an input event. Keep the renderer from painting a
+stale chord over the size warning. Print the usable minimum from the same
+constants. Verify the transition with actual resize and key events in a PTY,
+including resumed typing, a fresh chord, and a single quit below the minimum.

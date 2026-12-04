@@ -179,6 +179,10 @@ assert the exit code for both success and failure.
   This covers clipboard, generated UPDATE, production-run, EXPLAIN ANALYZE
   and named-parameter surfaces. Feature 018 T037-T040 track the shared repair;
   existing typed-name, identity and one-shot effect guards still apply.
+- **UX-008**: Below 40 columns or 8 rows, the workbench's size warning MUST
+  report the current dimensions, the usable minimum and `ignatius query`.
+  The chord guide MUST close on shrinking below that minimum. It can be armed
+  again after resizing, and the configured quit action remains available.
 
 ### Security
 

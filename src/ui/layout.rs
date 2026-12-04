@@ -60,10 +60,16 @@ pub enum LayoutMode {
     TooSmall,
 }
 
+/// Whether the terminal can show the smallest supported workbench.
+#[must_use]
+pub(crate) const fn usable_terminal_size(columns: u16, rows: u16) -> bool {
+    columns >= super::USABLE_COLUMNS && rows >= super::USABLE_ROWS
+}
+
 /// Chooses a layout for the available space.
 #[must_use]
 pub const fn layout_mode(area: Rect) -> LayoutMode {
-    if area.width < super::USABLE_COLUMNS || area.height < super::USABLE_ROWS {
+    if !usable_terminal_size(area.width, area.height) {
         LayoutMode::TooSmall
     } else if area.width < super::MIN_COLUMNS || area.height < super::MIN_ROWS {
         LayoutMode::Compact
@@ -476,7 +482,7 @@ fn render_overlays(
             render_connection_details(model, presentation, area, b);
         });
     }
-    if model.prefix_pending {
+    if model.prefix_pending && layout_mode(area) != LayoutMode::TooSmall {
         render_layer(false, &mut |b| {
             render_chords(keymap, presentation, area, b);
         });
@@ -969,8 +975,8 @@ fn render_too_small(presentation: &Presentation, area: Rect, buf: &mut Buffer) {
             "Now {}x{}, need {}x{}",
             area.width,
             area.height,
-            super::MIN_COLUMNS,
-            super::MIN_ROWS
+            super::USABLE_COLUMNS,
+            super::USABLE_ROWS
         )),
         Line::from(format!("Run: {} query", crate::branding::BINARY_NAME)),
     ];

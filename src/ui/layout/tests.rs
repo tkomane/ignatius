@@ -3469,11 +3469,26 @@ fn a_tiny_terminal_explains_itself_and_offers_a_way_out() {
     let model = connected_model(Environment::Local);
     let text = render_to_string(&model, &Keymap::new(), &rich(), 30, 6);
     assert!(text.contains("Terminal too small"), "{text}");
-    assert!(text.contains("80x24"), "the minimum is stated");
+    assert!(text.contains("40x8"), "the usable minimum is stated");
     assert!(text.contains("30x6"), "the current size is stated");
     assert!(
         text.contains("ignatius query"),
         "a line-oriented route is offered"
+    );
+}
+
+#[test]
+fn a_stale_pending_chord_cannot_cover_the_too_small_warning() {
+    let mut model = connected_model(Environment::Local);
+    model.prefix_pending = true;
+    let text = render_to_string(&model, &Keymap::new(), &rich(), 30, 6);
+
+    assert!(text.contains("Terminal too small"), "{text}");
+    assert!(text.contains("Now 30x6, need 40x8"), "{text}");
+    assert!(text.contains("Run: ignatius query"), "{text}");
+    assert!(
+        !text.contains("then"),
+        "the hidden chord must not paint over warning: {text}"
     );
 }
 

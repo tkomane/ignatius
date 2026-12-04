@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keep the resize warning visible (`001` T064) - 4 December 2026
+
+- The catalogue candidate from PR #226 reproduced a hidden chord at 30x6.
+  A pending guide covered the warning after shrinking, and pressing `Ctrl+K`
+  again at 30x6 also covered it. The warning reported 80x24 for the full layout.
+- The resize warning now reports the 40x8 usable minimum and shows
+  `ignatius query`. Shrinking clears the pending chord. The guide can be opened
+  again after widening, and the quit key remains available throughout.
+- An offline macOS arm64 PTY kept all three warning lines visible, resumed
+  typing after widening, opened a fresh guide at 40x8, and exited on one
+  `Ctrl+Q` at 30x6. The terminal restored cursor, mouse, bracketed paste and
+  alternate-screen modes. The editor PTY contract also checked that Enter
+  accepts a completion only once its candidate is visible.
+  [Foundation tasks](../specs/001-foundation-vertical-slice/tasks.md)
+
 ## Catalogue reads preserve transaction setup (`012` T046) - 4 December 2026
 
 - On `da27b5e`, cold plain completion and a workbench reload on a shared
