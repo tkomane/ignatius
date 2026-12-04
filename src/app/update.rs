@@ -7137,6 +7137,8 @@ fn handle_mouse(
             Vec::new()
         }
         Some(Region::Header | Region::Footer | Region::CompletionChrome { .. }) => Vec::new(),
+        Some(Region::PaletteOpen) => apply_action(model, Action::OpenPalette),
+        Some(Region::PaletteDismiss) => apply_action(model, Action::Dismiss),
         Some(Region::EditorGutter { .. } | Region::ResultsScrollbar) | None => {
             if let Some(pane) = pane_at(model, area, column, row) {
                 model.prefix_pending = false;

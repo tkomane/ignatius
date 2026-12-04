@@ -34,10 +34,11 @@ use crate::query::value::display_width;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::{LayoutMode, Presentation, layout_mode, pane_geometry};
 use crate::ui::theme::Token;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Block;
+use ratatui::widgets::{Block, Paragraph, Widget};
 
 /// A visible text cursor that belongs to the selected glyph tier.
 pub(crate) fn input_cursor(presentation: &Presentation) -> &'static str {
@@ -274,6 +275,17 @@ pub(crate) fn overlay_block_line(
         .style(presentation.theme.surface(Token::SurfaceOverlay))
 }
 
+pub(crate) fn render_pointer_button(
+    label: &'static str,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    Paragraph::new(label)
+        .style(presentation.theme.keycap(Token::Focus))
+        .render(area, buf);
+}
+
 fn bordered_line_block_with_style(
     title: Line<'static>,
     focused: bool,
@@ -408,6 +420,10 @@ pub enum Region {
     Header,
     /// The status footer row.
     Footer,
+    /// The command palette control in the workbench header.
+    PaletteOpen,
+    /// The Close or Keep control in an open palette.
+    PaletteDismiss,
     /// One row of the object tree.
     SidebarRow {
         /// Zero-based index within the tree's visible rows.
@@ -488,6 +504,7 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
     // first, in the same order `layout::render` draws them, so a click resolves
     // to the region a user can actually see.
     if model.password_prompt.is_some()
+        || model.setup.is_some()
         || model.name_prompt.is_some()
         || model.parameter_prompt.is_some()
         || model.update_prompt.is_some()
@@ -502,7 +519,14 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
         return None;
     }
     if let Some(palette) = &model.palette {
-        return palette_item_at(model, palette, area, column, row);
+        return palette::hit_region(
+            palette,
+            &model.presentation,
+            area,
+            column,
+            row,
+            model.mouse_enabled,
+        );
     }
     if model.notice_details.is_some()
         || model.definition.is_some()
@@ -536,7 +560,7 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
     {
         return None;
     }
-    if model.find_replace.is_some() || model.setup.is_some() {
+    if model.find_replace.is_some() {
         return None;
     }
     if let Some(menu) = &model.completion.menu {
@@ -548,6 +572,11 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
         return None;
     }
     if in_rect(geometry.header, column, row) {
+        if header::palette_control(model, geometry.header)
+            .is_some_and(|(control, _)| in_rect(control, column, row))
+        {
+            return Some(Region::PaletteOpen);
+        }
         return Some(Region::Header);
     }
     if in_rect(geometry.footer, column, row) {
@@ -856,18 +885,6 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
         row: position,
         column,
     })
-}
-
-/// Maps a cell inside an overlay list to its item.
-fn palette_item_at(
-    model: &Model,
-    palette: &crate::app::palette::Palette,
-    area: Rect,
-    column: u16,
-    row: u16,
-) -> Option<Region> {
-    palette::hit_row(palette, &model.presentation, area, column, row)
-        .map(|index| Region::OverlayItem { index })
 }
 
 /// The source column whose cell contains a screen column, if any.

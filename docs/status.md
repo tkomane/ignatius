@@ -4,6 +4,27 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Mouse route through guided psql editing (`076` T012) - 4 December 2026
+
+- On `e7038ec`, the 120x32 footer Palette hint and the 70x14 picker Close
+  hint were inert when clicked. At 40x8 the workbench lacked a visible Palette
+  hint in the reproduced state.
+- The workbench header now has a clickable Palette control, called Menu at
+  the narrowest widths. Pickers show a clickable Close control. Click Keep
+  in the guided psql removal review to preserve the directive. The palette
+  offers Undo and Redo when the focused buffer has matching history.
+- 81 focused palette tests, 140 layout tests and eight guided PTY contracts
+  passed. At 40x8 the Staging, read-only and failed-transaction labels all fit
+  with Menu. Resize and catalogue invalidation regressions require a painted
+  control before dispatch. The pointer controls worked at four colour tiers.
+  With mouse capture off, the keyboard route remained available.
+- In a macOS arm64 PTY on a native PostgreSQL 18.7 Unix socket, mouse input
+  opened the palette, staged `\du`, kept it once, removed it and undid the
+  remove. Ctrl+R returned the fixture role after those edits. The same
+  journey checked terminal restoration, and two README captures show the
+  new Palette and Close controls.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Guided command picker mouse navigation (`076` T011, `012` T048) - 4 December 2026
 
 - A 70x14 ASCII PTY on `bdb431a` ignored wheel input in the psql picker.

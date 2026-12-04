@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved mouse access to guided psql editing. Open the palette from the
+  workbench header, click Close or Keep to dismiss a picker, and choose Undo
+  or Redo from the palette when the active editor has matching history.
 - Improved SQL completion with click selection, double-click acceptance and
   wheel navigation in the editor popup.
 - Fixed workbench double-click timing while a query is running.

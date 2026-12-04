@@ -290,7 +290,7 @@ fn overlay_interiors_carry_the_overlay_surface_at_truecolor_and_256() {
             command: PaletteCommand::Run(crate::app::Action::RunBuffer),
         }]);
         let mut buf = Buffer::empty(area);
-        render_palette(&palette, &presentation, area, &mut buf);
+        render_palette(&palette, &presentation, area, &mut buf, false);
         let box_area = palette_area(area);
         assert_theme_surfaced(
             &buf,
@@ -343,7 +343,7 @@ fn panes_and_overlays_stay_unpainted_at_16_colour_and_with_colour_off() {
         assert_unpainted(&buf, inner(results), "results");
 
         let mut buf = Buffer::empty(area);
-        render_palette(&palette, &presentation, area, &mut buf);
+        render_palette(&palette, &presentation, area, &mut buf, false);
         assert_unpainted(&buf, inner(palette_area(area)), "palette");
 
         let mut buf = Buffer::empty(area);
@@ -433,13 +433,13 @@ fn header_and_footer_own_their_rows_in_both_layouts() {
     let model = Model::new(100);
     let full = Rect::new(0, 0, 100, 30);
     assert_eq!(region_at(&model, full, 0, 0), Some(Region::Header));
-    assert_eq!(region_at(&model, full, 99, 0), Some(Region::Header));
+    assert_eq!(region_at(&model, full, 99, 0), Some(Region::PaletteOpen));
     assert_eq!(region_at(&model, full, 0, 29), Some(Region::Footer));
     assert_eq!(region_at(&model, full, 99, 29), Some(Region::Footer));
 
     let compact = Rect::new(0, 0, 60, 20);
     assert_eq!(region_at(&model, compact, 0, 0), Some(Region::Header));
-    assert_eq!(region_at(&model, compact, 59, 0), Some(Region::Header));
+    assert_eq!(region_at(&model, compact, 59, 0), Some(Region::PaletteOpen));
     assert_eq!(region_at(&model, compact, 0, 19), Some(Region::Footer));
     assert_eq!(region_at(&model, compact, 59, 19), Some(Region::Footer));
 }

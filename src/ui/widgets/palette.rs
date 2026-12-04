@@ -1,5 +1,5 @@
 use super::{
-    hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
+    Region, hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
 };
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
@@ -81,6 +81,23 @@ pub(crate) fn palette_box(palette: &Palette, presentation: &Presentation, area: 
             .map_or_else(Rect::default, |review| review.frame);
     }
     palette_bounds(palette, presentation, area)
+}
+
+fn dismiss_control(purpose: Purpose, frame: Rect) -> Option<(Rect, &'static str)> {
+    if purpose == Purpose::ConfirmSavedRemoval {
+        return None;
+    }
+    let (label, width) = if purpose == Purpose::RemovePsql {
+        ("[Keep]", 6)
+    } else {
+        ("[Close]", 7)
+    };
+    (frame.height > 0 && frame.width > width + 2).then(|| {
+        (
+            Rect::new(frame.right() - width - 1, frame.y, width, 1),
+            label,
+        )
+    })
 }
 
 fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) -> Rect {
@@ -231,24 +248,36 @@ pub(crate) fn visible_rows(
     palette_row_layout(palette, presentation, area).3
 }
 
-/// Resolves a screen cell within the palette match list to its row index.
-pub(crate) fn hit_row(
+/// Resolves a painted dismiss control or match row within the palette.
+pub(crate) fn hit_region(
     palette: &crate::app::palette::Palette,
     presentation: &Presentation,
     area: Rect,
     column: u16,
     row: u16,
-) -> Option<usize> {
+    mouse_enabled: bool,
+) -> Option<Region> {
     if layout_mode(area) == LayoutMode::TooSmall {
         return None;
     }
+    let hits_dismiss = |frame| {
+        mouse_enabled
+            && dismiss_control(palette.purpose, frame)
+                .is_some_and(|(control, _)| super::in_rect(control, column, row))
+    };
     if palette.purpose == Purpose::RemovePsql {
         let layout = psql_removal_layout(palette, presentation, area)?;
+        if hits_dismiss(layout.frame) {
+            return Some(Region::PaletteDismiss);
+        }
         let action = layout.action_row();
         return (layout.ready() && row == action.y && (action.x..action.right()).contains(&column))
-            .then_some(0);
+            .then_some(Region::OverlayItem { index: 0 });
     }
     let (palette_area, note_lines, _, visible) = palette_row_layout(palette, presentation, area);
+    if hits_dismiss(palette_area) {
+        return Some(Region::PaletteDismiss);
+    }
     let inner = Rect {
         x: palette_area.x.saturating_add(1),
         y: palette_area.y.saturating_add(1),
@@ -288,7 +317,21 @@ pub(crate) fn hit_row(
     if index >= matches.len() {
         return None;
     }
-    Some(index)
+    Some(Region::OverlayItem { index })
+}
+
+#[cfg(test)]
+fn hit_row(
+    palette: &Palette,
+    presentation: &Presentation,
+    area: Rect,
+    column: u16,
+    row: u16,
+) -> Option<usize> {
+    match hit_region(palette, presentation, area, column, row, false) {
+        Some(Region::OverlayItem { index }) => Some(index),
+        _ => None,
+    }
 }
 
 fn push_preview_hairline(
@@ -326,13 +369,29 @@ const fn purpose_icon(purpose: crate::app::palette::Purpose) -> Icon {
 fn palette_title_line(
     palette: &crate::app::palette::Palette,
     presentation: &Presentation,
+    budget: usize,
 ) -> Line<'static> {
     let theme = &presentation.theme;
     let raw = palette.purpose.title().trim();
     let (primary, instructions) = raw.split_once("  ").unwrap_or((raw, ""));
     let icon = presentation.icon(purpose_icon(palette.purpose));
+    let title = truncate_to_width(
+        &format!("{icon}{primary}"),
+        budget,
+        !presentation.glyphs.is_ascii(),
+    );
+    let remaining = budget.saturating_sub(display_width(&title) + 2);
+    let instructions = if display_width(instructions) <= remaining {
+        instructions
+    } else {
+        instructions
+            .split(',')
+            .next()
+            .filter(|first| display_width(first) <= remaining)
+            .unwrap_or("")
+    };
     let mut spans = vec![Span::styled(
-        format!("{icon}{primary}"),
+        title,
         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
     )];
     if !instructions.is_empty() {
@@ -342,6 +401,30 @@ fn palette_title_line(
         ));
     }
     Line::from(spans)
+}
+
+fn render_palette_frame(
+    palette: &Palette,
+    presentation: &Presentation,
+    frame: Rect,
+    buf: &mut Buffer,
+    mouse_enabled: bool,
+) {
+    let control = mouse_enabled
+        .then(|| dismiss_control(palette.purpose, frame))
+        .flatten();
+    let budget = control.map_or(usize::MAX, |(control, _)| {
+        usize::from(control.x.saturating_sub(frame.x))
+            .saturating_sub(2 + 2 * usize::from(presentation.spacing().title_padding))
+    });
+    overlay_block_line(
+        palette_title_line(palette, presentation, budget),
+        presentation,
+    )
+    .render(frame, buf);
+    if let Some((area, label)) = control {
+        super::render_pointer_button(label, presentation, area, buf);
+    }
 }
 
 fn render_spotlight_input(
@@ -762,12 +845,13 @@ pub(crate) fn render_palette(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
+    mouse_enabled: bool,
 ) {
     if layout_mode(area) == LayoutMode::TooSmall {
         return;
     }
     if palette.purpose == Purpose::RemovePsql {
-        render_psql_removal(palette, presentation, area, buf);
+        render_psql_removal(palette, presentation, area, buf, mouse_enabled);
         return;
     }
     let theme = &presentation.theme;
@@ -776,8 +860,7 @@ pub(crate) fn render_palette(
         palette_row_layout(palette, presentation, area);
     ratatui::widgets::Clear.render(palette_area, buf);
 
-    let block = overlay_block_line(palette_title_line(palette, presentation), presentation);
-    block.render(palette_area, buf);
+    render_palette_frame(palette, presentation, palette_area, buf, mouse_enabled);
 
     let inner = Rect {
         x: palette_area.x.saturating_add(1),
@@ -1047,14 +1130,14 @@ fn render_psql_removal(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
+    mouse_enabled: bool,
 ) {
     let Some(layout) = psql_removal_layout(palette, presentation, area) else {
         return;
     };
     let theme = &presentation.theme;
     ratatui::widgets::Clear.render(layout.frame, buf);
-    overlay_block_line(palette_title_line(palette, presentation), presentation)
-        .render(layout.frame, buf);
+    render_palette_frame(palette, presentation, layout.frame, buf, mouse_enabled);
 
     let lines = layout
         .lines

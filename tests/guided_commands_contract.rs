@@ -219,6 +219,60 @@ impl Drop for Workbench {
     }
 }
 
+fn cell_for(screen: &str, text: &str) -> (usize, usize) {
+    screen
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| line.find(text).map(|column| (column + 1, row + 1)))
+        .unwrap_or_else(|| panic!("screen did not contain {text:?}: {screen}"))
+}
+
+fn sgr_click(column: usize, row: usize) -> String {
+    format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m")
+}
+
+fn mouse_click(pty: &mut Workbench, screen: &str, label: &str) {
+    let (column, row) = cell_for(screen, label);
+    pty.send(sgr_click(column, row).as_bytes());
+}
+
+fn mouse_accept(pty: &mut Workbench, screen: &str, label: &str) {
+    let (column, row) = cell_for(screen, label);
+    pty.send(sgr_click(column, row).repeat(2).as_bytes());
+}
+
+fn mouse_choose_command(pty: &mut Workbench, label: &str) {
+    let workbench = pty.expect_screen(&["[Palette]"], &[]);
+    mouse_click(pty, &workbench, "[Palette]");
+    let initial = pty.expect_screen(&[COMMANDS], &[]);
+    // This cell stays in the match list as a full page scrolls underneath it.
+    let (column, row) = cell_for(&initial, "Connection and auth details");
+    let wheel = format!("\x1b[<65;{column};{row}M");
+    let mut transcript = pty.transcript();
+    for _ in 0..40 {
+        let frame = pty_screen::rendered_screen(&transcript, 120, 32).join("\n");
+        if frame.contains(label) {
+            mouse_accept(pty, &frame, label);
+            return;
+        }
+        let previous_len = transcript.len();
+        pty.send(wheel.as_bytes());
+        let deadline = Instant::now() + STEP_LIMIT;
+        loop {
+            transcript = pty.transcript();
+            if transcript.len() > previous_len {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "wheel stopped before {label}:\n{frame}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    panic!("could not reach {label} with the mouse wheel");
+}
+
 #[test]
 fn prepare_cancel_remove_and_undo_a_psql_command_in_a_real_pty() {
     let root = TempDir::new().unwrap();
@@ -310,6 +364,49 @@ fn prepare_palette_scroll_and_double_click_keep_the_same_command_target() {
         &["line 1, column 1", "BUFFERS: 2/16"],
         &[r" 1 |\ds "],
     );
+    pty.quit();
+}
+
+#[test]
+fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::start(root.path());
+    pty.expect_screen(&["SELECT current_database()"], &[]);
+
+    // The smallest workbench still has a mouse entry and dismissal route.
+    pty.resize("40", "8");
+    let compact = pty.expect_screen_at((40, 8), &["[Menu]"], &[]);
+    mouse_click(&mut pty, &compact, "[Menu]");
+    let compact = pty.expect_screen_at((40, 8), &["Command palette", "[Close]"], &[]);
+    mouse_click(&mut pty, &compact, "[Close]");
+    pty.expect_screen_at((40, 8), &["[Menu]"], &["Command palette"]);
+    pty.resize("120", "32");
+    pty.expect_screen(&["SELECT current_database()", "Connection failed"], &[]);
+
+    mouse_choose_command(&mut pty, "Editor  Prepare psql command");
+    let prepare = pty.expect_screen(&["Choose a command to edit", "[Close]"], &[]);
+    mouse_click(&mut pty, &prepare, "[Close]");
+    pty.expect_screen(
+        &["SELECT current_database()"],
+        &[EDITOR_DT, "Choose a command to edit"],
+    );
+    mouse_choose_command(&mut pty, "Editor  Prepare psql command");
+    let directive = r"psql    \dt  List user tables";
+    let prepare = pty.expect_screen(&["Choose a command to edit", directive], &[]);
+    mouse_accept(&mut pty, &prepare, directive);
+    pty.expect_screen(&[r"Prepared \dt.", EDITOR_DT], &[]);
+
+    mouse_choose_command(&mut pty, "Editor  Remove psql command");
+    let review = pty.expect_screen(&[REMOVE_PREVIEW, "[Keep]", "Remove command"], &[]);
+    mouse_click(&mut pty, &review, "[Keep]");
+    pty.expect_screen(&[EDITOR_DT], &[REMOVE_PREVIEW]);
+    mouse_choose_command(&mut pty, "Editor  Remove psql command");
+    let review = pty.expect_screen(&[REMOVE_PREVIEW, "Remove command"], &[]);
+    mouse_accept(&mut pty, &review, "Remove command");
+    pty.expect_screen(&["psql command removed"], &[REMOVE_PREVIEW, EDITOR_DT]);
+
+    mouse_choose_command(&mut pty, "Editor  Undo");
+    pty.expect_screen(&[EDITOR_DT], &[COMMANDS]);
     pty.quit();
 }
 

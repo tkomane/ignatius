@@ -151,15 +151,17 @@ In plain mode, repeat a deferred `\complete` after the transaction ends.
 ### Guided psql editing
 
 <p align="center">
-  <img src="docs/assets/screenshots/guided-psql-command.png" alt="The editor with \d staged in a scratch tab and a footer inviting the user to edit or run it." width="92%" />
+  <img src="docs/assets/screenshots/guided-psql-command.png" alt="The editor with a Palette control in the header, \d staged in a scratch tab, and a footer inviting the user to edit or run it." width="92%" />
 </p>
 
-Choose **Prepare psql command** in the palette to put a supported directive in
-the editor for review before you run it. Browse matches with the arrow keys or
-mouse wheel. Press Enter or double-click a row to stage the command.
+Click **Palette** in the workbench header (**Menu** in a narrow window), or
+press `Ctrl+P`. Choose **Prepare psql command** to put a supported directive
+in the editor for review before you run it. Browse with the arrow keys or mouse
+wheel. Press Enter or double-click a row to stage the command.
 **Remove psql command** previews a directive or trailing `\watch`.
 Scroll to the end of a long review to see
-**Remove command**. The edit keeps the caret at its place in the remaining SQL.
+**Remove command**. Click **Keep** to leave the directive in place. The edit
+keeps the caret with the remaining SQL, and **Undo** in the palette restores it.
 The wheel moves one match at a time when the picker shows one match. Below
 40x8, resize the terminal to resume the picker.
 

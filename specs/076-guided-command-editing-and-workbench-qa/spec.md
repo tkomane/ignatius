@@ -11,6 +11,11 @@
   within the double-click interval stages the same command as Enter. A wheel
   step moves up to three matches, limited to the visible rows. A wheel step
   or resize cancels a pending double-click.
+- With mouse capture enabled, the workbench header opens the command palette
+  from any pane. Use **Palette**, or **Menu** in a narrow terminal. **Close**
+  dismisses a picker without changing the editor. **Keep** dismisses the
+  guided directive removal review. The command palette offers undo and redo
+  when the focused editor can apply them.
 - Below 40x8, the resize warning replaces the picker and suspends editing in
   it. Escape dismisses the picker, the configured quit key exits, and resizing
   to a supported size resumes the selection.

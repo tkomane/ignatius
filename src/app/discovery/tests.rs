@@ -394,6 +394,34 @@ fn palette_note_names_prerequisites_without_doing_work() {
 }
 
 #[test]
+fn undo_and_redo_follow_the_focused_editor_history() {
+    let mut model = Model::new(100);
+    let available = |model: &Model| {
+        let actions = palette_actions(model);
+        (
+            actions.contains(&Action::Undo),
+            actions.contains(&Action::Redo),
+        )
+    };
+    assert_eq!(available(&model), (false, false));
+    assert_eq!(palette_group(&Action::Undo), "Editor");
+    assert_eq!(palette_group(&Action::Redo), "Editor");
+
+    model.editor.set_text(r"\dt");
+    model.editor.set_text("");
+    assert_eq!(available(&model), (true, false));
+    model.editor.undo();
+    assert_eq!(available(&model), (true, true));
+    model.focus = Focus::Results;
+    assert_eq!(available(&model), (false, false));
+    model.focus = Focus::Editor;
+    model.editor.undo();
+    assert_eq!(available(&model), (false, true));
+    model.editor.redo();
+    assert_eq!(available(&model), (true, true));
+}
+
+#[test]
 fn editor_line_ops_and_jump_are_discoverable_when_editor_is_focused() {
     let mut model = Model::new(100);
     let actions = [

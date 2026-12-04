@@ -3493,6 +3493,44 @@ fn a_stale_pending_chord_cannot_cover_the_too_small_warning() {
 }
 
 #[test]
+fn the_smallest_header_keeps_safety_labels_and_a_painted_palette_control() {
+    use crate::query::result::TransactionState;
+    use crate::ui::widgets::{Region, region_at};
+
+    let mut model = Model::new(100);
+    let mut info = session(Environment::Staging, TlsState::Disabled);
+    info.read_only = true;
+    model.connection = ConnectionState::Connected(info);
+    model.transaction = TransactionState::Failed;
+    model.size = (40, 8);
+    model.presentation = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let area = Rect::new(0, 0, 40, 8);
+    let keymap = Keymap::new();
+
+    let text = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+    assert_eq!(
+        text.lines().next().unwrap(),
+        "[STAGING] [READ ONLY] [TX FAILED] [Menu]"
+    );
+    assert_eq!(region_at(&model, area, 33, 0), Some(Region::Header));
+    for column in 34..40 {
+        assert_eq!(
+            region_at(&model, area, column, 0),
+            Some(Region::PaletteOpen)
+        );
+    }
+
+    model.mouse_enabled = false;
+    let text = render_to_string(&model, &keymap, &model.presentation, 40, 8);
+    let header = text.lines().next().unwrap();
+    for label in ["[STAGING]", "[READ ONLY]", "[TX FAILED]"] {
+        assert!(header.contains(label), "{header}");
+    }
+    assert!(!header.contains("[Menu]"), "{header}");
+    assert_eq!(region_at(&model, area, 39, 0), Some(Region::Header));
+}
+
+#[test]
 fn help_end_reaches_the_last_chord_in_the_actual_buffer() {
     let mut model = connected_model(Environment::Local);
     model.size = (120, 30);

@@ -43,6 +43,8 @@ mean two things.
 | Horizontal split bar | left Drag | - | move the editor/results split within documented minimums | `Ctrl+K ,` / `Ctrl+K .` |
 | Overlay item | left Down | - | select that item in the current window | arrows |
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
+| Workbench header Palette or Menu control | left Down | - | open the command palette | `Ctrl+P` or configured binding |
+| Palette title Close or Keep control | left Down | - | dismiss the palette without accepting | `Esc` or configured binding |
 | Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
 | Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |

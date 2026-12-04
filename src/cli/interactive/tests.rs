@@ -260,6 +260,62 @@ fn palette_pointer_resize_requires_a_painted_viewport_before_selection() {
     assert!(model.palette.is_some());
 }
 
+#[test]
+fn the_header_palette_control_waits_for_the_resized_frame() {
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use ratatui::layout::Size;
+
+    let mut model = Model::new(100);
+    model.size = (36, 7);
+    let click = Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column: 39,
+        row: 0,
+        modifiers: MouseModifiers::default(),
+        observed_at: None,
+    };
+    assert!(
+        reduce_input_with_size(&mut model, click.clone(), || Ok(Size::new(40, 8)))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(model.size, (40, 8));
+    assert!(model.palette.is_none());
+
+    assert!(
+        reduce_input_with_size(&mut model, click, || Ok(Size::new(40, 8)))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        model.palette.as_ref().unwrap().purpose,
+        crate::app::palette::Purpose::Commands
+    );
+}
+
+#[test]
+fn closing_automatic_completion_repaints_the_header_before_a_click_can_open_the_palette() {
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+
+    let sql = "SELECT * FROM orders WHERE order_c";
+    let mut model = model_with_observed_completion(sql, false);
+    let click = Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column: model.size.0 - 1,
+        row: 0,
+        modifiers: MouseModifiers::default(),
+        observed_at: None,
+    };
+    assert!(!palette_open_at_pointer(&model, &click));
+    assert!(update_epoch_before_input(&mut model, 1, &click));
+    assert!(model.completion.menu.is_none());
+    assert!(model.palette.is_none());
+    assert!(!update_epoch_before_input(&mut model, 1, &click));
+    assert!(update(&mut model, click).is_empty());
+    assert!(model.palette.is_some());
+    assert_eq!(model.editor.text(), sql);
+}
+
 fn configured_colour_facts(is_terminal: bool) -> crate::diagnostics::doctor::TerminalFacts {
     crate::diagnostics::doctor::TerminalFacts {
         is_terminal,
