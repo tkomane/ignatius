@@ -710,6 +710,175 @@ fn keyboard_only_compact_commands_preserve_the_rails_and_remapped_close() {
 }
 
 #[test]
+fn compact_saved_query_review_shows_its_remapped_dismissal_and_actions() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const WIDE_SHORT: (usize, usize) = (80, 8);
+    const CLOSE: &str = "[Ctrl+E] Close";
+    const TARGET: &str = "Selected file  report.sql.sql";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    let queries = root.path().join("config/queries");
+    fs::create_dir_all(&queries).unwrap();
+    let selected = queries.join("report.sql.sql");
+    let recovery = queries.join("report.sql.sql.removed");
+    let selected_bytes = b"SELECT 2 AS second_report;\r\n";
+    fs::write(&selected, selected_bytes).unwrap();
+
+    pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+    pty.find_saved_query("report.sql.sql", "SELECT 2 AS second_report");
+    pty.review_saved_query("report.sql.sql");
+    pty.resize("40", "8");
+    pty.expect_screen_at(COMPACT, &[TARGET, "[Enter] Keep", CLOSE], &["[Enter] Move"]);
+
+    pty.send(b"\x1b[B");
+    pty.expect_screen_at(COMPACT, &[TARGET, "[Enter] Move", CLOSE], &["[Enter] Keep"]);
+    pty.resize("80", "8");
+    // The right-hand preview is unique to the new 80-column frame.
+    pty.expect_screen_at(
+        WIDE_SHORT,
+        &[TARGET, "Remove report.sql.sql", "[Enter] Move", CLOSE],
+        &["[Enter] Keep"],
+    );
+    pty.send(b"\x05");
+    pty.expect_screen_at(WIDE_SHORT, &["SELECT 1;"], &["Review saved query removal"]);
+    assert_eq!(fs::read(&selected).unwrap(), selected_bytes);
+    assert!(!recovery.try_exists().unwrap());
+    pty.quit_with_mouse(false);
+}
+
+#[test]
+fn wrapped_saved_query_review_waits_for_the_exact_target_and_move_key() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const WIDE_SHORT: (usize, usize) = (80, 8);
+    const CLOSE: &str = "[Ctrl+E] Close";
+    const HIDDEN_TARGET: &str = "Resize to see the full filename";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    let queries = root.path().join("config/queries");
+    fs::create_dir_all(&queries).unwrap();
+    let filename = format!(
+        "annual_register_{}closing_balance.SQL",
+        "accounting_".repeat(10)
+    );
+    let selected = queries.join(&filename);
+    let recovery = queries.join(format!("{filename}.removed"));
+    let selected_bytes = b"SELECT 2 AS reviewed_report;\r\n";
+    fs::write(&selected, selected_bytes).unwrap();
+
+    pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+    pty.choose_action("Remove saved query");
+    pty.expect_screen(&["Choose a file to review"], &[]);
+    pty.send(b"annual_register_");
+    pty.expect_screen(
+        &[
+            "Query:",
+            "closing_balance.SQL",
+            "SELECT 2 AS reviewed_report",
+        ],
+        &[],
+    );
+    pty.send(b"\r");
+    pty.expect_screen(
+        &[
+            "Review saved query removal",
+            "Selected file  annual_register_",
+        ],
+        &[],
+    );
+
+    pty.resize("40", "8");
+    pty.expect_screen_at(COMPACT, &[HIDDEN_TARGET, CLOSE, "[Enter] Keep"], &[]);
+    pty.send(b"\x1b[B");
+    pty.expect_screen_at(
+        COMPACT,
+        &[HIDDEN_TARGET, CLOSE],
+        &["[Enter] Keep", "[Enter] Move"],
+    );
+    // The following Up must restore Keep in this same compact review.
+    // That acknowledges the preceding refused Enter before the resize.
+    pty.send(b"\r\x1b[A");
+    pty.expect_screen_at(COMPACT, &[HIDDEN_TARGET, CLOSE, "[Enter] Keep"], &[]);
+    assert_eq!(fs::read(&selected).unwrap(), selected_bytes);
+    assert!(!recovery.try_exists().unwrap());
+    pty.send(b"\x1b[B");
+    pty.expect_screen_at(
+        COMPACT,
+        &[HIDDEN_TARGET, CLOSE],
+        &["[Enter] Keep", "[Enter] Move"],
+    );
+
+    pty.resize("80", "8");
+    let visible = pty.expect_screen_at(
+        WIDE_SHORT,
+        &[
+            "Selected file  annual_register_",
+            "[Enter] Move to .removed",
+            CLOSE,
+        ],
+        &[HIDDEN_TARGET],
+    );
+    // Rejoin the three exact path rows in the painted ASCII review.
+    let border = visible.lines().next().unwrap();
+    let left = border.find("+ Review saved query removal").unwrap();
+    let right = border.rfind('+').unwrap();
+    let reviewed: String = visible
+        .lines()
+        .skip_while(|line| !line.contains("Selected file  annual_register_"))
+        .take(3)
+        .map(|line| line[left + 1..right].trim())
+        .collect();
+    assert_eq!(reviewed, format!("Selected file  {filename}"));
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        WIDE_SHORT,
+        &["Saved query moved"],
+        &["Review saved query removal"],
+    );
+    assert!(!selected.try_exists().unwrap());
+    assert_eq!(fs::read(&recovery).unwrap(), selected_bytes);
+    pty.quit_with_mouse(false);
+}
+
+#[test]
+fn compact_saved_query_review_responds_to_clicking_close() {
+    const COMPACT: (usize, usize) = (40, 8);
+    const CLOSE: &str = "[Esc] Close";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        "SELECT 1;",
+        "[ui]\ncompletion = false\nmouse = true\n",
+    );
+    let queries = root.path().join("config/queries");
+    fs::create_dir_all(&queries).unwrap();
+    let selected = queries.join("report.sql.sql");
+    let recovery = queries.join("report.sql.sql.removed");
+    let selected_bytes = b"SELECT 2 AS second_report;\r\n";
+    fs::write(&selected, selected_bytes).unwrap();
+
+    pty.expect_screen(&["SELECT 1;"], &[]);
+    pty.find_saved_query("report.sql.sql", "SELECT 2 AS second_report");
+    pty.review_saved_query("report.sql.sql");
+    pty.resize("40", "8");
+    let review = pty.expect_screen_at(
+        COMPACT,
+        &[
+            "Review saved query removal",
+            "Selected file  report.sql.sql",
+            CLOSE,
+        ],
+        &[],
+    );
+    mouse_click(&mut pty, &review, CLOSE);
+    pty.expect_screen_at(COMPACT, &["SELECT 1;"], &["Review saved query removal"]);
+    assert_eq!(fs::read(&selected).unwrap(), selected_bytes);
+    assert!(!recovery.try_exists().unwrap());
+    pty.quit();
+}
+
+#[test]
 fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::start(root.path());

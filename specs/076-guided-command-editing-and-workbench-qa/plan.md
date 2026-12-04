@@ -65,8 +65,13 @@
    Preserve the query size limit, readable non-UTF-8 entries and the existing
    snippet format.
    Wrap the exact filename in each removal review. A viewport without room
-   for the target withholds acceptance. Enter that observes a new viewport
-   draws the new review before accepting the next activation.
+   for the target withholds Move. Enter that observes a new viewport draws
+   the new review before accepting the next activation. For compact saved
+   queries, keep the full wrapped target area and use the bottom border for
+   Close. Clear the exposed margins when the review fills the workbench
+   height. Share the Close strip between painting and pointer dismissal. Put the
+   active key inside the selected action row, checking the existing filename
+   visibility rule before displaying Move.
    Scope save/load results and saved names to the initiating buffer.
    Give snippet capture and removal their own persistence effects and report
    success after the filesystem acknowledges the change. Use the current

@@ -75,6 +75,13 @@
   acceptance after the full filename fits moves it to a sibling ending in
   `.removed`, which can be renamed back. A collision leaves both files
   available. Open editor copies remain usable.
+- When the saved-query review covers the footer at 40x8 or in a wide, short
+  terminal, show the active Close key inside the border. A click on Close
+  dismisses the review when mouse capture is on. Show the action key on the
+  selected Keep or Move row. Keep stays available when the filename needs
+  more room. Show Move only when the entire target is reviewable, and name
+  the `.removed` destination when the filename uses the space for the note.
+  Keep clipped workbench text out of the margins around the full-height review.
 - The snippet library confirms removal by name and keeps a recoverable
   sibling. The review requires space for the complete filename. Capturing
   the editor uses an unused snippet name, preserves the SQL byte for byte
