@@ -131,6 +131,23 @@ statement lexer (0005), TOML in XDG-style locations with SQLite deferred (0006),
 secrets in dedicated types with the keyring deferred (0007), and a hand-rolled
 release workflow with cargo-dist deferred (0008).
 
+Read transaction state from the query connection with an empty simple Query
+exchange. The vendored driver consumes `EmptyQueryResponse` and its
+`ReadyForQuery` and maps the protocol's idle, in-transaction and failed states.
+An invalid or unavailable response means unknown state. The exchange uses the
+existing execution boundary and user-SQL gate, then delivers state with the
+existing execution result and diagnostics. The workbench applies its existing
+job and connection-generation checks. The I/O layer sends an empty query
+string and passes a typed status to the model.
+[PostgreSQL 18 message flow](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-FLOW-SIMPLE-QUERY)
+
+Verify separate submissions of `BEGIN`, `SET TRANSACTION ISOLATION LEVEL
+SERIALIZABLE`, `SHOW transaction_isolation` and `ROLLBACK` through the real plain
+client and workbench. Verify importing a repeatable-read snapshot in a separate
+submission. Retain the failure, cancellation, rollback and lost-session checks
+on existing paths. Verify protocol handling on plain TCP, verified TLS and the
+existing hosted Unix-socket fixture.
+
 ## Requirement-to-test traceability
 
 | Requirement | Evidence |
@@ -144,6 +161,7 @@ release workflow with cargo-dist deferred (0008).
 | FR-007 | `cli::tests::commands_parse_the_way_the_documentation_says` |
 | FR-008 | `cli::output::tests::*` (12 tests), `ndjson_writes_one_object_per_line_and_refuses_multiple_result_sets` |
 | FR-009 | `config::store::tests::migration_is_idempotent_and_backs_up_before_changing_anything` |
+| FR-010 | `cli_contract::with_server::plain_mode_accepts_serializable_transaction_setup_and_recovers_after_rollback`, `terminal_restore::live_postgres_pty_can_set_isolation_after_a_separate_begin`, existing cancellation and connection-loss contracts |
 | UX-001 | `ui::layout::tests::the_full_layout_shows_connection_environment_tls_and_hints` |
 | UX-002 | `ui::layout::tests::an_error_shows_headline_cause_and_next_action_before_technical_detail` |
 | UX-003 | `app::update::tests::cancelling_requests_but_does_not_claim_cancellation`, `query::result::tests::status_wording_never_claims_more_than_is_known` |

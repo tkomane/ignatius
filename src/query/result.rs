@@ -671,15 +671,9 @@ impl StatementResult {
 
 /// Whether the session is inside a transaction, and whether it is usable.
 ///
-/// Read from the server after each execution rather than inferred from the
-/// statements sent. Inference would be wrong exactly when it matters most: a
-/// server-side rollback, a statement inside a function, or an error that ends a
-/// transaction without the client seeing a ROLLBACK.
-///
-/// The protocol carries this on every ReadyForQuery message, but the driver does
-/// not expose it, so it is asked for instead. See
-/// [`crate::postgres::session`] for how, and why that question is the one that
-/// actually answers it.
+/// Read from the query backend's ReadyForQuery response after execution. The
+/// status describes the backend after server-side rollback, cancellation or
+/// other changes to a transaction. See [`crate::postgres::session`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TransactionState {
     /// Not in a transaction. Each statement commits on its own.
@@ -712,21 +706,6 @@ impl TransactionState {
             Self::Failed => Some("ROLLBACK ends it. Nothing else will run until you do."),
             Self::Open => Some("COMMIT or ROLLBACK when you are done."),
             Self::Autocommit | Self::Unknown => None,
-        }
-    }
-
-    /// Builds a state from the server's answer to the transaction probe.
-    ///
-    /// `in_transaction` is the server comparing the transaction's own timestamp
-    /// with this statement's: they differ only inside an explicit transaction
-    /// block. A failed transaction cannot answer at all, which is how it is
-    /// recognised.
-    #[must_use]
-    pub const fn from_probe(in_transaction: Option<bool>) -> Self {
-        match in_transaction {
-            Some(true) => Self::Open,
-            Some(false) => Self::Autocommit,
-            None => Self::Unknown,
         }
     }
 }

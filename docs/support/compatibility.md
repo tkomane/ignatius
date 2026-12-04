@@ -592,15 +592,15 @@ retained query as its source and leaves the editor caret and focus in place.
 
 ## Transaction state
 
-Read from the server after each execution, at the cost of one extra round trip,
-rather than inferred from the statements sent. Inference is wrong exactly when it
-matters: after a server-side rollback, or an error raised inside a function.
+After execution, the client sends an empty Query and reads the query backend's
+transaction status from the corresponding `ReadyForQuery` response. The status
+distinguishes autocommit, an open transaction and a failed transaction. An
+unavailable response is shown as unknown.
 
-`pg_stat_activity` cannot answer this question about the asking backend, which is
-always `active` because it is running the question. The client compares the
-transaction's timestamp with the statement's, which differ only inside an
-explicit transaction block, and treats a probe that fails with SQLSTATE 25P02 as
-the definition of a failed transaction.
+The exchange takes one round trip and leaves transaction setup available after
+`BEGIN`. For example, `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` can run in
+a separate submission before the first query that takes a snapshot.
+[PostgreSQL protocol reference](https://www.postgresql.org/docs/18/protocol-message-formats.html)
 
 ## Production safety
 

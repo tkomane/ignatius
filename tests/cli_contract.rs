@@ -2609,6 +2609,51 @@ mod with_server {
     }
 
     #[test]
+    fn plain_mode_accepts_serializable_transaction_setup_and_recovers_after_rollback() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(
+                b"BEGIN;\nSET TRANSACTION ISOLATION LEVEL SERIALIZABLE;\nSHOW transaction_isolation;\nROLLBACK;\nSELECT 907 AS rollback_witness;\n\\q\n",
+            )
+            .expect("write");
+
+        let output = child.wait_with_output().expect("wait");
+        let data = stdout(&output);
+        let messages = stderr(&output);
+        assert_eq!(code(&output), 0, "{messages}");
+        assert!(
+            !messages.contains("25001"),
+            "transaction setup failed: {messages}"
+        );
+        assert!(
+            !messages.contains("25P02"),
+            "session remained failed: {messages}"
+        );
+        assert!(messages.contains("[in transaction]"), "{messages}");
+        assert!(
+            data.lines().any(|line| line.trim() == "serializable"),
+            "{data}"
+        );
+        assert!(data.contains("rollback_witness"), "{data}");
+        assert!(data.lines().any(|line| line.trim() == "907"), "{data}");
+    }
+
+    #[test]
     fn plain_mode_completion_is_explicit_numbered_and_does_not_run_until_sql_is_finished() {
         use std::io::Write;
         use std::process::Stdio;

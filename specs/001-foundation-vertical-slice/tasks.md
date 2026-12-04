@@ -215,6 +215,13 @@ when the behaviour exists and a test or recorded evidence proves it.
 
 [Socket test scope](../../docs/status.md#wave-98---verify-explicit-rollback-after-unix-socket-cancellation---26-november-2026)
 
+- [x] T062 Preserve transaction setup in the plain client and workbench by
+  reading the query backend's `ReadyForQuery` status through an empty Query.
+  Exercise separate `BEGIN`, isolation setup, read-back and `ROLLBACK` requests.
+  Keep failed and disconnected state truthful through the existing contracts.
+
+[Transaction setup verification](../../docs/status.md#transaction-status-preserves-isolation-setup-001-t062---4-december-2026)
+
 ## Dependencies
 
 Phase 1 and 2 block everything. Within Phase 3, T015 to T020 are independent of

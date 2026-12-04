@@ -60,11 +60,21 @@ changes and transaction rollback, and test shadowing by an earlier relation
 whose columns are unavailable. Preserve the original query outcome and the
 one local completion snapshot while resolving the relation.
 
-Preserve the state-only probe. A disposable PostgreSQL 18.7 test revoked
-the synthetic role's access to `current_schemas` inside a rolled-back
-transaction. Even with a `CASE` guard, the optional projection failed the
-probe and the transaction. Isolate namespace observation errors from
-transaction checks and show unresolved completion when evidence is unavailable.
+Read transaction state through Feature 001 T062's empty Query exchange.
+Isolate namespace reads from that exchange and from the user's first-query
+boundary. On PostgreSQL 18.7, a restricted role's `current_schemas` projection
+failed its transaction even inside a `CASE` guard. A successful `current_schemas`
+read consumed the first-query slot even after rollback to a savepoint. Keep
+unqualified completion unresolved until a safe observation proves the binding.
+
+PostgreSQL 18 reports changes to the `search_path` setting through
+`ParameterStatus`, including rollback. On PostgreSQL 18.7, `SHOW search_path`
+preserved the ability to set transaction isolation. Creating a temporary
+relation added an implicit namespace to the effective path and left the
+reported setting intact. Treat either setting observation as input to namespace
+resolution, including schema visibility and implicit namespaces. Verify the
+`SHOW` observation route on earlier supported servers.
+[PostgreSQL 18 parameter status](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-ASYNC)
 
 ## Technical Context
 

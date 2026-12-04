@@ -125,21 +125,14 @@ fn an_execution_aggregates_across_statements() {
 }
 
 #[test]
-fn transaction_states_come_from_the_server_and_each_says_what_to_do() {
+fn transaction_state_labels_and_recovery_describe_the_observed_state() {
+    assert_eq!(TransactionState::Open.label(), "In transaction");
+    assert_eq!(TransactionState::Autocommit.label(), "Autocommit");
     assert_eq!(
-        TransactionState::from_probe(Some(true)),
-        TransactionState::Open
+        TransactionState::Unknown.label(),
+        "Transaction state unknown"
     );
-    assert_eq!(
-        TransactionState::from_probe(Some(false)),
-        TransactionState::Autocommit
-    );
-    assert_eq!(
-        TransactionState::from_probe(None),
-        TransactionState::Unknown,
-        "an unreadable state is unknown, not assumed to be fine"
-    );
-
+    assert_eq!(TransactionState::Unknown.recovery(), None);
     // The failed state is the one people need a way out of, and it names it.
     assert!(
         TransactionState::Failed
