@@ -474,7 +474,7 @@ fn render_overlays(
     }
     if let Some(palette) = &model.palette {
         render_layer(false, &mut |b| {
-            render_palette(palette, presentation, area, b, model.mouse_enabled);
+            render_palette(palette, model, keymap, presentation, area, b);
         });
     }
     if model.connection_details {

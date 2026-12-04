@@ -5308,6 +5308,16 @@ fn saved_query_removal_waits_until_the_full_relative_filename_fits() {
     }
 }
 
+fn guided_psql_frame(model: &Model) -> String {
+    use crate::ui::{keymap::Keymap, layout};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    let mut rendered = Buffer::empty(area);
+    layout::render(model, &Keymap::new(), area, &mut rendered);
+    layout::buffer_to_string(&rendered)
+}
+
 #[test]
 fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
     let mut model = connected();
@@ -5340,16 +5350,9 @@ fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
     let current = model.editor_submission(None);
     update(&mut model, Message::Resized(40, 8));
     update(&mut model, Message::Action(Action::PreparePsqlCommand));
-    let area = ratatui::layout::Rect::new(0, 0, 40, 8);
-    let mut rendered = ratatui::buffer::Buffer::empty(area);
-    crate::ui::layout::render(
-        &model,
-        &crate::ui::keymap::Keymap::new(),
-        area,
-        &mut rendered,
-    );
-    let screen = crate::ui::layout::buffer_to_string(&rendered);
+    let screen = guided_psql_frame(&model);
     assert!(screen.contains(r"Close a tab to stage \d"), "{screen}");
+    assert!(!screen.contains("[Enter] Stage"), "{screen}");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.editor_submission(None), current);
     assert_eq!(model.editor.text(), "local draft");
@@ -5363,16 +5366,31 @@ fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
 
     model.editor.set_text("");
     update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let screen = guided_psql_frame(&model);
+    assert!(screen.contains("[Enter] Stage"), "{screen}");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.buffers.count(), crate::buffer::MAX_EDITOR_BUFFERS);
     assert_eq!(model.editor.text(), r"\d");
+
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let screen = guided_psql_frame(&model);
+    assert!(screen.contains(r"Append \watch to current tab"), "{screen}");
+    assert!(screen.contains("[Enter] Stage"), "{screen}");
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.buffers.count(), crate::buffer::MAX_EDITOR_BUFFERS);
+    assert_eq!(model.editor.text(), "SELECT 1;\n\\watch");
 }
 
 #[test]
 fn preparing_psql_requires_a_new_preview_when_an_empty_saved_query_loads() {
     let mut model = connected();
     let source = model.editor_submission(None);
+    update(&mut model, Message::Resized(80, 8));
     update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let screen = guided_psql_frame(&model);
+    assert!(screen.contains("[Enter] Stage"), "{screen}");
+    assert!(!screen.contains("Enter Choose"), "{screen}");
 
     // Loading a saved query with identical text changes its association and
     // leaves the reviewed editor revision unchanged.
@@ -5385,6 +5403,12 @@ fn preparing_psql_requires_a_new_preview_when_an_empty_saved_query_loads() {
         },
     );
     assert_eq!(model.editor_submission(None), source);
+    let screen = guided_psql_frame(&model);
+    assert!(
+        screen.contains("Review changed. Reopen picker."),
+        "{screen}"
+    );
+    assert!(!screen.contains("[Enter] Stage"), "{screen}");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.buffers.count(), 1);
     assert!(model.editor.text().is_empty());
@@ -5494,22 +5518,14 @@ fn preparing_and_removing_a_watch_are_each_one_undoable_local_edit() {
 #[test]
 fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
     use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
-    use crate::ui::{keymap::Keymap, layout};
-    use ratatui::{buffer::Buffer, layout::Rect};
+    use ratatui::layout::Rect;
 
     let mut model = connected();
     let command = format!(r#"\dt "{}tail_marker""#, "regional_reporting_".repeat(12));
     model.editor.set_text(&command);
     update(&mut model, Message::Resized(40, 8));
     update(&mut model, Message::Action(Action::RemovePsqlCommand));
-    let screen = |model: &Model| {
-        let area = Rect::new(0, 0, model.size.0, model.size.1);
-        let mut buf = Buffer::empty(area);
-        layout::render(model, &Keymap::new(), area, &mut buf);
-        layout::buffer_to_string(&buf)
-    };
-
-    let initial = screen(&model);
+    let initial = guided_psql_frame(&model);
     assert!(initial.contains("Scroll to end to remove"), "{initial}");
     assert!(!initial.contains("Remove command"), "{initial}");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
@@ -5538,9 +5554,9 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
     );
     assert!(model.palette.as_ref().unwrap().review_scroll > 0);
     update(&mut model, Message::Action(Action::MoveBufferEnd));
-    let end = screen(&model);
+    let end = guided_psql_frame(&model);
     assert!(
-        end.contains("tail_marker") && end.contains("Remove command"),
+        end.contains("tail_marker") && end.contains("[Enter] Remove command"),
         "{end}"
     );
 
@@ -5574,6 +5590,67 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
     assert!(model.editor.text().is_empty());
     update(&mut model, Message::Action(Action::Undo));
     assert_eq!(model.editor.text(), command);
+}
+
+#[test]
+fn a_changed_editor_withholds_the_guided_removal_key_and_refuses_removal() {
+    let mut model = connected();
+    model.editor.set_text(r"\dt");
+    let source = model.editor_submission(None);
+    update(&mut model, Message::Resized(40, 8));
+    update(&mut model, Message::Action(Action::RemovePsqlCommand));
+    let current = guided_psql_frame(&model);
+    assert!(current.contains("[Enter] Remove command"), "{current}");
+    let (column, row) = find_region(&model, |region| {
+        region == (Region::OverlayItem { index: 0 })
+    });
+
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: "replacement".to_owned(),
+            source,
+            result: Box::new(Ok("SELECT 7;".to_owned())),
+        },
+    );
+    let stale = guided_psql_frame(&model);
+    assert!(stale.contains("Review changed. Reopen picker."), "{stale}");
+    assert!(stale.contains("[Esc] Keep"), "{stale}");
+    assert!(!stale.contains("[Enter] Remove command"), "{stale}");
+    let area = ratatui::layout::Rect::new(0, 0, 40, 8);
+    assert_eq!(
+        crate::ui::widgets::region_at(&model, area, column, row),
+        None
+    );
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 7;");
+}
+
+#[test]
+fn guided_removal_keeps_a_long_dismiss_binding_visible_without_clipped_copy() {
+    use crate::config::schema::KeySpec;
+    use crate::ui::{keymap::Keymap, layout};
+    use ratatui::{buffer::Buffer, layout::Rect};
+    use std::collections::BTreeMap;
+
+    let mut model = connected();
+    model.editor.set_text(r"\dt");
+    update(&mut model, Message::Resized(40, 8));
+    update(&mut model, Message::Action(Action::RemovePsqlCommand));
+    let keymap = Keymap::from_config(&BTreeMap::from([(
+        "dismiss".to_owned(),
+        KeySpec::One("ctrl+alt+shift+backspace".to_owned()),
+    )]))
+    .unwrap();
+    let area = Rect::new(0, 0, 40, 8);
+    let mut buffer = Buffer::empty(area);
+    layout::render(&model, &keymap, area, &mut buffer);
+    let screen = layout::buffer_to_string(&buffer);
+    assert!(
+        screen.contains("[Ctrl+Alt+Shift+Backspace] Keep"),
+        "{screen}"
+    );
+    assert!(!screen.contains("Undo"), "{screen}");
 }
 
 #[test]

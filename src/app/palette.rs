@@ -10,8 +10,8 @@
 
 use crate::app::grid::GridCommand;
 use crate::app::message::Action;
-use crate::app::model::ExportFormat;
-use crate::app::model::SubmissionSource;
+use crate::app::model::{ExportFormat, Model, SubmissionSource};
+use crate::buffer::MAX_EDITOR_BUFFERS;
 use crate::config::ThemeChoice;
 use crate::platform::FileVersion;
 use crate::query::value::sanitize_for_display;
@@ -74,6 +74,49 @@ pub enum PsqlEdit {
     Remove(std::ops::Range<usize>),
 }
 
+/// Why a reviewed edit cannot be applied to the current editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PsqlEditBlock {
+    EditorChanged,
+    TargetChanged,
+    AtLimit,
+}
+
+impl PsqlEditBlock {
+    pub(crate) fn notice(self) -> String {
+        match self {
+            Self::EditorChanged => "The editor changed. Open the command picker again.".to_owned(),
+            Self::TargetChanged => "Tab target changed. Reopen the picker.".to_owned(),
+            Self::AtLimit => {
+                format!("Close a tab before opening another. {MAX_EDITOR_BUFFERS} tabs are open.")
+            }
+        }
+    }
+}
+
+impl PsqlEdit {
+    pub(crate) fn check(
+        &self,
+        model: &Model,
+        source: SubmissionSource,
+        reviewed_target: Option<PsqlScratchTarget>,
+    ) -> Result<(), PsqlEditBlock> {
+        if source != model.editor_submission(None) {
+            return Err(PsqlEditBlock::EditorChanged);
+        }
+        if matches!(self, Self::Prepare(_)) {
+            let target = PsqlScratchTarget::for_editor(model);
+            if reviewed_target != Some(target) {
+                return Err(PsqlEditBlock::TargetChanged);
+            }
+            if target == PsqlScratchTarget::AtLimit {
+                return Err(PsqlEditBlock::AtLimit);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Where a standalone psql command can be staged when the picker opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PsqlScratchTarget {
@@ -83,6 +126,20 @@ pub(crate) enum PsqlScratchTarget {
 }
 
 impl PsqlScratchTarget {
+    pub(crate) fn for_editor(model: &Model) -> Self {
+        let buffer = model.buffers.active_buffer();
+        if model.editor.text().is_empty()
+            && buffer.file_path.is_none()
+            && buffer.saved_query_name.is_none()
+        {
+            Self::Current
+        } else if model.buffers.count() < MAX_EDITOR_BUFFERS {
+            Self::New
+        } else {
+            Self::AtLimit
+        }
+    }
+
     pub(crate) const fn tab_label(self) -> &'static str {
         match self {
             Self::Current => "Current scratch tab",
@@ -233,10 +290,9 @@ impl Purpose {
             Self::Dependencies => Some(
                 " Views and foreign keys only. What a function body reads is not recorded by PostgreSQL.",
             ),
-            Self::SavedQueries | Self::RemovePsql => None,
+            Self::SavedQueries | Self::PreparePsql | Self::RemovePsql => None,
             Self::RemoveSavedQueries => Some("Review the file before moving it."),
             Self::ConfirmSavedRemoval => Some("Moves to a .removed sibling."),
-            Self::PreparePsql => Some("Use Run when ready."),
             Self::ResultControls => Some(
                 "These controls only change the current retained result view. They never rerun SQL.",
             ),
@@ -622,6 +678,17 @@ impl Palette {
             }
             PsqlEdit::Remove(_) => None,
         }
+    }
+
+    pub(crate) fn psql_edit_check(
+        &self,
+        model: &Model,
+        entry: &PaletteEntry,
+    ) -> Option<Result<(), PsqlEditBlock>> {
+        let PaletteCommand::EditPsql { source, edit } = &entry.command else {
+            return None;
+        };
+        Some(edit.check(model, *source, self.psql_scratch_target))
     }
 
     /// Distinguishes an empty library from a search with no matches.

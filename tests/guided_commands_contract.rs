@@ -15,6 +15,7 @@ use tempfile::{NamedTempFile, TempDir};
 const STEP_LIMIT: Duration = Duration::from_secs(8);
 const COMMANDS: &str = "Command palette  Type to search";
 const REMOVE_PREVIEW: &str = "Remove psql command";
+const DEFAULT_CONFIG: &str = "[ui]\ncompletion = false\n";
 // ASCII editor line number, statement marker, and literal. A palette preview
 // or footer notice containing the same command cannot satisfy this marker.
 const EDITOR_DT: &str = r" 1 |\dt ";
@@ -27,21 +28,25 @@ struct Workbench {
 
 impl Workbench {
     fn start(root: &Path) -> Self {
-        Self::start_with_file(root, None)
+        Self::start_with_file(root, None, DEFAULT_CONFIG)
     }
 
     fn with_sql(root: &Path, sql: &str) -> Self {
-        let path = root.join("fixture.sql");
-        fs::write(&path, sql).unwrap();
-        Self::start_with_file(root, Some(&path))
+        Self::with_sql_and_config(root, sql, DEFAULT_CONFIG)
     }
 
-    fn start_with_file(root: &Path, preload: Option<&Path>) -> Self {
+    fn with_sql_and_config(root: &Path, sql: &str, config_text: &str) -> Self {
+        let path = root.join("fixture.sql");
+        fs::write(&path, sql).unwrap();
+        Self::start_with_file(root, Some(&path), config_text)
+    }
+
+    fn start_with_file(root: &Path, preload: Option<&Path>, config_text: &str) -> Self {
         let config = root.join("config");
         let data = root.join("data");
         fs::create_dir(&config).unwrap();
         fs::create_dir(&data).unwrap();
-        fs::write(config.join("config.toml"), "[ui]\ncompletion = false\n").unwrap();
+        fs::write(config.join("config.toml"), config_text).unwrap();
         let display = NamedTempFile::new_in(root).unwrap();
         let tty = root.join("tty-path");
         let mut command = Command::new("script");
@@ -124,8 +129,12 @@ before=$(stty -g) &&
     }
 
     fn choose_action(&mut self, label: &str) {
+        self.choose_action_at((120, 32), label);
+    }
+
+    fn choose_action_at(&mut self, size: (usize, usize), label: &str) {
         self.send(b"\x10"); // Ctrl+P
-        self.expect_screen(&[COMMANDS], &[]);
+        self.expect_screen_at(size, &["Command palette"], &[]);
         self.send(label.as_bytes());
         self.send(b"\r");
     }
@@ -178,6 +187,10 @@ before=$(stty -g) &&
     }
 
     fn quit(&mut self) {
+        self.quit_with_mouse(true);
+    }
+
+    fn quit_with_mouse(&mut self, mouse: bool) {
         self.send(b"\x11"); // Ctrl+Q
         let deadline = Instant::now() + STEP_LIMIT;
         loop {
@@ -193,12 +206,17 @@ before=$(stty -g) &&
             transcript.contains("PTY-restored"),
             "restore PTY attributes"
         );
-        for (enter, leave) in [
-            ("\x1b[?1049h", "\x1b[?1049l"),
-            ("\x1b[?2004h", "\x1b[?2004l"),
-            ("\x1b[?25l", "\x1b[?25h"),
-            ("\x1b[?1000h", "\x1b[?1000l"),
+        for (enter, leave, expected) in [
+            ("\x1b[?1049h", "\x1b[?1049l", true),
+            ("\x1b[?2004h", "\x1b[?2004l", true),
+            ("\x1b[?25l", "\x1b[?25h", true),
+            ("\x1b[?1000h", "\x1b[?1000l", mouse),
+            ("\x1b[?1006h", "\x1b[?1006l", mouse),
         ] {
+            if !expected {
+                assert!(!transcript.contains(enter), "unexpected mode {enter:?}");
+                continue;
+            }
             let enabled = transcript.rfind(enter).expect("terminal mode acquired");
             let restored = transcript.rfind(leave).expect("terminal mode restored");
             assert!(
@@ -503,17 +521,21 @@ fn narrow_wrapped_psql_review_blocks_enter_until_the_suffix_is_visible() {
     pty.expect_screen_at(
         (40, 8),
         &["Scroll to end to remove", "[Esc] Keep"],
-        &["Remove command"],
+        &["[Enter] Remove command"],
     );
     pty.send(b"\r");
-    pty.expect_screen_at((40, 8), &["Scroll to end to remove"], &["Remove command"]);
+    pty.expect_screen_at(
+        (40, 8),
+        &["Scroll to end to remove"],
+        &["[Enter] Remove command"],
+    );
 
     // End moves the review to its final wrapped line. The suffix and action
     // row then become visible and Enter is allowed to remove the directive.
     pty.send(b"\x1b[1;5F");
     pty.expect_screen_at(
         (40, 8),
-        &["suffix\"", "Remove command"],
+        &["suffix\"", "[Enter] Remove command"],
         &["Scroll to end to remove"],
     );
     pty.send(b"\r");
@@ -529,6 +551,86 @@ fn narrow_wrapped_psql_review_blocks_enter_until_the_suffix_is_visible() {
     pty.send(b"\x1b[1;5H");
     pty.expect_screen(&[r" 1 |\dt "], &[]);
     pty.quit();
+}
+
+#[test]
+fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
+    const SIZE: (usize, usize) = (40, 8);
+    const EDITOR_WATCH: &str = r" 2 |\watch ";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    pty.expect_screen(&["SELECT 1;"], &[]);
+    pty.resize("40", "8");
+    pty.choose_action_at(SIZE, "Prepare psql command");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            r"Append \watch to current tab",
+            "[Enter] Stage",
+            "Ctrl+E Close",
+        ],
+        &[],
+    );
+    pty.send(b"definitely-no-psql-command");
+    pty.expect_screen_at(
+        SIZE,
+        &["No psql command matches that.", "Ctrl+E Close"],
+        &["[Enter] Stage"],
+    );
+    pty.send(b"\x05");
+    pty.expect_screen_at(
+        SIZE,
+        &["SELECT 1;"],
+        &["Prepare psql command", EDITOR_WATCH],
+    );
+
+    pty.choose_action_at(SIZE, "Prepare psql command");
+    pty.expect_screen_at(
+        SIZE,
+        &[r"Append \watch to current tab", "[Enter] Stage"],
+        &[],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        SIZE,
+        &["Watch added", EDITOR_WATCH],
+        &["Prepare psql command"],
+    );
+
+    pty.choose_action_at(SIZE, "Remove psql command");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "[Enter] Remove command",
+            "[Ctrl+E] Keep",
+            r"Command  \watch",
+        ],
+        &[],
+    );
+    pty.send(b"\x05");
+    pty.expect_screen_at(SIZE, &[EDITOR_WATCH], &[REMOVE_PREVIEW]);
+
+    pty.choose_action_at(SIZE, "Remove psql command");
+    pty.expect_screen_at(SIZE, &["[Enter] Remove command"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        SIZE,
+        &["psql command remove"],
+        &[EDITOR_WATCH, REMOVE_PREVIEW],
+    );
+
+    // The short editor can show only the caret line. Verify the surrounding
+    // SQL and undo once the editor has room for both lines.
+    pty.resize("120", "32");
+    pty.send(b"\x1b[1;5H");
+    pty.expect_screen(&[r" 1 |SELECT 1; "], &[EDITOR_WATCH]);
+    pty.send(b"\x1a");
+    pty.expect_screen(&["SELECT 1;", EDITOR_WATCH], &[REMOVE_PREVIEW]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &[EDITOR_WATCH], &[REMOVE_PREVIEW]);
+    pty.quit_with_mouse(false);
 }
 
 #[test]

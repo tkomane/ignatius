@@ -4,6 +4,29 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Visible keys for guided psql editing (`076` T014) - 4 December 2026
+
+- On `8ebf7bd`, the 40x8 keyboard-only prepare and removal panels accepted
+  Enter while neither panel showed the key. With dismissal remapped to
+  Ctrl+E, Keep still preserved the directive.
+- Prepare now shows the active **Stage** key with an available edit. The
+  removal review shows **Remove command** only when the final directive row
+  is visible and the editor is current. **Keep** displays the active
+  dismissal key. A stale review offers reopening, and its warning row has
+  no pointer action.
+- Seven guided reducer tests, 43 palette and footer tests, and ten guided
+  PTY contracts passed. At 40x8 and 80x8 the action cues fit in ASCII
+  TrueColor, 256 colours, 16 colours and `NO_COLOR`. The checks cover an
+  unmatched search, a full tab bar, a long dismissal key, stale edits, a
+  wrapped review, undo and terminal restoration.
+- In a mouse-disabled macOS arm64 PTY on a native PostgreSQL 18.7 Unix
+  socket, Enter staged `\du`, Ctrl+E kept it, and Enter removed it in a fresh
+  review. Undo restored the exact command. Ctrl+R returned the synthetic
+  role and Ctrl+Q restored the terminal.
+- The locked verification suite passed with disposable plain TCP, TLS and
+  Unix socket fixtures. All eight locked security gates passed.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Selected psql command destinations (`076` T013) - 4 December 2026
 
 - On `9bc2821`, the picker showed a generic new scratch-tab note at 40x8 and
