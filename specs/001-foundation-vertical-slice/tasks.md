@@ -228,6 +228,12 @@ when the behaviour exists and a test or recorded evidence proves it.
 
 [Keyboard quit verification](../../docs/status.md#ctrlq-exits-from-the-chord-guide-001-t063---4-december-2026)
 
+- [x] T064 Keep the minimum-size warning readable with the chord guide active.
+  Exercise resizing below 40x8, refusing a new prefix there, typing and opening
+  the guide after resizing back, and quitting while the warning is visible.
+
+[Viewport recovery verification](../../docs/status.md#keep-the-resize-warning-visible-001-t064---4-december-2026)
+
 ## Dependencies
 
 Phase 1 and 2 block everything. Within Phase 3, T015 to T020 are independent of

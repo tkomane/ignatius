@@ -540,6 +540,8 @@ ignatius fleet --baseline @app-dev --candidate @app-staging --schema public --fo
 
 Press `Ctrl+K` to open the live chord guide showing every key that can follow; press one to act, or `Esc` to step back. Chords keep ordinary letters free for writing SQL.
 `Ctrl+Q` quits even while the chord guide is open.
+Shrinking below 40 columns or 8 rows dismisses the guide and shows how to
+resize or use `ignatius query`. Enlarge the terminal to open a new chord.
 
 <details>
 <summary>Every chord</summary>

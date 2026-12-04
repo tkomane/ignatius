@@ -103,6 +103,8 @@ or choosing no match returns to the same help/notice position.
 timer: a popup that disappears while being read is worse than one that waits.
 `Esc` closes the guide. The configured quit key, `Ctrl+Q` by default, exits
 while the guide is open.
+Shrinking below 40 columns or 8 rows clears the chord and shows the minimum
+size. The quit key works on that warning. Resize to open another chord.
 
 | After `Ctrl+K` | Does |
 | --- | --- |
