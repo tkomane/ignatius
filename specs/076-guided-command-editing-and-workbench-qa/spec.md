@@ -25,9 +25,15 @@
   active direct key and offer a working chord if no direct key fits. The
   search path yields when it would crowd the shortcut. Active queries,
   overlays, filters and transient notices keep their own footer priority.
+- The command palette fits between the workbench header and footer, including
+  when opened over Help or Notice Details. At 40x8 it keeps the filter and at
+  least one match or the empty message visible. Show the configured **Close**
+  key inside the palette if the footer lacks room. Show **Choose** beside the
+  matches if a selection is available and the footer omits its key. Dismissing
+  the palette restores the previous surface and preserves the editor.
 - Below 40x8, the resize warning replaces the picker and suspends editing in
-  it. Escape dismisses the picker, the configured quit key exits, and resizing
-  to a supported size resumes the selection.
+  it. The configured dismissal key still closes the picker, the configured
+  quit key exits, and resizing to a supported size resumes the selection.
 - An empty scratch tab without a file or saved-query name can receive the
   command. When the active tab contains text or has either association, use a
   new scratch tab. At the 16-tab limit, tell the user when the selected command

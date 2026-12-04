@@ -14,7 +14,15 @@ const AREA: Rect = Rect::new(0, 0, 100, 24);
 fn render_palette(palette: &Palette, presentation: &Presentation, area: Rect, buf: &mut Buffer) {
     let mut model = crate::app::model::Model::new(10);
     model.mouse_enabled = false;
-    super::render_palette(palette, &model, &Keymap::new(), presentation, area, buf);
+    super::render_palette(
+        palette,
+        &model,
+        &Keymap::new(),
+        presentation,
+        area,
+        Default::default(),
+        buf,
+    );
 }
 
 fn palette() -> Palette {

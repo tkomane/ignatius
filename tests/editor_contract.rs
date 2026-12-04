@@ -198,7 +198,7 @@ fn wait_for_editor_frame(
     child: &mut Child,
     display: &Path,
     expected: &str,
-    ready: impl Fn(&str) -> bool,
+    ready: impl FnMut(&str) -> bool,
 ) -> io::Result<()> {
     wait_for_editor_frame_at_size(child, display, (100, 30), None, expected, ready)
 }
@@ -210,7 +210,7 @@ fn wait_for_editor_frame_at_size(
     (columns, rows): (usize, usize),
     draw_after: Option<usize>,
     expected: &str,
-    ready: impl Fn(&str) -> bool,
+    mut ready: impl FnMut(&str) -> bool,
 ) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(25);
     loop {
@@ -573,21 +573,27 @@ fn send_sgr_clicks(
 }
 
 #[cfg(unix)]
-fn rendered_set_cell(display: &Path) -> io::Result<(usize, usize)> {
-    let screen =
-        pty_screen::rendered_screen(&String::from_utf8_lossy(&std::fs::read(display)?), 100, 30);
-    screen
-        .iter()
-        .enumerate()
-        .find_map(|(row, line)| {
+fn wait_for_set_cell(child: &mut Child, display: &Path) -> io::Result<(usize, usize)> {
+    let mut target = None;
+    wait_for_editor_frame(child, display, "the painted SET completion row", |screen| {
+        if !screen.contains("Connection failed")
+            || !screen.contains(" 1 |SE ")
+            || !screen.contains("line 1, column 3")
+            || !screen.contains("> SELECT ")
+        {
+            return false;
+        }
+        target = screen.lines().enumerate().find_map(|(row, line)| {
             if !line.contains("keyword") {
                 return None;
             }
             let column = line.find(" SET ")?;
             // SGR uses one-based coordinates. Target the first letter.
             Some((column + 2, row + 1))
-        })
-        .ok_or_else(|| io::Error::other("the rendered completion popup did not contain SET"))
+        });
+        target.is_some()
+    })?;
+    target.ok_or_else(|| io::Error::other("the rendered completion popup did not contain SET"))
 }
 
 #[cfg(unix)]
@@ -597,14 +603,9 @@ fn drive_mouse_completion(child: &mut Child, display: &Path, _: &Path) -> io::Re
     input.extend_from_slice(b"\x0b ");
     send_editor_keys(child, &input)?;
 
-    let selected = |screen: &str| {
-        screen.contains(" 1 |SE ")
-            && screen.contains("line 1, column 3")
-            && screen.contains("> SELECT ")
-    };
-    wait_for_editor_frame(child, display, "the selected keyword candidates", selected)?;
-
-    send_sgr_clicks(child, rendered_set_cell(display)?, 1)?;
+    // SELECT can paint before the following SET row reaches the output file.
+    let target = wait_for_set_cell(child, display)?;
+    send_sgr_clicks(child, target, 1)?;
     wait_for_editor_frame(
         child,
         display,
@@ -623,8 +624,8 @@ fn drive_mouse_completion(child: &mut Child, display: &Path, _: &Path) -> io::Re
         screen.contains(" 1 |SE ") && !screen.contains("> SET ")
     })?;
     send_editor_keys(child, b"\x0b ")?;
-    wait_for_editor_frame(child, display, "the reopened keyword candidates", selected)?;
-    send_sgr_clicks(child, rendered_set_cell(display)?, 2)?;
+    let target = wait_for_set_cell(child, display)?;
+    send_sgr_clicks(child, target, 2)?;
     wait_for_editor_frame(
         child,
         display,

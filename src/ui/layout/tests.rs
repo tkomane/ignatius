@@ -1917,7 +1917,7 @@ fn the_command_palette_names_context_and_recovers_from_no_matches() {
             group: "Editor",
             command: crate::app::palette::PaletteCommand::Run(crate::app::Action::RunBuffer),
         }],
-        "Focus: Editor. Type to search; Esc closes.",
+        "Focus: Editor.",
     ));
     let text = render_to_string(&model, &Keymap::new(), &rich(), 100, 30);
     assert!(text.contains("Command palette"), "{text}");
@@ -1933,11 +1933,8 @@ fn the_command_palette_names_context_and_recovers_from_no_matches() {
         80,
         24,
     );
-    assert!(
-        ascii.contains("No applicable command matches that"),
-        "{ascii}"
-    );
-    assert!(ascii.contains("Esc closes"), "{ascii}");
+    assert!(ascii.contains("No commands match."), "{ascii}");
+    assert!(ascii.contains("Esc Close"), "{ascii}");
     assert!(ascii.is_ascii(), "{ascii:?}");
 }
 
@@ -4517,12 +4514,148 @@ fn open_palette(model: &mut Model) {
     assert!(model.palette.is_some());
 }
 
+#[test]
+fn compact_commands_preserve_workbench_rails_above_help_and_notice_details() {
+    use crate::app::model::NoticeDetails;
+    use crate::app::{Action, Message, update};
+    use crate::ui::widgets::{Region, palette::palette_box, region_at};
+
+    let area = Rect::new(3, 5, 40, 8);
+    let keymap = Keymap::new();
+    let presentation = presentation(ThemeChoice::Dark, true, GlyphTier::Unicode);
+    for (help_open, notices_open) in [(false, false), (true, false), (false, true)] {
+        let mut model = connected_model(Environment::Production);
+        model.size = (area.width, area.height);
+        model.presentation = presentation.clone();
+        model.connection = ConnectionState::Connected(Box::new(SessionInfo {
+            read_only: true,
+            ..*session(Environment::Production, TlsState::Disabled)
+        }));
+        if help_open {
+            update(&mut model, Message::Action(Action::ToggleHelp));
+            model.help_scroll = 2;
+        }
+        if notices_open {
+            model.notice_details = Some(NoticeDetails {
+                snapshot: model.notice_state.snapshot(),
+                scroll: 3,
+            });
+        }
+        open_palette(&mut model);
+        let palette = model.palette.as_mut().unwrap();
+        palette.query = "prepare psql command".into();
+
+        let mut workbench = Buffer::empty(area);
+        let keys = render_workbench(&model, &keymap, &presentation, area, &mut workbench);
+        assert!(keys.close);
+        let mut frame = Buffer::empty(area);
+        render_with(&model, &keymap, &presentation, area, &mut frame);
+        let geometry = pane_geometry(&model, area);
+        for rail in [geometry.header, geometry.footer] {
+            for x in rail.left()..rail.right() {
+                assert_eq!(frame[(x, rail.y)], workbench[(x, rail.y)]);
+                assert_eq!(region_at(&model, area, x, rail.y), None);
+            }
+        }
+        let text = buffer_to_string(&frame);
+        let header = text.lines().next().unwrap();
+        assert!(
+            header.contains("[PROD]") && header.contains("[READ ONLY]"),
+            "{text}"
+        );
+
+        let frame_rect = palette_box(model.palette.as_ref().unwrap(), &presentation, area);
+        assert_eq!(frame_rect.intersection(geometry.body), frame_rect);
+        let match_row = text
+            .lines()
+            .position(|line| line.contains("Prepare psql command"))
+            .unwrap() as u16
+            + area.y;
+        assert_eq!(
+            region_at(&model, area, frame_rect.x + 1, match_row),
+            Some(Region::OverlayItem { index: 0 }),
+            "{text}"
+        );
+        assert_eq!(
+            region_at(&model, area, frame_rect.right() - 3, frame_rect.top()),
+            Some(Region::PaletteDismiss),
+            "{text}"
+        );
+
+        update(&mut model, Message::Action(Action::Dismiss));
+        assert!(model.palette.is_none());
+        assert_eq!(model.help_open, help_open);
+        assert_eq!(model.help_scroll, if help_open { 2 } else { 0 });
+        assert_eq!(
+            model.notice_details.as_ref().map(|detail| detail.scroll),
+            notices_open.then_some(3)
+        );
+        assert_eq!(model.editor.text(), "SELECT 1;");
+    }
+}
+
+#[test]
+fn compact_commands_show_complete_missing_keys_with_a_match_or_empty_state() {
+    use crate::config::schema::KeySpec;
+    use crate::query::result::TransactionState;
+
+    let mut model = connected_model(Environment::Local);
+    model.size = (40, 8);
+    model.mouse_enabled = false;
+    model.transaction = TransactionState::Unknown;
+    open_palette(&mut model);
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "dismiss".into(),
+        KeySpec::One("ctrl+alt+shift+backspace".into()),
+    )]))
+    .unwrap();
+    let presentation = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let close = "[Ctrl+Alt+Shift+Backspace] Close";
+
+    model.palette.as_mut().unwrap().query = "prepare psql command".into();
+    let matched = render_to_string(&model, &keymap, &presentation, 40, 8);
+    let lines: Vec<_> = matched.lines().collect();
+    let choose_row = lines
+        .iter()
+        .position(|line| line.contains("[Enter] Choose"))
+        .unwrap();
+    let match_row = lines
+        .iter()
+        .position(|line| line.contains("Prepare psql command"))
+        .unwrap();
+    let close_row = lines.iter().position(|line| line.contains(close)).unwrap();
+    assert!(choose_row < match_row && match_row < close_row, "{matched}");
+    assert!(matched.contains("prepare psql command"), "{matched}");
+    assert!(
+        lines.last().unwrap().contains("Transaction state unknown"),
+        "{matched}"
+    );
+    assert_eq!(matched.matches(close).count(), 1, "{matched}");
+    assert!(!matched.contains("Esc closes"), "{matched}");
+
+    model.palette.as_mut().unwrap().query = "unmatched-word-876543".into();
+    let empty = render_to_string(&model, &keymap, &presentation, 40, 8);
+    assert!(empty.contains("No commands match."), "{empty}");
+    assert!(
+        empty.contains(close) && !empty.contains("Choose"),
+        "{empty}"
+    );
+}
+
 /// The same frame with the overlay drawn but nothing receded.
 fn unreceded(model: &Model) -> Buffer {
     let area = Rect::new(0, 0, RECEDE_WIDTH, RECEDE_HEIGHT);
     let mut buf = Buffer::empty(area);
-    super::render_workbench(model, &Keymap::new(), &model.presentation, area, &mut buf);
-    super::render_overlays(model, &Keymap::new(), &model.presentation, area, &mut buf);
+    let keymap = Keymap::new();
+    let palette_keys = super::render_workbench(model, &keymap, &model.presentation, area, &mut buf);
+    super::render_overlays(
+        model,
+        &keymap,
+        &model.presentation,
+        area,
+        palette_keys,
+        &mut buf,
+    );
     buf
 }
 
@@ -4608,7 +4741,7 @@ fn recession_keeps_the_header_badges_in_every_layout_mode() {
         model.help_open = true;
         let area = Rect::new(0, 0, width, height);
         let mut plain = Buffer::empty(area);
-        super::render_workbench(
+        let palette_keys = super::render_workbench(
             &model,
             &Keymap::new(),
             &model.presentation,
@@ -4620,6 +4753,7 @@ fn recession_keeps_the_header_badges_in_every_layout_mode() {
             &Keymap::new(),
             &model.presentation,
             area,
+            palette_keys,
             &mut plain,
         );
         let frame = rendered_buffer(&model, &model.presentation, width, height);

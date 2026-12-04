@@ -232,7 +232,7 @@ impl Purpose {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Self::Commands => " Command palette  Type to search, Enter to choose, Esc to cancel ",
+            Self::Commands => " Command palette  Type to search ",
             Self::GoTo => " Go to  Enter to choose, Esc to cancel ",
             Self::History => " History  Enter puts it in the editor, Esc to cancel ",
             Self::Dependencies => {
@@ -254,7 +254,7 @@ impl Purpose {
     #[must_use]
     pub const fn empty_message(self) -> &'static str {
         match self {
-            Self::Commands => " No applicable command matches that.",
+            Self::Commands => " No commands match.",
             Self::GoTo => " Nothing matches that.",
             Self::History => " No statement matches that.",
             Self::Dependencies => " Nothing here depends on it, and it depends on nothing here.",

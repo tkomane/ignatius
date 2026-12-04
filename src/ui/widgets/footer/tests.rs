@@ -1068,7 +1068,7 @@ fn buffer_notice_shows_pinned_close_refusal_and_truncates_narrowly() {
 
     let wide = Rect::new(0, 0, 100, 1);
     let mut buf = Buffer::empty(wide);
-    assert!(render_footer(&model, &keymap, &pres, wide, &mut buf));
+    assert!(render_footer(&model, &keymap, &pres, wide, &mut buf).layout_notice_fits);
     let rendered: String = (0..wide.width).map(|x| buf[(x, 0)].symbol()).collect();
     assert!(
         rendered.contains("Buffer is pinned; unpin it before closing."),
@@ -1077,13 +1077,7 @@ fn buffer_notice_shows_pinned_close_refusal_and_truncates_narrowly() {
 
     let narrow = Rect::new(0, 0, 42, 1);
     let mut narrow_buf = Buffer::empty(narrow);
-    assert!(render_footer(
-        &model,
-        &keymap,
-        &pres,
-        narrow,
-        &mut narrow_buf
-    ));
+    assert!(render_footer(&model, &keymap, &pres, narrow, &mut narrow_buf).layout_notice_fits);
     let narrow_text: String = (0..narrow.width)
         .map(|x| narrow_buf[(x, 0)].symbol())
         .collect();
