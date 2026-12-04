@@ -2,6 +2,7 @@ use crate::app::Action;
 use crate::app::palette::{Palette, PaletteCommand, PaletteEntry};
 use crate::config::{Density, ThemeChoice};
 use crate::ui::glyphs::{GlyphTier, Glyphs};
+use crate::ui::keymap::Keymap;
 use crate::ui::layout::{Presentation, buffer_to_string};
 use crate::ui::theme::{ColorDepth, Theme, Token};
 use ratatui::buffer::Buffer;
@@ -11,7 +12,9 @@ use ratatui::style::{Color, Modifier};
 const AREA: Rect = Rect::new(0, 0, 100, 24);
 
 fn render_palette(palette: &Palette, presentation: &Presentation, area: Rect, buf: &mut Buffer) {
-    super::render_palette(palette, presentation, area, buf, false);
+    let mut model = crate::app::model::Model::new(10);
+    model.mouse_enabled = false;
+    super::render_palette(palette, &model, &Keymap::new(), presentation, area, buf);
 }
 
 fn palette() -> Palette {

@@ -519,14 +519,7 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
         return None;
     }
     if let Some(palette) = &model.palette {
-        return palette::hit_region(
-            palette,
-            &model.presentation,
-            area,
-            column,
-            row,
-            model.mouse_enabled,
-        );
+        return palette::hit_region(palette, model, &model.presentation, area, column, row);
     }
     if model.notice_details.is_some()
         || model.definition.is_some()

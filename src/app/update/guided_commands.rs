@@ -1,10 +1,9 @@
 //! Preview and apply local edits for the psql commands the client understands.
 
 use super::{edit_editor, sync_editor_after_buffer_change};
-use crate::app::message::Action;
 use crate::app::model::{Focus, Model, SubmissionSource};
 use crate::app::palette::{
-    Palette, PaletteCommand, PaletteEntry, PsqlEdit, PsqlScratchTarget, Purpose,
+    Palette, PaletteCommand, PaletteEntry, PsqlEdit, PsqlEditBlock, PsqlScratchTarget, Purpose,
 };
 use crate::buffer::MAX_EDITOR_BUFFERS;
 use crate::diagnostics::redact_text;
@@ -15,7 +14,7 @@ use crate::query::value::sanitize_for_display;
 
 pub(super) fn prepare(model: &mut Model) {
     let source = model.editor_submission(None);
-    let target = scratch_target(model);
+    let target = PsqlScratchTarget::for_editor(model);
     let destination = target.tab_label();
     let mut entries = Vec::with_capacity(COMMAND_TEMPLATES.len() + 1);
     if let Some(suffix) = watch_suffix(model.editor.text()) {
@@ -54,13 +53,9 @@ pub(super) fn review_removal(model: &mut Model) {
     };
     let directive = &model.editor.text()[span.clone()];
     let directive = sanitize_for_display(&redact_text(directive));
-    let detail = crate::ui::widgets::bound_key(model, &Action::Dismiss).map_or_else(
-        || "Undo restores the directive.".to_owned(),
-        |key| format!("[{key}] Keep  Undo restores."),
-    );
     let mut palette = Palette::new(vec![PaletteEntry {
         label: "Remove command".to_owned(),
-        detail,
+        detail: "Undo restores.".to_owned(),
         group: "psql",
         command: PaletteCommand::EditPsql {
             source: model.editor_submission(None),
@@ -78,18 +73,13 @@ pub(super) fn apply(
     edit: PsqlEdit,
     reviewed_target: Option<PsqlScratchTarget>,
 ) {
-    if source != model.editor_submission(None) {
-        model.buffer_notice = Some("The editor changed. Open the command picker again.".to_owned());
+    if let Err(block) = edit.check(model, source, reviewed_target) {
+        model.buffer_notice = Some(block.notice());
         return;
     }
     let notice = match edit {
         PsqlEdit::Prepare(literal) => {
-            let target = scratch_target(model);
-            if reviewed_target != Some(target) {
-                model.buffer_notice = Some("Tab target changed. Reopen the picker.".to_owned());
-                return;
-            }
-            if target != PsqlScratchTarget::Current && !new_scratch_tab(model) {
+            if reviewed_target == Some(PsqlScratchTarget::New) && !new_scratch_tab(model) {
                 return;
             }
             edit_editor(model, |editor| editor.replace_range(0..0, literal));
@@ -118,25 +108,9 @@ pub(super) fn apply(
     model.buffer_notice = Some(notice);
 }
 
-fn scratch_target(model: &Model) -> PsqlScratchTarget {
-    let buffer = model.buffers.active_buffer();
-    if model.editor.text().is_empty()
-        && buffer.file_path.is_none()
-        && buffer.saved_query_name.is_none()
-    {
-        PsqlScratchTarget::Current
-    } else if model.buffers.count() < MAX_EDITOR_BUFFERS {
-        PsqlScratchTarget::New
-    } else {
-        PsqlScratchTarget::AtLimit
-    }
-}
-
 pub(super) fn new_scratch_tab(model: &mut Model) -> bool {
     if model.buffers.count() >= MAX_EDITOR_BUFFERS {
-        model.buffer_notice = Some(format!(
-            "Close a tab before opening another. {MAX_EDITOR_BUFFERS} tabs are open."
-        ));
+        model.buffer_notice = Some(PsqlEditBlock::AtLimit.notice());
         return false;
     }
     let previous = model.buffers.active_buffer().id;

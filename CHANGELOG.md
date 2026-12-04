@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved keyboard guidance in guided psql editing. At 40x8, an available
+  edit shows its Stage or Remove command key. The removal review shows the
+  active Keep key, including when dismissal is remapped.
 - Fixed guided psql previews at compact terminal sizes. The picker shows the
   exact command and destination before staging, including when a new tab is
   required and all 16 tabs are open.

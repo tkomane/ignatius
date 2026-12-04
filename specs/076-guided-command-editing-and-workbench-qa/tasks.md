@@ -22,6 +22,9 @@
 - [x] T013 Show the selected command and its actual destination at the
   minimum size and in a wide, short terminal. Verify the tab-limit notice,
   stale destinations, and keyboard and mouse staging after resizing.
+- [x] T014 Show the active staging and removal keys beside available guided
+  edits at 40x8. Keep unavailable actions unadvertised and verify a remapped
+  Keep key, long review, undo and exit in a keyboard-only PTY.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -29,3 +32,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Picker navigation verification](../../docs/status.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
 [Mouse editing verification](../../docs/status.md#mouse-route-through-guided-psql-editing-076-t012---4-december-2026)
 [Selected destination verification](../../docs/status.md#selected-psql-command-destinations-076-t013---4-december-2026)
+[Guided key verification](../../docs/status.md#visible-keys-for-guided-psql-editing-076-t014---4-december-2026)

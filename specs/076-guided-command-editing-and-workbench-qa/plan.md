@@ -28,6 +28,10 @@
    at every usable size. Show when it needs a free tab. Keep the reviewed
    destination with the picker, recheck it on activation, and allow the next
    frame to draw when Enter first observes a resized terminal.
+   Use the runtime keymap and the existing panel rows to show **Stage**,
+   **Remove command**, and **Keep**. Share editor and destination checks
+   between the display and the edit. Keep the remove key with the final review
+   rows, and leave the footer to show navigation and dismissal in these panels.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

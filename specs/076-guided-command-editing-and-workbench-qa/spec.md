@@ -6,7 +6,9 @@
   plain-language intent and syntax. Selection shows the exact command and the
   editor destination together, including at 40x8 and in a wide terminal with
   only eight rows. The user can edit the prepared command and choose when to
-  run it.
+  run it. Show the active **Stage** key in the picker when the selected edit
+  is available, including with mouse capture off. A missing match, stale
+  review or standalone command that needs a free tab withholds **Stage**.
 - The command palette and psql picker support arrow or wheel navigation.
   Clicking a visible match selects it in place. A second click on that row
   within the double-click interval stages the same command as Enter. A wheel
@@ -34,11 +36,12 @@
   endings. Backslashes inside SQL literals, comments, and quoted identifiers
   stay part of the SQL.
 - The review wraps the display-safe directive and lets the user scroll to the
-  end when it exceeds the viewport. The remove action appears with the final
-  review rows. An activation that first detects a resize lets the new frame
-  draw. A caret outside the removed text stays with its surrounding SQL. A
-  caret inside the deletion moves to its start, and undo restores the
-  original caret and text.
+  end when it exceeds the viewport. The active **Remove command** key appears
+  with the final rows of a current review. The **Keep** key follows the active
+  dismissal binding throughout. An activation that first detects a resize
+  lets the new frame draw. A caret outside the removed text stays with its
+  surrounding SQL. A caret inside the deletion moves to its start, and undo
+  restores the original caret and text.
 
 ## Work with saved SQL
 

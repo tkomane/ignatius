@@ -6,6 +6,7 @@
 
 use crate::app::message::{Action, Direction};
 use crate::app::model::{ConnectionState, Focus, Model};
+use crate::app::palette::Purpose;
 use crate::query::classify::{Impact, classify};
 use crate::query::result::TransactionState;
 use crate::query::statements;
@@ -335,12 +336,23 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
     {
         return Some(cancel);
     }
-    if model.palette.is_some() {
-        return Some(vec![
-            (Action::Activate, "Choose"),
-            (Action::Move(Direction::Down), "Move"),
-            (Action::Dismiss, "Close"),
-        ]);
+    if let Some(palette) = &model.palette {
+        // The guided panels show acceptance beside the edit when it is available.
+        return Some(match palette.purpose {
+            Purpose::PreparePsql => vec![
+                (Action::Move(Direction::Down), "Move"),
+                (Action::Dismiss, "Close"),
+            ],
+            Purpose::RemovePsql => vec![
+                (Action::Move(Direction::Down), "Scroll"),
+                (Action::Dismiss, "Keep"),
+            ],
+            _ => vec![
+                (Action::Activate, "Choose"),
+                (Action::Move(Direction::Down), "Move"),
+                (Action::Dismiss, "Close"),
+            ],
+        });
     }
     if let Some(setup) = &model.setup {
         if setup.saving {

@@ -3,10 +3,11 @@ use super::{
 };
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
-use crate::app::palette::{Palette, Purpose, theme_family_label};
+use crate::app::palette::{Palette, PsqlEditBlock, Purpose, theme_family_label};
 use crate::config::ThemeChoice;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width, wrap_to_width};
 use crate::ui::glyphs::Icon;
+use crate::ui::keymap::Keymap;
 use crate::ui::layout::Presentation;
 use crate::ui::layout::{LayoutMode, OverlayAnchor, layout_mode, overlay_box};
 use crate::ui::theme::{ColorDepth, Theme, Token};
@@ -28,6 +29,17 @@ fn split_note_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn standing_rows(purpose: Purpose) -> usize {
+    if purpose == Purpose::PreparePsql {
+        // Reserve the action row even when Stage is unavailable.
+        1
+    } else {
+        purpose
+            .standing_note()
+            .map_or(0, |note| split_note_lines(note).len())
+    }
+}
+
 fn palette_row_layout(
     palette: &Palette,
     presentation: &Presentation,
@@ -47,10 +59,7 @@ fn palette_row_layout(
             .map(split_note_lines)
             .unwrap_or_default(),
     };
-    let standing = palette
-        .purpose
-        .standing_note()
-        .map_or(0, |note| split_note_lines(note).len());
+    let standing = standing_rows(palette.purpose);
     // The confirmation reserves one input row and both action rows.
     let avail_for_notes = inner_h.saturating_sub(if confirm_removal { 3 } else { 2 });
     notes.truncate(avail_for_notes);
@@ -116,10 +125,7 @@ fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) ->
                 .as_deref()
                 .map_or(0, |note| split_note_lines(note).len())
         };
-        let standing = palette
-            .purpose
-            .standing_note()
-            .map_or(0, |note| split_note_lines(note).len());
+        let standing = standing_rows(palette.purpose);
         u16::try_from(notes + standing)
             .unwrap_or(u16::MAX)
             .saturating_add(4)
@@ -255,18 +261,18 @@ pub(crate) fn visible_rows(
 
 /// Resolves a painted dismiss control or match row within the palette.
 pub(crate) fn hit_region(
-    palette: &crate::app::palette::Palette,
+    palette: &Palette,
+    model: &Model,
     presentation: &Presentation,
     area: Rect,
     column: u16,
     row: u16,
-    mouse_enabled: bool,
 ) -> Option<Region> {
     if layout_mode(area) == LayoutMode::TooSmall {
         return None;
     }
     let hits_dismiss = |frame| {
-        mouse_enabled
+        model.mouse_enabled
             && dismiss_control(palette.purpose, frame)
                 .is_some_and(|(control, _)| super::in_rect(control, column, row))
     };
@@ -276,8 +282,11 @@ pub(crate) fn hit_region(
             return Some(Region::PaletteDismiss);
         }
         let action = layout.action_row();
-        return (layout.ready() && row == action.y && (action.x..action.right()).contains(&column))
-            .then_some(Region::OverlayItem { index: 0 });
+        return (layout.ready()
+            && row == action.y
+            && (action.x..action.right()).contains(&column)
+            && palette.psql_edit_check(model, palette.entries.first()?) == Some(Ok(())))
+        .then_some(Region::OverlayItem { index: 0 });
     }
     let (palette_area, note_lines, _, visible) = palette_row_layout(palette, presentation, area);
     if hits_dismiss(palette_area) {
@@ -333,7 +342,9 @@ fn hit_row(
     column: u16,
     row: u16,
 ) -> Option<usize> {
-    match hit_region(palette, presentation, area, column, row, false) {
+    let mut model = Model::new(10);
+    model.mouse_enabled = false;
+    match hit_region(palette, &model, presentation, area, column, row) {
         Some(Region::OverlayItem { index }) => Some(index),
         _ => None,
     }
@@ -846,17 +857,18 @@ fn build_palette_match_line(
 }
 
 pub(crate) fn render_palette(
-    palette: &crate::app::palette::Palette,
+    palette: &Palette,
+    model: &Model,
+    keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-    mouse_enabled: bool,
 ) {
     if layout_mode(area) == LayoutMode::TooSmall {
         return;
     }
     if palette.purpose == Purpose::RemovePsql {
-        render_psql_removal(palette, presentation, area, buf, mouse_enabled);
+        render_psql_removal(palette, model, keymap, presentation, area, buf);
         return;
     }
     let theme = &presentation.theme;
@@ -865,7 +877,13 @@ pub(crate) fn render_palette(
         palette_row_layout(palette, presentation, area);
     ratatui::widgets::Clear.render(palette_area, buf);
 
-    render_palette_frame(palette, presentation, palette_area, buf, mouse_enabled);
+    render_palette_frame(
+        palette,
+        presentation,
+        palette_area,
+        buf,
+        model.mouse_enabled,
+    );
 
     let inner = Rect {
         x: palette_area.x.saturating_add(1),
@@ -882,9 +900,10 @@ pub(crate) fn render_palette(
 
     let matches = palette.matches();
     let preparing_psql = palette.purpose == Purpose::PreparePsql;
+    let selected = matches.get(palette.selected.min(matches.len().saturating_sub(1)));
     if preparing_psql
         && let Some(note) = note_lines.first_mut()
-        && let Some(entry) = matches.get(palette.selected.min(matches.len().saturating_sub(1)))
+        && let Some(entry) = selected
         && let Some(summary) = palette.psql_prepare_summary(entry)
     {
         *note = summary;
@@ -895,14 +914,28 @@ pub(crate) fn render_palette(
         Token::Muted
     });
     let highlight_query = palette.highlight_query();
-    let standing_lines: Vec<String> = palette
-        .purpose
-        .standing_note()
-        .map(split_note_lines)
-        .unwrap_or_default()
-        .into_iter()
-        .take(effective_standing)
-        .collect();
+    let standing_lines = if preparing_psql && effective_standing > 0 {
+        let stage = match selected.and_then(|entry| palette.psql_edit_check(model, entry)) {
+            Some(Ok(())) => guided_key_line(keymap, &Action::Activate, "Stage", theme)
+                .unwrap_or_default()
+                .style(theme.style(Token::Text)),
+            Some(Err(PsqlEditBlock::EditorChanged | PsqlEditBlock::TargetChanged)) => {
+                stale_guided_review(theme)
+            }
+            Some(Err(PsqlEditBlock::AtLimit)) | None => Line::default(),
+        };
+        vec![stage]
+    } else {
+        palette
+            .purpose
+            .standing_note()
+            .map(split_note_lines)
+            .unwrap_or_default()
+            .into_iter()
+            .take(effective_standing)
+            .map(|note| Line::styled(note, theme.style(Token::Muted)))
+            .collect()
+    };
 
     render_spotlight_input(
         palette,
@@ -956,12 +989,7 @@ pub(crate) fn render_palette(
                 theme.style(Token::Muted),
             )));
         }
-        for line in &standing_lines {
-            lines.push(Line::from(Span::styled(
-                line.clone(),
-                theme.style(Token::Muted),
-            )));
-        }
+        lines.extend(standing_lines);
 
         Paragraph::new(lines)
             .style(theme.surface(Token::SurfaceOverlay))
@@ -985,14 +1013,13 @@ pub(crate) fn render_palette(
     }
 
     let bottom_rows = u16::try_from(standing_lines.len()).unwrap_or(0);
-    for (idx, line) in standing_lines.iter().enumerate() {
+    for (idx, line) in standing_lines.into_iter().enumerate() {
         let y = inner
             .y
             .saturating_add(inner.height)
             .saturating_sub(bottom_rows)
             .saturating_add(u16::try_from(idx).unwrap_or(0));
-        let standing_line = Line::from(Span::styled(line.as_str(), theme.style(Token::Muted)));
-        Paragraph::new(standing_line)
+        Paragraph::new(line)
             .style(theme.surface(Token::SurfaceOverlay))
             .render(Rect::new(inner.x, y, inner.width, 1), buf);
     }
@@ -1143,19 +1170,47 @@ pub(crate) fn render_palette(
     }
 }
 
+fn guided_key_line(
+    keymap: &Keymap,
+    action: &Action,
+    label: &str,
+    theme: &Theme,
+) -> Option<Line<'static>> {
+    let (key, _) = keymap.contextual_hint(action)?;
+    Some(Line::from(vec![
+        Span::raw(" "),
+        Span::styled(format!("[{key}]"), theme.keycap(Token::Focus)),
+        Span::raw(format!(" {label}")),
+    ]))
+}
+
+fn stale_guided_review(theme: &Theme) -> Line<'static> {
+    Line::styled(
+        " Review changed. Reopen picker.",
+        theme.style(Token::Warning),
+    )
+}
+
 fn render_psql_removal(
     palette: &Palette,
+    model: &Model,
+    keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-    mouse_enabled: bool,
 ) {
     let Some(layout) = psql_removal_layout(palette, presentation, area) else {
         return;
     };
     let theme = &presentation.theme;
     ratatui::widgets::Clear.render(layout.frame, buf);
-    render_palette_frame(palette, presentation, layout.frame, buf, mouse_enabled);
+    render_palette_frame(
+        palette,
+        presentation,
+        layout.frame,
+        buf,
+        model.mouse_enabled,
+    );
 
     let lines = layout
         .lines
@@ -1169,19 +1224,30 @@ fn render_psql_removal(
         .render(layout.command, buf);
 
     let action = layout.action_row();
-    let (label, style) = if layout.ready() {
-        (
-            palette.entries[0].label.as_str(),
+    let entry = &palette.entries[0];
+    let warning = theme.style(Token::Warning);
+    let (action_line, style) = match (palette.psql_edit_check(model, entry), layout.ready()) {
+        (Some(Ok(())), true) => (
+            guided_key_line(keymap, &Action::Activate, &entry.label, theme)
+                .unwrap_or_else(|| Line::from(format!(" {}", entry.label))),
             theme.style(Token::Selection),
-        )
-    } else {
-        ("Scroll to end to remove", theme.style(Token::Warning))
+        ),
+        (Some(Ok(())), false) => (Line::from(" Scroll to end to remove"), warning),
+        _ => (stale_guided_review(theme), warning),
     };
-    Paragraph::new(format!(" {label}"))
-        .style(style)
-        .render(action, buf);
+    Paragraph::new(action_line).style(style).render(action, buf);
 
-    Paragraph::new(format!(" {}", palette.entries[0].detail))
+    let keep = guided_key_line(keymap, &Action::Dismiss, "Keep", theme).map_or_else(
+        || Line::from(format!(" {}", entry.detail)),
+        |mut line| {
+            let undo = format!("  {}", entry.detail);
+            if line.width() + display_width(&undo) <= usize::from(action.width) {
+                line.spans.push(Span::raw(undo));
+            }
+            line
+        },
+    );
+    Paragraph::new(keep)
         .style(theme.style(Token::Muted))
         .render(Rect::new(action.x, action.bottom(), action.width, 1), buf);
 }

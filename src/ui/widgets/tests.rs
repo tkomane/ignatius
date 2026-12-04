@@ -274,6 +274,9 @@ fn pane_interiors_carry_the_pane_surface_at_truecolor_and_256() {
 #[test]
 fn overlay_interiors_carry_the_overlay_surface_at_truecolor_and_256() {
     let area = Rect::new(0, 0, 100, 30);
+    let mut model = Model::new(10);
+    model.mouse_enabled = false;
+    let keymap = Keymap::new();
     for depth in [ColorDepth::TrueColor, ColorDepth::Indexed256] {
         let presentation = presentation_at(depth);
         let overlay = surface_background(&presentation, Token::SurfaceOverlay)
@@ -290,7 +293,7 @@ fn overlay_interiors_carry_the_overlay_surface_at_truecolor_and_256() {
             command: PaletteCommand::Run(crate::app::Action::RunBuffer),
         }]);
         let mut buf = Buffer::empty(area);
-        render_palette(&palette, &presentation, area, &mut buf, false);
+        render_palette(&palette, &model, &keymap, &presentation, area, &mut buf);
         let box_area = palette_area(area);
         assert_theme_surfaced(
             &buf,
@@ -321,7 +324,9 @@ fn overlay_interiors_carry_the_overlay_surface_at_truecolor_and_256() {
 
 #[test]
 fn panes_and_overlays_stay_unpainted_at_16_colour_and_with_colour_off() {
-    let model = full_model();
+    let mut model = full_model();
+    model.mouse_enabled = false;
+    let keymap = Keymap::new();
     let area = Rect::new(0, 0, 100, 30);
     let (tree, editor, results) = pane_rects(area);
     let palette = Palette::new(vec![PaletteEntry {
@@ -343,7 +348,7 @@ fn panes_and_overlays_stay_unpainted_at_16_colour_and_with_colour_off() {
         assert_unpainted(&buf, inner(results), "results");
 
         let mut buf = Buffer::empty(area);
-        render_palette(&palette, &presentation, area, &mut buf, false);
+        render_palette(&palette, &model, &keymap, &presentation, area, &mut buf);
         assert_unpainted(&buf, inner(palette_area(area)), "palette");
 
         let mut buf = Buffer::empty(area);
