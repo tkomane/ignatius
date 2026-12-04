@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed the missing Cancel shortcut while a query runs at compact terminal
+  sizes. The workbench shows a complete configured key even when the footer
+  is full.
 - Fixed the compact command palette covering the workbench header and footer.
   When a shortcut does not fit in the footer, the palette shows the active
   Choose or Close key inside the panel.

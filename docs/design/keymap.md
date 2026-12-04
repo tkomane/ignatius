@@ -16,6 +16,11 @@ It tries configured direct keys in order, then a working chord. The search path
 yields if it would crowd the hint. Active queries, overlays, filters and
 transient notices keep their usual footer priority.
 
+While a query is running, the workbench shows a complete active **Cancel**
+key beside status and transaction state. At 40x8 the search path yields to a
+fitting alias. If the footer is full, find **Cancel** on a pane border. Once
+the request is pending, the status reports **Cancellation requested**.
+
 Help lists every active binding/chord with wrapped labels and descriptions.
 Up/Down, PageUp/PageDown, Home/End and Ctrl+Home/Ctrl+End scroll within it.
 Its fixed rail names the active keys, close route, position and searchable

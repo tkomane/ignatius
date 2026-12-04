@@ -4,6 +4,33 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Visible Cancel while a query runs (`076` T017) - 4 December 2026
+
+- The compact workbench now keeps a complete active Cancel key visible at
+  40x8. It reserves a fitting alias beside status, elapsed time and transaction
+  state. When the footer is full, Cancel appears on a pane border. Required
+  layout feedback keeps its own caption when a long key needs more space.
+- The ordinary Cancel cue disappears when cancellation is requested. The
+  pending status and existing reducer distinguish a request from PostgreSQL's
+  confirmation. The retryable benchmark control keeps its own input route.
+- 589 UI tests, 20 discovery tests and 12 guided PTY contracts passed. The
+  compact regression checks shorter aliases, two fitting border captions,
+  overlay input ownership and a pending request that emits one effect.
+- Five macOS arm64 PTY cases used PostgreSQL 18.7 over a private Unix socket.
+  F2 and Ctrl+E cancelled a synthetic query after the server reported PgSleep.
+  An explicit read-only transaction required ROLLBACK. Each case recovered
+  the same backend PID. The long Ctrl+Alt+Shift+Backspace cue and layout
+  notice appeared together at 40x8. That case cancelled through the palette.
+- The full locked verification suite passed 2,761 tests with plain TCP,
+  TLS and Unix socket fixtures. All eight locked security gates passed. Four
+  isolated resource contracts passed, with 4.61 ms p95 for input, palette and
+  completion and 5.13 ms p95 for the 1,000-row grid.
+- T018 tracks the saved-query removal review. An offline 40x8 PTY on
+  `703b414` showed the exact target and both choices while the configured
+  Close key and selected Move key were hidden. Ctrl+E preserved the file.
+  Enter on Remove moved only the reviewed bytes and kept the editor draft.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Compact command palette controls (`076` T016) - 4 December 2026
 
 - On `b206134` the open Command palette covered both workbench rails at 40x8.
@@ -36,6 +63,12 @@ before trusting anything else.
   the full 40x8 review border and Move key before confirming. All 12 guided
   PTY contracts passed five consecutive runs with 12 test threads.
   [Linux job](https://github.com/tkomane/ignatius/actions/runs/47360518653/job/145136462048)
+- PR #238 merged as `703b414`. On that commit the Linux log records both the
+  repaired snippet contract and the compact command palette contract. All
+  17 CI jobs that ran and all three CodeQL analyses passed. The reviewed
+  PostgreSQL fixture drift job was conditionally skipped.
+  [CI](https://github.com/tkomane/ignatius/actions/runs/47368542621)
+  [CodeQL](https://github.com/tkomane/ignatius/actions/runs/47368542618)
 - T017 tracks the running-query footer, where the search path can crowd out
   Cancel at 40x8. [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
 

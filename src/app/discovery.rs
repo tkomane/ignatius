@@ -600,7 +600,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !matches!(model.connection, ConnectionState::Connecting { .. })
         }
         Action::Cancel => {
-            model.phase.is_busy()
+            matches!(model.phase, crate::app::model::QueryPhase::Running { .. })
                 || model
                     .query_bench
                     .as_ref()

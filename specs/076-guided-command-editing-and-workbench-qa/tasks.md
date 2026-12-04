@@ -31,8 +31,13 @@
 - [x] T016 Keep the dismissal hint visible when the command palette opens from
   the Editor at 40x8 or above Help or Notice Details. Verify the configured
   key, workbench rails, and the usable match area.
-- [ ] T017 Keep the configured Cancel key visible during a running query at
-  40x8. Verify the server-confirmed cancellation and reuse of the connection.
+- [x] T017 Keep the configured Cancel key visible during a running query at
+  40x8. Verify a shorter alias, pane border fallback, concurrent layout
+  feedback, the pending state, and server-confirmed cancellation and reuse of
+  the connection.
+- [ ] T018 Show the active dismissal and selected Keep or Move key for saved
+  query removal at 40x8. Keep the exact target reviewable, preserve click
+  and resize behavior, and verify stale-file and recovery safeguards.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)

@@ -43,6 +43,13 @@
    by the footer to fill the palette's guidance rows with any missing active
    keys. Reserve the filter and one match or empty state before adding guidance.
    Verify remapped dismissal and mouse selection across resizes.
+   Resolve the ordinary running query's Cancel shortcut from the active
+   keymap. Fit the pair after the clock and transaction state, ahead of the
+   search path. Use the bottom pane border when the footer is full. Give a
+   long key the upper border when required layout feedback needs the bottom
+   border. Keep the existing cancellation effect and remove its cue while the
+   request is pending. Verify server confirmation, rollback and reuse of the
+   same backend in the live PTY.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

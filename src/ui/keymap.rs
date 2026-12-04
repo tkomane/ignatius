@@ -751,7 +751,7 @@ impl Keymap {
     #[must_use]
     pub fn contextual_hint(&self, action: &Action) -> Option<(String, &'static str)> {
         if *action == Action::OpenPalette {
-            return self.fitting_palette_hint(|_, _| true);
+            return self.fitting_shortcut_hint(action, |_, _| true);
         }
         if matches!(action, Action::Move(_)) {
             let keys: Vec<String> = [
@@ -792,21 +792,21 @@ impl Keymap {
         direct.map(|binding| (binding.key_label(), short_label(action)))
     }
 
-    /// The first active Palette shortcut that the supplied surface can show.
-    pub(crate) fn fitting_palette_hint(
+    /// The first active shortcut that fits, with direct aliases before chords.
+    pub(crate) fn fitting_shortcut_hint(
         &self,
+        action: &Action,
         fits: impl Fn(&str, &str) -> bool,
     ) -> Option<(String, &'static str)> {
-        let action = Action::OpenPalette;
-        let label = short_label(&action);
+        let label = short_label(action);
         let direct = self
             .bindings
             .iter()
-            .filter(|binding| binding.action == action)
+            .filter(|binding| &binding.action == action)
             .map(Binding::key_label)
             .find(|key| fits(key, label));
         let key = direct.or_else(|| {
-            let (key, _, _) = self.chords().find(|(_, chord, _)| *chord == action)?;
+            let (key, _, _) = self.chords().find(|(_, chord, _)| chord == action)?;
             let continuation = chord_key_label(*key);
             self.bindings
                 .iter()
