@@ -814,6 +814,9 @@ fn saved_query_removal_uses_the_version_from_the_listing() {
 
 #[test]
 fn snippet_removal_uses_the_version_selected_in_the_review() {
+    const COMPACT: (usize, usize) = (40, 8);
+    const COMPACT_REVIEW: &str = "+ Review snippet removal ==============+";
+
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::start(root.path());
     let snippets = root.path().join("config/snippets");
@@ -835,11 +838,17 @@ fn snippet_removal_uses_the_version_selected_in_the_review() {
     pty.send(b"d");
     pty.expect_screen(&["Review snippet removal", "review.sql"], &[]);
     pty.resize("40", "8");
-    pty.expect_screen_at((40, 8), &["Review snippet removal", "review.sql"], &[]);
+    // The title and filename alone can match the previous wide frame. Wait
+    // for the full-width compact border and its Move key before confirming.
+    pty.expect_screen_at(
+        COMPACT,
+        &[COMPACT_REVIEW, "File  review.sql", "[Enter] Move"],
+        &[],
+    );
     replace_fixture_preserving_metadata(&source, replacement);
     pty.send(b"\r");
     pty.expect_screen_at(
-        (40, 8),
+        COMPACT,
         &["File changed. Reopen."],
         &["Review snippet removal"],
     );
