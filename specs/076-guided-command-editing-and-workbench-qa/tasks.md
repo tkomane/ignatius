@@ -35,7 +35,7 @@
   40x8. Verify a shorter alias, pane border fallback, concurrent layout
   feedback, the pending state, and server-confirmed cancellation and reuse of
   the connection.
-- [ ] T018 Show the active dismissal and selected Keep or Move key for saved
+- [x] T018 Show the active dismissal and selected Keep or Move key for saved
   query removal at 40x8. Keep the exact target reviewable, preserve click
   and resize behavior, and verify stale-file and recovery safeguards.
 
@@ -48,3 +48,5 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided key verification](../../docs/status.md#visible-keys-for-guided-psql-editing-076-t014---4-december-2026)
 [Keyboard-only palette entry verification](../../docs/status.md#keyboard-only-command-palette-entry-076-t015---4-december-2026)
 [Compact command palette controls verification](../../docs/status.md#compact-command-palette-controls-076-t016---4-december-2026)
+[Running Cancel verification](../../docs/status.md#visible-cancel-while-a-query-runs-076-t017---4-december-2026)
+[Saved-query review key verification](../../docs/status.md#saved-query-review-keys-076-t018---4-december-2026)

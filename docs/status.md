@@ -4,6 +4,26 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Saved-query review keys (`076` T018) - 4 December 2026
+
+- An offline 40x8 PTY on `703b414` showed the exact saved-query target and
+  both choices while hiding the configured Close key and selected Move key.
+  The compact review now shows Close in the border and the active key on the
+  selected Keep or Move row. It clears the exposed workbench margins while
+  the review fills the height.
+- 21 palette unit tests and 15 guided PTY contracts passed. The tests cover
+  remapped dismissal, mouse Close, resize before Move, exact source bytes,
+  stale-file refusal and the recoverable `.removed` sibling.
+- Separate offline macOS arm64 ASCII PTY captures at 40x8, 80x8 and 120x32
+  verified the complete target and keys. Dismissal preserved the file. Move
+  preserved the editor draft, moved only the selected fixture and kept its
+  original bytes. Ctrl+Q restored the terminal.
+- The full locked verifier passed 2,765 tests with disposable plain TCP, TLS
+  and PostgreSQL 18.7 Unix socket fixtures. All eight locked security gates
+  passed. The local compiler was Homebrew Rust 1.100.1.
+- Four isolated resource contracts passed. Input, palette and completion
+  measured 4.66 ms p95. The 1,000-row grid measured 5.00 ms p95.
+
 ## Visible Cancel while a query runs (`076` T017) - 4 December 2026
 
 - The compact workbench now keeps a complete active Cancel key visible at
@@ -25,11 +45,6 @@ before trusting anything else.
   TLS and Unix socket fixtures. All eight locked security gates passed. Four
   isolated resource contracts passed, with 4.61 ms p95 for input, palette and
   completion and 5.13 ms p95 for the 1,000-row grid.
-- T018 tracks the saved-query removal review. An offline 40x8 PTY on
-  `703b414` showed the exact target and both choices while the configured
-  Close key and selected Move key were hidden. Ctrl+E preserved the file.
-  Enter on Remove moved only the reviewed bytes and kept the editor draft.
-  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
 
 ## Compact command palette controls (`076` T016) - 4 December 2026
 

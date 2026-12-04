@@ -428,10 +428,12 @@ The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's
 on the resize warning. The configured dismissal and quit keys still work.
 
 Choose **Remove saved query** to search saved files. The review shows the
-filename within the library, including its collection. Select **Keep** or
-press `Esc` to dismiss. **Remove** is available once the full filename fits.
-It moves the reviewed version beside the original location with `.removed`
-appended. If the file changed since the preview loaded, reopen the library to
+filename within the library, including its collection. Use the displayed
+**Keep** key or the active **Close** key to dismiss. The compact review shows
+these keys inside the panel and supports clicking **Close** when mouse capture
+is on. Select **Remove** and use the displayed **Move** key once the full
+filename fits. It moves the reviewed version beside the original location with
+`.removed` appended. If the file changed since the preview loaded, reopen the library to
 review it again. Rename the file back to recover it. Saved query names for the
 Save prompt belong to their editor tabs.
 

@@ -1311,3 +1311,90 @@ fn scrolled_selection_in_preview_mode_stays_visible_and_highlighted() {
         "scrolled selection row was not highlighted:\n{text}"
     );
 }
+
+#[test]
+fn saved_query_close_strip_uses_the_active_key_and_pointer_geometry() {
+    use crate::app::model::Model;
+    use crate::app::palette::Purpose;
+    use crate::config::schema::KeySpec;
+    use crate::ui::widgets::Region;
+
+    let area = Rect::new(0, 0, 40, 8);
+    let mut review = Palette::new(vec![PaletteEntry {
+        label: "Keep ops/report.SQL".into(),
+        detail: "Preserve the saved file".into(),
+        group: "Keep",
+        command: PaletteCommand::KeepSavedQuery,
+    }]);
+    review.purpose = Purpose::ConfirmSavedRemoval;
+    review.context_note = Some("Selected file  ops/report.SQL".into());
+    let dismiss = |binding| {
+        Keymap::from_config(&std::collections::BTreeMap::from([(
+            "dismiss".into(),
+            binding,
+        )]))
+        .expect("a valid dismissal configuration")
+    };
+    let remapped = dismiss(KeySpec::One("ctrl+e".into()));
+    let unbound = dismiss(KeySpec::Many(Vec::new()));
+    let mut model = Model::new(10);
+
+    for depth in [
+        ColorDepth::TrueColor,
+        ColorDepth::Indexed256,
+        ColorDepth::Basic16,
+        ColorDepth::None,
+    ] {
+        let presentation = Presentation::new(
+            Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth),
+            Glyphs::new(GlyphTier::Ascii),
+            true,
+        );
+        let frame = super::palette_box(&review, &presentation, area);
+        let strip = super::saved_removal_close_strip(review.purpose, frame, area).unwrap();
+        for (keymap, mouse, caption) in [
+            (&remapped, false, Some("[Ctrl+E] Close")),
+            (&unbound, false, None),
+            (&unbound, true, Some("Close")),
+        ] {
+            model.mouse_enabled = mouse;
+            let mut buf = Buffer::empty(area);
+            for row in area.top()..area.bottom() {
+                buf[(area.left(), row)].set_symbol("!");
+                buf[(area.right() - 1, row)].set_symbol("!");
+            }
+            super::render_palette(
+                &review,
+                &model,
+                keymap,
+                &presentation,
+                area,
+                Default::default(),
+                &mut buf,
+            );
+            let text = buffer_to_string(&buf);
+            let bottom = text.lines().last().unwrap();
+            assert!(!text.contains('!'), "{text}");
+            assert!(text.contains("Selected file  ops/report.SQL"), "{text}");
+            assert!(text.contains("[Enter] Keep"), "{text}");
+            assert!(!bottom.contains("[Esc]"), "{text}");
+            if let Some(caption) = caption {
+                assert!(bottom.contains(caption), "{text}");
+            } else {
+                assert!(!bottom.contains("Close"), "{text}");
+            }
+            assert_eq!(buf[(strip.x - 1, strip.y)].symbol(), "+");
+            assert_eq!(buf[(strip.right(), strip.y)].symbol(), "+");
+            if caption == Some("[Ctrl+E] Close") {
+                let key = &buf[(strip.x + 1, strip.y)];
+                let style = presentation.theme.keycap(Token::Focus);
+                assert_eq!(key.symbol(), "[");
+                assert_eq!(key.fg, style.fg.unwrap_or(Color::Reset));
+            }
+            assert_eq!(
+                super::hit_region(&review, &model, &presentation, area, strip.x + 1, strip.y),
+                mouse.then_some(Region::PaletteDismiss),
+            );
+        }
+    }
+}

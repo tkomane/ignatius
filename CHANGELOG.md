@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed hidden keys in the compact saved-query removal review. Close stays
+  visible while the exact filename wraps, and Move appears once the whole
+  file name is reviewable.
 - Fixed the missing Cancel shortcut while a query runs at compact terminal
   sizes. The workbench shows a complete configured key even when the footer
   is full.
