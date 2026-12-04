@@ -548,8 +548,8 @@ impl Session {
     }
 
     /// Updates the session's PostgreSQL `search_path` safely via
-    /// [`crate::connection::format_set_search_path_sql`] and reads back the
-    /// authoritative server setting.
+    /// [`crate::connection::format_set_search_path_sql`]. `SHOW` reads the
+    /// authoritative setting while preserving transaction setup.
     pub async fn set_search_path(&self, schemas: &[String]) -> Result<String, Diagnostic> {
         if schemas.is_empty() || schemas.len() > crate::connection::MAX_SEARCH_PATH_SCHEMAS {
             return Err(Diagnostic::new(
@@ -567,19 +567,16 @@ impl Session {
             .batch_execute(&sql)
             .await
             .map_err(|err| from_query_error(&err, 0))?;
-        let row = single_row(
-            &self.client,
-            "SELECT current_setting('search_path') AS search_path",
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?
-        .ok_or_else(|| {
-            Diagnostic::new(
-                DiagnosticKind::Query,
-                "PostgreSQL did not report current_setting('search_path')",
-                "reading updated search_path",
-            )
-        })?;
+        let row = single_row(&self.client, "SHOW search_path")
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    "PostgreSQL did not report the search_path setting",
+                    "reading updated search_path",
+                )
+            })?;
         Ok(row.get("search_path").unwrap_or_default().to_owned())
     }
 

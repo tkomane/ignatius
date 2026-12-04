@@ -15,3 +15,11 @@
 - [x] T005 Enforce startup `SET search_path TO ...` before `bootstrap()` and add `Session::set_search_path` in `src/postgres/session.rs`.
 - [x] T006 Wire `Action::SetSearchPath`, `NamePurpose::SetSearchPath`, `Effect::SetSearchPath`, and `Message::SearchPathUpdated` across `src/app/`, `src/ui/`, `src/cli/interactive.rs`, and `docs/design/keymap.md`.
 - [x] T007 Add unit tests (including SQL injection and stale generation guards) and live PostgreSQL integration tests, and verify with `cargo --locked xtask verify`.
+- [x] T008 Use the transaction-safe read-back for the live search-path editor.
+  Exercise the called session API and the palette with separate `BEGIN`, path
+  change, isolation setup, read-back and rollback on the disposable fixtures.
+- [ ] T009 Reconcile the workbench's displayed path with the query backend
+  after a transaction ends following a palette change. Verify the restored
+  path after rollback and the retained path after commit.
+
+[Search-path transaction verification](../../docs/status.md#search-path-editor-preserves-transaction-setup-072-t008---4-december-2026)

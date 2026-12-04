@@ -44,6 +44,8 @@ An operator configures `search_path` at startup via `--search-path`, URI/keyword
 - **FR-006**: Add `MAX_SEARCH_PATH_SCHEMAS = 32`, `parse_search_path`, and `format_set_search_path_sql` in `src/connection/target.rs`; add `search_path: Option<Vec<String>>` to `ConnectionArgs` and `ConnectionTarget`, `"search_path"` to `SUPPORTED_KEYS`, `--search-path` to `ConnectionOptions`, and `search-path` to `Profile` / `PROFILE_FIELDS`.
 - **FR-007**: Apply `format_set_search_path_sql` on startup in `connect_candidate()` before `bootstrap()`, and add `Session::set_search_path(&self, schemas: &[String]) -> Result<String, Diagnostic>` serialized by `user_sql_gate`.
 - **FR-008**: Add `Action::SetSearchPath` (`"set-search-path"`), `NamePurpose::SetSearchPath`, `Effect::SetSearchPath { generation, schemas }`, and `Message::SearchPathUpdated { generation, result }` across `src/app/`, `src/ui/`, and `src/cli/interactive.rs`, guarded against disconnected, busy, failed-transaction, and stale-generation states.
+- **FR-009**: Reading back the live path MUST preserve PostgreSQL's ability to
+  set transaction isolation before the user's first query.
 
 ## Non-Functional Requirements
 

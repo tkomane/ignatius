@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed the search-path editor consuming the first query after `BEGIN`.
 - Fixed the chord guide covering the resize warning. The warning now shows
   the usable 40x8 minimum.
 - Fixed shared-connection catalogue reads consuming the first statement after
