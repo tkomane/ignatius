@@ -39,6 +39,8 @@
    at every usable size. Show when it needs a free tab. Keep the reviewed
    destination with the picker, recheck it on activation, and allow the next
    frame to draw when Enter first observes a resized terminal.
+   In the 80x8 guided replay, wait for the compact Editor header before
+   issuing input at the new geometry.
    Use the runtime keymap and the existing panel rows to show **Stage**,
    **Remove command**, and **Keep**. Share editor and destination checks
    between the display and the edit. Keep the remove key with the final review

@@ -484,7 +484,12 @@ fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
     pty.choose_action("Prepare psql command");
     pty.expect_screen(&[r"Current scratch tab: \d"], &[]);
     pty.resize("80", "8");
-    pty.expect_screen_at((80, 8), &[r"Current scratch tab: \d", r"psql    \d"], &[]);
+    // The compact header confirms the resize has painted before activation.
+    pty.expect_screen_at(
+        (80, 8),
+        &["[Editor]", r"Current scratch tab: \d", r"psql    \d"],
+        &[],
+    );
     pty.send(b"\r");
     pty.expect_screen_at((80, 8), &[r"Prepared \d."], &["Prepare psql command"]);
     pty.resize("120", "32");
@@ -493,7 +498,7 @@ fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
     pty.choose_action("Prepare psql command");
     pty.expect_screen(&[r"New scratch tab: \d"], &[]);
     pty.resize("80", "8");
-    pty.expect_screen_at((80, 8), &[r"New scratch tab: \d"], &[]);
+    pty.expect_screen_at((80, 8), &["[Editor]", r"New scratch tab: \d"], &[]);
     pty.send(br"\watch stop");
     pty.expect_screen_at((80, 8), &[r"New scratch tab: \watch stop"], &[]);
     pty.send(b"\r");
