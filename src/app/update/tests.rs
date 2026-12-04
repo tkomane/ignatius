@@ -6725,11 +6725,6 @@ fn terminal_termination_quits_while_a_key_chord_is_pending() {
     assert!(model.help_open);
     assert!(model.prefix_pending);
 
-    let mut keyboard = model.clone();
-    assert!(update(&mut keyboard, Message::Action(Action::Quit)).is_empty());
-    assert!(!keyboard.prefix_pending);
-    assert!(!keyboard.should_quit);
-
     let effects = update(&mut model, Message::TerminalTermination);
     assert_eq!(effects, vec![Effect::Quit]);
     assert!(model.should_quit);
@@ -6737,6 +6732,28 @@ fn terminal_termination_quits_while_a_key_chord_is_pending() {
         model.notice_state.retiring_generation,
         Some(model.connection_generation)
     );
+    assert_eq!(model.editor.text(), "SELECT 42;");
+}
+
+#[test]
+fn keyboard_quit_dispatches_through_a_pending_chord_cross_platform() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 42;");
+    update(&mut model, Message::Action(Action::ToggleHelp));
+    update(&mut model, Message::Action(Action::BeginPrefix));
+    assert!(model.help_open);
+    assert!(model.prefix_pending);
+
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    assert!(!model.prefix_pending);
+    assert!(model.help_open);
+    update(&mut model, Message::Action(Action::BeginPrefix));
+
+    let effects = update(&mut model, Message::Action(Action::Quit));
+    assert_eq!(effects, vec![Effect::Quit]);
+    assert!(model.should_quit);
+    assert!(!model.prefix_pending);
+    assert!(!model.help_open);
     assert_eq!(model.editor.text(), "SELECT 42;");
 }
 

@@ -222,6 +222,12 @@ when the behaviour exists and a test or recorded evidence proves it.
 
 [Transaction setup verification](../../docs/status.md#transaction-status-preserves-isolation-setup-001-t062---4-december-2026)
 
+- [x] T063 Let the configured quit action reach ordinary dispatch when the
+  chord guide is open. Verify Escape, one-key quit, and terminal restoration
+  after the guide renders. Retain the independent Unix SIGTERM coverage.
+
+[Keyboard quit verification](../../docs/status.md#ctrlq-exits-from-the-chord-guide-001-t063---4-december-2026)
+
 ## Dependencies
 
 Phase 1 and 2 block everything. Within Phase 3, T015 to T020 are independent of

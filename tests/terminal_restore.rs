@@ -369,6 +369,10 @@ const SIGTERM_PROBE_ROOT: &str = "IGNATIUS_TEST_SIGTERM_PTY_ROOT";
 const SIGTERM_PROBE_TEST: &str = "sigterm_restores_after_the_client_draws";
 const COOKED_READY: &str = "SIGTERM_COOKED_INPUT_READY";
 const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
+const WORKBENCH_PTY_MODE_CHECK: &str = r#"stty sane rows 30 cols 100 &&
+before=$(stty -g) &&
+"$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET" &&
+[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
 
 fn wait_for_pty_probe(
     child: &mut Child,
@@ -788,29 +792,28 @@ fn wait_for_pty_screen(child: &mut Child, display: &Path, markers: &[&str]) -> i
     )))
 }
 
-fn send_tuner_input(child: &mut Child, keys: &[u8]) -> io::Result<()> {
+fn send_pty_input(child: &mut Child, keys: &[u8]) -> io::Result<()> {
     child
         .stdin
         .as_mut()
-        .ok_or_else(|| io::Error::other("tuner PTY input is unavailable"))?
+        .ok_or_else(|| io::Error::other("PTY input is unavailable"))?
         .write_all(keys)
 }
 
-fn run_tuner_pty(
+fn run_screen_pty(
     root: &Path,
     ready: &str,
     after_ready: impl FnOnce(&mut Child, &Path, &str) -> io::Result<()>,
 ) -> Option<()> {
-    const INNER: &str = r#"stty sane rows 30 cols 100 && exec "$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET""#;
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "/bin/sh", "-c", INNER]);
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
     }
     configure_terminal_command(&mut command, root);
-    let stdout = tempfile::NamedTempFile::new_in(root).expect("private tuner display");
-    let mut stderr = tempfile::tempfile_in(root).expect("private tuner stderr");
+    let stdout = tempfile::NamedTempFile::new_in(root).expect("private PTY display");
+    let mut stderr = tempfile::tempfile_in(root).expect("private PTY stderr");
     let spawned = command
         .env("SHELL", "/bin/sh")
         .env("TERM", "xterm-256color")
@@ -827,35 +830,59 @@ fn run_tuner_pty(
             eprintln!("skipping: `script` is not available to allocate a pty");
             return None;
         }
-        Err(error) => panic!("spawn tuner under a PTY: {error}"),
+        Err(error) => panic!("spawn client under a PTY: {error}"),
     };
 
     let drive = wait_for_pty_screen(&mut child, stdout.path(), &[ready])
         .and_then(|screen| after_ready(&mut child, stdout.path(), &screen))
-        .and_then(|()| send_tuner_input(&mut child, QUIT));
+        .and_then(|()| send_pty_input(&mut child, QUIT));
     let timeout = if drive.is_ok() {
         PTY_STEP_LIMIT
     } else {
         Duration::ZERO
     };
     let (status, timed_out) = wait_for_owned_child(&mut child, timeout);
-    let out = std::fs::read(stdout.path()).expect("read owned tuner display");
+    let out = std::fs::read(stdout.path()).expect("read owned PTY display");
     let transcript = String::from_utf8_lossy(&out).into_owned();
     let errors = captured_bytes(&mut stderr);
     assert!(
         drive.is_ok() && !timed_out && status.success(),
-        "tuner PTY failed: drive={drive:?}; timeout={timed_out}; status={status}; stderr={:?}; PTY={transcript:?}",
+        "PTY drive failed: drive={drive:?}; timeout={timed_out}; status={status}; stderr={:?}; PTY={transcript:?}",
         String::from_utf8_lossy(&errors)
     );
+    assert!(transcript.contains("PTY-restored"), "{transcript}");
     assert_clean_terminal_restoration(&transcript);
     Some(())
 }
 
 #[test]
+fn ctrl_q_quits_from_the_painted_chord_guide_and_restores_the_terminal() {
+    let state = tempfile::tempdir().expect("isolated chord guide state");
+    let config = state.path().join("config");
+    std::fs::create_dir(&config).expect("isolated chord guide config directory");
+    std::fs::write(
+        config.join("config.toml"),
+        "[ui]\nmouse = true\nreduced-motion = true\n",
+    )
+    .expect("bypass first-run setup with a private configuration");
+
+    let _ = run_screen_pty(state.path(), "Ctrl+Q", |child, display, _| {
+        send_pty_input(child, b"\x0b")?; // Ctrl+K opens the guide.
+        wait_for_pty_screen(
+            child,
+            display,
+            &["Ctrl+K then", "Shrink the sidebar or editor share"],
+        )?;
+        // The harness sends a single Ctrl+Q once this painted frame is confirmed.
+        Ok(())
+    });
+}
+
+#[test]
 fn first_run_studio_tuner_opens_writes_defaults_on_skip_and_does_not_reopen() {
     let state = tempfile::tempdir().expect("isolated first-run state");
-    if run_tuner_pty(state.path(), "Tune Ignatius", |child, display, _| {
-        send_tuner_input(child, b"\x1b")?;
+    if run_screen_pty(state.path(), "Tune Ignatius", |child, display, _| {
+        send_pty_input(child, b"\x1b")?;
         wait_for_pty_screen(
             child,
             display,
@@ -871,7 +898,7 @@ fn first_run_studio_tuner_opens_writes_defaults_on_skip_and_does_not_reopen() {
     let written = std::fs::read_to_string(&config_file).expect("read written config.toml");
     assert!(written.contains("theme = \"atelier\""));
 
-    run_tuner_pty(state.path(), "Ctrl+Q", |_, _, screen| {
+    run_screen_pty(state.path(), "Ctrl+Q", |_, _, screen| {
         if screen.contains("Tune Ignatius") {
             return Err(io::Error::other(format!(
                 "Studio Tuner must not auto-open once config.toml exists:\n{screen}"
@@ -886,10 +913,10 @@ fn first_run_studio_tuner_opens_writes_defaults_on_skip_and_does_not_reopen() {
 fn first_run_studio_tuner_reports_a_failed_default_write_and_restores() {
     let state = tempfile::tempdir().expect("isolated first-run failure state");
     let config_file = state.path().join("config/config.toml");
-    let Some(()) = run_tuner_pty(state.path(), "Tune Ignatius", |child, display, _| {
+    let Some(()) = run_screen_pty(state.path(), "Tune Ignatius", |child, display, _| {
         // Keep startup clean, then force a deterministic write failure before Esc.
         std::fs::create_dir(&config_file)?;
-        send_tuner_input(child, b"\x1b")?;
+        send_pty_input(child, b"\x1b")?;
         let screen = wait_for_pty_screen(
             child,
             display,
@@ -925,11 +952,11 @@ fn run_transaction_editor_sql(
     let mut edit = b"\x1b[1;5H".to_vec(); // Ctrl+Home
     edit.extend(b"\x1b[3~".repeat(erase)); // Delete
     edit.extend_from_slice(sql.as_bytes());
-    send_tuner_input(child, &edit)?;
+    send_pty_input(child, &edit)?;
     wait_for_pty_screen(child, display, &[&format!(" 1 |{sql}")])?;
 
     let start = std::fs::read(display)?.len();
-    send_tuner_input(child, b"\x12")?; // Ctrl+R runs just this editor buffer.
+    send_pty_input(child, b"\x12")?; // Ctrl+R runs just this editor buffer.
     let mut screen = String::new();
     let completed = wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
         let Ok(bytes) = std::fs::read(display) else {
@@ -967,9 +994,9 @@ fn drive_transaction_setup(child: &mut Child, display: &Path) -> io::Result<()> 
     )?;
     // Checking completion is local. Wait for the startup object tree and the
     // completion snapshot to finish before opening the transaction.
-    send_tuner_input(child, b"\x0b ")?; // Ctrl+K, then Space
+    send_pty_input(child, b"\x0b ")?; // Ctrl+K, then Space
     wait_for_pty_screen(child, display, &["Schema snapshot load"])?;
-    send_tuner_input(child, b"\x05")?; // Isolated Ctrl+E dismiss binding.
+    send_pty_input(child, b"\x05")?; // Isolated Ctrl+E dismiss binding.
 
     const SHOW: &str = "SHOW transaction_isolation;";
     let mut erase = 160; // The documented two-line starter buffer.
@@ -1006,15 +1033,11 @@ fn live_postgres_pty_can_set_isolation_after_a_separate_begin() {
         eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
         return;
     };
-    const INNER: &str = r#"stty sane rows 30 cols 100 &&
-before=$(stty -g) &&
-"$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET" &&
-[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "sh", "-c", INNER]);
+        command.args(["-q", "/dev/null", "sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
     }
     let state = isolate_terminal_command(&mut command);
     std::fs::write(
@@ -1044,7 +1067,7 @@ before=$(stty -g) &&
     let drive = drive_transaction_setup(&mut child, display.path());
     // Try the ordinary exit even when a SQL or screen assertion failed. This
     // also closes the session and rolls back any unfinished transaction.
-    let quit = send_tuner_input(&mut child, QUIT);
+    let quit = send_pty_input(&mut child, QUIT);
     let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
     let bytes = std::fs::read(display.path()).expect("read owned transaction display");
     let transcript = String::from_utf8_lossy(&bytes);

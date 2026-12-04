@@ -174,7 +174,7 @@ existing hosted Unix-socket fixture.
 | SEC-004 | `connection::target::tests::security_parameters_fail_and_other_unknowns_only_warn`, `cli_contract::a_security_relevant_parameter_is_refused_rather_than_ignored` |
 | SEC-005 | `query::value::tests::escape_sequences_from_the_database_cannot_reach_the_terminal`, `ui::layout::tests::hostile_values_cannot_emit_escape_sequences_into_the_interface`, `postgres_integration::hostile_values_from_the_database_cannot_drive_the_terminal` |
 | SEC-006 | `connection::target::tests::environment_classification_is_explicit_never_guessed` |
-| REL-001 | `ui::terminal::tests::every_mode_that_is_enabled_is_disabled_again`, `restore_order_is_the_reverse_of_acquisition`; pty evidence in `docs/operations/verification.md` |
+| REL-001 | `ui::terminal::tests::every_mode_that_is_enabled_is_disabled_again`, `restore_order_is_the_reverse_of_acquisition`, `terminal_restore::ctrl_q_quits_from_the_painted_chord_guide_and_restores_the_terminal`. PTY evidence in `docs/operations/verification.md` |
 | REL-002 | `query::result::tests::a_result_set_stops_at_its_cap_but_keeps_counting`, `postgres_integration::results_are_bounded_by_the_row_cap_and_report_the_true_count` |
 | REL-003 | `app::update::tests::a_stale_result_cannot_overwrite_a_newer_query` |
 | REL-004 | `config::store::tests::save_is_atomic_and_leaves_no_temporary_file` |
@@ -459,3 +459,10 @@ open the Ctrl+K chord. Send one SIGTERM only to the owned client.
 Prove normal exit, the teardown order, restored canonical input, echo
 and signal flags, and one cooked line on the same PTY without reset.
 Keep native hand-use acceptance separate.
+
+## Keyboard quit during a chord
+
+Clear the pending chord and send the quit action through ordinary input
+dispatch. The revealed overlay keeps its normal quit handling, and Escape
+still dismisses the chord. In an isolated Unix PTY, wait for the chord guide
+to render, send the quit key once, and check exit and terminal restoration.

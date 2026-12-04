@@ -9415,6 +9415,7 @@ fn result_column_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry
 fn resolve_prefix(model: &mut Model, action: Action) -> Vec<Effect> {
     model.prefix_pending = false;
     match action {
+        Action::Quit => apply_action(model, Action::Quit),
         Action::Insert(ch) => {
             // The recovery capsule owns `r` and `d` only while it is on screen;
             // every other chord keeps working. Without a banner those letters

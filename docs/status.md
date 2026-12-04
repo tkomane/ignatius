@@ -4,6 +4,22 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Ctrl+Q exits from the chord guide (`001` T063) - 4 December 2026
+
+- On `7c70b4f`, the pending chord consumed the first `Ctrl+Q`. The
+  reducer returned no quit effect, and an owned PTY timed out after the
+  guide rendered and received the key.
+- The configured quit action now uses ordinary dispatch after the chord
+  clears. Escape dismisses the chord and keeps the underlying help open.
+  The reducer tests retain the independent Unix SIGTERM check.
+- All 13 local terminal contracts passed. The chord PTY sent one
+  `Ctrl+Q` and verified normal exit, the before-and-after `stty`
+  settings, and restoration of the acquired terminal modes.
+- macOS arm64 PTYs on verified-TLS PostgreSQL 18.7 also exited from the
+  visible guide with one press. This passed in ASCII at 60x20 with
+  TrueColor, 256 colours and Basic16, and at 40x8 with `NO_COLOR`.
+  [Foundation tasks](../specs/001-foundation-vertical-slice/tasks.md)
+
 ## Join completion inserts the selected source (`012` T045) - 4 December 2026
 
 - On `434794c`, both numbered choices for a shared `JOIN ... ON` column

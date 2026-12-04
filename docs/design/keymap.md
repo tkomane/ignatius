@@ -101,6 +101,8 @@ or choosing no match returns to the same help/notice position.
 
 `Ctrl+K` opens a popup listing every key that can follow it. Nothing is on a
 timer: a popup that disappears while being read is worse than one that waits.
+`Esc` closes the guide. The configured quit key, `Ctrl+Q` by default, exits
+while the guide is open.
 
 | After `Ctrl+K` | Does |
 | --- | --- |
