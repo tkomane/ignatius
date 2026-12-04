@@ -101,5 +101,10 @@
 - Test interrupted PostgreSQL execution on disposable sessions. A server
   FATAL or PANIC response during a statement carries the connection-loss
   outcome and unknown transaction state. Keep delivered SQLSTATE and completed
-  preceding results. A local oversized-cell refusal advises verifying write
-  effects before attempting another execution.
+  preceding results. At 40x8, keep the lost connection, unknown statement
+  outcome and unknown transaction state visible for an interrupted query.
+  The completed prefix is available through the ordinary Results view and
+  the diagnostic details retain any delivered SQLSTATE. An interrupted
+  retained-result refresh keeps its previous snapshot and reports the unknown
+  outcome without retrying. A local oversized-cell refusal advises verifying
+  write effects before attempting another execution.

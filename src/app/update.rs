@@ -28,6 +28,72 @@ use crate::query::statements;
 
 const FILE_CHANGED_REVIEW_NOTE: &str = "File changed. Reopen.";
 
+/// Retire server-bound work after the connection has ended.
+///
+/// The caller must capture any accepted execution context before calling this:
+/// a `ConnectionLost` result may still carry completed prefix statements that
+/// belong in the retained result.
+fn connection_lost_cleanup(model: &mut Model) {
+    let cell_update_in_flight = model.running_cell_update
+        || model.update_lookup.is_some()
+        || model.update_prompt.is_some()
+        || model.pending_update.is_some();
+    let refresh_in_flight = model.running_refresh || model.refresh_pending;
+    if let Some(info) = model.connection.info() {
+        model.connection = ConnectionState::Lost {
+            info: Box::new(info.clone()),
+        };
+    }
+    if model.plan.is_loading() {
+        let analyzed = model.plan.analyzed();
+        model.plan.failed(
+            analyzed,
+            "the connection was lost while reading the query plan",
+            "reconnect and check the session before trying again; nothing was retried",
+        );
+        model.transaction = crate::query::result::TransactionState::Unknown;
+        model.focus = Focus::Results;
+    }
+    // A benchmark run's report never arrives after the connection is gone, so
+    // the overlay stops waiting for it and says why.
+    if let Some(bench) = &mut model.query_bench
+        && bench.loading
+    {
+        bench.loading = false;
+        bench.cancelling = false;
+        bench.queued_candidate = None;
+        bench.status_message = Some(
+            "The connection was lost during the benchmark; its outcome is unknown.".to_owned(),
+        );
+    }
+    model.phase = QueryPhase::Idle;
+    model.running_for = None;
+    model.transaction = crate::query::result::TransactionState::Unknown;
+    model.completion.menu = None;
+    model.retire_import();
+    model.pending_run = None;
+    model.parameter_prompt = None;
+    model.pending_plan = None;
+    model.running_sql = None;
+    model.running_parameterized = false;
+    model.running_cell_update = false;
+    model.running_source = None;
+    model.update_lookup = None;
+    model.update_prompt = None;
+    model.pending_update = None;
+    model.running_refresh = false;
+    model.refresh_pending = false;
+    model.watch = None;
+    model.cell_update_notice = cell_update_in_flight
+        .then(|| "The connection was lost; no cell update was retried.".to_owned());
+    if refresh_in_flight && !cell_update_in_flight {
+        model.refresh_notice = Some(
+            "The connection was lost while refreshing; the outcome is unknown and nothing was retried."
+                .to_owned(),
+        );
+    }
+}
+
 /// Applies a message to the model and returns the effects to perform.
 ///
 /// Motion is handled around the reduction rather than inside it, so no arm has
@@ -233,70 +299,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::ConnectionLost => {
-            let cell_update_in_flight = model.running_cell_update
-                || model.update_lookup.is_some()
-                || model.update_prompt.is_some()
-                || model.pending_update.is_some();
-            let refresh_in_flight = model.running_refresh || model.refresh_pending;
-            if let Some(info) = model.connection.info() {
-                model.connection = ConnectionState::Lost {
-                    info: Box::new(info.clone()),
-                };
-            }
-            if model.plan.is_loading() {
-                let analyzed = model.plan.analyzed();
-                model.plan.failed(
-                    analyzed,
-                    "the connection was lost while reading the query plan",
-                    "reconnect and check the session before trying again; nothing was retried",
-                );
-                model.transaction = crate::query::result::TransactionState::Unknown;
-                model.focus = Focus::Results;
-            }
-            // A benchmark run's report never arrives after the connection
-            // is gone, so the overlay stops waiting for it and says why.
-            if let Some(bench) = &mut model.query_bench
-                && bench.loading
-            {
-                bench.loading = false;
-                bench.cancelling = false;
-                bench.queued_candidate = None;
-                bench.status_message = Some(
-                    "The connection was lost during the benchmark; its outcome is unknown."
-                        .to_owned(),
-                );
-            }
-            model.phase = QueryPhase::Idle;
-            model.running_for = None;
-            model.transaction = crate::query::result::TransactionState::Unknown;
-            model.completion.menu = None;
-            model.retire_import();
-            // The runtime sends this message before the late execution result
-            // when a session closes. Clear every server-bound prompt and
-            // running marker now: the result that follows is deliberately
-            // stale, and confirming one of these prompts must not bypass the
-            // ordinary usable-connection gate.
-            model.pending_run = None;
-            model.parameter_prompt = None;
-            model.pending_plan = None;
-            model.running_sql = None;
-            model.running_parameterized = false;
-            model.running_cell_update = false;
-            model.running_source = None;
-            model.update_lookup = None;
-            model.update_prompt = None;
-            model.pending_update = None;
-            model.running_refresh = false;
-            model.refresh_pending = false;
-            model.watch = None;
-            model.cell_update_notice = cell_update_in_flight
-                .then(|| "The connection was lost; no cell update was retried.".to_owned());
-            if refresh_in_flight && !cell_update_in_flight {
-                model.refresh_notice = Some(
-                    "The connection was lost while refreshing; the outcome is unknown and nothing was retried."
-                        .to_owned(),
-                );
-            }
+            connection_lost_cleanup(model);
             Vec::new()
         }
         Message::ExecutionFinished(execution) => {
@@ -313,6 +316,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 .then(|| model.last_execution.take())
                 .flatten();
             let retained_sql = running_cell_update.then(|| model.last_sql.take()).flatten();
+            let connection_lost = execution.status == ExecutionStatus::ConnectionLost;
+            // A lost refresh has no confirmed replacement for the retained snapshot.
+            let replace_result = !(running_cell_update || running_refresh && connection_lost);
+            if connection_lost {
+                connection_lost_cleanup(model);
+            }
             model.running_parameterized = false;
             model.running_cell_update = false;
             model.running_refresh = false;
@@ -339,14 +348,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             if execution.status != ExecutionStatus::Succeeded {
                 model.watch = None;
             }
-            if execution.status == ExecutionStatus::ConnectionLost
-                && let Some(info) = model.connection.info()
-            {
-                model.connection = ConnectionState::Lost {
-                    info: Box::new(info.clone()),
-                };
-            }
-            if !running_cell_update {
+            if replace_result {
                 model.selected_row = 0;
                 model.selected_column = 0;
                 // A filter belongs to the rows it was typed against. Carrying it
@@ -411,12 +413,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         "The connection was lost while sending the generated UPDATE; the outcome is unknown and nothing was retried.".to_owned()
                     }
                 });
-            } else {
+            } else if replace_result {
                 model.retained_data_loss =
                     crate::query::result::RetentionLossSummary::from_execution(&execution);
                 model.last_execution = Some(*execution);
                 model.last_sql = completed_sql.clone();
-                model.cell_update_notice = None;
+                if !connection_lost {
+                    model.cell_update_notice = None;
+                }
                 model.result_diff_notice = None;
                 model.refresh_notice = running_refresh.then(|| match outcome {
                     crate::history::Outcome::Succeeded => {

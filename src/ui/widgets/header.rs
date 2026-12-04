@@ -649,17 +649,18 @@ pub(crate) fn render_compact_header(
     // A session has a database name to pair with its target. Without a session
     // there is no database yet, so the connection label stands alone instead of
     // claiming "not connected" beside a connecting or failed state.
-    let label = sanitize_for_display(&model.connection.label());
-    let connection = model.connection.info().map_or_else(
-        || format!("{}{label}", presentation.icon(Icon::Database)),
-        |info| {
-            format!(
-                "{}{} ({label})",
-                presentation.icon(Icon::Database),
-                sanitize_for_display(&info.database),
+    let prefix = presentation.icon(Icon::Database);
+    let lost = matches!(model.connection, ConnectionState::Lost { .. });
+    let connection = match &model.connection {
+        ConnectionState::Lost { info } => format!("{prefix}{}", sanitize_for_display(&info.target)),
+        connection => {
+            let label = sanitize_for_display(&connection.label());
+            connection.info().map_or_else(
+                || format!("{prefix}{label}"),
+                |info| format!("{prefix}{} ({label})", sanitize_for_display(&info.database)),
             )
-        },
-    );
+        }
+    };
     // The safety capsules lead, so nothing to their left can push them off a
     // narrow row. Quieter facts follow, each drawn whole or shortened with a
     // visible ellipsis, never clipped mid-word.
@@ -707,6 +708,18 @@ pub(crate) fn render_compact_header(
     if tight && used != 0 && used < width {
         spans.push(Span::raw(" "));
         used += 1;
+    }
+    if lost
+        && let Some(label) = ["Connection lost", "Offline", "Lost"]
+            .into_iter()
+            .find(|label| display_width(label) <= width.saturating_sub(used))
+    {
+        spans.push(Span::styled(label, theme.on_stripe(Token::Danger)));
+        used += display_width(label);
+        if used < width {
+            spans.push(Span::raw(" "));
+            used += 1;
+        }
     }
     let quiet_style = theme.style(Token::EnvironmentNonProduction);
     let quiet_label =

@@ -205,6 +205,54 @@ fn the_compact_header_still_names_the_connecting_step() {
 }
 
 #[test]
+fn compact_connection_loss_precedes_the_target_and_keeps_safety_and_menu() {
+    use crate::connection::Environment;
+    use crate::query::result::TransactionState;
+    use crate::ui::widgets::{Region, region_at};
+
+    let mut model = connected_model(Environment::Unclassified);
+    model.size = (40, 8);
+    model.mouse_enabled = false;
+    model.transaction = TransactionState::Unknown;
+    let ConnectionState::Connected(mut info) = model.connection else {
+        unreachable!("the fixture was connected");
+    };
+    let target = "reporting_reader@warehouse-replica-02.internal:5432/analytics";
+    info.target = target.into();
+    model.connection = ConnectionState::Lost { info };
+
+    let p = presentation(GlyphTier::Ascii, ColorDepth::None);
+    let render =
+        |model: &Model| crate::ui::layout::render_to_string(model, &Keymap::new(), &p, 40, 8);
+    let text = render(&model);
+    let header = text.lines().next().unwrap();
+    assert!(header.starts_with("Connection lost"), "{header}");
+    assert!(!header.contains(target), "{header}");
+    let wide = header_text(&model, &p, 140);
+    assert!(
+        wide.contains(&format!("{target} (connection lost)")),
+        "{wide}"
+    );
+
+    let ConnectionState::Lost { info } = &mut model.connection else {
+        unreachable!("the fixture lost its connection");
+    };
+    info.environment = Environment::Staging;
+    info.read_only = true;
+    model.mouse_enabled = true;
+    let text = render(&model);
+    let header = text.lines().next().unwrap();
+    assert_eq!(
+        header.split_whitespace().collect::<Vec<_>>().join(" "),
+        "[STAGING] [READ ONLY] Offline [Menu]"
+    );
+    let area = Rect::new(0, 0, 40, 8);
+    assert_eq!(region_at(&model, area, 33, 0), Some(Region::Header));
+    assert_eq!(region_at(&model, area, 34, 0), Some(Region::PaletteOpen));
+    assert_eq!(region_at(&model, area, 39, 0), Some(Region::PaletteOpen));
+}
+
+#[test]
 fn every_pre_connection_frame_paints_the_whole_shell() {
     let mut model = connecting(ConnectingStep::ResolvingProfile);
     model.running_for = Some(Duration::from_millis(400));

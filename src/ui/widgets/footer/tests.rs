@@ -622,6 +622,45 @@ fn footer_text(model: &Model, width: u16) -> String {
 }
 
 #[test]
+fn idle_lost_footer_keeps_the_loss_and_full_transaction_state_at_40_columns() {
+    use crate::query::result::{JobId, TransactionState};
+
+    let mut model = connected_editor_model();
+    model.transaction = TransactionState::Unknown;
+    let ConnectionState::Connected(info) = model.connection else {
+        unreachable!("the fixture was connected");
+    };
+    model.connection = ConnectionState::Lost { info };
+    let keymap = Keymap::new();
+    for (glyphs, color) in [(GlyphTier::Ascii, false), (GlyphTier::Unicode, true)] {
+        let p = presentation(ThemeChoice::Dark, color, glyphs);
+        let text = draw_footer(&model, &keymap, &p, 40);
+        for expected in ["Offline", "Transaction state unknown"] {
+            assert!(text.contains(expected), "{expected}: {text}");
+        }
+        assert!(!text.contains("Ready"), "{text}");
+        assert!(
+            !text.contains("pub"),
+            "the old path must not be clipped: {text}"
+        );
+
+        let wide = draw_footer(&model, &keymap, &p, 120);
+        for expected in ["Connection lost", "Transaction state unknown", "public"] {
+            assert!(wide.contains(expected), "{expected}: {wide}");
+        }
+    }
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    model.phase = QueryPhase::Running {
+        job: JobId(1),
+        statements: 1,
+    };
+    let running = draw_footer(&model, &keymap, &p, 40);
+    assert!(running.contains("Running"), "{running}");
+    assert!(!running.contains("Offline"), "{running}");
+}
+
+#[test]
 fn keyboard_only_palette_hint_shares_the_footer_budget_with_session_status() {
     use crate::app::model::ConnectionState;
     use crate::config::{Density, schema::KeySpec};

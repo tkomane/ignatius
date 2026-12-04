@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed the workbench after an interrupted PostgreSQL batch. It retains
+  completed statement results and states the unknown query and transaction
+  outcomes at compact sizes.
 - Fixed hidden keys in the compact saved-query removal review. Close stays
   visible while the exact filename wraps, and Move appears once the whole
   file name is reviewable.

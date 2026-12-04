@@ -1,4 +1,5 @@
 use super::*;
+use crate::query::result::ExecutionStatus;
 
 fn model_with_observed_completion(sql: &str, explicit: bool) -> Model {
     use crate::app::completion::CatalogStatus;

@@ -1,5 +1,5 @@
 use crate::app::Action;
-use crate::app::model::{Model, QueryPhase};
+use crate::app::model::{ConnectionState, Model, QueryPhase};
 use crate::diagnostics::DiagnosticKind;
 use crate::query::result::ExecutionStatus;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
@@ -62,6 +62,8 @@ pub(crate) fn render_footer(
     buf: &mut Buffer,
 ) -> FooterRender {
     let theme = &presentation.theme;
+    let idle_lost =
+        model.phase == QueryPhase::Idle && matches!(model.connection, ConnectionState::Lost { .. });
     let server_cancelled = model.phase == QueryPhase::Idle
         && model.connection.is_usable()
         && model
@@ -79,6 +81,7 @@ pub(crate) fn render_footer(
                         .any(|field| field.label == "SQLSTATE" && field.value == "57014")
             });
     let (status_icon, status_token) = match model.phase {
+        QueryPhase::Idle if idle_lost => (Icon::Warning, Token::Danger),
         QueryPhase::Idle if server_cancelled => (Icon::Warning, Token::Warning),
         // Idle is neither news nor success: right after an error a check mark
         // beside `Ready` would read as though something had gone well.
@@ -105,19 +108,19 @@ pub(crate) fn render_footer(
     };
     let divider_width = display_width(divider);
     let transaction = model.transaction.label();
-    let mut status = format!(
-        " {leader}{}",
-        if server_cancelled {
-            ExecutionStatus::Cancelled.label()
-        } else {
-            model.phase.label()
-        }
-    );
-    if server_cancelled
+    let (status_label, shorter_status) = if idle_lost {
+        ("Connection lost", Some("Offline"))
+    } else if server_cancelled {
+        (ExecutionStatus::Cancelled.label(), Some("Cancelled"))
+    } else {
+        (model.phase.label(), None)
+    };
+    let mut status = format!(" {leader}{status_label}");
+    if let Some(shorter_status) = shorter_status
         && display_width(&status) + display_width(transaction) + divider_width + 1
             > usize::from(area.width)
     {
-        status = format!(" {leader}Cancelled");
+        status = format!(" {leader}{shorter_status}");
     }
     if let Some(elapsed) = model.running_for.filter(|_| model.phase.is_busy()) {
         status.push_str(&format!(" {}", super::live_seconds(elapsed)));
@@ -230,7 +233,9 @@ pub(crate) fn render_footer(
             status_width + divider_width + display_width(&path) + 1 + priority
                 > usize::from(area.width)
         });
-        if !crowds_priority_hint {
+        let clips_lost_path = idle_lost
+            && status_width + divider_width + display_width(&path) > usize::from(area.width);
+        if !crowds_priority_hint && !clips_lost_path {
             spans.push(Span::styled(divider, theme.on_stripe(Token::Border)));
             spans.push(Span::styled(path, theme.on_stripe(Token::Muted)));
         }

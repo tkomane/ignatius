@@ -1407,6 +1407,7 @@ fn result_outcomes_keep_failure_cancellation_and_connection_loss_distinct() {
             "Connection lost - query outcome unknown",
         ),
     ] {
+        let connection_lost = status == ExecutionStatus::ConnectionLost;
         let mut model = connected_model(Environment::Local);
         model.focus = Focus::Results;
         model.last_execution = Some(Execution {
@@ -1420,6 +1421,23 @@ fn result_outcomes_keep_failure_cancellation_and_connection_loss_distinct() {
         });
         let text = render_to_string(&model, &Keymap::new(), &rich(), 120, 24);
         assert!(text.contains(expected), "{expected} missing from {text}");
+        if connection_lost {
+            let ConnectionState::Connected(info) = model.connection else {
+                unreachable!("the fixture was connected");
+            };
+            model.connection = ConnectionState::Lost { info };
+            model.transaction = crate::query::result::TransactionState::Unknown;
+            let ascii = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+            let compact = render_to_string(&model, &Keymap::new(), &ascii, 40, 8);
+            for expected in [
+                "Connection lost",
+                "Query outcome unknown",
+                "Transaction state unknown",
+            ] {
+                assert!(compact.contains(expected), "{expected}: {compact}");
+            }
+            assert!(!compact.contains("Ready|"), "{compact}");
+        }
     }
 }
 

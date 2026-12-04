@@ -2631,6 +2631,72 @@ fn refresh_connection_loss_keeps_the_old_snapshot_and_reports_unknown() {
 }
 
 #[test]
+fn a_lost_refresh_completion_preserves_the_retained_grid_and_records_the_outcome() {
+    use crate::query::result::{RetentionLossSummary, TransactionState};
+
+    let source = "SELECT id, value FROM orders;";
+    let mut model = copy_model(vec![
+        vec![Cell::Text("1".into()), Cell::Text("kept first".into())],
+        vec![Cell::Text("2".into()), Cell::Text("kept second".into())],
+    ]);
+    model.last_sql = Some(source.to_owned());
+    let retained = model.last_execution.as_mut().unwrap();
+    let set = retained.statements[0].result_set.as_mut().unwrap();
+    set.cap = 2;
+    assert!(!set.push(vec![Cell::Text("3".into()), Cell::Text("omitted".into())]));
+    let loss = RetentionLossSummary::from_execution(retained);
+    model.retained_data_loss = loss;
+    let snapshot = retained.clone();
+    model.selected_row = 1;
+    model.result_filter = "kept".into();
+    assert_eq!(model.result_grid.adjust_width(1, 10, 4), 14);
+    let grid = model.result_grid.clone();
+    let editor_revision = model.editor.revision();
+    let effects = update(&mut model, Message::Action(Action::RefreshResult));
+    let [Effect::Execute { job, .. }] = effects.as_slice() else {
+        panic!("expected one refresh execution");
+    };
+    let diagnostic = Diagnostic::new(
+        DiagnosticKind::Connection,
+        "connection lost - statement outcome unknown",
+        "running statement 1",
+    )
+    .in_statement(1)
+    .technical("SQLSTATE", "57P01");
+    let mut lost = failed_execution(*job, diagnostic.clone());
+    lost.status = ExecutionStatus::ConnectionLost;
+    lost.transaction = TransactionState::Unknown;
+    let generation = model.connection_generation;
+    let finished = update(
+        &mut model,
+        Message::ForConnection {
+            generation,
+            message: Box::new(Message::ExecutionFinished(lost)),
+        },
+    );
+
+    assert!(matches!(finished.as_slice(),
+        [Effect::RecordHistory { sql, outcome: crate::history::Outcome::Unknown, .. }] if sql == source
+    ));
+    assert!(matches!(model.connection, ConnectionState::Lost { .. }));
+    assert_eq!(model.transaction, TransactionState::Unknown);
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert!(!model.running_refresh);
+    assert_eq!(model.error, Some(diagnostic));
+    assert!(model.refresh_notice.as_deref().is_some_and(|notice| {
+        notice.contains("outcome is unknown") && notice.contains("nothing was retried")
+    }));
+    assert_eq!(model.last_execution.as_ref(), Some(&snapshot));
+    assert_eq!(model.last_sql.as_deref(), Some(source));
+    assert_eq!(model.retained_data_loss, loss);
+    assert_eq!((model.selected_row, model.selected_column), (1, 1));
+    assert_eq!(model.result_filter, "kept");
+    assert_eq!(model.result_grid, grid);
+    assert_eq!(model.editor.revision(), editor_revision);
+    assert_eq!(model.focus, Focus::Results);
+}
+
+#[test]
 fn editing_the_buffer_during_refresh_does_not_change_the_retained_source() {
     let mut model = refresh_model("SELECT value FROM orders;");
     let effects = update(&mut model, Message::Action(Action::RefreshResult));
@@ -2771,6 +2837,68 @@ fn connection_loss_clears_running_identity_before_the_late_execution_result() {
     assert_eq!(model.last_execution, retained);
     assert_eq!(model.phase, QueryPhase::Idle);
     assert!(model.running_sql.is_none());
+}
+
+#[test]
+fn current_lost_execution_keeps_completed_prefix_and_connection_diagnostic() {
+    let mut model = connected();
+    model
+        .editor
+        .set_text("SELECT 271828 AS batch_prefix; SELECT pg_sleep(25);");
+    let effects = update(&mut model, Message::Action(Action::RunBuffer));
+    let [Effect::Execute { job, .. }] = effects.as_slice() else {
+        panic!("expected execute effect: {effects:?}");
+    };
+    let job = *job;
+    model.pending_plan = Some(crate::app::model::PendingPlan {
+        sql: "SELECT 1;".into(),
+        impact: crate::query::Impact::Read,
+        typed: String::new(),
+        required: String::new(),
+    });
+    let mut lost = execution(job, ExecutionStatus::ConnectionLost, &["271828"]);
+    lost.transaction = crate::query::result::TransactionState::Unknown;
+    lost.error = Some(
+        Diagnostic::new(
+            DiagnosticKind::Connection,
+            "connection lost - statement outcome unknown",
+            "running statement 2",
+        )
+        .technical("SQLSTATE", "57P01"),
+    );
+
+    update(&mut model, Message::ExecutionFinished(lost));
+
+    assert!(matches!(model.connection, ConnectionState::Lost { .. }));
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert_eq!(
+        model.transaction,
+        crate::query::result::TransactionState::Unknown
+    );
+    assert!(model.running_sql.is_none());
+    assert!(!model.running_parameterized);
+    assert!(model.running_source.is_none());
+    assert!(model.pending_plan.is_none());
+    let result = model
+        .visible_result()
+        .expect("completed prefix is retained");
+    assert_eq!(result.rows[0][0], Cell::Text("271828".into()));
+    let retained = model
+        .last_execution
+        .as_ref()
+        .expect("loss outcome retained");
+    assert_eq!(retained.status, ExecutionStatus::ConnectionLost);
+    assert_eq!(
+        retained
+            .error
+            .as_ref()
+            .and_then(|error| error
+                .technical
+                .iter()
+                .find(|field| field.label == "SQLSTATE"))
+            .map(|field| field.value.as_str()),
+        Some("57P01")
+    );
 }
 
 #[test]

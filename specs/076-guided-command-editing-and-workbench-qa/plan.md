@@ -80,8 +80,12 @@
    Preserve structured PostgreSQL evidence and the privacy boundary for bound
    parameters. Use a second synthetic fixture connection to observe a known
    backend waiting in statement two and interrupt just that backend. Verify
-   the retained prefix, unknown outcome and no automatic replay. Exercise the
-   oversized write-result diagnostic with a session-local temporary table.
+   the retained prefix, unknown outcome and no automatic replay. Accept the
+   generation- and job-scoped loss completion before retiring session-bound
+   work. Preserve the previous snapshot for a retained-result refresh. Check
+   compact connection, diagnostic and transaction wording, then expand the
+   diagnostic at full size to verify SQLSTATE. Exercise the oversized
+   write-result diagnostic with a session-local temporary table.
 5. Record focused unit and contract checks, rendered PTY and live PostgreSQL
    outcomes, resource timings, and remaining platform gaps. Run `cargo fmt`,
    `cargo --locked xtask verify`, `cargo --locked xtask security`, and
