@@ -638,6 +638,27 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
 }
 
 #[test]
+fn keyboard_only_compact_palette_entry_uses_the_configured_binding() {
+    const CONFIG: &str =
+        "[ui]\ncompletion = false\nmouse = false\n[keys]\nopen-palette = \"ctrl+e\"\n";
+    const SIZE: (usize, usize) = (40, 8);
+    const EDITOR: &str = "| 1 |SELECT 1;";
+    const HINT: &str = "Ctrl+E Palette";
+    const HEADER_CONTROLS: &[&str] = &["[Menu]", "[Palette]", "Ctrl+P"];
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["Connection failed", EDITOR, HINT], HEADER_CONTROLS);
+    pty.send(b"\x05");
+    pty.expect_screen_at(SIZE, &["Command palette"], &[HINT]);
+    pty.send(b"\x1b");
+    pty.expect_screen_at(SIZE, &[EDITOR, HINT], &["Command palette"]);
+    pty.quit_with_mouse(false);
+}
+
+#[test]
 fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::start(root.path());

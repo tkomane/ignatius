@@ -10,6 +10,12 @@ action/key pairs, selected for the current focus and state. A configured key
 therefore replaces the default everywhere discovery names that action; the
 command palette remains the route to actions that do not fit in the footer.
 
+With mouse capture off, the idle workbench footer reserves room for **Palette**
+after status and transaction state, including at 40x8 when the whole pair fits.
+It tries configured direct keys in order, then a working chord. The search path
+yields if it would crowd the hint. Active queries, overlays, filters and
+transient notices keep their usual footer priority.
+
 Help lists every active binding/chord with wrapped labels and descriptions.
 Up/Down, PageUp/PageDown, Home/End and Ctrl+Home/Ctrl+End scroll within it.
 Its fixed rail names the active keys, close route, position and searchable

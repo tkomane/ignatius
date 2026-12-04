@@ -1,3 +1,4 @@
+use crate::app::Action;
 use crate::app::model::{Model, QueryPhase};
 use crate::diagnostics::DiagnosticKind;
 use crate::query::result::ExecutionStatus;
@@ -115,6 +116,22 @@ pub(crate) fn render_footer(
     // While an overlay owns input the rail offers that overlay's keys, in its
     // words; workbench keys there would be swallowed and do nothing.
     let overlay_hints = crate::app::discovery::overlay_hint_actions(model);
+    let reserve_palette = !model.mouse_enabled
+        && !model.phase.is_busy()
+        && overlay_hints.is_none()
+        && !model.tree.filtering
+        && !model.result_filtering
+        && !showing_transient_notice
+        && model.cell_update_notice.is_none()
+        && area.width >= crate::ui::USABLE_COLUMNS;
+    let status_width: usize = spans.iter().map(|span| display_width(&span.content)).sum();
+    let reserved_palette = reserve_palette
+        .then(|| {
+            keymap.fitting_palette_hint(|key, label| {
+                status_width + 1 + hint_width(key, label) <= usize::from(area.width)
+            })
+        })
+        .flatten();
     let hint_separator = if presentation.glyphs.is_ascii() {
         " | "
     } else {
@@ -131,19 +148,21 @@ pub(crate) fn render_footer(
         let widths: Vec<usize> = hints
             .iter()
             .filter(|(action, _)| {
-                matches!(
-                    action,
-                    crate::app::Action::Dismiss | crate::app::Action::Quit
-                ) || (is_running_bench && *action == crate::app::Action::Cancel)
+                matches!(action, Action::Dismiss | Action::Quit)
+                    || (is_running_bench && *action == Action::Cancel)
             })
             .filter_map(|(action, label)| {
-                overlay_key(keymap, action)
-                    .map(|key| display_width(&key) + 2 + display_width(label))
+                overlay_key(keymap, action).map(|key| hint_width(&key, label))
             })
             .collect();
         (!widths.is_empty()).then(|| {
             widths.iter().sum::<usize>() + hint_separator_width * widths.len().saturating_sub(1)
         })
+    });
+    let priority_hint_width = way_out_width.or_else(|| {
+        reserved_palette
+            .as_ref()
+            .map(|(key, label)| hint_width(key, label))
     });
     if let Some(info) = model
         .connection
@@ -161,11 +180,11 @@ pub(crate) fn render_footer(
         } else {
             raw_path
         };
-        let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
-        let crowds_the_way_out = way_out_width.is_some_and(|way_out| {
-            used + divider_width + display_width(&path) + 1 + way_out > usize::from(area.width)
+        let crowds_priority_hint = priority_hint_width.is_some_and(|priority| {
+            status_width + divider_width + display_width(&path) + 1 + priority
+                > usize::from(area.width)
         });
-        if !crowds_the_way_out {
+        if !crowds_priority_hint {
             spans.push(Span::styled(divider, theme.on_stripe(Token::Border)));
             spans.push(Span::styled(path, theme.on_stripe(Token::Muted)));
         }
@@ -360,18 +379,22 @@ pub(crate) fn render_footer(
     let label_style = theme.on_stripe(Token::Text);
     // Each candidate resolves to its key and label, with a rank: the order in
     // which pairs are kept when the rail is short. Workbench hints are ranked
-    // in their own order. An overlay keeps its way out first, then its accept
-    // key, then movement, so a short rail drops movement before acceptance and
-    // offers Esc for as long as it offers anything.
+    // in their own order after the reserved Palette key. An overlay keeps its
+    // way out first, then its accept key, then movement.
     let resolved: Vec<(String, &'static str, usize)> = overlay_hints.map_or_else(
         || {
-            crate::app::discovery::hint_actions_for(model, presentation)
+            let ordinary_cap =
+                presentation.footer_hint_cap() - usize::from(reserved_palette.is_some());
+            let mut hints: Vec<_> = crate::app::discovery::hint_actions_for(model, presentation)
                 .into_iter()
-                .take(presentation.footer_hint_cap())
+                .filter(|action| !reserve_palette || *action != Action::OpenPalette)
+                .take(ordinary_cap)
                 .filter_map(|action| keymap.contextual_hint(&action))
                 .enumerate()
-                .map(|(rank, (key, label))| (key, label, rank))
-                .collect()
+                .map(|(rank, (key, label))| (key, label, rank + 1))
+                .collect();
+            hints.extend(reserved_palette.map(|(key, label)| (key, label, 0)));
+            hints
         },
         |hints| {
             hints
@@ -379,8 +402,8 @@ pub(crate) fn render_footer(
                 .take(presentation.footer_hint_cap())
                 .filter_map(|(action, label)| {
                     let rank = match action {
-                        crate::app::Action::Dismiss | crate::app::Action::Quit => 0,
-                        crate::app::Action::Activate | crate::app::Action::Cancel => 1,
+                        Action::Dismiss | Action::Quit => 0,
+                        Action::Activate | Action::Cancel => 1,
                         _ => 2,
                     };
                     overlay_key(keymap, &action).map(|key| (key, label, rank))
@@ -394,7 +417,7 @@ pub(crate) fn render_footer(
     let mut hints_width = 0usize;
     for index in by_rank {
         let (key, label, _) = &resolved[index];
-        let pair_width = display_width(key) + 2 + display_width(label);
+        let pair_width = hint_width(key, label);
         let added_width = if kept.is_empty() {
             pair_width
         } else {
@@ -446,10 +469,14 @@ pub(crate) fn render_footer(
     true
 }
 
+fn hint_width(key: &str, label: &str) -> usize {
+    display_width(key) + 2 + display_width(label)
+}
+
 /// The key the keymap binds to an overlay action. Vertical movement names
 /// only the up and down keys, because a list moves in one dimension.
-fn overlay_key(keymap: &Keymap, action: &crate::app::Action) -> Option<String> {
-    use crate::app::message::{Action, Direction};
+fn overlay_key(keymap: &Keymap, action: &Action) -> Option<String> {
+    use crate::app::message::Direction;
     if let Action::Move(Direction::Up | Direction::Down) = action {
         let key = |direction| {
             keymap
