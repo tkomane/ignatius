@@ -3058,6 +3058,107 @@ ROLLBACK;
     }
 
     #[test]
+    fn plain_mode_completion_tracks_idle_search_path_and_temporary_shadowing() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private completion fixture state");
+        let suffix = state
+            .path()
+            .file_name()
+            .expect("private fixture name")
+            .to_string_lossy();
+        let suffix: String = suffix
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let alpha = format!("scope_a_{suffix}");
+        let zulu = format!("scope_z_{suffix}");
+        let relation = format!("scope_choice_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {alpha}; CREATE SCHEMA {zulu}; \
+                 CREATE TABLE {alpha}.{relation} (marker text, alpha_pick integer); \
+                 CREATE TABLE {zulu}.{relation} (marker text, zulu_pick integer); \
+                 INSERT INTO {alpha}.{relation} VALUES ('alpha-row', 10); \
+                 INSERT INTO {zulu}.{relation} VALUES ('zulu-row', 20);"
+            ),
+            format!("DROP SCHEMA {alpha} CASCADE; DROP SCHEMA {zulu} CASCADE;"),
+        );
+        let sql = format!(
+            r"SET search_path TO {zulu}, {alpha}, public;
+SELECT marker FROM {relation} AS src WHERE src.zulu_
+\complete
+\use zulu_pick
+ = 20;
+SET search_path TO {alpha}, {zulu}, public;
+SELECT marker FROM {relation} AS src WHERE src.alpha_
+\complete
+\use alpha_pick
+ = 10;
+BEGIN;
+SET LOCAL search_path TO {zulu}, {alpha}, public;
+SELECT marker FROM {relation} AS src WHERE src.
+\complete
+zulu_pick = 20;
+ROLLBACK;
+SELECT marker FROM {relation} AS src WHERE src.alpha_
+\complete
+\use alpha_pick
+ = 10;
+CREATE TEMP TABLE {relation} (marker text, temp_pick integer);
+INSERT INTO {relation} VALUES ('temp-row', 30);
+SELECT marker FROM {relation} AS src WHERE src.temp_
+\complete
+\use temp_pick
+ = 30;
+\q
+"
+        );
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .env("IGNATIUS_CONFIG_DIR", state.path().join("config"))
+            .env("IGNATIUS_DATA_DIR", state.path().join("data"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plain client");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(sql.as_bytes())
+            .expect("write SQL");
+        let output = child.wait_with_output().expect("plain completion output");
+        let messages = stderr(&output);
+        let data = stdout(&output);
+        assert_eq!(code(&output), 0, "{messages}");
+        assert!(!messages.contains("Query error"), "{messages}");
+        assert!(
+            messages.contains(&format!("qualify {relation} with its schema")),
+            "{messages}"
+        );
+        assert_eq!(
+            messages.matches("Completion inserted").count(),
+            4,
+            "{messages}"
+        );
+        assert_eq!(
+            data.lines()
+                .map(str::trim)
+                .filter(|line| line.ends_with("-row"))
+                .collect::<Vec<_>>(),
+            ["zulu-row", "alpha-row", "zulu-row", "alpha-row", "temp-row"],
+            "{data}"
+        );
+    }
+
+    #[test]
     fn plain_mode_join_columns_qualify_on_and_merge_using_columns() {
         use std::io::Write;
         use std::process::Stdio;

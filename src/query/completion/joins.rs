@@ -1,10 +1,10 @@
 //! Local FROM-clause analysis for joined column completion.
 
 use super::{
-    Candidate, CandidateKind, ColumnQualifier, CompletionCatalog, CompletionScope, Lexeme,
-    LexemeKind, RelationBinding, RelationRef, SqlIdentifier, alias_after, bind_relation,
-    identifier_at, keyword_candidates, last_context_keyword, matching_paren, qualifier_before,
-    qualifier_in_relation_position, symbol_at,
+    Candidate, CandidateKind, ColumnQualifier, CompletionCatalog, CompletionScope,
+    EffectiveNamespace, Lexeme, LexemeKind, RelationBinding, RelationRef, SqlIdentifier,
+    alias_after, bind_relation, identifier_at, keyword_candidates, last_context_keyword,
+    matching_paren, qualifier_before, qualifier_in_relation_position, symbol_at,
 };
 use crate::query::identifiers::quote_identifier;
 use std::borrow::Cow;
@@ -22,6 +22,7 @@ pub(super) fn candidates(
     replacement: &Range<usize>,
     ctes: &[SqlIdentifier],
     catalog: &CompletionCatalog,
+    namespace: Option<&EffectiveNamespace>,
 ) -> Option<(CompletionScope, Vec<Candidate>)> {
     if !tokens.iter().any(|token| {
         (token.kind == LexemeKind::Word && token.text.eq_ignore_ascii_case("join"))
@@ -41,6 +42,7 @@ pub(super) fn candidates(
         replacement,
         ctes,
         catalog,
+        namespace,
         sources: Vec::new(),
         active: None,
         joined: false,
@@ -204,14 +206,20 @@ struct Column<'a> {
     name: Cow<'a, str>,
     data_type: Option<&'a str>,
     source: Option<usize>,
+    selectable: bool,
 }
 
 impl<'a> Column<'a> {
     fn merged(name: Cow<'a, str>) -> Self {
+        Self::merged_with(name, true)
+    }
+
+    fn merged_with(name: Cow<'a, str>, selectable: bool) -> Self {
         Self {
             name,
             data_type: None,
             source: None,
+            selectable,
         }
     }
 }
@@ -263,6 +271,7 @@ struct Parser<'sql, 'cat> {
     replacement: &'sql Range<usize>,
     ctes: &'sql [SqlIdentifier],
     catalog: &'cat CompletionCatalog,
+    namespace: Option<&'cat EffectiveNamespace>,
     sources: Vec<Source<'cat>>,
     active: Option<Active<'cat>>,
     joined: bool,
@@ -366,22 +375,26 @@ impl<'cat> Parser<'_, 'cat> {
         let binding = if function {
             RelationBinding::Unavailable
         } else {
-            bind_relation(self.catalog, &relation, self.ctes)
+            bind_relation(self.catalog, &relation, self.ctes, self.namespace)
         };
         let mut row = Row::default();
         let (schema, ambiguous) = match binding {
-            RelationBinding::Bound(relation) => {
+            RelationBinding::Bound(bound) => {
                 row.complete = true;
-                row.columns = relation
+                row.columns = bound
+                    .relation
                     .columns
                     .iter()
                     .map(|column| Column {
                         name: Cow::Borrowed(&column.name),
                         data_type: Some(&column.data_type),
                         source: None,
+                        selectable: bound
+                            .selectable_columns
+                            .is_none_or(|columns| columns.contains(&column.name)),
                     })
                     .collect();
-                (Some(relation.schema.clone()), None)
+                (Some(bound.relation.schema.clone()), None)
             }
             RelationBinding::Ambiguous(name) => (None, Some(name)),
             RelationBinding::Unavailable => {
@@ -480,6 +493,7 @@ impl<'cat> Parser<'_, 'cat> {
             let shared = shared_names(left, &right)
                 .into_iter()
                 .filter(|name| !used.contains(name.as_ref()))
+                .filter(|name| selectable(left, name) && selectable(&right, name))
                 .map(Column::merged)
                 .collect();
             self.active = Some(Active::Using(shared));
@@ -540,15 +554,24 @@ impl<'cat> Parser<'_, 'cat> {
         let valid = names
             .iter()
             .all(|name| allowed.contains(name) && seen.insert(name.clone()));
-        left.append(right);
         if !valid {
+            left.append(right);
             left.complete = false;
             return;
         }
 
+        let merged_visibility: Vec<bool> = names
+            .iter()
+            .map(|name| selectable(left, name.as_ref()) && selectable(&right, name.as_ref()))
+            .collect();
+        left.append(right);
         left.columns.retain(|column| !seen.contains(&column.name));
         let mut merged = Row {
-            columns: names.into_iter().map(Column::merged).collect(),
+            columns: names
+                .into_iter()
+                .zip(merged_visibility)
+                .map(|(name, visible)| Column::merged_with(name, visible))
+                .collect(),
             visible_sources: Vec::new(),
             complete: true,
         };
@@ -658,6 +681,13 @@ fn shared_names<'a>(left: &Row<'a>, right: &Row<'a>) -> Vec<Cow<'a, str>> {
         .collect()
 }
 
+fn selectable(row: &Row<'_>, name: &str) -> bool {
+    row.columns
+        .iter()
+        .find(|column| column.name.as_ref() == name)
+        .is_some_and(|column| column.selectable)
+}
+
 fn qualified(
     row: &Row<'_>,
     sources: &[Source<'_>],
@@ -683,6 +713,7 @@ fn qualified(
     let candidates = source
         .columns
         .iter()
+        .filter(|column| column.selectable)
         .map(|column| candidate(column, source.schema.as_deref(), Some(&label), None))
         .collect();
     Some((CompletionScope::QualifiedColumns(label), candidates))
@@ -697,9 +728,10 @@ fn unqualified(row: &Row<'_>, sources: &[Source<'_>]) -> (CompletionScope, Vec<C
         let source = column.source.map(|index| &sources[index]);
         let schema = source.and_then(|source| source.schema.as_deref());
         let label = source.map(|source| source.name.text.as_str());
-        if row.complete && counts[column.name.as_ref()] == 1 {
+        if column.selectable && row.complete && counts[column.name.as_ref()] == 1 {
             candidates.push(candidate(column, schema, label, None));
         } else if let Some(index) = column.source
+            && column.selectable
             && let Some(path) = qualifiers.get(&index)
             && sources[index]
                 .columns

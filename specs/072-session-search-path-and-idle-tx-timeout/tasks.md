@@ -18,8 +18,9 @@
 - [x] T008 Use the transaction-safe read-back for the live search-path editor.
   Exercise the called session API and the palette with separate `BEGIN`, path
   change, isolation setup, read-back and rollback on the disposable fixtures.
-- [ ] T009 Reconcile the workbench's displayed path with the query backend
+- [x] T009 Reconcile the workbench's displayed path with the query backend
   after a transaction ends following a palette change. Verify the restored
   path after rollback and the retained path after commit.
 
 [Search-path transaction verification](../../docs/status.md#search-path-editor-preserves-transaction-setup-072-t008---4-december-2026)
+[Footer reconciliation verification](../../docs/status.md#completion-follows-the-query-backends-schema-order-012-t043t044---4-december-2026)

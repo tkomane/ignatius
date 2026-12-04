@@ -322,6 +322,8 @@ pub fn run(
     let mut reader = Reader::default();
     let mut transaction = TransactionState::Autocommit;
     let mut completion_catalog: Option<Option<crate::query::completion::CompletionCatalog>> = None;
+    let mut namespace_names = Vec::new();
+    let mut namespace: Option<(u64, crate::query::completion::EffectiveNamespace)> = None;
     let mut pending_completion: Option<crate::query::completion::CompletionResult> = None;
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
@@ -409,7 +411,10 @@ pub fn run(
                     writeln!(err, "Loading schema snapshot for completion...").ok();
                     let loaded = runtime.block_on(session.completion_catalog());
                     match loaded {
-                        Ok(catalog) => completion_catalog = Some(Some(catalog)),
+                        Ok(catalog) => {
+                            namespace_names = crate::app::completion::namespace_names(&catalog);
+                            completion_catalog = Some(Some(catalog));
+                        }
                         Err(error) => {
                             writeln!(err, "Schema completion unavailable: {}", error.headline).ok();
                             completion_catalog = Some(None);
@@ -417,11 +422,28 @@ pub fn run(
                     }
                 }
                 let catalog = completion_catalog.as_ref().and_then(Option::as_ref);
-                let result = crate::query::completion::complete_with_prefix(
+                if transaction == TransactionState::Autocommit {
+                    let epoch = session.user_sql_epoch();
+                    if namespace
+                        .as_ref()
+                        .is_none_or(|(cached, _)| *cached != epoch)
+                    {
+                        namespace = runtime
+                            .block_on(session.read_effective_namespace(&namespace_names))
+                            .ok()
+                            .and_then(|(epoch, result)| {
+                                result.ok().map(|snapshot| (epoch, snapshot))
+                            });
+                    }
+                } else {
+                    namespace = None;
+                }
+                let result = crate::query::completion::complete_with_namespace(
                     reader.buffer(),
                     reader.completion_cursor(),
                     catalog,
                     prefix.as_deref(),
+                    namespace.as_ref().map(|(_, snapshot)| snapshot),
                 );
                 write_plain_completion(
                     err,

@@ -498,16 +498,18 @@ An existing schema qualifier stays in place. In plain mode, `\use` accepts
 a list number or an unambiguous name. If several matches share the name,
 choose a number from the list.
 Column completion follows the exact schema and table written in SQL. Quoted
-names preserve case and bare names fold to lowercase. For duplicate relation
-names across schemas, qualify the relation to see its columns. A CTE keeps
-its own identity when a table has the same name.
+names preserve case and bare names fold to lowercase. Bare relation names use
+the query backend's observed effective schema order, including implicit
+system and temporary schemas. Qualify the name to see its columns while
+binding is unresolved. A CTE keeps its own identity when a table has the same
+name.
 In a joined SELECT, duplicate columns show and insert the selected source
 qualifier. A `USING` list offers unused shared names. A `USING` or
 `NATURAL JOIN` offers the merged column when its bare name is unique.
 On a shared workbench connection, catalogue reads require an idle backend.
 If a reload is deferred, the workbench keeps any previous tree and completion
 snapshot available. End the transaction or let the active query finish, then
-choose **Reload objects**. A dedicated metadata connection can refresh during
+choose **Reload the object tree**. A dedicated metadata connection can refresh during
 a user transaction. In plain mode, a cold `\complete` offers keywords while
 a transaction is open and can load the schema on the next `\complete` after
 the session returns to idle.

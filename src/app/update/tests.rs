@@ -3249,6 +3249,118 @@ fn a_late_completion_catalogue_cannot_replace_a_newer_reload() {
 }
 
 #[test]
+fn namespace_observations_update_declared_path_and_invalidate_stale_completion() {
+    use crate::app::message::CatalogueRefresh;
+    use crate::query::completion::{EffectiveNamespace, NamespaceRelation};
+
+    let mut model = connected();
+    let catalog = completion_catalog();
+    let effects = update(&mut model, Message::Action(Action::ReloadObjects));
+    let [Effect::ReloadCatalogue { request }] = effects.as_slice() else {
+        panic!("expected catalogue reload");
+    };
+    let observed = update(
+        &mut model,
+        Message::CatalogueReloaded {
+            request: *request,
+            result: Box::new(Ok(CatalogueRefresh {
+                schemas: Ok(vec![schema_summary("public", 1)]),
+                completion: Ok(catalog.clone()),
+                loaded_at: "current snapshot".into(),
+            })),
+        },
+    );
+    assert_eq!(
+        observed,
+        vec![Effect::ObserveEffectiveNamespace {
+            request: *request,
+            names: vec!["orders".into()]
+        }]
+    );
+
+    model.editor.set_text("SELECT * FROM orders WHERE order_");
+    update(&mut model, Message::Action(Action::Complete));
+    assert!(
+        model
+            .completion
+            .menu
+            .as_ref()
+            .expect("explicit completion")
+            .result
+            .candidates
+            .is_empty()
+    );
+
+    update(&mut model, Message::UserSqlEpoch(3));
+    let observed = |request, epoch| Message::EffectiveNamespaceObserved {
+        request,
+        epoch,
+        namespace: Box::new(EffectiveNamespace {
+            declared_path: "observed_path, public".into(),
+            relations: BTreeMap::from([(
+                "orders".into(),
+                Some(NamespaceRelation {
+                    relation: catalog.relations[0].clone(),
+                    selectable_columns: ["order_id".into()].into(),
+                }),
+            )]),
+        }),
+    };
+    let original_path = model
+        .connection
+        .info()
+        .expect("session")
+        .search_path
+        .clone();
+    update(&mut model, observed(*request, 2));
+    update(&mut model, observed(*request + 1, 3));
+    assert_eq!(
+        model.connection.info().expect("session").search_path,
+        original_path
+    );
+    assert!(
+        model
+            .completion
+            .menu
+            .as_ref()
+            .expect("explicit completion")
+            .result
+            .candidates
+            .is_empty()
+    );
+
+    update(&mut model, observed(*request, 3));
+    assert_eq!(
+        model.connection.info().expect("session").search_path,
+        "observed_path, public"
+    );
+    let menu = model
+        .completion
+        .menu
+        .as_ref()
+        .expect("refreshed completion");
+    assert!(
+        menu.result
+            .candidates
+            .iter()
+            .any(|candidate| candidate.label == "order_id")
+    );
+
+    update(&mut model, Message::UserSqlEpoch(4));
+    assert!(
+        model
+            .completion
+            .menu
+            .as_ref()
+            .expect("explicit completion")
+            .result
+            .candidates
+            .is_empty()
+    );
+    assert_eq!(model.editor.text(), "SELECT * FROM orders WHERE order_");
+}
+
+#[test]
 fn deferred_catalogue_keeps_tree_selection_and_completion_until_reload_succeeds() {
     use crate::app::completion::CatalogStatus;
     use crate::app::message::CatalogueRefresh;

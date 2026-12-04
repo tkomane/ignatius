@@ -656,7 +656,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             if !model.completion.accepts(request) {
                 return Vec::new();
             }
-            match *result {
+            let effects = match *result {
                 Ok(refresh) => {
                     reduce(model, Message::SchemasLoaded(Box::new(refresh.schemas)));
                     model.completion.catalog = match refresh.completion {
@@ -668,13 +668,43 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                             message: error.headline,
                         },
                     };
+                    model.completion.observe_namespace_for(request);
+                    let names = model
+                        .completion
+                        .catalog()
+                        .map_or_else(Vec::new, crate::app::completion::namespace_names);
+                    vec![Effect::ObserveEffectiveNamespace { request, names }]
                 }
                 Err(reason) => {
                     model.tree.loading = false;
                     model.completion.defer(reason);
+                    Vec::new()
                 }
-            }
+            };
             refresh_completion_menu(model);
+            effects
+        }
+        Message::UserSqlEpoch(epoch) => {
+            if model.completion.invalidate_namespace(epoch) {
+                refresh_completion_menu(model);
+            }
+            Vec::new()
+        }
+        Message::EffectiveNamespaceObserved {
+            request,
+            epoch,
+            namespace,
+        } => {
+            let declared_path = namespace.declared_path.clone();
+            if model
+                .completion
+                .accept_namespace(request, epoch, *namespace)
+            {
+                if let ConnectionState::Connected(info) = &mut model.connection {
+                    info.search_path = declared_path;
+                }
+                refresh_completion_menu(model);
+            }
             Vec::new()
         }
         Message::MetadataLoaded {
@@ -3116,11 +3146,9 @@ fn open_completion(model: &mut Model, explicit: bool) {
         model.completion.menu = None;
         return;
     }
-    let result = crate::query::completion::complete(
-        model.editor.text(),
-        model.editor.cursor(),
-        model.completion.catalog(),
-    );
+    let result = model
+        .completion
+        .candidates_at(model.editor.text(), model.editor.cursor());
     if !explicit && !automatic_completion_should_open(&result) {
         model.completion.menu = None;
         return;
@@ -3135,11 +3163,9 @@ fn refresh_completion_menu(model: &mut Model) {
     let Some(menu) = model.completion.menu.take() else {
         return;
     };
-    let result = crate::query::completion::complete(
-        model.editor.text(),
-        model.editor.cursor(),
-        model.completion.catalog(),
-    );
+    let result = model
+        .completion
+        .candidates_at(model.editor.text(), model.editor.cursor());
     if !menu.explicit && !automatic_completion_should_open(&result) {
         return;
     }

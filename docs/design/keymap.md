@@ -571,6 +571,7 @@ Enter accepts a visible selection and replaces the entire word or quoted
 identifier at the caret. Esc dismisses the popup and Ctrl+Z undoes an accepted
 replacement in one step. If the terminal shrinks until the popup is hidden,
 expand it to see and accept the selection. Tab moves focus between panes.
+Bare relation names follow the query backend's effective schema order.
 When completion asks you to qualify a relation, use its schema in the source
 clause, such as `FROM public.orders`, to see that table's columns.
 For duplicate columns in a join, the menu shows each available source

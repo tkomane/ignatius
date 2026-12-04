@@ -1,7 +1,27 @@
 //! Completion state owned by the pure application model.
 
 use crate::postgres::session::CatalogueDeferral;
-use crate::query::completion::{Candidate, CompletionCatalog, CompletionResult};
+use crate::query::completion::{
+    self, Candidate, CatalogObjectKind, CompletionCatalog, CompletionResult, EffectiveNamespace,
+};
+
+pub(crate) fn namespace_names(catalog: &CompletionCatalog) -> Vec<String> {
+    catalog
+        .objects
+        .iter()
+        .filter(|object| object.kind != CatalogObjectKind::Function)
+        .map(|object| object.name.as_str())
+        .chain(
+            catalog
+                .relations
+                .iter()
+                .map(|relation| relation.name.as_str()),
+        )
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
 
 /// The last complete snapshot retained during a reload.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +199,9 @@ pub struct CompletionState {
     /// Active menu, when one is visible.
     pub menu: Option<CompletionMenu>,
     next_request: u64,
+    namespace_request: Option<u64>,
+    namespace_epoch: u64,
+    namespace: Option<EffectiveNamespace>,
 }
 
 impl Default for CompletionState {
@@ -188,6 +211,9 @@ impl Default for CompletionState {
             catalog: CatalogStatus::NotLoaded,
             menu: None,
             next_request: 0,
+            namespace_request: None,
+            namespace_epoch: 0,
+            namespace: None,
         }
     }
 }
@@ -198,6 +224,9 @@ impl CompletionState {
         self.catalog = CatalogStatus::NotLoaded;
         self.menu = None;
         self.next_request = self.next_request.wrapping_add(1);
+        self.namespace_request = None;
+        self.namespace_epoch = 0;
+        self.namespace = None;
     }
 
     /// Starts a catalogue request and returns its identity.
@@ -218,6 +247,46 @@ impl CompletionState {
     pub(crate) fn defer(&mut self, reason: CatalogueDeferral) {
         let previous = std::mem::take(&mut self.catalog).into_snapshot();
         self.catalog = CatalogStatus::Deferred { reason, previous };
+    }
+
+    pub(crate) fn observe_namespace_for(&mut self, request: u64) {
+        self.namespace_request = Some(request);
+        self.namespace = None;
+    }
+
+    pub(crate) fn invalidate_namespace(&mut self, epoch: u64) -> bool {
+        if self.namespace_epoch == epoch {
+            return false;
+        }
+        self.namespace_epoch = epoch;
+        self.namespace.take().is_some()
+    }
+
+    pub(crate) fn accept_namespace(
+        &mut self,
+        request: u64,
+        epoch: u64,
+        namespace: EffectiveNamespace,
+    ) -> bool {
+        if self.namespace_request != Some(request) || self.namespace_epoch != epoch {
+            return false;
+        }
+        self.namespace = Some(namespace);
+        true
+    }
+
+    pub(crate) fn candidates_at(&self, sql: &str, cursor: usize) -> CompletionResult {
+        if self.namespace_request.is_some() {
+            completion::complete_with_namespace(
+                sql,
+                cursor,
+                self.catalog(),
+                None,
+                self.namespace.as_ref(),
+            )
+        } else {
+            completion::complete(sql, cursor, self.catalog())
+        }
     }
 
     /// The current catalogue snapshot, if ready.
