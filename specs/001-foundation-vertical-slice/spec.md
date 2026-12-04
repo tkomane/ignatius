@@ -199,6 +199,7 @@ assert the exit code for both success and failure.
 - **REL-001**: The terminal MUST be restored on normal exit, error, panic and
   SIGTERM: alternate screen, cursor visibility, raw mode, bracketed paste and
   mouse capture.
+  The configured quit action MUST take effect while the chord guide is open.
   On Unix, SIGTERM reception MUST be registered synchronously before terminal
   acquisition, not deferred to an asynchronously scheduled watcher. A
   registration failure MUST return an ordinary safe diagnostic before any

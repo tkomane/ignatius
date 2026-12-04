@@ -536,6 +536,7 @@ ignatius fleet --baseline @app-dev --candidate @app-staging --schema public --fo
 ### Two-Key Chord Menu (`Ctrl+K`)
 
 Press `Ctrl+K` to open the live chord guide showing every key that can follow; press one to act, or `Esc` to step back. Chords keep ordinary letters free for writing SQL.
+`Ctrl+Q` quits even while the chord guide is open.
 
 <details>
 <summary>Every chord</summary>

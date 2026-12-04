@@ -482,6 +482,7 @@ balanced columns selected dynamically from chord count, terminal width, and
 terminal height (`area.width >= 114` uses 3 columns when 2 columns exceed
 available inner height), truncating only overlong descriptions with ellipses
 and preserving layout parity in both Unicode and ASCII modes.
+`Ctrl+Q` keeps its default quit action while the chord guide is open.
 
 In the editor, press and release `Ctrl+K`, then press `Space` for completion.
 `Ctrl+Space` also works when the terminal forwards it. The palette's **Show

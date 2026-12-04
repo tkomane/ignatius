@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed quitting with a single `Ctrl+Q` while the chord guide is open.
 - Fixed duplicate column suggestions in joined queries. Completion inserts the
   selected source qualifier and preserves merged `USING` and `NATURAL JOIN`
   columns.
