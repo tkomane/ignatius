@@ -929,12 +929,12 @@ async fn event_loop(
         let namespace_epoch = namespace_observer
             .as_mut()
             .and_then(namespace::NamespaceObserver::changed_epoch);
-        let repaint_completion = namespace_epoch
+        let input_needs_frame = namespace_epoch
             .is_some_and(|epoch| update_epoch_before_input(&mut model, epoch, &message));
         let had_recovery_banner = model.recovery_banner.is_some();
-        let effects = if repaint_completion {
-            // This input belongs to the previous frame. The next draw observes
-            // terminal geometry and paints the new completion state.
+        let effects = if input_needs_frame {
+            // This input belongs to the previous frame. Draw the new target
+            // before applying another gesture.
             Vec::new()
         } else {
             reduce_terminal_input(&terminal, &mut model, message)?
@@ -1888,14 +1888,35 @@ fn spawn_motion_ticker(
     });
 }
 
-/// Returns whether completion input needs a fresh frame after an epoch change.
+/// Returns whether the input target needs a fresh frame after an epoch change.
 fn update_epoch_before_input(model: &mut Model, epoch: u64, input: &Message) -> bool {
     let previous = matches!(input, Message::Action(crate::app::Action::Activate))
         .then(|| completion_selection(model));
     let previous_pointer_menu = completion_menu_at_pointer(model, input).cloned();
+    let previous_palette_control = palette_open_at_pointer(model, input);
     update(model, Message::UserSqlEpoch(epoch));
     previous.is_some_and(|selection| selection != completion_selection(model))
         || previous_pointer_menu.as_ref() != completion_menu_at_pointer(model, input)
+        || previous_palette_control != palette_open_at_pointer(model, input)
+}
+
+fn palette_open_at_pointer(model: &Model, input: &Message) -> bool {
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use crate::ui::widgets::{Region, region_at};
+
+    let Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column,
+        row: 0,
+        modifiers,
+        ..
+    } = input
+    else {
+        return false;
+    };
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    *modifiers == MouseModifiers::default()
+        && region_at(model, area, *column, 0) == Some(Region::PaletteOpen)
 }
 
 fn completion_menu_at_pointer<'a>(
@@ -2010,10 +2031,14 @@ fn reduce_input_with_size(
                 );
             let previously_hit_completion =
                 resized && completion_menu_at_pointer(model, &message).is_some();
+            let previously_hit_palette_control =
+                resized && palette_open_at_pointer(model, &message);
             synchronize_model_size(model, size.width, size.height);
             if palette_position_changed
                 || resized
-                    && (previously_hit_completion
+                    && (previously_hit_palette_control
+                        || palette_open_at_pointer(model, &message)
+                        || previously_hit_completion
                         || completion_menu_at_pointer(model, &message).is_some())
             {
                 return Ok(Vec::new());

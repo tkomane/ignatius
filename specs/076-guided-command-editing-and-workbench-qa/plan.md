@@ -20,6 +20,10 @@
    dedicated removal review gestures and draw the palette after a resize before applying
    pointer input at the new geometry. Suspend palette drawing and selection
    below the existing workbench minimum so the resize warning remains visible.
+   Give mouse users a workbench header entry and a title control to leave the
+   palette. Share their rectangles between drawing and hit testing, preserve
+   compact safety labels, and refresh the frame before using resized input.
+   Use the current palette opening, dismissal and editor undo/redo actions.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

@@ -16,8 +16,12 @@
 - [x] T011 Scroll command picker matches with the wheel and keep visible match
   rows stationary on selection. Verify mouse and keyboard staging through a
   compact PTY, including undo, clean exit and resized input guards.
+- [x] T012 Open and dismiss the guided pickers by mouse. Drive prepare,
+  review, keep, remove and undo through the normal palette in a real PTY.
+  Verify that the compact entry and safety labels stay visible.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
 [Saved SQL removal verification](../../docs/status.md#saved-sql-removal-checks-the-reviewed-version-076---4-december-2026)
 [Picker navigation verification](../../docs/status.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
+[Mouse editing verification](../../docs/status.md#mouse-route-through-guided-psql-editing-076-t012---4-december-2026)

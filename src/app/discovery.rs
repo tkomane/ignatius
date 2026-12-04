@@ -426,6 +426,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::GenerateCellUpdate,
         Action::RefreshResult,
         Action::FormatBuffer,
+        Action::Undo,
+        Action::Redo,
         Action::ToggleLineComment,
         Action::DuplicateLine,
         Action::MoveLineUp,
@@ -627,6 +629,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::RestoreSession | Action::DiscardRecovery => model.recovery_banner.is_some(),
         Action::LintBuffer => !model.editor.text().trim().is_empty(),
+        Action::Undo => ctx.focus == Focus::Editor && model.editor.can_undo(),
+        Action::Redo => ctx.focus == Focus::Editor && model.editor.can_redo(),
         Action::ToggleLineComment
         | Action::DuplicateLine
         | Action::MoveLineUp
@@ -775,9 +779,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::MoveLineEnd
         | Action::MoveBufferStart
         | Action::MoveBufferEnd
-        | Action::MovePage(_)
-        | Action::Undo
-        | Action::Redo => false,
+        | Action::MovePage(_) => false,
     }
 }
 
@@ -982,6 +984,9 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             "an unrecovered crash session journal".to_owned()
         }
         Action::LintBuffer => "text in the editor".to_owned(),
+        Action::Undo | Action::Redo if ctx.focus != Focus::Editor => "focus the editor".to_owned(),
+        Action::Undo => "make an edit in this buffer first".to_owned(),
+        Action::Redo => "undo an edit in this buffer first".to_owned(),
         Action::ToggleLineComment
         | Action::DuplicateLine
         | Action::MoveLineUp
@@ -1052,9 +1057,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::MoveLineEnd
         | Action::MoveBufferStart
         | Action::MoveBufferEnd
-        | Action::MovePage(_)
-        | Action::Undo
-        | Action::Redo => "a different active surface".to_owned(),
+        | Action::MovePage(_) => "a different active surface".to_owned(),
     })
 }
 
@@ -1067,6 +1070,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ExplainPlan
         | Action::AnalyzePlan
         | Action::FormatBuffer
+        | Action::Undo
+        | Action::Redo
         | Action::Complete
         | Action::SaveQuery
         | Action::PreparePsqlCommand
@@ -1171,9 +1176,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::MoveLineEnd
         | Action::MoveBufferStart
         | Action::MoveBufferEnd
-        | Action::MovePage(_)
-        | Action::Undo
-        | Action::Redo => "Session",
+        | Action::MovePage(_) => "Session",
         Action::SetSearchPath => "Session",
     }
 }

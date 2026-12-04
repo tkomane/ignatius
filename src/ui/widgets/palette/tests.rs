@@ -1,4 +1,3 @@
-use super::render_palette;
 use crate::app::Action;
 use crate::app::palette::{Palette, PaletteCommand, PaletteEntry};
 use crate::config::{Density, ThemeChoice};
@@ -10,6 +9,10 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 const AREA: Rect = Rect::new(0, 0, 100, 24);
+
+fn render_palette(palette: &Palette, presentation: &Presentation, area: Rect, buf: &mut Buffer) {
+    super::render_palette(palette, presentation, area, buf, false);
+}
 
 fn palette() -> Palette {
     Palette::new(vec![

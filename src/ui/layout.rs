@@ -474,7 +474,7 @@ fn render_overlays(
     }
     if let Some(palette) = &model.palette {
         render_layer(false, &mut |b| {
-            render_palette(palette, presentation, area, b);
+            render_palette(palette, presentation, area, b, model.mouse_enabled);
         });
     }
     if model.connection_details {
@@ -872,10 +872,18 @@ fn render_panes(
     buf: &mut Buffer,
 ) {
     let geometry = pane_geometry(model, area);
+    let mut header = geometry.header;
+    if let Some((control, label)) = crate::ui::widgets::header::palette_control(model, header) {
+        header.width -= control.width + 1;
+        Block::default()
+            .style(presentation.theme.surface(Token::SurfaceAlt))
+            .render(Rect::new(control.x - 1, control.y, 1, 1), buf);
+        crate::ui::widgets::render_pointer_button(label, presentation, control, buf);
+    }
     if layout_mode(area) == LayoutMode::Compact {
-        render_compact_header(model, presentation, geometry.header, buf);
+        render_compact_header(model, presentation, header, buf);
     } else {
-        render_header(model, presentation, geometry.header, buf);
+        render_header(model, presentation, header, buf);
     }
     if let Some(sidebar) = geometry.objects {
         render_objects(model, keymap, presentation, sidebar, buf);

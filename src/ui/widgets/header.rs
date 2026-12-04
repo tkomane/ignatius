@@ -18,6 +18,25 @@ pub(crate) fn capsule_style(presentation: &Presentation, token: Token) -> Style 
     presentation.theme.capsule(token)
 }
 
+/// The visible command palette control at the end of an unblocked header.
+pub(crate) fn palette_control(model: &Model, header: Rect) -> Option<(Rect, &'static str)> {
+    if !model.mouse_enabled
+        || header.height == 0
+        || header.width < crate::ui::USABLE_COLUMNS
+        || super::overlay_blocks_panes(model)
+        || model.tree.filtering
+        || model.result_filtering
+    {
+        return None;
+    }
+    let (label, width) = if header.width < 44 {
+        ("[Menu]", 6)
+    } else {
+        ("[Palette]", 9)
+    };
+    Some((Rect::new(header.right() - width, header.y, width, 1), label))
+}
+
 pub(crate) fn render_header(
     model: &Model,
     presentation: &Presentation,
@@ -646,6 +665,24 @@ pub(crate) fn render_compact_header(
     // visible ellipsis, never clipped mid-word.
     let unicode = !presentation.glyphs.is_ascii();
     let mut spans = Vec::new();
+    let tight = area.width < crate::ui::USABLE_COLUMNS;
+    let mut add_safety = |label: &str, token| {
+        if tight {
+            if !spans.is_empty() {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(
+                format!("[{label}]"),
+                capsule_style(presentation, token),
+            ));
+        } else {
+            spans.push(Span::styled(
+                format!(" [{label}] "),
+                capsule_style(presentation, token),
+            ));
+            spans.push(Span::raw(" "));
+        }
+    };
     let capsule_environment =
         environment.is_production() || matches!(environment, Environment::Staging);
     if capsule_environment {
@@ -654,39 +691,23 @@ pub(crate) fn render_compact_header(
         } else {
             Token::Warning
         };
-        spans.push(Span::styled(
-            format!(" [{}] ", environment.label()),
-            capsule_style(presentation, token),
-        ));
-        spans.push(Span::raw(" "));
+        add_safety(&environment.label(), token);
     }
     if model.connection.info().is_some_and(|info| info.read_only) {
-        spans.push(Span::styled(
-            " [READ ONLY] ",
-            capsule_style(presentation, Token::Info),
-        ));
-        spans.push(Span::raw(" "));
+        add_safety("READ ONLY", Token::Info);
     }
     match model.transaction {
-        TransactionState::Open => {
-            spans.push(Span::styled(
-                " [TX ACTIVE] ",
-                capsule_style(presentation, Token::TransactionActive),
-            ));
-            spans.push(Span::raw(" "));
-        }
-        TransactionState::Failed => {
-            spans.push(Span::styled(
-                " [TX FAILED] ",
-                capsule_style(presentation, Token::TransactionFailed),
-            ));
-            spans.push(Span::raw(" "));
-        }
+        TransactionState::Open => add_safety("TX ACTIVE", Token::TransactionActive),
+        TransactionState::Failed => add_safety("TX FAILED", Token::TransactionFailed),
         _ => {}
     }
 
     let width = usize::from(area.width);
     let mut used = spans_width(&spans);
+    if tight && used != 0 && used < width {
+        spans.push(Span::raw(" "));
+        used += 1;
+    }
     let quiet_style = theme.style(Token::EnvironmentNonProduction);
     let quiet_label =
         (!capsule_environment).then(|| quiet_environment_label(&environment, presentation));

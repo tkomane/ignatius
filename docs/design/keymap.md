@@ -395,7 +395,9 @@ With the workbench active, `Ctrl+K !` (`lint-sql`) opens the offline SQL lint fi
 - `Esc` closes the overlay without modifying the buffer.
 The scriptable `ignatius lint` CLI subcommand provides non-interactive table, JSON, and SARIF 2.1.0 parity.
 
-Choose **Prepare psql command** from the command palette (`Ctrl+P` by default).
+Click **Palette** in the workbench header, or **Menu** in a narrow terminal.
+The default keyboard route is `Ctrl+P`. Choose **Prepare psql command** from
+the palette. **Close** dismisses the picker.
 Search by name, for example `List user tables`, or move through matches with
 the arrow keys or mouse wheel. Click a row to preview it and press Enter or
 double-click to stage it in the editor. A standalone command goes into an empty
@@ -403,9 +405,10 @@ scratch tab or a new tab. A compatible read statement also offers
 **Append to editor SQL** for `\watch`. **Remove psql command** previews an
 existing directive. Use the arrow keys, page keys or mouse wheel to reach the
 end of a long review. When **Remove command** appears, press Enter or
-double-click the row. The edit keeps the caret with the remaining SQL. `Ctrl+Z`
-restores the directive and caret. Below 40x8, the palette pauses on the resize
-warning. Esc dismisses it and the quit key still exits.
+double-click the row. **Keep** closes the review with the directive in place.
+The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's
+**Undo** entry restores the directive and caret. Below 40x8, the palette pauses
+on the resize warning. Esc dismisses it and the quit key still exits.
 
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Select **Keep** or
@@ -743,6 +746,8 @@ table changes nothing.
 | Horizontal split bar | left Drag | - | move the editor/results split within documented minimums | `Ctrl+K ,` / `Ctrl+K .` |
 | Overlay item | left Down | - | select that item | arrows |
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
+| Workbench header Palette or Menu control | left Down | - | open the command palette | `Ctrl+P` or configured binding |
+| Palette title Close or Keep control | left Down | - | dismiss the palette without accepting | `Esc` or configured binding |
 | Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
 | Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |
