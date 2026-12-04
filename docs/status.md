@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Mouse selection in SQL completion (`012` T047) - 4 December 2026
+
+- An ASCII PTY on `9c4b663` displayed `SET`, yet clicking that row and
+  pressing Enter inserted the previously highlighted `SELECT`. The same
+  sequence on the candidate inserted `SET` in TrueColor, 256 colours,
+  16 colours and with colour disabled.
+- One click selects a painted row, even in a scrolled popup. Double-click
+  accepts it in one undoable edit. The wheel moves the selection inside the
+  popup. Resizing or refreshing candidates requires a fresh click sequence.
+- Busy redraws previously counted a 270 ms double-click interval twice.
+  Pointer timing now comes from the terminal input thread. The regressions
+  cover busy ticks, queued reports, compact and hidden popups, and the first
+  input after a resize or namespace change.
+- The real macOS arm64 editor PTY selected `SET` without changing the draft,
+  accepted it on double-click and restored the prefix with one undo. Ctrl+Q
+  exited and released SGR mouse capture.
+  [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+
 ## Completion follows the query backend's schema order (`012` T043/T044) - 4 December 2026
 
 - The earlier plain candidate offered columns from a cached table while

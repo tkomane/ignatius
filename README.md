@@ -135,10 +135,11 @@ Press `Ctrl+P` for the Spotlight command palette with fuzzy match highlighting, 
 
 With the SQL editor focused, press and release `Ctrl+K`, then press `Space`
 to open **Complete**. The command palette offers **Show schema completion**.
-Press Enter on a visible suggestion to replace the word at the caret. If a
-session change alters the selection on that keystroke, the editor redraws
-before a later Enter can act. Completion adds the schema when you select a
-database object at an unqualified reference.
+Press Enter or double-click a visible suggestion to replace the word at the
+caret. A single click selects the suggestion, and the wheel moves through the
+list. After a resize or a session change, accept from the updated popup.
+Completion adds the schema when you select a database object at an
+unqualified reference.
 When joined inputs share a column name, choose the qualified source you want.
 `USING` and `NATURAL JOIN` offer a merged column when its bare name is unique.
 Column suggestions for bare relation names follow the query session's effective

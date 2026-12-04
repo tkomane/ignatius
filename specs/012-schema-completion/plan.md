@@ -45,6 +45,20 @@ an actual resize while a candidate is selected, and prove undo restores the
 original caret and buffer. Run a plain-mode PostgreSQL journey with same-named
 tables in two schemas and choose the second table by its printed number.
 
+Use the same completion layout to map pointer coordinates to visible rows
+and popup chrome. Follow the command palette convention of one click to
+select and two clicks to accept. Preserve the visible page when a row is
+selected, and move selection three rows per wheel notch inside the popup.
+Reuse the existing reducer, editor replacement and undo transitions. Clear
+the completion double-click tracker on refresh, wheel, drag or resize. Drop
+a pending pointer gesture if the runtime first notices a new layout or
+catalogue revision that changes the popup under it. Exercise the same row
+through a real PTY and check compact, obscured and hidden popup hit regions
+with the pure reducer and renderer. Timestamp each terminal mouse event on
+the input thread so busy redraws and queue delays cannot change the
+double-click interval. Verify the interval while a query is running. This
+interaction stays local to the editor and sends no SQL.
+
 Use one relation binding in the shared completion engine. Keep the written
 quote state for both schema and table, and fold only bare names before
 catalogue comparison. Ignore comments during relation and CTE recognition

@@ -1,7 +1,7 @@
 pub(super) mod view;
 
 use super::{
-    action_key_label, bound_key, focus_accent_style, hairline_rule, inset_empty_area,
+    Region, action_key_label, bound_key, focus_accent_style, hairline_rule, inset_empty_area,
     overlay_block_line, pane_block_line_with_motion, row_wave_progress, syntax_token,
 };
 use crate::app::completion::CompletionMenu;
@@ -161,17 +161,39 @@ fn completion_layout(
         .saturating_sub(chrome_rows)
         .max(1)
         .min(candidate_rows);
-    let count = menu.result.candidates.len();
-    let scroll_offset = menu
-        .selected
-        .saturating_sub(visible_candidates.saturating_sub(1))
-        .min(count.saturating_sub(visible_candidates));
     Some(CompletionLayout {
         popup: Rect::new(x, y, width, height),
         name_width,
         use_rules,
-        candidates: scroll_offset..(scroll_offset + visible_candidates).min(count),
+        candidates: menu.visible_rows(visible_candidates),
     })
+}
+
+pub(super) fn completion_region_at(
+    model: &Model,
+    menu: &CompletionMenu,
+    area: Rect,
+    column: u16,
+    row: u16,
+) -> Option<Region> {
+    let layout = completion_layout(model, menu, &model.presentation, area)?;
+    if !super::in_rect(layout.popup, column, row) {
+        return None;
+    }
+    let first_visible = layout.candidates.start;
+    if column > layout.popup.x
+        && column < layout.popup.right().saturating_sub(1)
+        && let Some(index) = layout
+            .candidates
+            .clone()
+            .find(|&index| layout.candidate_row(index) == Some(row))
+    {
+        return Some(Region::CompletionCandidate {
+            index,
+            first_visible,
+        });
+    }
+    Some(Region::CompletionChrome { first_visible })
 }
 
 /// Whether the selected suggestion has a drawable row in the current viewport.

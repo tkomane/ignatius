@@ -79,6 +79,13 @@ text changed for them.
    the left of the caret for matching.
 7. **Given** an open menu that becomes hidden after a resize, **When** Enter
    arrives, **Then** it leaves the buffer unchanged.
+8. **Given** a visible completion popup with mouse capture enabled, **When**
+   a candidate is clicked, **Then** it is selected and stays at the same
+   screen position. A double-click accepts that candidate as one undoable
+   edit. The wheel moves through candidates while it is over the popup.
+9. **Given** a pending pointer selection, **When** a resize or catalogue
+   refresh changes the candidates or their positions, **Then** only gestures
+   against the newly rendered popup can select or accept a candidate.
 
 ### User Story 3 - Say where the list came from (Priority: P1)
 
@@ -187,6 +194,11 @@ Principle I, applied to the one feature most tempted to bluff.
   or unknown. A deferred read MUST explain how to retry and keep any previous
   complete snapshot available. Cancelling a foreground job still waiting for
   the gate MUST prevent its submission.
+- **FR-1217**: Pointer input MUST resolve only visible completion rows using
+  the geometry that renders them. A single click changes only the selection.
+  The existing double-click gesture reuses the Enter replacement and undo
+  path. Wheel movement MUST stay inside the popup. An obscured, hidden, or
+  superseded row MUST never accept a pointer gesture.
 
 ### Security
 

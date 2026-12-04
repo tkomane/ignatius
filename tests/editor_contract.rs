@@ -563,10 +563,104 @@ fn drive_hidden_completion(child: &mut Child, display: &Path, tty_record: &Path)
 }
 
 #[cfg(unix)]
+fn send_sgr_clicks(
+    child: &mut Child,
+    (column, row): (usize, usize),
+    count: usize,
+) -> io::Result<()> {
+    let click = format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m");
+    send_editor_keys(child, click.repeat(count).as_bytes())
+}
+
+#[cfg(unix)]
+fn rendered_set_cell(display: &Path) -> io::Result<(usize, usize)> {
+    let screen =
+        pty_screen::rendered_screen(&String::from_utf8_lossy(&std::fs::read(display)?), 100, 30);
+    screen
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            if !line.contains("keyword") {
+                return None;
+            }
+            let column = line.find(" SET ")?;
+            // SGR uses one-based coordinates. Target the first letter.
+            Some((column + 2, row + 1))
+        })
+        .ok_or_else(|| io::Error::other("the rendered completion popup did not contain SET"))
+}
+
+#[cfg(unix)]
+fn drive_mouse_completion(child: &mut Child, display: &Path, _: &Path) -> io::Result<()> {
+    let mut input = clear_starter_sql();
+    input.extend_from_slice(b"SE");
+    input.extend_from_slice(b"\x0b ");
+    send_editor_keys(child, &input)?;
+
+    let selected = |screen: &str| {
+        screen.contains(" 1 |SE ")
+            && screen.contains("line 1, column 3")
+            && screen.contains("> SELECT ")
+    };
+    wait_for_editor_frame(child, display, "the selected keyword candidates", selected)?;
+
+    send_sgr_clicks(child, rendered_set_cell(display)?, 1)?;
+    wait_for_editor_frame(
+        child,
+        display,
+        "the mouse-selected SET candidate",
+        |screen| {
+            screen.contains(" 1 |SE ")
+                && screen.contains("line 1, column 3")
+                && screen.lines().any(|line| line.contains("> SET "))
+        },
+    )?;
+
+    // Reopen so proving the first click was nonmutating does not consume the
+    // double-click interval on a busy runner.
+    send_editor_keys(child, b"\x1b")?;
+    wait_for_editor_frame(child, display, "the dismissed popup", |screen| {
+        screen.contains(" 1 |SE ") && !screen.contains("> SET ")
+    })?;
+    send_editor_keys(child, b"\x0b ")?;
+    wait_for_editor_frame(child, display, "the reopened keyword candidates", selected)?;
+    send_sgr_clicks(child, rendered_set_cell(display)?, 2)?;
+    wait_for_editor_frame(
+        child,
+        display,
+        "the keyword inserted by double-click",
+        |screen| {
+            screen.contains(" 1 |SET ")
+                && screen.contains("line 1, column 4")
+                && !screen.contains("> SET ")
+        },
+    )?;
+
+    send_editor_keys(child, b"\x1a")?;
+    wait_for_editor_frame(child, display, "the prefix restored by undo", |screen| {
+        screen.contains(" 1 |SE ") && screen.contains("line 1, column 3")
+    })
+}
+
+#[cfg(unix)]
 #[test]
 fn a_real_pty_can_accept_completion_only_while_the_candidate_is_visible() {
     let _ = run_editor_in_pty(
         Some("[ui]\ncompletion = false\nreduced-motion = true\n"),
         drive_hidden_completion,
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_real_pty_can_select_and_accept_completion_with_the_mouse() {
+    let Some(transcript) = run_editor_in_pty(
+        Some("[ui]\ncompletion = false\nreduced-motion = true\nmouse = true\n"),
+        drive_mouse_completion,
+    ) else {
+        return;
+    };
+    let acquired = transcript.rfind("\x1b[?1006h").expect("SGR mouse enabled");
+    let released = transcript.rfind("\x1b[?1006l").expect("SGR mouse disabled");
+    assert!(released > acquired);
 }

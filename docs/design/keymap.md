@@ -567,12 +567,13 @@ shortcut, **Show schema completion** is also available in the command palette.
 The palette entry offers local suggestions before a database is connected.
 `keys.complete` sets the direct keys and `keys.begin-prefix` sets the first key
 of chords. When automatic completion is enabled, editing can also open the menu.
-Enter accepts a visible selection and replaces the entire word or quoted
-identifier at the caret. When a backend change updates the selection on the
-same input cycle, the workbench redraws it before another Enter can accept.
-Esc dismisses the popup and Ctrl+Z undoes an accepted
-replacement in one step. If the terminal shrinks until the popup is hidden,
-expand it to see and accept the selection. Tab moves focus between panes.
+Enter or a double-click accepts a visible selection and replaces the entire
+word or quoted identifier at the caret. Click a row to select it, or scroll
+the wheel over the popup to move three rows at a time. After a resize or
+backend change that moves the suggestions, use the updated popup before
+accepting. Esc dismisses the popup and Ctrl+Z undoes an accepted replacement
+in one step. If the terminal shrinks until the popup is hidden, expand it to
+see and accept the selection. Tab moves focus between panes.
 Bare relation names follow the query backend's effective schema order.
 When completion asks you to qualify a relation, use its schema in the source
 clause, such as `FROM public.orders`, to see that table's columns.
@@ -738,6 +739,9 @@ table changes nothing.
 | Horizontal split bar | left Drag | - | move the editor/results split within documented minimums | `Ctrl+K ,` / `Ctrl+K .` |
 | Overlay item | left Down | - | select that item | arrows |
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
+| Completion candidate | left Down | - | select the visible candidate | arrows |
+| Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |
+| Completion popup | ScrollDown / ScrollUp | - | move selection three rows per notch | arrows |
 | Pane under pointer | ScrollDown / ScrollUp | - | scroll that pane three rows per notch; keyboard focus does not move | `PageDown` / `PageUp`, arrows |
 | Results under pointer | ScrollDown / ScrollUp | Shift | scroll visible columns | the existing column scroll keys |
 | Header, footer, borders outside the regions above | any | any | nothing | not applicable |

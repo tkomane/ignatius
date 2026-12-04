@@ -853,7 +853,6 @@ async fn event_loop(
 
     let result=async {
     draw(&mut terminal, &mut model, &keymap)?;
-    let mut last_mouse_at = std::time::Instant::now();
     let mut recovery_error_reported = false;
     let mut watch_next_at: Option<(u64, u64, tokio::time::Instant)> = None;
     let active_bench_cancel: ActiveBenchCancel = Arc::new(std::sync::Mutex::new(None));
@@ -925,11 +924,6 @@ async fn event_loop(
             },
             message=rx.recv()=>match message {Some(message)=>message,None=>break},
         };
-        if matches!(message, Message::Mouse { .. }) {
-            let now = std::time::Instant::now();
-            model.advance_mouse_clock(now.saturating_duration_since(last_mouse_at));
-            last_mouse_at = now;
-        }
         let motion_frame = matches!(message, Message::MotionFrame { .. });
         poll_notice_sources(&mut model,&session,&metadata).await;
         let namespace_epoch = namespace_observer
@@ -939,8 +933,8 @@ async fn event_loop(
             .is_some_and(|epoch| update_epoch_before_input(&mut model, epoch, &message));
         let had_recovery_banner = model.recovery_banner.is_some();
         let effects = if repaint_completion {
-            // Enter belongs to the previous frame. The normal draw below
-            // observes terminal geometry and paints the new completion state.
+            // This input belongs to the previous frame. The next draw observes
+            // terminal geometry and paints the new completion state.
             Vec::new()
         } else {
             reduce_terminal_input(&terminal, &mut model, message)?
@@ -1894,12 +1888,43 @@ fn spawn_motion_ticker(
     });
 }
 
-/// Returns whether Enter needs a new frame before it can act on completion.
+/// Returns whether completion input needs a fresh frame after an epoch change.
 fn update_epoch_before_input(model: &mut Model, epoch: u64, input: &Message) -> bool {
     let previous = matches!(input, Message::Action(crate::app::Action::Activate))
         .then(|| completion_selection(model));
+    let previous_pointer_menu = completion_menu_at_pointer(model, input).cloned();
     update(model, Message::UserSqlEpoch(epoch));
     previous.is_some_and(|selection| selection != completion_selection(model))
+        || previous_pointer_menu.as_ref() != completion_menu_at_pointer(model, input)
+}
+
+fn completion_menu_at_pointer<'a>(
+    model: &'a Model,
+    input: &Message,
+) -> Option<&'a crate::app::completion::CompletionMenu> {
+    use crate::app::message::{MouseButton, MouseKind};
+    use crate::ui::widgets::{Region, region_at};
+
+    let menu = model.completion.menu.as_ref()?;
+    let Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left) | MouseKind::ScrollUp | MouseKind::ScrollDown,
+        column,
+        row,
+        modifiers,
+        ..
+    } = input
+    else {
+        return None;
+    };
+    if modifiers.shift || modifiers.control || modifiers.alt {
+        return None;
+    }
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    matches!(
+        region_at(model, area, *column, *row),
+        Some(Region::CompletionCandidate { .. } | Region::CompletionChrome { .. })
+    )
+    .then_some(menu)
 }
 
 fn completion_selection(
@@ -1967,7 +1992,16 @@ fn reduce_input_with_size(
         }
         Message::Mouse { .. } => {
             let size = read_size()?;
+            let resized = model.size != (size.width, size.height);
+            let previously_hit_completion =
+                resized && completion_menu_at_pointer(model, &message).is_some();
             synchronize_model_size(model, size.width, size.height);
+            if resized
+                && (previously_hit_completion
+                    || completion_menu_at_pointer(model, &message).is_some())
+            {
+                return Ok(Vec::new());
+            }
             Ok(update(model, message))
         }
         message => Ok(update(model, message)),
@@ -2014,6 +2048,7 @@ fn spawn_input_thread(
 ) {
     let keymap = keymap.clone();
     std::thread::spawn(move || {
+        let mouse_clock = std::time::Instant::now();
         let mut filter = crate::ui::terminal::Osc11LateReplyFilter::new(filter_late_osc11);
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
             match event::poll(INPUT_POLL) {
@@ -2039,11 +2074,10 @@ fn spawn_input_thread(
                             return;
                         }
                     }
-                    // The terminal's event vocabulary stops here: the reducer
-                    // sees only the application's own mouse and paste messages.
-                    // Capture is not enabled by this translation, so these
-                    // events stay absent until the mouse phase asks for them.
+                    // Record when the terminal reported the pointer event.
+                    // A busy renderer may consume the report later.
                     Ok(Event::Mouse(mouse)) => {
+                        let observed_at = mouse_clock.elapsed();
                         for k in filter.flush() {
                             if let Some(action) = keymap.resolve(&k)
                                 && tx.send(Message::Action(action)).is_err()
@@ -2056,6 +2090,7 @@ fn spawn_input_thread(
                             column: mouse.column,
                             row: mouse.row,
                             modifiers: mouse_modifiers(mouse.modifiers),
+                            observed_at: Some(observed_at),
                         };
                         if tx.send(message).is_err() {
                             return;

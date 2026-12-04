@@ -5429,6 +5429,7 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
                 column: review.x + 1,
                 row: review.y + 1,
                 modifiers: MouseModifiers::default(),
+                observed_at: None,
             }
         )
         .is_empty()
@@ -5462,6 +5463,7 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
         column,
         row,
         modifiers: MouseModifiers::default(),
+        observed_at: None,
     };
     assert!(update(&mut model, click.clone()).is_empty());
     assert_eq!(model.editor.text(), command);
@@ -9365,11 +9367,16 @@ fn mouse_modifiers(shift: bool, control: bool, alt: bool) -> MouseModifiers {
 }
 
 fn mouse_down(column: u16, row: u16) -> Message {
+    mouse_down_at(column, row, None)
+}
+
+fn mouse_down_at(column: u16, row: u16, observed_at: Option<Duration>) -> Message {
     Message::Mouse {
         kind: MouseKind::Down(MouseButton::Left),
         column,
         row,
         modifiers: MouseModifiers::default(),
+        observed_at,
     }
 }
 
@@ -9379,6 +9386,7 @@ fn mouse_up(button: MouseButton, column: u16, row: u16) -> Message {
         column,
         row,
         modifiers: MouseModifiers::default(),
+        observed_at: None,
     }
 }
 
@@ -9388,6 +9396,7 @@ fn mouse_drag(column: u16, row: u16) -> Message {
         column,
         row,
         modifiers: MouseModifiers::default(),
+        observed_at: None,
     }
 }
 
@@ -9397,6 +9406,7 @@ fn mouse_wheel(kind: MouseKind, column: u16, row: u16, shift: bool) -> Message {
         column,
         row,
         modifiers: mouse_modifiers(shift, false, false),
+        observed_at: None,
     }
 }
 
@@ -9954,6 +9964,167 @@ fn mouse_verb_table_overlay_item_single_and_double_click() {
     assert_mouse_keyboard_equivalence(&mouse_double, &keyboard_double);
 }
 
+fn compact_completion() -> Model {
+    let mut model = connected();
+    model.size = (60, 20);
+    model.focus = Focus::Editor;
+    model.editor.set_text("SELECT ");
+    assert!(update(&mut model, Message::Action(Action::Complete)).is_empty());
+    model
+}
+
+#[test]
+fn completion_mouse_accepts_the_same_row_after_selecting_in_a_scrolled_popup() {
+    let mut model = compact_completion();
+    for _ in 0..16 {
+        update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    }
+    let (column, row) = find_region(&model, |region| {
+        matches!(
+            region,
+            Region::CompletionCandidate { index, first_visible }
+                if index == first_visible && first_visible > 0
+        )
+    });
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    let region = region_at(&model, area, column, row);
+    let Some(Region::CompletionCandidate { index, .. }) = region else {
+        panic!("the top row of the scrolled completion popup");
+    };
+    let menu = model.completion.menu.as_ref().unwrap();
+    assert_ne!(menu.selected, index);
+    let candidate = menu.result.candidates[index].insert_text.clone();
+
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT ");
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, index);
+    assert_eq!(region_at(&model, area, column, row), region);
+
+    model.advance_mouse_clock(Duration::from_millis(150));
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert!(model.completion.menu.is_none());
+    assert_eq!(model.editor.text(), format!("SELECT {candidate}"));
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), "SELECT ");
+}
+
+#[test]
+fn completion_mouse_double_click_keeps_the_wall_interval_during_busy_ticks() {
+    let mut model = compact_completion();
+    model.phase = QueryPhase::Running {
+        job: JobId(1),
+        statements: 1,
+    };
+    model.running_for = Some(Duration::ZERO);
+    let (column, row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionCandidate { index: 1, .. })
+    });
+    let candidate = model.completion.menu.as_ref().unwrap().result.candidates[1]
+        .insert_text
+        .clone();
+    update(&mut model, mouse_down_at(column, row, Some(Duration::ZERO)));
+    for milliseconds in [90, 180, 270] {
+        update(
+            &mut model,
+            Message::Tick {
+                running_for: Some(Duration::from_millis(milliseconds)),
+            },
+        );
+    }
+    assert!(
+        update(
+            &mut model,
+            mouse_down_at(column, row, Some(Duration::from_millis(270))),
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), format!("SELECT {candidate}"));
+    assert!(model.phase.is_busy());
+}
+
+#[test]
+fn completion_mouse_uses_reader_time_for_queued_clicks() {
+    let mut model = compact_completion();
+    let (column, row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionCandidate { index: 1, .. })
+    });
+    let candidate = model.completion.menu.as_ref().unwrap().result.candidates[1]
+        .insert_text
+        .clone();
+    let click_at = |ms| mouse_down_at(column, row, Some(Duration::from_millis(ms)));
+
+    // Two reports can arrive together at the reducer after a slow draw.
+    update(&mut model, click_at(50));
+    update(&mut model, click_at(451));
+    assert_eq!(model.editor.text(), "SELECT ");
+    assert_eq!(
+        model.mouse.last_click.unwrap().at,
+        Duration::from_millis(451)
+    );
+    assert!(update(&mut model, click_at(551)).is_empty());
+    assert_eq!(model.editor.text(), format!("SELECT {candidate}"));
+}
+
+#[test]
+fn completion_mouse_scrolling_owns_the_popup_and_cancels_the_previous_click() {
+    let mut model = compact_completion();
+    let (first_column, first_row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionCandidate { index: 0, .. })
+    });
+    update(&mut model, mouse_down(first_column, first_row));
+    assert!(model.mouse.last_click.is_some());
+
+    update(&mut model, mouse_wheel(MouseKind::ScrollDown, 0, 0, false));
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, 0);
+    let (chrome_column, chrome_row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionChrome { .. })
+    });
+    update(
+        &mut model,
+        mouse_wheel(MouseKind::ScrollDown, chrome_column, chrome_row, false),
+    );
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, 3);
+    assert!(model.mouse.last_click.is_none());
+    assert_eq!(model.editor.text(), "SELECT ");
+    assert_eq!(model.focus, Focus::Editor);
+
+    update(
+        &mut model,
+        mouse_wheel(MouseKind::ScrollUp, chrome_column, chrome_row, false),
+    );
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, 0);
+    update(&mut model, mouse_down(first_column, first_row));
+    assert!(model.mouse.last_click.is_some());
+    update(&mut model, mouse_drag(first_column, first_row));
+    assert!(model.mouse.last_click.is_none());
+    update(&mut model, mouse_down(first_column, first_row));
+    assert_eq!(model.editor.text(), "SELECT ");
+}
+
+#[test]
+fn completion_mouse_leaves_an_obscured_or_hidden_popup_alone() {
+    let mut model = compact_completion();
+    let (column, row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionCandidate { index: 1, .. })
+    });
+    model.help_open = true;
+    update(&mut model, mouse_down(column, row));
+    update(&mut model, mouse_down(column, row));
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, 0);
+    assert!(model.mouse.last_click.is_none());
+
+    model.help_open = false;
+    update(&mut model, Message::Resized(30, 6));
+    for y in 0..model.size.1 {
+        for x in 0..model.size.0 {
+            update(&mut model, mouse_down(x, y));
+        }
+    }
+    assert_eq!(model.completion.menu.as_ref().unwrap().selected, 0);
+    assert!(model.mouse.last_click.is_none());
+    assert_eq!(model.editor.text(), "SELECT ");
+}
+
 #[test]
 fn mouse_verb_table_wheel_scrolling_preserves_focus() {
     let row_cells: Vec<Vec<Cell>> = (0..20).map(|i| vec![Cell::Text(i.to_string())]).collect();
@@ -10122,6 +10293,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -10135,6 +10307,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -10148,6 +10321,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -10161,6 +10335,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -10171,6 +10346,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -10184,6 +10360,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: mouse_modifiers(false, true, false),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -10199,6 +10376,7 @@ fn mouse_verb_table_unbound_events_and_modifiers_are_no_ops() {
             column: res_col,
             row: res_row,
             modifiers: mouse_modifiers(false, false, true),
+            observed_at: None,
         },
     );
     assert_mouse_keyboard_equivalence(&model, &base);
@@ -14584,6 +14762,7 @@ fn motion_paste_and_clicks_settle_but_a_passing_pointer_does_not() {
         column: 0,
         row: 0,
         modifiers: MouseModifiers::default(),
+        observed_at: None,
     };
 
     let mut model = moving();
@@ -15142,6 +15321,7 @@ fn motion_focus_pulse_tab_glide_and_plan_sweep_follow_rules_and_gates() {
             column: editor_rect.x + 2,
             row: editor_rect.y + 1,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert_eq!(model.focus, Focus::Editor);
@@ -15155,6 +15335,7 @@ fn motion_focus_pulse_tab_glide_and_plan_sweep_follow_rules_and_gates() {
             column: editor_rect.x + 3,
             row: editor_rect.y + 1,
             modifiers: MouseModifiers::default(),
+            observed_at: None,
         },
     );
     assert!(model.motion().focus_pulse().is_none());
