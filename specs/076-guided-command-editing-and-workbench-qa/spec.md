@@ -75,6 +75,10 @@
   The default follows the tab and stays visible for an open copy after the
   library file is moved. Layout notices and running-query controls take
   priority over the cue.
+- Named prompts such as Save, Rename and Jump to line keep a usable field
+  at 40x8 and show the active confirmation key. Prefer a bound Dismiss key
+  for the Cancel hint, or the bound Cancel key when it is the available
+  route. Long configured keys can use separate borders.
 - **Remove saved query** searches the same library. The review names the
   selected file within its collection and defaults to keeping it. Explicit
   acceptance after the full filename fits moves it to a sibling ending in

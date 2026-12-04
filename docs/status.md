@@ -4,6 +4,23 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Named prompt keys (`076` T023) - 4 December 2026
+
+- The T022 Save prompt advertised Esc at 40x8 while Ctrl+E was the configured
+  dismissal key. Named prompts now show the active confirmation
+  and dismissal keys in the border and preserve room for the input and note.
+- 39 overlay tests, 146 layout tests and 16 guided PTY contracts passed. They
+  cover long and short Rename aliases, a remapped Save dismissal, an actual
+  Cancel fallback for Jump to line and both dismissal routes unbound.
+- An offline macOS arm64 ASCII PTY at 40x8 showed `[Enter] Save`,
+  `[Ctrl+E] Cancel` and `Name: ops/monthly`. Ctrl+E dismissed the prompt and
+  preserved the editor draft and the saved file. Ctrl+Q restored the terminal.
+- The full locked verifier passed 2,777 tests using disposable plain TCP,
+  TLS and Unix socket fixtures.
+- All eight locked security gates and four isolated resource contracts
+  passed. Input, palette and completion measured 5.99 ms p95. The
+  1,000-row grid measured 6.65 ms p95.
+
 ## Save defaults in the editor (`076` T022) - 4 December 2026
 
 - An offline PTY on `703b414` opened the selected saved query beside a dirty
@@ -17,9 +34,7 @@ before trusting anything else.
   and checks that Save uses `ops/monthly`. Moving the library file preserved
   the open copy's text and default. Ctrl+Q restored the terminal.
 - Separate offline macOS arm64 ASCII PTYs at 40x8 and 120x32 verified the
-  border caption, draft switch and identical Save prefill. The compact Save
-  title still named Esc when Ctrl+E dismissed the prompt. T023 tracks that
-  key hint.
+  border caption, draft switch and identical Save prefill.
 - The full locked verifier passed 2,775 tests over disposable plain TCP,
   TLS and Unix socket fixtures. All eight locked security gates and four
   isolated resource contracts passed. Input, palette and completion measured

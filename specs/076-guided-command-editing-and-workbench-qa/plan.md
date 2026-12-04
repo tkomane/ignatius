@@ -76,6 +76,9 @@
    the same active-tab default for the Save prompt and editor border. Fit
    the full name or a short cue without changing the gutter, tabs or edit
    area. Leave the border to layout feedback and running-query controls.
+   Fit the named prompt's direct bindings in the border. Use the active
+   dismissal route and let the field take priority over blank spacing at
+   the shortest height.
    Give snippet capture and removal their own persistence effects and report
    success after the filesystem acknowledges the change. Use the current
    setup's resolved directory and the same no-replace publication policy.

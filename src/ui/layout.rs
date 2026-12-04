@@ -557,7 +557,7 @@ fn render_overlays(
     }
     if let Some(prompt) = &model.name_prompt {
         render_layer(false, &mut |b| {
-            render_name_prompt(prompt, presentation, area, b);
+            render_name_prompt(prompt, keymap, presentation, area, b);
         });
     }
     if let Some(setup) = &model.setup
