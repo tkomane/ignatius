@@ -177,6 +177,14 @@ Principle I, applied to the one feature most tempted to bluff.
   uncertain, withhold the ambiguous insertion. Plain numbering, workbench
   acceptance, selection across catalogue refresh and editor undo MUST retain
   the selected source identity.
+- **FR-1216**: A dedicated workbench metadata connection MAY read the object
+  tree and completion catalogue while the query connection is in a transaction.
+  When the workbench shares the query connection, its tree and completion
+  reads MUST use an idle backend under the same gate as user SQL. Plain mode
+  MUST defer a cold catalogue load when the last server state is open, failed,
+  or unknown. A deferred read MUST explain how to retry and keep any previous
+  complete snapshot available. Cancelling a foreground job still waiting for
+  the gate MUST prevent its submission.
 
 ### Security
 

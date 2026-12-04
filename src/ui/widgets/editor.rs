@@ -209,12 +209,13 @@ pub(crate) fn render_completion(
     ratatui::widgets::Clear.render(popup, buf);
 
     let content_width = usize::from(popup.width.saturating_sub(2));
+    let deferred = model.completion.catalog.deferral();
+    let scope = deferred.map_or_else(
+        || menu.result.scope.label(),
+        |reason| reason.hint().to_owned(),
+    );
     let mut lines = vec![Line::from(Span::styled(
-        truncate_to_width(
-            &sanitize_for_display(&menu.result.scope.label()),
-            content_width,
-            unicode,
-        ),
+        truncate_to_width(&sanitize_for_display(&scope), content_width, unicode),
         presentation.theme.style(Token::Muted),
     ))];
     if use_rules {
@@ -288,21 +289,29 @@ pub(crate) fn render_completion(
     let summary_sep = if unicode { " \u{00b7} " } else { " | " };
     // Counts read in the order they narrow: what is listed, of what matches,
     // and how many candidates the scope holds at all.
-    let catalog_summary = format!(
-        "{} of {} shown, {} in scope{summary_sep}{}",
+    let mut catalog_summary = format!(
+        "{} of {} shown, {} in scope",
         menu.result.candidates.len(),
         menu.result.matching_count,
         menu.result.total_count,
-        sanitize_for_display(&model.completion.catalog.message()),
     );
+    if deferred.is_none() {
+        catalog_summary.push_str(summary_sep);
+        catalog_summary.push_str(&sanitize_for_display(&model.completion.catalog.message()));
+    }
     lines.push(Line::from(Span::styled(
         truncate_to_width(&catalog_summary, content_width, unicode),
         presentation.theme.style(Token::Muted),
     )));
     lines.push(completion_key_row(model, presentation, content_width));
 
+    let mut title = format!("{}Complete", presentation.icon(Icon::Editor));
+    if deferred.is_some() {
+        title.push_str(summary_sep);
+        title.push_str(crate::postgres::session::CatalogueDeferral::TITLE);
+    }
     let title_line = Line::from(Span::styled(
-        format!("{}Complete", presentation.icon(Icon::Editor)),
+        title,
         presentation
             .theme
             .style(Token::Focus)

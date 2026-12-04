@@ -86,7 +86,7 @@ impl SessionInfo {
 #[derive(Debug)]
 pub struct Session {
     client: Client,
-    /// Serializes arbitrary user SQL without blocking cancellation or metadata.
+    /// Serializes user SQL and opportunistic reads on the shared connection.
     user_sql_gate: tokio::sync::Mutex<()>,
     info: SessionInfo,
     connected_endpoint: Endpoint,
@@ -267,6 +267,124 @@ impl CancelHandle {
             }
         })
         .await
+    }
+}
+
+/// Cancellation for one operation that may still be waiting for the user SQL gate.
+/// A PostgreSQL cancel packet is eligible only while its statement is admitted.
+#[derive(Clone, Default)]
+pub struct StatementCancellation {
+    state: Arc<StatementCancelState>,
+}
+
+#[derive(Default)]
+struct StatementCancelState {
+    cancelled: AtomicBool,
+    notify: tokio::sync::Notify,
+    executing: std::sync::Mutex<Option<CancelHandle>>,
+}
+
+impl std::fmt::Debug for StatementCancellation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StatementCancellation")
+            .field("cancelled", &self.is_cancelled())
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatementCancellation {
+    /// Creates a handle for a new operation.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the operator has requested cancellation of this operation.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.state.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Whether both handles represent the same operation.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.state, &other.state)
+    }
+
+    /// Withdraws an unsubmitted operation or asks PostgreSQL to cancel an admitted one.
+    pub async fn request_cancel(&self) -> Result<(), Diagnostic> {
+        let handle = {
+            let executing = self
+                .state
+                .executing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.state.cancelled.store(true, Ordering::SeqCst);
+            self.state.notify.notify_waiters();
+            executing.clone()
+        };
+        if let Some(handle) = handle {
+            handle.cancel().await?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn admit(&self, handle: CancelHandle) -> Option<ExecutingCancelGuard<'_>> {
+        let mut executing = self
+            .state
+            .executing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.is_cancelled() {
+            return None;
+        }
+        *executing = Some(handle);
+        Some(ExecutingCancelGuard { state: &self.state })
+    }
+}
+
+pub(super) struct ExecutingCancelGuard<'a> {
+    state: &'a StatementCancelState,
+}
+
+impl Drop for ExecutingCancelGuard<'_> {
+    fn drop(&mut self) {
+        *self
+            .state
+            .executing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// Why a catalogue read could not use the shared query backend safely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueDeferral {
+    /// Another operation holds the backend for user SQL or a catalogue read.
+    Busy,
+    /// An open or failed transaction belongs to the user.
+    Transaction,
+    /// PostgreSQL did not confirm the transaction state.
+    StateUnknown,
+}
+
+impl CatalogueDeferral {
+    pub(crate) const TITLE: &str = "Catalogue deferred";
+
+    /// A short recovery hint for the workbench.
+    #[must_use]
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::Busy => "Reload when idle.",
+            Self::Transaction => "End transaction, then reload.",
+            Self::StateUnknown => "State unknown. Retry later.",
+        }
+    }
+
+    /// The operator-facing explanation and recovery action.
+    #[must_use]
+    pub fn message(self) -> String {
+        format!("{}. {}", Self::TITLE, self.hint())
     }
 }
 
@@ -580,6 +698,26 @@ impl Session {
         crate::postgres::metadata::completion_catalog(&self.client).await
     }
 
+    /// Polls a catalogue read on the user connection only with verified autocommit.
+    /// The gate covers both the status response and every query in the read.
+    pub(crate) async fn read_shared_catalogue<T>(
+        &self,
+        read: impl std::future::Future<Output = T>,
+    ) -> Result<T, CatalogueDeferral> {
+        use crate::query::result::TransactionState;
+        let _gate = self
+            .user_sql_gate
+            .try_lock()
+            .map_err(|_| CatalogueDeferral::Busy)?;
+        match self.transaction_state().await {
+            TransactionState::Autocommit => Ok(read.await),
+            TransactionState::Open | TransactionState::Failed => {
+                Err(CatalogueDeferral::Transaction)
+            }
+            TransactionState::Unknown => Err(CatalogueDeferral::StateUnknown),
+        }
+    }
+
     /// Reads the live schema and foreign-key relationship graph for ER diagram rendering.
     pub async fn schema_graph(
         &self,
@@ -751,22 +889,10 @@ impl Session {
         label: &str,
         cancel: Option<&crate::postgres::bench::BenchmarkCancelHandle>,
     ) -> Result<crate::bench::BenchStats, Diagnostic> {
-        if cancel.is_some_and(crate::postgres::bench::BenchmarkCancelHandle::is_cancelled) {
-            return Err(crate::postgres::bench::cancelled_diagnostic());
-        }
         let _gate = if let Some(cancel) = cancel {
-            let notified = cancel.notified();
-            tokio::pin!(notified);
-            if cancel.is_cancelled() {
-                return Err(crate::postgres::bench::cancelled_diagnostic());
-            }
-            tokio::select! {
-                biased;
-                () = &mut notified => {
-                    return Err(crate::postgres::bench::cancelled_diagnostic());
-                }
-                gate = self.user_sql_gate.lock() => gate,
-            }
+            self.wait_for_user_sql(cancel)
+                .await
+                .ok_or_else(crate::postgres::bench::cancelled_diagnostic)?
         } else {
             self.user_sql_gate.lock().await
         };
@@ -1754,6 +1880,21 @@ impl Session {
     /// Plan outcome plus observed notice accounting on every return path.
     pub async fn explain_reported(&self, sql: &str, analyze: bool) -> Reported<PlanResponse> {
         let _gate = self.user_sql_gate.lock().await;
+        self.explain_locked(sql, analyze).await
+    }
+
+    pub(crate) async fn explain_cancellable_for_workbench(
+        &self,
+        sql: &str,
+        analyze: bool,
+        cancellation: &StatementCancellation,
+    ) -> Option<Reported<PlanResponse>> {
+        let _gate = self.wait_for_user_sql(cancellation).await?;
+        let _execution = cancellation.admit(self.cancel_handle())?;
+        Some(self.explain_locked(sql, analyze).await)
+    }
+
+    async fn explain_locked(&self, sql: &str, analyze: bool) -> Reported<PlanResponse> {
         let operation = self.notices.begin(NoticeScope::Plan);
         let result = self.explain_inner(sql, analyze).await;
         let connection_lost = self.is_closed();
@@ -1859,6 +2000,25 @@ impl Session {
             Ok(TransactionStatus::InTransaction) => TransactionState::Open,
             Ok(TransactionStatus::FailedTransaction) => TransactionState::Failed,
             Err(_) => TransactionState::Unknown,
+        }
+    }
+
+    async fn wait_for_user_sql(
+        &self,
+        cancellation: &StatementCancellation,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let notified = cancellation.state.notify.notified();
+        tokio::pin!(notified);
+        // Register before checking the flag, so a cancellation in between the
+        // check and select cannot leave this waiter queued behind a long read.
+        notified.as_mut().enable();
+        if cancellation.is_cancelled() {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            () = &mut notified => None,
+            gate = self.user_sql_gate.lock() => Some(gate),
         }
     }
 
@@ -2018,6 +2178,25 @@ impl Session {
         }
     }
 
+    pub(crate) async fn execute_cancellable_for_workbench(
+        &self,
+        sql: &str,
+        parameters: Option<&crate::query::ParameterBindings>,
+        row_cap: usize,
+        job: JobId,
+        cancellation: &StatementCancellation,
+    ) -> Option<Execution> {
+        let _gate = self.wait_for_user_sql(cancellation).await?;
+        let _execution = cancellation.admit(self.cancel_handle())?;
+        Some(match parameters {
+            Some(parameters) => {
+                self.execute_parameterized_locked(sql, parameters, row_cap, job, true)
+                    .await
+            }
+            None => self.execute_ordinary_locked(sql, row_cap, job, true).await,
+        })
+    }
+
     async fn execute_ordinary(
         &self,
         sql: &str,
@@ -2026,6 +2205,17 @@ impl Session {
         workbench: bool,
     ) -> Execution {
         let _operation = self.user_sql_gate.lock().await;
+        self.execute_ordinary_locked(sql, row_cap, job, workbench)
+            .await
+    }
+
+    async fn execute_ordinary_locked(
+        &self,
+        sql: &str,
+        row_cap: usize,
+        job: JobId,
+        workbench: bool,
+    ) -> Execution {
         tracing::debug!(
             target: "ignatius::query",
             "{}",
@@ -2071,6 +2261,18 @@ impl Session {
         workbench: bool,
     ) -> Execution {
         let _operation = self.user_sql_gate.lock().await;
+        self.execute_parameterized_locked(sql, parameters, row_cap, job, workbench)
+            .await
+    }
+
+    async fn execute_parameterized_locked(
+        &self,
+        sql: &str,
+        parameters: &crate::query::ParameterBindings,
+        row_cap: usize,
+        job: JobId,
+        workbench: bool,
+    ) -> Execution {
         activate_notice_privacy(&self.notices, &self.notice_privacy);
         let operation = self.notices.begin(NoticeScope::Query);
         let mut execution = async {

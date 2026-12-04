@@ -696,6 +696,58 @@ fn completion_menu_is_cursor_adjacent_and_readable_in_ascii_mode() {
     );
 }
 
+#[test]
+fn deferred_completion_shows_recovery_and_the_cached_choice_at_narrow_sizes() {
+    use crate::app::completion::CatalogStatus;
+    use crate::postgres::session::CatalogueDeferral;
+    use crate::query::completion::{CatalogObject, CatalogObjectKind, CompletionCatalog};
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let mut model = connected_model(Environment::Local);
+    model.completion.catalog = CatalogStatus::Ready {
+        catalog: CompletionCatalog {
+            objects: vec![CatalogObject {
+                kind: CatalogObjectKind::Table,
+                schema: "public".into(),
+                name: "orders".into(),
+                readable: true,
+                detail: None,
+            }],
+            relations: Vec::new(),
+        },
+        loaded_at: "previous snapshot".into(),
+    };
+    model.completion.begin_loading();
+    model.completion.defer(CatalogueDeferral::Transaction);
+    model.editor.set_text("SELECT * FROM ord");
+
+    for height in [8, 20] {
+        model.size = (40, height);
+        crate::app::update::update(
+            &mut model,
+            crate::app::Message::Action(crate::app::Action::Complete),
+        );
+        let text = render_to_string(&model, &Keymap::new(), &p, 40, height);
+        assert!(text.contains("Catalogue deferred"), "{text}");
+        assert!(text.contains("End transaction, then reload."), "{text}");
+        assert!(text.contains("orders"), "{text}");
+        if height == 20 {
+            let result = &model
+                .completion
+                .menu
+                .as_ref()
+                .expect("completion menu")
+                .result;
+            let counts = format!(
+                "{} of {} shown",
+                result.candidates.len(),
+                result.matching_count
+            );
+            assert!(text.contains(&counts), "{text}");
+        }
+    }
+}
+
 fn with_rows(model: &mut Model, columns: &[&str], rows: &[&[Cell]]) {
     let mut set = ResultSet::new(columns.iter().map(|c| (*c).to_owned()).collect(), 100);
     for row in rows {

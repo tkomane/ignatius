@@ -206,9 +206,15 @@ explicit rather than per-keystroke.
   join-list context, catalogue refresh, plain numbered choices and one-step
   workbench undo. Execute both source choices and the unmatched outer-join
   control against disposable PostgreSQL.
+- [x] T046 Preserve first-statement transaction setup during object-tree and
+  completion reads on the shared backend and plain client. Verify deferred and
+  cached completion, retry after rollback, concurrent gate ownership, and
+  cancellation of an unsubmitted user job. Verify the dedicated metadata route
+  can still refresh during a user transaction.
 
 [Column binding verification](../../docs/status.md#column-completion-follows-the-named-relation-012---4-december-2026)
 [Join completion verification](../../docs/status.md#join-completion-inserts-the-selected-source-012-t045---4-december-2026)
+[Transaction-safe catalogue verification](../../docs/status.md#catalogue-reads-preserve-transaction-setup-012-t046---4-december-2026)
 
 ## Dependencies and execution order
 

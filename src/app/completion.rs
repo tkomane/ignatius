@@ -1,6 +1,14 @@
 //! Completion state owned by the pure application model.
 
+use crate::postgres::session::CatalogueDeferral;
 use crate::query::completion::{Candidate, CompletionCatalog, CompletionResult};
+
+/// The last complete snapshot retained during a reload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedCatalogue {
+    catalog: CompletionCatalog,
+    loaded_at: String,
+}
 
 /// The state of the catalogue snapshot used for local completion.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -12,6 +20,8 @@ pub enum CatalogStatus {
     Loading {
         /// Identity of the read that may update this state.
         request: u64,
+        /// The last complete snapshot, if this is a reload.
+        previous: Option<CachedCatalogue>,
     },
     /// A snapshot is ready for local filtering.
     Ready {
@@ -19,6 +29,13 @@ pub enum CatalogStatus {
         catalog: CompletionCatalog,
         /// Runtime-generated time label, kept out of the reducer's clock.
         loaded_at: String,
+    },
+    /// The backend was not available for a safe catalogue read.
+    Deferred {
+        /// Why the read was deferred.
+        reason: CatalogueDeferral,
+        /// The last complete snapshot, if this is a reload.
+        previous: Option<CachedCatalogue>,
     },
     /// The read failed. Keywords can still be offered, but objects must not be
     /// described as absent.
@@ -34,7 +51,10 @@ impl CatalogStatus {
     pub fn catalog(&self) -> Option<&CompletionCatalog> {
         match self {
             Self::Ready { catalog, .. } => Some(catalog),
-            Self::NotLoaded | Self::Loading { .. } | Self::Unavailable { .. } => None,
+            Self::Loading { previous, .. } | Self::Deferred { previous, .. } => {
+                previous.as_ref().map(|cached| &cached.catalog)
+            }
+            Self::NotLoaded | Self::Unavailable { .. } => None,
         }
     }
 
@@ -47,6 +67,10 @@ impl CatalogStatus {
             Self::Ready { loaded_at, .. } => {
                 format!("Schema snapshot loaded at {loaded_at}; reload objects to refresh")
             }
+            Self::Deferred { reason, previous } => match previous {
+                Some(cached) => format!("{} Snapshot from {}.", reason.message(), cached.loaded_at),
+                None => reason.message(),
+            },
             Self::Unavailable { message } => {
                 format!("Schema snapshot unavailable: {message}; keywords remain available")
             }
@@ -57,6 +81,23 @@ impl CatalogStatus {
     #[must_use]
     pub const fn is_loading(&self) -> bool {
         matches!(self, Self::Loading { .. })
+    }
+
+    /// A deferred reload still exposes the previous snapshot for completion.
+    pub(crate) const fn deferral(&self) -> Option<CatalogueDeferral> {
+        if let Self::Deferred { reason, .. } = self {
+            Some(*reason)
+        } else {
+            None
+        }
+    }
+
+    fn into_snapshot(self) -> Option<CachedCatalogue> {
+        match self {
+            Self::Ready { catalog, loaded_at } => Some(CachedCatalogue { catalog, loaded_at }),
+            Self::Loading { previous, .. } | Self::Deferred { previous, .. } => previous,
+            Self::NotLoaded | Self::Unavailable { .. } => None,
+        }
     }
 }
 
@@ -163,15 +204,20 @@ impl CompletionState {
     pub fn begin_loading(&mut self) -> u64 {
         self.next_request = self.next_request.wrapping_add(1).max(1);
         let request = self.next_request;
-        self.catalog = CatalogStatus::Loading { request };
-        self.menu = None;
+        let previous = std::mem::take(&mut self.catalog).into_snapshot();
+        self.catalog = CatalogStatus::Loading { request, previous };
         request
     }
 
     /// Whether a response belongs to the request currently in flight.
     #[must_use]
     pub fn accepts(&self, request: u64) -> bool {
-        matches!(self.catalog, CatalogStatus::Loading { request: active } if active == request)
+        matches!(self.catalog, CatalogStatus::Loading { request: active, .. } if active == request)
+    }
+
+    pub(crate) fn defer(&mut self, reason: CatalogueDeferral) {
+        let previous = std::mem::take(&mut self.catalog).into_snapshot();
+        self.catalog = CatalogStatus::Deferred { reason, previous };
     }
 
     /// The current catalogue snapshot, if ready.

@@ -1,5 +1,6 @@
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[tokio::test]
 async fn pre_cancelled_benchmark_stops_before_running_any_iteration() {

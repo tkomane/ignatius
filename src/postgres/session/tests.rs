@@ -372,6 +372,111 @@ async fn parameter_semantics_off_at_start_is_refused_before_the_first_parameteri
 }
 
 #[tokio::test]
+async fn shared_catalogue_defers_open_and_failed_transactions() {
+    use crate::query::result::TransactionState;
+
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    session.client.batch_execute("BEGIN").await.expect("begin");
+    let deferred = session
+        .read_shared_catalogue::<()>(async {
+            panic!("catalogue read started inside the transaction")
+        })
+        .await;
+    assert_eq!(deferred, Err(CatalogueDeferral::Transaction));
+
+    session
+        .client
+        .batch_execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        .await
+        .expect("the transaction's first statement can still set isolation");
+    let isolation = session
+        .client
+        .query_one("SHOW transaction_isolation", &[])
+        .await
+        .expect("isolation level");
+    assert_eq!(isolation.get::<_, &str>(0), "serializable");
+
+    session
+        .client
+        .batch_execute("SELECT 1 / 0")
+        .await
+        .expect_err("synthetic transaction failure");
+    assert_eq!(session.transaction_state().await, TransactionState::Failed);
+    let deferred = session
+        .read_shared_catalogue::<()>(async {
+            panic!("catalogue read started in the failed transaction")
+        })
+        .await;
+    assert_eq!(deferred, Err(CatalogueDeferral::Transaction));
+    session
+        .client
+        .batch_execute("ROLLBACK")
+        .await
+        .expect("rollback");
+
+    let schemas = session
+        .read_shared_catalogue(session.schemas())
+        .await
+        .expect("idle catalogue is admitted")
+        .expect("catalogue query succeeds");
+    assert!(schemas.iter().any(|schema| schema.name == "public"));
+}
+
+#[tokio::test]
+async fn cancelling_workbench_sql_waiting_behind_catalogue_withdraws_the_job() {
+    use crate::query::result::TransactionState;
+
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    let (entered, catalogue_started) = tokio::sync::oneshot::channel();
+    let (release, wait_for_release) = tokio::sync::oneshot::channel();
+    let read = session.read_shared_catalogue(async {
+        entered.send(()).expect("signal catalogue admission");
+        wait_for_release.await.expect("release catalogue gate");
+        session.schemas().await.expect("catalogue query succeeds")
+    });
+    let competing_operations = async {
+        catalogue_started.await.expect("catalogue holds the gate");
+        let deferred = session
+            .read_shared_catalogue::<()>(async {
+                panic!("a busy connection admitted another read")
+            })
+            .await;
+        assert_eq!(deferred, Err(CatalogueDeferral::Busy));
+
+        let cancellation = StatementCancellation::new();
+        let mut query = Box::pin(session.execute_cancellable_for_workbench(
+            "BEGIN",
+            None,
+            10,
+            JobId(821),
+            &cancellation,
+        ));
+        std::future::poll_fn(|cx| {
+            assert!(std::future::Future::poll(query.as_mut(), cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        cancellation.request_cancel().await.expect("withdraw job");
+        assert!(query.await.is_none(), "the queued SQL must not be sent");
+        release.send(()).expect("release catalogue");
+    };
+    let (catalogue, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(read, competing_operations)
+    })
+    .await
+    .expect("withdrawal must complete before the catalogue releases the gate");
+    assert!(catalogue.is_ok());
+    assert_eq!(
+        session.transaction_state().await,
+        TransactionState::Autocommit
+    );
+}
+
+#[tokio::test]
 async fn parameter_semantics_gate_covers_every_user_sql_entry_point() {
     let Some(session) = live_session(None).await else {
         return;

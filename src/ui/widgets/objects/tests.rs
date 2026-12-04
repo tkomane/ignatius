@@ -120,6 +120,28 @@ fn a_loading_tree_states_that_in_words_and_leaves_the_editor_usable() {
 }
 
 #[test]
+fn a_deferred_tree_reports_recovery_at_sidebar_width_and_retains_rows() {
+    use crate::postgres::session::CatalogueDeferral;
+
+    let mut model = Model::new(100);
+    model.connection = ConnectionState::Connected(session());
+    model.completion.begin_loading();
+    model.completion.defer(CatalogueDeferral::Transaction);
+
+    let cold = render_tree(&model, 32, 12);
+    assert!(cold.contains("Catalogue deferred"), "{cold}");
+    assert!(cold.contains("End transaction, then reload."), "{cold}");
+    assert!(!cold.contains("No object rows are loaded yet."), "{cold}");
+
+    model.tree.set_schemas(vec![schema("public", 2)]);
+    model.tree.expand_schema(&[0]);
+    let warm = render_tree(&model, 32, 12);
+    assert!(warm.contains("End transaction, then reload."), "{warm}");
+    assert!(warm.contains("public"), "{warm}");
+    assert!(warm.contains("tables (2)"), "{warm}");
+}
+
+#[test]
 fn the_first_schema_level_renders_expanded_after_connect() {
     let mut model = Model::new(100);
     update(
