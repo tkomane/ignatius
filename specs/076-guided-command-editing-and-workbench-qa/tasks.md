@@ -25,6 +25,11 @@
 - [x] T014 Show the active staging and removal keys beside available guided
   edits at 40x8. Keep unavailable actions unadvertised and verify a remapped
   Keep key, long review, undo and exit in a keyboard-only PTY.
+- [x] T015 Show a complete working Palette key in the idle keyboard-only
+  footer. Verify configured aliases, chord fallback, footer priority and entry
+  from the editor and retained results at 40x8.
+- [ ] T016 Keep the dismissal hint visible when the command palette opens from
+  the Editor at 40x8. Verify the configured key and the usable match area.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -33,3 +38,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Mouse editing verification](../../docs/status.md#mouse-route-through-guided-psql-editing-076-t012---4-december-2026)
 [Selected destination verification](../../docs/status.md#selected-psql-command-destinations-076-t013---4-december-2026)
 [Guided key verification](../../docs/status.md#visible-keys-for-guided-psql-editing-076-t014---4-december-2026)
+[Keyboard-only palette entry verification](../../docs/status.md#keyboard-only-command-palette-entry-076-t015---4-december-2026)

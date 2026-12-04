@@ -19,6 +19,12 @@
   dismisses a picker without changing the editor. **Keep** dismisses the
   guided directive removal review. The command palette offers undo and redo
   when the focused editor can apply them.
+- With mouse capture disabled, the idle workbench footer keeps a complete
+  **Palette** shortcut visible when one fits beside status and transaction
+  state, including at 40x8 in the editor and retained results. Prefer an
+  active direct key and offer a working chord if no direct key fits. The
+  search path yields when it would crowd the shortcut. Active queries,
+  overlays, filters and transient notices keep their own footer priority.
 - Below 40x8, the resize warning replaces the picker and suspends editing in
   it. Escape dismisses the picker, the configured quit key exits, and resizing
   to a supported size resumes the selection.

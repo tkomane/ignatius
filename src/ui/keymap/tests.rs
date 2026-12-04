@@ -14,6 +14,61 @@ fn space_bindings_have_a_visible_key_name_without_changing_input() {
 }
 
 #[test]
+fn palette_hint_finds_fitting_aliases_and_requires_a_reachable_chord() {
+    const LONG_KEY: &str = "ctrl+alt+shift+backspace";
+    let fits = |key: &str, _: &str| key.len() <= 10;
+    let hint = |keymap: &Keymap| keymap.fitting_palette_hint(fits);
+    assert_eq!(hint(&Keymap::new()), Some(("Ctrl+P".into(), "Palette")));
+
+    let aliases = Keymap::from_config(&configured(&[(
+        "open-palette",
+        KeySpec::Many(vec![LONG_KEY.into(), "f2".into(), "ctrl+e".into()]),
+    )]))
+    .unwrap();
+    assert_eq!(hint(&aliases), Some(("F2".into(), "Palette")));
+    assert_eq!(
+        aliases.resolve(&press(KeyCode::F(2), KeyModifiers::NONE)),
+        Some(Action::OpenPalette)
+    );
+
+    let prefix_aliases = Keymap::from_config(&configured(&[
+        ("open-palette", KeySpec::One(LONG_KEY.into())),
+        (
+            "begin-prefix",
+            KeySpec::Many(vec!["ctrl+alt+shift+delete".into(), "f4".into()]),
+        ),
+    ]))
+    .unwrap();
+    assert_eq!(hint(&prefix_aliases), Some(("F4 p".into(), "Palette")));
+    assert_eq!(
+        prefix_aliases.resolve(&press(KeyCode::F(4), KeyModifiers::NONE)),
+        Some(Action::BeginPrefix)
+    );
+
+    let shadowed = Keymap::from_config(&configured(&[
+        ("open-palette", KeySpec::Many(Vec::new())),
+        ("toggle-help", KeySpec::One("p".into())),
+    ]))
+    .unwrap();
+    assert_eq!(hint(&shadowed), None);
+    assert_eq!(shadowed.contextual_hint(&Action::OpenPalette), None);
+    assert!(
+        !shadowed
+            .snapshot()
+            .chords
+            .iter()
+            .any(|chord| chord.action == Action::OpenPalette)
+    );
+
+    let disabled = Keymap::from_config(&configured(&[
+        ("open-palette", KeySpec::Many(Vec::new())),
+        ("begin-prefix", KeySpec::Many(Vec::new())),
+    ]))
+    .unwrap();
+    assert_eq!(hint(&disabled), None);
+}
+
+#[test]
 fn explicit_completion_prefers_the_reachable_chord_or_the_users_direct_key() {
     let default = Keymap::new();
     let hint = |keymap: &Keymap| keymap.contextual_hint(&Action::Complete).unwrap().0;

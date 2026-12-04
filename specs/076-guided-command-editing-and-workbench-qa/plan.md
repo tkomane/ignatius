@@ -32,6 +32,11 @@
    **Remove command**, and **Keep**. Share editor and destination checks
    between the display and the edit. Keep the remove key with the final review
    rows, and leave the footer to show navigation and dismissal in these panels.
+   In the idle keyboard-only workbench, budget for one complete Palette pair
+   before the search path and ordinary hints. Resolve fitting configured keys
+   and verify the chord continuation through the keymap. Count the pair toward
+   the existing hint cap and retain status and transaction state. Verify the
+   displayed key opens the palette from the editor and retained results.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

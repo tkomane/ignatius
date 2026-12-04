@@ -694,16 +694,20 @@ impl Keymap {
         &self.bindings
     }
 
-    /// A configured plain Space reaches the reducer as its bound action, so
-    /// it cannot also serve as the completion chord's printable second key.
+    /// A rebound plain Space or Palette continuation reaches the prefix
+    /// reducer as its bound action instead of a printable second key.
     pub(crate) fn chords(&self) -> impl Iterator<Item = &'static (char, Action, &'static str)> {
         let space_bound = self
             .bindings
             .iter()
             .any(|binding| binding.code == KeyCode::Char(' ') && binding.modifiers.is_empty());
-        CHORDS
-            .iter()
-            .filter(move |(key, _, _)| *key != ' ' || !space_bound)
+        CHORDS.iter().filter(move |(key, action, _)| match action {
+            Action::OpenPalette => {
+                self.resolve(&KeyEvent::new(KeyCode::Char(*key), KeyModifiers::NONE))
+                    == Some(Action::Insert(*key))
+            }
+            _ => *key != ' ' || !space_bound,
+        })
     }
 
     /// Copies the active human-readable keys across the application boundary.
@@ -746,6 +750,9 @@ impl Keymap {
     /// grouping them keeps the footer useful without hiding any direction.
     #[must_use]
     pub fn contextual_hint(&self, action: &Action) -> Option<(String, &'static str)> {
+        if *action == Action::OpenPalette {
+            return self.fitting_palette_hint(|_, _| true);
+        }
         if matches!(action, Action::Move(_)) {
             let keys: Vec<String> = [
                 Action::Move(Direction::Up),
@@ -783,6 +790,31 @@ impl Keymap {
             return Some((label, short_label(action)));
         }
         direct.map(|binding| (binding.key_label(), short_label(action)))
+    }
+
+    /// The first active Palette shortcut that the supplied surface can show.
+    pub(crate) fn fitting_palette_hint(
+        &self,
+        fits: impl Fn(&str, &str) -> bool,
+    ) -> Option<(String, &'static str)> {
+        let action = Action::OpenPalette;
+        let label = short_label(&action);
+        let direct = self
+            .bindings
+            .iter()
+            .filter(|binding| binding.action == action)
+            .map(Binding::key_label)
+            .find(|key| fits(key, label));
+        let key = direct.or_else(|| {
+            let (key, _, _) = self.chords().find(|(_, chord, _)| *chord == action)?;
+            let continuation = chord_key_label(*key);
+            self.bindings
+                .iter()
+                .filter(|binding| binding.action == Action::BeginPrefix)
+                .map(|prefix| format!("{} {continuation}", prefix.key_label()))
+                .find(|key| fits(key, label))
+        })?;
+        Some((key, label))
     }
 
     /// Bindings shown in the footer, in order.

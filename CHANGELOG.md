@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved keyboard discovery for the compact command palette. With mouse
+  capture off, the idle workbench footer shows a complete working Palette
+  shortcut when it fits beside status and transaction state.
 - Improved keyboard guidance in guided psql editing. At 40x8, an available
   edit shows its Stage or Remove command key. The removal review shows the
   active Keep key, including when dismissal is remapped.

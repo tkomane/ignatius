@@ -17,14 +17,11 @@ fn presentation(theme: ThemeChoice, color: bool, tier: GlyphTier) -> Presentatio
     Presentation::new(Theme::new(theme, color), Glyphs::new(tier), false)
 }
 
-#[test]
-fn density_footer_uses_render_override_caps_remaps_and_complete_pairs() {
-    use crate::app::{Action, model::Focus};
-    use crate::config::{Density, schema::KeySpec};
+fn with_retained_result(mut model: Model) -> Model {
+    use crate::app::model::Focus;
     use crate::query::result::{Execution, ExecutionStatus, JobId, ResultSet, StatementResult};
     use crate::query::value::Cell;
     use std::time::Duration;
-    let mut model = Model::new(100);
     model.focus = Focus::Results;
     let mut set = ResultSet::new(vec!["value".into()], 100);
     set.push(vec![Cell::Text("data".into())]);
@@ -42,17 +39,18 @@ fn density_footer_uses_render_override_caps_remaps_and_complete_pairs() {
         error: None,
         transaction: crate::query::result::TransactionState::Autocommit,
     });
+    model
+}
+
+#[test]
+fn density_footer_uses_render_override_caps_remaps_and_complete_pairs() {
+    use crate::config::{Density, schema::KeySpec};
+    let mut model = with_retained_result(Model::new(100));
     let keymap = Keymap::from_config(&std::collections::BTreeMap::from([
         ("narrow-column".into(), KeySpec::One("alt+f10".into())),
         ("open-result-grid".into(), KeySpec::One("alt+f11".into())),
     ]))
     .unwrap();
-    let draw = |model: &Model, p: &Presentation, width: u16| {
-        let area = Rect::new(0, 0, width, 1);
-        let mut buffer = Buffer::empty(area);
-        render_footer(model, &keymap, p, area, &mut buffer);
-        crate::ui::layout::buffer_to_string(&buffer)
-    };
     for density in [Density::Comfortable, Density::Compact] {
         model.presentation =
             model
@@ -73,7 +71,7 @@ fn density_footer_uses_render_override_caps_remaps_and_complete_pairs() {
                 4
             }
         );
-        let wide = draw(&model, &p, 400);
+        let wide = draw_footer(&model, &keymap, &p, 400);
         for action in &actions {
             let (key, label) = keymap.contextual_hint(action).unwrap();
             assert!(wide.contains(&format!("{key} {label}")), "{wide}");
@@ -87,7 +85,7 @@ fn density_footer_uses_render_override_caps_remaps_and_complete_pairs() {
             assert!(!wide.contains("Alt+F10") && !wide.contains("Alt+F11"));
         }
         for width in (20..150).step_by(7) {
-            let line = draw(&model, &p, width);
+            let line = draw_footer(&model, &keymap, &p, width);
             for action in &actions {
                 let (key, label) = keymap.contextual_hint(action).unwrap();
                 if line.contains(&key) || line.contains(label) {
@@ -607,17 +605,120 @@ fn connected_editor_model() -> Model {
     model
 }
 
-fn footer_text(model: &Model, width: u16) -> String {
+fn draw_footer(model: &Model, keymap: &Keymap, presentation: &Presentation, width: u16) -> String {
     let area = Rect::new(0, 0, width, 1);
     let mut buffer = Buffer::empty(area);
-    render_footer(
+    render_footer(model, keymap, presentation, area, &mut buffer);
+    crate::ui::layout::buffer_to_string(&buffer)
+}
+
+fn footer_text(model: &Model, width: u16) -> String {
+    draw_footer(
         model,
         &Keymap::new(),
         &presentation(ThemeChoice::Dark, true, GlyphTier::Unicode),
-        area,
-        &mut buffer,
-    );
-    crate::ui::layout::buffer_to_string(&buffer)
+        width,
+    )
+}
+
+#[test]
+fn keyboard_only_palette_hint_shares_the_footer_budget_with_session_status() {
+    use crate::app::model::ConnectionState;
+    use crate::config::{Density, schema::KeySpec};
+    use crate::query::result::TransactionState;
+
+    let mut editor = connected_editor_model();
+    editor.mouse_enabled = false;
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "open-palette".into(),
+        KeySpec::One("ctrl+e".into()),
+    )]))
+    .unwrap();
+
+    // With ASCII glyphs the short path and complete hint fit exactly at 40.
+    let exact_fit = draw_footer(&editor, &keymap, &p, 40);
+    assert_eq!(exact_fit, " Ready|Autocommit|public  Ctrl+E Palette\n");
+    let ConnectionState::Connected(info) = &mut editor.connection else {
+        unreachable!("the fixture is connected");
+    };
+    info.search_path = "\"$user\", public".into();
+
+    for mut model in [editor.clone(), with_retained_result(editor)] {
+        for density in [Density::Comfortable, Density::Compact] {
+            let p = p.clone().with_density(density);
+            let narrow = draw_footer(&model, &keymap, &p, 40);
+            assert!(narrow.starts_with(" Ready|Autocommit"), "{narrow}");
+            assert!(narrow.trim_end().ends_with("Ctrl+E Palette"), "{narrow}");
+            assert!(!narrow.contains("public"), "{narrow}");
+            let wide = draw_footer(&model, &keymap, &p, 220);
+            let (_, hints) = wide.split_once("\"$user\", public").expect(&wide);
+            assert_eq!(wide.matches("Ctrl+E Palette").count(), 1, "{wide}");
+            assert_eq!(
+                hints.matches(" | ").count() + 1,
+                p.footer_hint_cap(),
+                "{wide}"
+            );
+        }
+        model.transaction = TransactionState::Unknown;
+        let unknown = draw_footer(&model, &keymap, &p, 40);
+        assert!(unknown.contains("Transaction state unknown"), "{unknown}");
+        assert!(!unknown.contains("Ctrl+E"), "{unknown}");
+    }
+}
+
+#[test]
+fn keyboard_only_palette_hint_yields_to_the_current_input_and_feedback() {
+    use crate::app::model::{ConnectionState, Focus};
+    use crate::query::result::JobId;
+
+    let mut editor = connected_editor_model();
+    let ConnectionState::Connected(info) = &mut editor.connection else {
+        unreachable!("the fixture is connected");
+    };
+    info.search_path = "\"$user\", public".into();
+    let keymap = Keymap::new();
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let draw = |model: &Model, width| draw_footer(model, &keymap, &p, width);
+
+    let mouse = draw(&editor, 40);
+    assert!(mouse.contains("\"$user\", public"), "{mouse}");
+    assert!(!mouse.contains("Palette"), "{mouse}");
+    editor.mouse_enabled = false;
+    assert!(draw(&editor, 40).contains("Ctrl+P Palette"));
+
+    let mut overlay = editor.clone();
+    overlay.palette = Some(crate::app::palette::Palette::new(Vec::new()));
+    let modal = draw(&overlay, 40);
+    assert!(modal.contains("Esc Close"), "{modal}");
+    assert!(!modal.contains("Palette"), "{modal}");
+
+    let mut busy = editor.clone();
+    busy.phase = QueryPhase::Running {
+        job: JobId(7),
+        statements: 1,
+    };
+    let running = draw(&busy, 120);
+    assert!(running.contains("Ctrl+C Cancel"), "{running}");
+    busy.mouse_enabled = true;
+    assert_eq!(running, draw(&busy, 120));
+
+    let mut notice = editor.clone();
+    notice.cell_update_notice = Some("Saved".into());
+    let status = draw(&notice, 40);
+    assert!(status.contains("\"$user\", public Saved"), "{status}");
+    assert!(!status.contains("Palette"), "{status}");
+
+    let mut results = with_retained_result(editor.clone());
+    results.result_filtering = true;
+    editor.focus = Focus::Objects;
+    editor.tree.filtering = true;
+    for mut filtering in [results, editor] {
+        let keyboard = draw(&filtering, 40);
+        filtering.mouse_enabled = true;
+        assert!(keyboard.contains("\"$user\", public"), "{keyboard}");
+        assert_eq!(keyboard, draw(&filtering, 40));
+    }
 }
 
 #[test]

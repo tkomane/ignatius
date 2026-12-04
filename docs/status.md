@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keyboard-only command palette entry (`076` T015) - 4 December 2026
+
+- On `08166bf`, remapped Ctrl+E opened the palette at 40x8. The shortcut was
+  absent from the keyboard-only footer in the Editor and retained Results.
+- The idle footer now keeps one complete **Palette** hint beside status and
+  transaction state. It tries fitting direct aliases in configuration order,
+  then a working chord. The search path yields if it crowds the key. The
+  chord guide omits the Palette continuation when that key is rebound.
+- The 38 keymap tests, 25 footer tests and 11 guided PTY contracts passed.
+  The rendered shortcut fit at 40x8 and 80x8 in ASCII with TrueColor,
+  256 colours, 16 colours and `NO_COLOR`. The 40x8 workbench also opened it
+  through F2 and the remapped F4 p chord. The resize warning took priority
+  below the minimum.
+- On a macOS arm64 PTY with a native PostgreSQL 18.7 Unix socket, Ctrl+E
+  opened the palette from the idle Editor and from retained Results at 40x8.
+  The returned row survived dismissal. Ctrl+Q restored the terminal.
+- The isolated resource contract passed all four scenarios. Input, palette and
+  completion measured 4.83 ms p95. The 1,000-row grid measured 5.66 ms p95.
+  Both used the existing 100 ms budget.
+- Locked repository verification passed with disposable plain TCP, TLS and
+  Unix socket fixtures. All eight locked security gates passed.
+- The open command palette can cover the dismissal hint in the 40x8 Editor.
+  Escape still dismisses it. T016 tracks preserving the footer while the
+  palette owns input. [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Visible keys for guided psql editing (`076` T014) - 4 December 2026
 
 - On `8ebf7bd`, the 40x8 keyboard-only prepare and removal panels accepted
