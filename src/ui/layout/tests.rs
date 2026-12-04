@@ -2213,6 +2213,134 @@ fn reduced_motion_replaces_animation_with_the_same_words() {
 }
 
 #[test]
+fn compact_running_cancel_uses_the_footer_or_the_pane_border() {
+    use crate::app::{Action, Effect, Message, update};
+    use crate::config::schema::KeySpec;
+    use crate::query::result::TransactionState;
+
+    let mut model = connected_model(Environment::Staging);
+    model.size = (40, 8);
+    let ConnectionState::Connected(info) = &mut model.connection else {
+        unreachable!("the fixture is connected");
+    };
+    info.search_path = "\"$user\", public".into();
+    info.read_only = true;
+
+    let job = JobId(7);
+    model.phase = QueryPhase::Running { job, statements: 1 };
+    model.running_for = Some(Duration::from_millis(2400));
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "cancel".into(),
+        KeySpec::Many(vec!["ctrl+alt+shift+backspace".into(), "f2".into()]),
+    )]))
+    .expect("distinct configured Cancel shortcuts");
+    let ascii = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+
+    let running = render_to_string(&model, &keymap, &ascii, 40, 8);
+    let footer = running.lines().last().unwrap();
+    for expected in ["Running", "2.4 s", "Autocommit", "F2 Cancel"] {
+        assert!(footer.contains(expected), "{expected}: {running}");
+    }
+    assert!(!footer.contains("\"$user\""), "{running}");
+    assert!(!running.contains("Ctrl+Alt+Shift"), "{running}");
+    assert_eq!(running.matches("F2 Cancel").count(), 1, "{running}");
+
+    let hints = [
+        "F2 Cancel",
+        "[F2] Cancel",
+        "Ctrl+Alt+Shift+Backspace Cancel",
+        "[Ctrl+Alt+Shift+Backspace] Cancel",
+    ];
+    let count_cancel_hints = |text: &str| {
+        hints
+            .iter()
+            .map(|hint| text.matches(*hint).count())
+            .sum::<usize>()
+    };
+
+    model.transaction = TransactionState::Open;
+    model.running_for = Some(Duration::from_millis(1_234_500));
+    let fallback = render_to_string(&model, &keymap, &ascii, 40, 8);
+    let mut rows = fallback.lines();
+    let footer = rows.next_back().unwrap();
+    let pane_border = rows.next_back().unwrap();
+    for expected in ["Running", "1234.5 s", "In transaction"] {
+        assert!(footer.contains(expected), "{expected}: {fallback}");
+    }
+    assert_eq!(count_cancel_hints(footer), 0, "{fallback}");
+    assert_eq!(count_cancel_hints(pane_border), 1, "{fallback}");
+    assert_eq!(count_cancel_hints(&fallback), 1, "{fallback}");
+    let header = fallback.lines().next().unwrap();
+    for expected in ["[STAGING]", "[READ ONLY]", "[TX ACTIVE]"] {
+        assert!(header.contains(expected), "{expected}: {fallback}");
+    }
+    assert!(fallback.contains("SELECT 1;"), "{fallback}");
+
+    model.layout_notice = Some(LayoutNotice::SinglePane);
+    let with_notice = render_to_string(&model, &keymap, &ascii, 40, 8);
+    let pane_border = with_notice.lines().rev().nth(1).unwrap();
+    assert!(
+        pane_border.contains("Already single-pane."),
+        "{with_notice}"
+    );
+    assert!(pane_border.contains("F2 Cancel"), "{with_notice}");
+    assert_eq!(count_cancel_hints(&with_notice), 1, "{with_notice}");
+    let long_key = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "cancel".into(),
+        KeySpec::One("ctrl+alt+shift+backspace".into()),
+    )]))
+    .expect("the long Cancel alias is usable on its own");
+    for notice in [LayoutNotice::SinglePane, LayoutNotice::SafetyDetails] {
+        model.layout_notice = Some(notice);
+        let both = render_to_string(&model, &long_key, &ascii, 40, 8);
+        let rows: Vec<_> = both.lines().collect();
+        assert!(
+            rows[1].contains("Ctrl+Alt+Shift+Backspace Cancel"),
+            "{both}"
+        );
+        assert!(rows[6].contains(notice.wordings()[1]), "{both}");
+        assert!(rows[0].contains("[TX ACTIVE]"), "{both}");
+        assert!(both.contains("SELECT 1;"), "{both}");
+        assert_eq!(count_cancel_hints(&both), 1, "{both}");
+    }
+    model.layout_notice = None;
+
+    model.prefix_pending = true;
+    let prefix = render_to_string(&model, &keymap, &ascii, 40, 8);
+    assert_eq!(count_cancel_hints(&prefix), 0, "{prefix}");
+    model.prefix_pending = false;
+
+    let no_cancel_key = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "cancel".into(),
+        KeySpec::Many(Vec::new()),
+    )]))
+    .expect("Cancel can be left without a direct key");
+    let unbound = render_to_string(&model, &no_cancel_key, &ascii, 40, 8);
+    assert!(!unbound.contains(" Cancel"), "{unbound}");
+
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Cancel)),
+        vec![Effect::Cancel { job }]
+    );
+    assert_eq!(model.phase, QueryPhase::CancellationRequested { job });
+    for width in [40, 120] {
+        let pending = render_to_string(&model, &keymap, &ascii, width, 8);
+        assert!(
+            pending
+                .lines()
+                .last()
+                .unwrap()
+                .contains("Cancellation requested"),
+            "{pending}"
+        );
+        assert_eq!(count_cancel_hints(&pending), 0, "{pending}");
+        assert!(!pending.contains("Query cancelled by server"), "{pending}");
+    }
+    assert!(update(&mut model, Message::Action(Action::Cancel)).is_empty());
+    assert_eq!(model.phase, QueryPhase::CancellationRequested { job });
+}
+
+#[test]
 fn cancellation_is_worded_as_requested_until_the_server_answers() {
     let mut model = connected_model(Environment::Local);
     model.phase = QueryPhase::CancellationRequested { job: JobId(1) };

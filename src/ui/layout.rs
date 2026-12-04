@@ -16,7 +16,8 @@
 //! - Motion is optional. With `ui.reduced-motion` every indicator becomes static
 //!   text that says the same thing.
 
-use crate::app::model::{Focus, Model, SplitState};
+use crate::app::Action;
+use crate::app::model::{Focus, LayoutNotice, Model, SplitState};
 use crate::app::palette::Purpose;
 use crate::query::value::display_width;
 use crate::ui::keymap::Keymap;
@@ -39,7 +40,7 @@ use crate::ui::widgets::{
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget};
 
 #[cfg(test)]
@@ -947,35 +948,86 @@ fn render_panes(
         }
     }
     let footer = render_footer(model, keymap, presentation, geometry.footer, buf);
-    if !footer.layout_notice_fits
-        && let Some(notice) = model.layout_notice
-        && geometry.body.height > 0
-        && geometry.body.width > 2
-    {
-        // Preserve transaction facts and every content row. Only this existing
-        // bottom border becomes a temporary caption when the footer is full.
-        let rail = Rect::new(
-            geometry.body.x.saturating_add(1),
-            geometry.body.bottom().saturating_sub(1),
-            geometry.body.width.saturating_sub(2),
-            1,
+    let layout_notice = model.layout_notice.filter(|_| !footer.layout_notice_fits);
+    if footer.cancel_in_body || layout_notice.is_some() {
+        render_body_captions(
+            geometry.body,
+            footer.cancel_in_body,
+            layout_notice,
+            keymap,
+            presentation,
+            buf,
         );
-        let wordings = notice.wordings();
-        let wording = wordings
-            .into_iter()
-            .find(|wording| display_width(wording) <= usize::from(rail.width))
-            .unwrap_or(wordings[2]);
-        Clear.render(rail, buf);
-        Paragraph::new(wording)
-            .style(
-                presentation
-                    .theme
-                    .surface(Token::SurfacePane)
-                    .patch(presentation.theme.style(Token::Info)),
-            )
-            .render(rail, buf);
     }
     footer.palette_keys
+}
+
+/// The bottom pane border can carry feedback when the status rail is full.
+fn render_body_captions(
+    body: Rect,
+    cancel: bool,
+    layout_notice: Option<LayoutNotice>,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    buf: &mut Buffer,
+) {
+    if body.height == 0 || body.width <= 2 {
+        return;
+    }
+    let mut rail = Rect::new(
+        body.x.saturating_add(1),
+        body.bottom().saturating_sub(1),
+        body.width - 2,
+        1,
+    );
+    let theme = &presentation.theme;
+    let surface = theme.surface(Token::SurfacePane);
+
+    if cancel {
+        let width = usize::from(rail.width);
+        let notice_width =
+            layout_notice.map_or(0, |notice| display_width(notice.wordings()[2]) + 1);
+        let fitting_cancel = |available| {
+            keymap.fitting_shortcut_hint(&Action::Cancel, |key, label| {
+                display_width(key) + display_width(label) + 3 <= available
+            })
+        };
+        let shared_border = fitting_cancel(width.saturating_sub(notice_width));
+        let shares_border = shared_border.is_some();
+        if let Some((key, label)) = shared_border.or_else(|| fitting_cancel(width)) {
+            let caption = Line::from(vec![
+                Span::styled(format!(" {key} "), theme.keycap(Token::Focus)),
+                Span::raw(label),
+                Span::raw(" "),
+            ]);
+            let cancel_rail = if shares_border {
+                let caption_width = u16::try_from(caption.width()).unwrap_or(rail.width);
+                rail.width -= caption_width;
+                Rect::new(rail.right(), rail.y, caption_width, 1)
+            } else {
+                // A long key can need its own border. Keep the required
+                // layout notice on the bottom edge and all content rows intact.
+                Rect::new(rail.x, body.y, rail.width, 1)
+            };
+            Clear.render(cancel_rail, buf);
+            Paragraph::new(caption)
+                .style(surface.patch(theme.style(Token::Text)))
+                .alignment(ratatui::layout::Alignment::Right)
+                .render(cancel_rail, buf);
+        }
+    }
+
+    if let Some(notice) = layout_notice
+        && let Some(wording) = notice
+            .wordings()
+            .into_iter()
+            .find(|wording| display_width(wording) <= usize::from(rail.width))
+    {
+        Clear.render(rail, buf);
+        Paragraph::new(wording)
+            .style(surface.patch(theme.style(Token::Info)))
+            .render(rail, buf);
+    }
 }
 
 fn render_too_small(presentation: &Presentation, area: Rect, buf: &mut Buffer) {

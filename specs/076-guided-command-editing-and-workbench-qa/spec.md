@@ -31,6 +31,11 @@
   key inside the palette if the footer lacks room. Show **Choose** beside the
   matches if a selection is available and the footer omits its key. Dismissing
   the palette restores the previous surface and preserves the editor.
+- While the workbench owns input and a query is running, show a complete
+  active **Cancel** shortcut at 40x8. An alias that fits takes priority over
+  the search path. If the footer is full, use a pane border and preserve the
+  elapsed time, transaction state and any layout notice. After cancellation
+  is requested, show it as pending until the execution reports its outcome.
 - Below 40x8, the resize warning replaces the picker and suspends editing in
   it. The configured dismissal key still closes the picker, the configured
   quit key exits, and resizing to a supported size resumes the selection.

@@ -31,12 +31,14 @@ pub(crate) struct PaletteFooterKeys {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FooterRender {
     pub(crate) layout_notice_fits: bool,
+    pub(crate) cancel_in_body: bool,
     pub(crate) palette_keys: PaletteFooterKeys,
 }
 
 impl FooterRender {
     const NO_HINTS: Self = Self {
         layout_notice_fits: true,
+        cancel_in_body: false,
         palette_keys: PaletteFooterKeys {
             close: false,
             choose: false,
@@ -51,8 +53,7 @@ struct FooterHint {
     rank: usize,
 }
 
-/// Reports any layout feedback that needs the body rail and the keys painted
-/// for an open command palette.
+/// Reports feedback that needs the pane border and the keys drawn for Commands.
 pub(crate) fn render_footer(
     model: &Model,
     keymap: &Keymap,
@@ -154,14 +155,29 @@ pub(crate) fn render_footer(
         && !showing_transient_notice
         && model.cell_update_notice.is_none()
         && area.width >= crate::ui::USABLE_COLUMNS;
+    let reserve_cancel =
+        overlay_hints.is_none() && matches!(model.phase, QueryPhase::Running { .. });
+    let mut rendered = FooterRender {
+        cancel_in_body: reserve_cancel,
+        ..FooterRender::NO_HINTS
+    };
+    let priority_action = if reserve_cancel {
+        Some(Action::Cancel)
+    } else {
+        reserve_palette.then_some(Action::OpenPalette)
+    };
     let status_width: usize = spans.iter().map(|span| display_width(&span.content)).sum();
-    let reserved_palette = reserve_palette
-        .then(|| {
-            keymap.fitting_palette_hint(|key, label| {
-                status_width + 1 + hint_width(key, label) <= usize::from(area.width)
-            })
+    let reserved_hint = priority_action.as_ref().and_then(|action| {
+        let (key, label) = keymap.fitting_shortcut_hint(action, |key, label| {
+            status_width + 1 + hint_width(key, label) <= usize::from(area.width)
+        })?;
+        Some(FooterHint {
+            action: action.clone(),
+            key,
+            label,
+            rank: 0,
         })
-        .flatten();
+    });
     let hint_separator = if presentation.glyphs.is_ascii() {
         " | "
     } else {
@@ -190,9 +206,9 @@ pub(crate) fn render_footer(
         })
     });
     let priority_hint_width = way_out_width.or_else(|| {
-        reserved_palette
+        reserved_hint
             .as_ref()
-            .map(|(key, label)| hint_width(key, label))
+            .map(|hint| hint_width(&hint.key, hint.label))
     });
     if let Some(info) = model
         .connection
@@ -262,10 +278,8 @@ pub(crate) fn render_footer(
         Paragraph::new(Line::from(spans))
             .style(theme.surface(Token::SurfaceAlt))
             .render(area, buf);
-        return FooterRender {
-            layout_notice_fits: wording.is_some(),
-            ..FooterRender::NO_HINTS
-        };
+        rendered.layout_notice_fits = wording.is_some();
+        return rendered;
     }
 
     // A paste that did not reach the editor travels the same rail as a format
@@ -296,7 +310,7 @@ pub(crate) fn render_footer(
         Paragraph::new(Line::from(spans))
             .style(theme.surface(Token::SurfaceAlt))
             .render(area, buf);
-        return FooterRender::NO_HINTS;
+        return rendered;
     }
 
     // A formatting result is transient feedback for the editor. Give it the
@@ -335,7 +349,7 @@ pub(crate) fn render_footer(
         Paragraph::new(Line::from(spans))
             .style(theme.surface(Token::SurfaceAlt))
             .render(area, buf);
-        return FooterRender::NO_HINTS;
+        return rendered;
     }
 
     if let Some(notice) = &model.buffer_notice {
@@ -360,7 +374,7 @@ pub(crate) fn render_footer(
         Paragraph::new(Line::from(spans))
             .style(theme.surface(Token::SurfaceAlt))
             .render(area, buf);
-        return FooterRender::NO_HINTS;
+        return rendered;
     }
 
     if model.find_replace.is_none()
@@ -382,7 +396,7 @@ pub(crate) fn render_footer(
         Paragraph::new(Line::from(spans))
             .style(theme.surface(Token::SurfaceAlt))
             .render(area, buf);
-        return FooterRender::NO_HINTS;
+        return rendered;
     }
 
     if let Some(notice) = &model.cell_update_notice {
@@ -411,16 +425,16 @@ pub(crate) fn render_footer(
     let keycap_style = theme.keycap(Token::Focus);
     let label_style = theme.on_stripe(Token::Text);
     // Each candidate resolves to its key and label, with a rank: the order in
-    // which pairs are kept when the rail is short. Workbench hints are ranked
-    // in their own order after the reserved Palette key. An overlay keeps its
-    // way out first, then its accept key, then movement.
+    // which pairs are kept when the rail is short. The workbench reserves
+    // Cancel or Palette before other hints. An overlay keeps its way out
+    // first, then its accept key, then movement.
     let resolved: Vec<FooterHint> = overlay_hints.map_or_else(
         || {
             let ordinary_cap =
-                presentation.footer_hint_cap() - usize::from(reserved_palette.is_some());
+                presentation.footer_hint_cap() - usize::from(reserved_hint.is_some());
             let mut hints: Vec<_> = crate::app::discovery::hint_actions_for(model, presentation)
                 .into_iter()
-                .filter(|action| !reserve_palette || *action != Action::OpenPalette)
+                .filter(|action| priority_action.as_ref() != Some(action))
                 .take(ordinary_cap)
                 .filter_map(|action| {
                     let (key, label) = keymap.contextual_hint(&action)?;
@@ -434,12 +448,7 @@ pub(crate) fn render_footer(
                     rank: rank + 1,
                 })
                 .collect();
-            hints.extend(reserved_palette.map(|(key, label)| FooterHint {
-                action: Action::OpenPalette,
-                key,
-                label,
-                rank: 0,
-            }));
+            hints.extend(reserved_hint);
             hints
         },
         |hints| {
@@ -488,7 +497,6 @@ pub(crate) fn render_footer(
     }
     // Kept pairs are drawn in their natural order, whatever order kept them.
     kept.sort_unstable();
-    let mut palette_keys = PaletteFooterKeys::default();
     let mut hint_spans: Vec<Span<'static>> = Vec::new();
     for (position, index) in kept.into_iter().enumerate() {
         let FooterHint {
@@ -499,8 +507,9 @@ pub(crate) fn render_footer(
         }
         hint_spans.push(Span::styled(format!(" {key} "), keycap_style));
         hint_spans.push(Span::styled(*label, label_style));
-        palette_keys.close |= matches!((action, *label), (Action::Dismiss, "Close"));
-        palette_keys.choose |= matches!((action, *label), (Action::Activate, "Choose"));
+        rendered.palette_keys.close |= matches!((action, *label), (Action::Dismiss, "Close"));
+        rendered.palette_keys.choose |= matches!((action, *label), (Action::Activate, "Choose"));
+        rendered.cancel_in_body &= *action != Action::Cancel;
     }
 
     if !hint_spans.is_empty() {
@@ -522,10 +531,7 @@ pub(crate) fn render_footer(
     Paragraph::new(Line::from(spans))
         .style(theme.surface(Token::SurfaceAlt))
         .render(area, buf);
-    FooterRender {
-        palette_keys,
-        ..FooterRender::NO_HINTS
-    }
+    rendered
 }
 
 fn hint_width(key: &str, label: &str) -> usize {

@@ -17,7 +17,7 @@ fn space_bindings_have_a_visible_key_name_without_changing_input() {
 fn palette_hint_finds_fitting_aliases_and_requires_a_reachable_chord() {
     const LONG_KEY: &str = "ctrl+alt+shift+backspace";
     let fits = |key: &str, _: &str| key.len() <= 10;
-    let hint = |keymap: &Keymap| keymap.fitting_palette_hint(fits);
+    let hint = |keymap: &Keymap| keymap.fitting_shortcut_hint(&Action::OpenPalette, fits);
     assert_eq!(hint(&Keymap::new()), Some(("Ctrl+P".into(), "Palette")));
 
     let aliases = Keymap::from_config(&configured(&[(

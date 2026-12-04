@@ -226,6 +226,12 @@ fn busy_results_prioritise_cancellation_and_rows_teach_grid_actions() {
     };
     assert_eq!(context(&model).result, ResultPosture::Running);
     assert_eq!(hint_actions(&model).first(), Some(&Action::Cancel));
+    assert!(palette_actions(&model).contains(&Action::Cancel));
+
+    model.phase = crate::app::model::QueryPhase::CancellationRequested { job: JobId(1) };
+    assert_eq!(context(&model).result, ResultPosture::Running);
+    assert!(!hint_actions(&model).contains(&Action::Cancel));
+    assert!(!palette_actions(&model).contains(&Action::Cancel));
 
     model.phase = crate::app::model::QueryPhase::Idle;
     model.last_execution = Some(rows_execution());

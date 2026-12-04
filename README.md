@@ -85,7 +85,7 @@ While a query runs, a 5-cell phosphor comet glides back and forth beside `Runnin
   </picture>
 </p>
 
-Press `Ctrl+C` to cancel the current query. A query waiting for the shared connection is withdrawn before submission. For a query already on the server, the comet turns amber (`Cancellation requested`) while Ignatius waits for the outcome. PostgreSQL confirms cancellation with SQLSTATE `57014`. In-flight A/B benchmarks use the same PostgreSQL cancel request and roll back with rollback protection enabled.
+Press `Ctrl+C` by default to cancel the current query. The workbench shows the active **Cancel** key in the footer or on a pane border at compact sizes. A query waiting for the shared connection is withdrawn before submission. For a query already on the server, the comet turns amber (`Cancellation requested`) while Ignatius waits for the outcome. PostgreSQL confirms cancellation with SQLSTATE `57014`. In-flight A/B benchmarks use the same PostgreSQL cancel request and roll back with rollback protection enabled.
 
 ### Formatting, EXPLAIN ANALYZE forensics, and A/B benchmarks
 
