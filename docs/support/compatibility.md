@@ -488,6 +488,10 @@ supplies the schema, the inserted SQL quotes both the schema and object name.
 An existing schema qualifier stays in place. In plain mode, `\use` accepts
 a list number or an unambiguous name. If several matches share the name,
 choose a number from the list.
+Column completion follows the exact schema and table written in SQL. Quoted
+names preserve case and bare names fold to lowercase. For duplicate relation
+names across schemas, qualify the relation to see its columns. A CTE keeps
+its own identity when a table has the same name.
 
 Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
 and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an

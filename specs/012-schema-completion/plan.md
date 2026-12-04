@@ -45,6 +45,27 @@ an actual resize while a candidate is selected, and prove undo restores the
 original caret and buffer. Run a plain-mode PostgreSQL journey with same-named
 tables in two schemas and choose the second table by its printed number.
 
+Use one relation binding in the shared completion engine. Keep the written
+quote state for both schema and table, and fold only bare names before
+catalogue comparison. Ignore comments during relation and CTE recognition
+while retaining the literal and comment exclusion at the caret. Use both
+catalogue object identities and column identities to detect duplicate bare
+names, including tables whose columns are absent. Keep the completion UI
+actionable by asking the user to qualify an ambiguous name.
+
+Observe effective namespace order from the backend that executes SQL. The
+object-tree metadata backend can have a different path and temporary schema.
+Use existing session observations where possible, validate startup, path
+changes and transaction rollback, and test shadowing by an earlier relation
+whose columns are unavailable. Preserve the original query outcome and the
+one local completion snapshot while resolving the relation.
+
+Preserve the state-only probe. A disposable PostgreSQL 18.7 test revoked
+the synthetic role's access to `current_schemas` inside a rolled-back
+transaction. Even with a `CASE` guard, the optional projection failed the
+probe and the transaction. Isolate namespace observation errors from
+transaction checks and show unresolved completion when evidence is unavailable.
+
 ## Technical Context
 
 **Language/Version**: Rust 1.90, edition 2024

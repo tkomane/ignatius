@@ -563,6 +563,8 @@ Enter accepts a visible selection and replaces the entire word or quoted
 identifier at the caret. Esc dismisses the popup and Ctrl+Z undoes an accepted
 replacement in one step. If the terminal shrinks until the popup is hidden,
 expand it to see and accept the selection. Tab moves focus between panes.
+When completion asks you to qualify a relation, use its schema in the source
+clause, such as `FROM public.orders`, to see that table's columns.
 
 `Ctrl+Shift+F` formats the complete editor buffer as one local edit. The footer
 reports whether it changed, did nothing, or refused safely, and `Ctrl+Z` undoes

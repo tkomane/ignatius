@@ -28,6 +28,12 @@ These are internal, testable contracts rather than a public network API.
   the user has already typed a schema qualifier. A quoted schema is matched
   exactly. An unquoted qualifier is folded to lowercase. SQL comments on
   either side of the dot preserve the qualifier.
+- Alias-qualified and bare column completion use the same relation binding.
+  An explicit schema cannot resolve to a differently cased catalogue schema.
+  An unqualified CTE reference does not use the underlying table's columns.
+- With duplicate unqualified relations, use proven query-session namespace
+  order when available. Otherwise give a qualification hint and omit the
+  ambiguous columns.
 
 ## TUI contract
 

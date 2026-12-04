@@ -4,6 +4,39 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Column completion follows the named relation (`012`) - 4 December 2026
+
+- The `d058379` plain client offered the same column for two names that
+  differed in quoted case. It also used catalogue order for a bare relation
+  when PostgreSQL's active path chose the other schema.
+- Alias-qualified and bare column completion now share exact schema and
+  relation binding. Comments preserve the binding, CTEs keep their scope,
+  and schema-qualified column references distinguish same-named join inputs.
+  When the snapshot shows multiple possible identities, completion asks for
+  the schema and withholds those columns.
+- The 56 focused library tests, five editor contracts, 13 live plain-mode
+  contracts and four resource and recovery contracts passed. The local
+  synthetic debug run measured p95 of 4.66 ms for input, palette and
+  completion and 7.08 ms for interaction at the 1,000-row grid cap. The
+  16 still buffers and 151 motion frames matched the README gallery capture.
+- A macOS arm64 PTY rendered the qualification hint at 60x20, accepted
+  the column from the explicitly named schema, and returned the expected
+  fixture row over verified TLS on PostgreSQL 18.7. Ctrl+Q restored the
+  alternate screen.
+- The full locked verifier and all eight security gates passed locally.
+  The PostgreSQL fixture ran over plain TCP and verified TLS. The local
+  Unix-socket fixture URI was unset.
+- PostgreSQL 18.7 reported effective namespaces in the same SELECT as the
+  existing transaction timestamp expression. The probe observed the order
+  after `SET LOCAL`, its restoration on rollback and a temporary namespace
+  taking precedence. Wiring those observations into completion is still
+  open in T043/T044. [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+- A rolled-back ACL probe with a synthetic role rejected a `CASE`-guarded
+  `current_schemas(true)` projection and left the transaction failed. After
+  rollback to the fixture savepoint, the state-only probe still reported an
+  open transaction. Namespace capture needs error isolation from the
+  transaction-state probe.
+
 ## Completion at the caret and after resize (`012`) - 4 December 2026
 
 - Completion matches the prefix up to the caret and replaces the whole word or

@@ -123,8 +123,10 @@ fn completion_mid_token_matches_the_prefix_and_replaces_the_whole_token() {
 
 #[test]
 fn alias_completion_offers_only_the_alias_relation_columns() {
+    let mut catalog = catalog();
+    catalog.objects.retain(|object| object.schema == "public");
     let sql = "SELECT * FROM orders o WHERE o.";
-    let result = complete(sql, sql.len(), Some(&catalog()));
+    let result = complete(sql, sql.len(), Some(&catalog));
     assert_eq!(result.scope, CompletionScope::QualifiedColumns("o".into()));
     assert_eq!(
         result
@@ -240,6 +242,154 @@ fn quoted_relations_containing_a_dollar_keep_exact_column_lookup() {
         panic!("expected the aliased relation's column: {result:?}");
     };
     assert_eq!(column.label, "lower_only");
+}
+
+#[test]
+fn explicit_column_binding_obeys_case_in_every_part_of_the_relation() {
+    let catalog = CompletionCatalog {
+        objects: Vec::new(),
+        relations: [
+            ("Sales", "Orders", "bound_quoted_both"),
+            ("Sales", "orders", "bound_quoted_schema"),
+            ("sales", "Orders", "bound_quoted_table"),
+            ("sales", "orders", "bound_bare_both"),
+        ]
+        .into_iter()
+        .map(|(schema, name, column)| CatalogRelation {
+            schema: schema.into(),
+            name: name.into(),
+            columns: vec![CatalogColumn {
+                name: column.into(),
+                data_type: "integer".into(),
+            }],
+        })
+        .collect(),
+    };
+
+    for (reference, expected) in [
+        (r#""Sales"."Orders""#, "bound_quoted_both"),
+        (r#""Sales".ORDERS"#, "bound_quoted_schema"),
+        (r#"sales."Orders""#, "bound_quoted_table"),
+        ("SALES.ORDERS", "bound_bare_both"),
+        (
+            r#""sales" /* schema */ . /* relation */ "orders""#,
+            "bound_bare_both",
+        ),
+    ] {
+        for expression in ["Q.bound", "bound"] {
+            let sql = format!(
+                "SELECT * FROM /* source */ {reference} AS /* alias */ q WHERE {expression}"
+            );
+            let result = complete(&sql, sql.len(), Some(&catalog));
+            let [column] = result.candidates.as_slice() else {
+                panic!("{sql}: {result:?}");
+            };
+            assert_eq!(column.kind, CandidateKind::Column, "{sql}");
+            assert_eq!(column.label, expected, "{sql}");
+        }
+    }
+
+    let sql =
+        r#"SELECT * FROM "Sales".orders JOIN sales.orders ON TRUE WHERE "Sales".orders.bound"#;
+    let result = complete(sql, sql.len(), Some(&catalog));
+    let [column] = result.candidates.as_slice() else {
+        panic!("expected the explicitly named relation in the join: {result:?}");
+    };
+    assert_eq!(column.label, "bound_quoted_schema");
+
+    let sql = r#"SELECT * FROM "Sales".orders JOIN sales.orders ON TRUE WHERE orders.bound"#;
+    let result = complete(sql, sql.len(), Some(&catalog));
+    assert_eq!(
+        result.scope,
+        CompletionScope::AmbiguousRelation("orders".into())
+    );
+    assert!(result.candidates.is_empty());
+
+    let sql = r#"SELECT * FROM "Sales".orders AS chosen WHERE "Sales".orders.bound"#;
+    assert!(
+        complete(sql, sql.len(), Some(&catalog))
+            .candidates
+            .is_empty()
+    );
+}
+
+#[test]
+fn duplicate_bare_names_show_a_hint_without_leaking_another_tables_columns() {
+    let catalog = catalog();
+    for (sql, expects_keyword) in [
+        ("SELECT * FROM orders o WHERE o.", false),
+        ("SELECT * FROM orders WHERE or", true),
+    ] {
+        let result = complete(sql, sql.len(), Some(&catalog));
+        assert_eq!(
+            result.scope,
+            CompletionScope::AmbiguousRelation("orders".into())
+        );
+        assert_eq!(result.scope.label(), "qualify orders with its schema");
+        assert!(
+            !result
+                .candidates
+                .iter()
+                .any(|choice| choice.kind == CandidateKind::Column)
+        );
+        assert_eq!(
+            result.candidates.iter().any(|choice| choice.label == "OR"),
+            expects_keyword
+        );
+    }
+}
+
+#[test]
+fn cte_names_shadow_bare_relations_and_use_the_names_postgresql_sees() {
+    let mut catalog = catalog();
+    catalog.objects.retain(|object| object.schema == "public");
+    for definition in [
+        "WITH Orders AS (SELECT 1 AS cte_value)",
+        "WITH Orders ( /* column */ cte_value) AS (SELECT 1)",
+    ] {
+        for expression in ["o.order_", "order_"] {
+            let sql = format!("{definition} SELECT * FROM orders o WHERE {expression}");
+            assert!(
+                complete(&sql, sql.len(), Some(&catalog))
+                    .candidates
+                    .iter()
+                    .all(|choice| choice.kind != CandidateKind::Column),
+                "{sql}"
+            );
+        }
+        let sql = format!("{definition} SELECT * FROM public.orders o WHERE o.order_");
+        let result = complete(&sql, sql.len(), Some(&catalog));
+        assert_eq!(result.candidates[0].label, "order_id", "{sql}");
+
+        let sql = format!("{definition} SELECT * FROM ord");
+        let result = complete(&sql, sql.len(), Some(&catalog));
+        let candidate = result
+            .candidates
+            .iter()
+            .find(|choice| choice.kind == CandidateKind::Cte);
+        assert_eq!(
+            candidate.map(|choice| choice.insert_text.as_str()),
+            Some("\"orders\"")
+        );
+    }
+}
+
+#[test]
+fn a_cte_cannot_shadow_a_relation_outside_its_scope() {
+    let mut catalog = catalog();
+    catalog.objects.retain(|object| object.schema == "public");
+    for sql in [
+        "WITH orders AS (SELECT * FROM orders o WHERE o.order_",
+        "SELECT * FROM orders o JOIN \
+         (WITH orders AS (SELECT 1 AS private_column) SELECT * FROM orders) inner_cte \
+         ON TRUE WHERE o.order_",
+    ] {
+        let result = complete(sql, sql.len(), Some(&catalog));
+        let [column] = result.candidates.as_slice() else {
+            panic!("{sql}: {result:?}");
+        };
+        assert_eq!(column.label, "order_id", "{sql}");
+    }
 }
 
 #[test]

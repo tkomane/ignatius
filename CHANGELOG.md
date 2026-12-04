@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed column completion for quoted table names, schema-qualified references
+  and CTEs. When a bare relation name matches several schemas, completion asks
+  for the schema before offering that relation's columns.
 - Fixed SQL completion when the caret is inside a word or the popup is hidden
   after resizing. Database suggestions use their selected schema. Plain mode
   asks for a list number when several suggestions share the requested name.

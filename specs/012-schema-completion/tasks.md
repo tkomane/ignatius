@@ -189,6 +189,21 @@ explicit rather than per-keystroke.
 
 [Completion verification](../../docs/status.md#completion-at-the-caret-and-after-resize-012---4-december-2026)
 
+- [x] T041 Share exact relation binding between alias-qualified and bare
+  column completion. Verify quoted and folded names, comments, CTE shadowing,
+  and explicit schema-qualified column references.
+- [x] T042 Refuse to guess between same-named relations when binding is
+  ambiguous. Verify the qualification hint and successful explicit selection
+  through the live plain client and the full local gates.
+- [ ] T043 Bind unqualified names using server-observed effective namespace
+  order from the query backend. Preserve metadata isolation and keep
+  observation outside key handling and query outcome handling.
+- [ ] T044 Exercise startup and live path changes, `SET LOCAL` and rollback,
+  and implicit namespace shadowing with distinct disposable relations through
+  the workbench and plain mode.
+
+[Column binding verification](../../docs/status.md#column-completion-follows-the-named-relation-012---4-december-2026)
+
 ## Dependencies and execution order
 
 - T001-T004 are foundational; T007-T010 depend on the pure types and lexer

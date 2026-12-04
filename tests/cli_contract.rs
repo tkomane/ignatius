@@ -2727,6 +2727,159 @@ ROLLBACK;
     }
 
     #[test]
+    fn plain_mode_qualified_case_columns_execute_for_both_folded_schema_table_pairs() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let fixture = tempfile::tempdir().expect("private fixture state");
+        let suffix: String = fixture
+            .path()
+            .file_name()
+            .expect("fixture directory name")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let lower_schema = format!("t041_case_{suffix}");
+        let upper_schema = format!("T041_CASE_{suffix}");
+        let input = format!(
+            r#"BEGIN;
+CREATE SCHEMA "{lower_schema}";
+CREATE SCHEMA "{upper_schema}";
+CREATE TABLE "{lower_schema}"."ChoiceTable" (marker text, lower_pred text);
+CREATE TABLE "{upper_schema}".choicetable (marker text, upper_pred text);
+INSERT INTO "{lower_schema}"."ChoiceTable" VALUES ('lower-marker', 'lower-filter');
+INSERT INTO "{upper_schema}".choicetable VALUES ('upper-marker', 'upper-filter');
+SELECT marker FROM "{lower_schema}"."ChoiceTable" AS chosen WHERE chosen.lower_pre
+\complete
+\use lower_pred
+ = 'lower-filter';
+SELECT marker FROM "{upper_schema}".choicetable AS chosen WHERE chosen.upper_pre
+\complete
+\use upper_pred
+ = 'upper-filter';
+ROLLBACK;
+\q
+"#
+        );
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .env(
+                "IGNATIUS_CONFIG_DIR",
+                fixture.path().join("config").as_path(),
+            )
+            .env("IGNATIUS_DATA_DIR", fixture.path().join("data").as_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write");
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let messages = stderr(&output);
+        assert_eq!(
+            messages.matches("Completion inserted").count(),
+            2,
+            "{messages}"
+        );
+        assert!(
+            messages.contains(&format!("schema {lower_schema}"))
+                && messages.contains(&format!("schema {upper_schema}")),
+            "the printed choices must retain both quoted schema identities: {messages}"
+        );
+        assert!(!messages.contains("Query error"), "{messages}");
+        let data = stdout(&output);
+        assert!(data.contains("lower-marker"), "{data}");
+        assert!(data.contains("upper-marker"), "{data}");
+        assert!(messages.is_ascii(), "{messages:?}");
+        assert!(data.is_ascii(), "{data}");
+    }
+
+    #[test]
+    fn plain_mode_ambiguous_relation_omits_wrong_column_and_requests_schema() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let fixture = tempfile::tempdir().expect("private fixture state");
+        let suffix: String = fixture
+            .path()
+            .file_name()
+            .expect("fixture directory name")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let first_schema = format!("a_t042_{suffix}");
+        let second_schema = format!("b_t042_{suffix}");
+        let input = format!(
+            r#"BEGIN;
+CREATE SCHEMA {first_schema};
+CREATE SCHEMA {second_schema};
+CREATE TABLE {first_schema}.duplicate_relation (marker text, id text, wrong_prefix text);
+CREATE TABLE {second_schema}.duplicate_relation (marker text, id text, right_prefix text);
+INSERT INTO {first_schema}.duplicate_relation VALUES ('wrong-marker', 'a-id', 'wrong-filter');
+INSERT INTO {second_schema}.duplicate_relation VALUES ('right-marker', 'b-id', 'right-filter');
+SET LOCAL search_path = {second_schema}, {first_schema}, public;
+SELECT marker FROM duplicate_relation AS d WHERE d.
+\complete wrong
+id IS NOT NULL;
+SELECT marker FROM {second_schema}.duplicate_relation AS d WHERE d.right_pre
+\complete
+\use right_prefix
+ = 'right-filter';
+ROLLBACK;
+\q
+"#
+        );
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .env(
+                "IGNATIUS_CONFIG_DIR",
+                fixture.path().join("config").as_path(),
+            )
+            .env("IGNATIUS_DATA_DIR", fixture.path().join("data").as_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write");
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let messages = stderr(&output);
+        assert!(
+            messages.contains("qualify duplicate_relation with its schema"),
+            "{messages}"
+        );
+        assert!(!messages.contains("wrong_prefix"), "{messages}");
+        assert!(!messages.contains("Query error"), "{messages}");
+        assert!(messages.contains("Completion inserted"), "{messages}");
+        let data = stdout(&output);
+        assert_eq!(data.matches("right-marker").count(), 2, "{data}");
+        assert!(messages.is_ascii(), "{messages:?}");
+        assert!(data.is_ascii(), "{data}");
+    }
+
+    #[test]
     fn plain_mode_formats_pending_sql_on_the_message_stream_without_running_until_finished() {
         use std::io::Write;
         use std::process::Stdio;

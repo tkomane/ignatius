@@ -8,6 +8,7 @@
 
 use crate::query::highlight::{self, TokenKind};
 use crate::query::identifiers::{quote_identifier, unquoted_identifier_end};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
 
@@ -162,6 +163,8 @@ pub enum CompletionScope {
     Schema(String),
     /// Columns restricted to one relation or alias.
     QualifiedColumns(String),
+    /// A bare relation name identifies more than one schema in the snapshot.
+    AmbiguousRelation(String),
     /// Both useful SQL words and context objects are relevant.
     Mixed,
 }
@@ -176,6 +179,7 @@ impl CompletionScope {
             Self::Columns => "columns in scope".to_owned(),
             Self::Schema(schema) => format!("objects in schema {schema}"),
             Self::QualifiedColumns(name) => format!("columns from {name}"),
+            Self::AmbiguousRelation(name) => format!("qualify {name} with its schema"),
             Self::Mixed => "SQL keywords and objects".to_owned(),
         }
     }
@@ -318,7 +322,11 @@ pub fn complete_with_prefix(
         .iter()
         .rposition(|lexeme| lexeme.kind == LexemeKind::Symbol && lexeme.text == ";")
         .map_or(0, |index| index + 1);
-    let before = before_all[before_start..].to_vec();
+    let before: Vec<_> = before_all[before_start..]
+        .iter()
+        .copied()
+        .filter(|lexeme| !is_comment(lexeme))
+        .collect();
     let refs = relation_refs(&before);
     let ctes = cte_names(&before);
     let (scope, mut candidates) = candidates_for_context(&before, &refs, &ctes, catalog);
@@ -436,27 +444,39 @@ struct SqlIdentifier {
 }
 
 impl SqlIdentifier {
-    fn matches(&self, other: &Self) -> bool {
-        match (self.quoted, other.quoted) {
-            (false, false) => self.text.eq_ignore_ascii_case(&other.text),
-            (true, true) => self.text == other.text,
-            (true, false) => self
-                .text
-                .bytes()
-                .eq(other.text.bytes().map(|byte| byte.to_ascii_lowercase())),
-            (false, true) => other
-                .text
-                .bytes()
-                .eq(self.text.bytes().map(|byte| byte.to_ascii_lowercase())),
+    fn canonical_name(&self) -> Cow<'_, str> {
+        if self.quoted || !self.text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            Cow::Borrowed(&self.text)
+        } else {
+            Cow::Owned(self.text.to_ascii_lowercase())
         }
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.canonical_name() == other.canonical_name()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelationRef {
-    schema: Option<String>,
+    schema: Option<SqlIdentifier>,
     name: Option<SqlIdentifier>,
     alias: Option<SqlIdentifier>,
+}
+
+struct ColumnQualifier {
+    schema: Option<SqlIdentifier>,
+    name: SqlIdentifier,
+    start: usize,
+}
+
+impl ColumnQualifier {
+    fn label(&self) -> String {
+        match &self.schema {
+            Some(schema) => format!("{}.{}", schema.text, self.name.text),
+            None => self.name.text.clone(),
+        }
+    }
 }
 
 fn lexemes(sql: &str) -> Vec<Lexeme> {
@@ -540,16 +560,12 @@ fn relation_refs(lexemes: &[&Lexeme]) -> Vec<RelationRef> {
         // A completed subquery's internal names are no longer in scope. The
         // enclosing FROM or JOIN can still bind its alias independently.
         if symbol_at(lexemes, index) == Some("(")
-            && lexemes[index + 1..]
-                .iter()
-                .find(|lexeme| !is_comment(lexeme))
-                .is_some_and(|lexeme| {
-                    lexeme.kind == LexemeKind::Word
-                        && matches!(
-                            lexeme.text.to_ascii_lowercase().as_str(),
-                            "select" | "with" | "values" | "table"
-                        )
-                })
+            && word_at(lexemes, index + 1).is_some_and(|word| {
+                matches!(
+                    word.to_ascii_lowercase().as_str(),
+                    "select" | "with" | "values" | "table"
+                )
+            })
             && let Some(close) = matching_paren(lexemes, index)
         {
             resume_at = close + 1;
@@ -587,7 +603,7 @@ fn relation_refs(lexemes: &[&Lexeme]) -> Vec<RelationRef> {
         let (schema, name) = if symbol_at(lexemes, cursor) == Some(".") {
             if let Some(second) = identifier_at(lexemes, cursor + 1) {
                 cursor += 2;
-                (Some(first.text), second)
+                (Some(first), second)
             } else {
                 (None, first)
             }
@@ -613,38 +629,65 @@ fn alias_after(lexemes: &[&Lexeme], mut index: usize) -> Option<SqlIdentifier> {
 }
 
 fn cte_names(lexemes: &[&Lexeme]) -> Vec<SqlIdentifier> {
-    let Some(with) = lexemes.iter().position(|lexeme| {
-        lexeme.kind == LexemeKind::Word && lexeme_text(lexeme).eq_ignore_ascii_case("with")
-    }) else {
+    let Some(with) = first_active_with(lexemes) else {
         return Vec::new();
     };
     let mut index = with + 1;
-    if word_at(lexemes, index).is_some_and(|word| word.eq_ignore_ascii_case("recursive")) {
+    let recursive =
+        word_at(lexemes, index).is_some_and(|word| word.eq_ignore_ascii_case("recursive"));
+    if recursive {
         index += 1;
     }
     let mut names = Vec::new();
     while let Some(name) = identifier_at(lexemes, index) {
-        let after_name = index + 1;
+        let mut after_name = index + 1;
+        if symbol_at(lexemes, after_name) == Some("(") {
+            let Some(close) = matching_paren(lexemes, after_name) else {
+                break;
+            };
+            after_name = close + 1;
+        }
         if !word_at(lexemes, after_name).is_some_and(|word| word.eq_ignore_ascii_case("as")) {
             break;
         }
-        names.push(name);
         let Some(open) = (after_name + 1..lexemes.len())
             .find(|candidate| symbol_at(lexemes, *candidate) == Some("("))
         else {
             break;
         };
-        let Some(close) = matching_paren(lexemes, open) else {
+        let close = matching_paren(lexemes, open);
+        if recursive || close.is_some() {
+            names.push(name);
+        }
+        let Some(close) = close else {
             break;
         };
-        let Some(comma) = (close + 1..lexemes.len())
-            .find(|candidate| symbol_at(lexemes, *candidate) == Some(","))
-        else {
+        if symbol_at(lexemes, close + 1) != Some(",") {
             break;
-        };
-        index = comma + 1;
+        }
+        index = close + 2;
     }
     names
+}
+
+fn first_active_with(lexemes: &[&Lexeme]) -> Option<usize> {
+    let mut with = None;
+    let mut outer = Vec::new();
+    for (index, lexeme) in lexemes.iter().enumerate() {
+        match (lexeme.kind, lexeme.text.as_str()) {
+            (LexemeKind::Symbol, "(") => outer.push(with),
+            (LexemeKind::Symbol, ")") => {
+                if let Some(previous) = outer.pop() {
+                    with = previous;
+                }
+            }
+            (LexemeKind::Word, word) if with.is_none() && word.eq_ignore_ascii_case("with") => {
+                with = Some(index);
+            }
+            _ => {}
+        }
+    }
+    with
 }
 
 fn candidates_for_context(
@@ -653,40 +696,9 @@ fn candidates_for_context(
     ctes: &[SqlIdentifier],
     catalog: Option<&CompletionCatalog>,
 ) -> (CompletionScope, Vec<Candidate>) {
-    if let Some((qualifier, index)) = qualifier_before(before) {
-        if let Some(catalog) = catalog {
-            if !qualifier_in_relation_position(&before[..index])
-                && let Some(relation) = relation_for_qualifier(refs, &qualifier)
-            {
-                let candidates = relation
-                    .name
-                    .as_ref()
-                    .filter(|name| {
-                        relation.schema.is_some() || !ctes.iter().any(|cte| cte.matches(name))
-                    })
-                    .and_then(|name| catalog.relation(relation.schema.as_deref(), &name.text))
-                    .map_or_else(Vec::new, |relation| {
-                        columns_for_relation(relation, &qualifier.text)
-                    });
-                return (
-                    CompletionScope::QualifiedColumns(qualifier.text),
-                    candidates,
-                );
-            }
-            let schema = if qualifier.quoted {
-                qualifier.text.clone()
-            } else {
-                qualifier.text.to_ascii_lowercase()
-            };
-            if catalog.has_schema(&schema) {
-                let candidates = objects_in_schema(catalog, &schema);
-                return (CompletionScope::Schema(qualifier.text), candidates);
-            }
-        }
-        return (
-            CompletionScope::QualifiedColumns(qualifier.text),
-            Vec::new(),
-        );
+    if let Some(qualifier) = qualifier_before(before) {
+        let relation_position = qualifier_in_relation_position(&before[..qualifier.start]);
+        return candidates_for_qualifier(qualifier, relation_position, refs, ctes, catalog);
     }
 
     let relation_position = last_context_keyword(before).is_some_and(|keyword| {
@@ -700,7 +712,7 @@ fn candidates_for_context(
         let mut candidates = catalog.map_or_else(Vec::new, relation_objects);
         candidates.extend(ctes.iter().map(|name| Candidate {
             label: name.text.clone(),
-            insert_text: quote_identifier(&name.text),
+            insert_text: quote_identifier(&name.canonical_name()),
             kind: CandidateKind::Cte,
             schema: None,
             source: None,
@@ -713,69 +725,103 @@ fn candidates_for_context(
     }
 
     let mut candidates = Vec::new();
+    let mut ambiguous = None;
     if let Some(catalog) = catalog {
         for relation_ref in refs {
-            let Some(name) = &relation_ref.name else {
-                continue;
-            };
-            let relation = catalog
-                .relation(relation_ref.schema.as_deref(), &name.text)
-                .or_else(|| {
-                    relation_ref
-                        .schema
-                        .is_none()
-                        .then(|| catalog.relations_named(&name.text))
-                        .and_then(|relations| relations.into_iter().next())
-                });
-            if let Some(relation) = relation {
-                let source = relation_ref
-                    .alias
-                    .as_ref()
-                    .map_or(name.text.as_str(), |alias| alias.text.as_str())
-                    .to_owned();
-                candidates.extend(relation.columns.iter().map(|column| Candidate {
-                    label: column.name.clone(),
-                    insert_text: quote_identifier(&column.name),
-                    kind: CandidateKind::Column,
-                    schema: Some(relation.schema.clone()),
-                    source: Some(source.clone()),
-                    detail: Some(column.data_type.clone()),
-                }));
+            match bind_relation(catalog, relation_ref, ctes) {
+                RelationBinding::Bound(relation) => {
+                    let source = relation_ref
+                        .alias
+                        .as_ref()
+                        .or(relation_ref.name.as_ref())
+                        .map_or(relation.name.as_str(), |name| name.text.as_str());
+                    candidates.extend(columns_for_relation(relation, source));
+                }
+                RelationBinding::Ambiguous(name) => {
+                    ambiguous.get_or_insert(name);
+                }
+                RelationBinding::Unavailable => {}
             }
         }
     }
-    candidates.extend(keyword_candidates());
-    let scope = if candidates
-        .iter()
-        .any(|candidate| candidate.kind == CandidateKind::Column)
-    {
-        CompletionScope::Columns
-    } else {
-        CompletionScope::Mixed
+    let scope = match ambiguous {
+        Some(name) => CompletionScope::AmbiguousRelation(name),
+        None if candidates.is_empty() => CompletionScope::Mixed,
+        None => CompletionScope::Columns,
     };
+    candidates.extend(keyword_candidates());
     (scope, candidates)
 }
 
-fn qualifier_before(before: &[&Lexeme]) -> Option<(SqlIdentifier, usize)> {
-    let mut preceding = before
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, lexeme)| !is_comment(lexeme));
-    let (_, dot) = preceding.next()?;
-    if dot.kind != LexemeKind::Symbol || dot.text != "." {
+fn candidates_for_qualifier(
+    qualifier: ColumnQualifier,
+    relation_position: bool,
+    refs: &[RelationRef],
+    ctes: &[SqlIdentifier],
+    catalog: Option<&CompletionCatalog>,
+) -> (CompletionScope, Vec<Candidate>) {
+    let label = qualifier.label();
+    let scope = CompletionScope::QualifiedColumns(label.clone());
+    if !relation_position {
+        match (relation_for_qualifier(refs, &qualifier), catalog) {
+            (QualifierMatch::Ambiguous, _) => {
+                let name = qualifier.name.canonical_name().into_owned();
+                return (CompletionScope::AmbiguousRelation(name), Vec::new());
+            }
+            (QualifierMatch::Relation(relation), Some(catalog)) => {
+                return match bind_relation(catalog, relation, ctes) {
+                    RelationBinding::Bound(relation)
+                        if qualifier.schema.as_ref().is_none_or(|schema| {
+                            relation.schema == schema.canonical_name().as_ref()
+                        }) =>
+                    {
+                        (scope, columns_for_relation(relation, &label).collect())
+                    }
+                    RelationBinding::Ambiguous(name) => {
+                        (CompletionScope::AmbiguousRelation(name), Vec::new())
+                    }
+                    _ => (scope, Vec::new()),
+                };
+            }
+            _ => {}
+        }
+    }
+    if let Some(catalog) = catalog
+        && (relation_position || qualifier.schema.is_none())
+    {
+        let schema = qualifier.name.canonical_name();
+        if catalog.has_schema(&schema) {
+            let candidates = objects_in_schema(catalog, &schema);
+            return (CompletionScope::Schema(qualifier.name.text), candidates);
+        }
+    }
+    (scope, Vec::new())
+}
+
+fn qualifier_before(before: &[&Lexeme]) -> Option<ColumnQualifier> {
+    let (name, index) = identifier_before_dot(before)?;
+    let (schema, start) = match identifier_before_dot(&before[..index]) {
+        Some((schema, start)) => (Some(schema), start),
+        None => (None, index),
+    };
+    Some(ColumnQualifier {
+        schema,
+        name,
+        start,
+    })
+}
+
+fn identifier_before_dot(lexemes: &[&Lexeme]) -> Option<(SqlIdentifier, usize)> {
+    let dot = lexemes.len().checked_sub(1)?;
+    if symbol_at(lexemes, dot) != Some(".") {
         return None;
     }
-    let (index, _) = preceding.next()?;
-    identifier_at(before, index).map(|name| (name, index))
+    let index = dot.checked_sub(1)?;
+    identifier_at(lexemes, index).map(|name| (name, index))
 }
 
 fn qualifier_in_relation_position(before: &[&Lexeme]) -> bool {
-    let mut preceding = before
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, lexeme)| !is_comment(lexeme));
+    let mut preceding = before.iter().enumerate().rev();
     let position = match preceding.next() {
         Some((_, lexeme))
             if lexeme.kind == LexemeKind::Word
@@ -829,17 +875,98 @@ fn comma_in_from_list(before: &[&Lexeme]) -> bool {
     false
 }
 
+enum QualifierMatch<'a> {
+    Relation(&'a RelationRef),
+    Ambiguous,
+    Missing,
+}
+
 fn relation_for_qualifier<'a>(
     refs: &'a [RelationRef],
-    qualifier: &SqlIdentifier,
-) -> Option<&'a RelationRef> {
-    refs.iter().rev().find(|relation| {
+    qualifier: &ColumnQualifier,
+) -> QualifierMatch<'a> {
+    if let Some(schema) = &qualifier.schema {
+        let mut unaliased = refs.iter().rev().filter(|relation| {
+            relation.alias.is_none()
+                && relation
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.matches(&qualifier.name))
+        });
+        return unaliased
+            .clone()
+            .find(|relation| {
+                relation
+                    .schema
+                    .as_ref()
+                    .is_some_and(|declared| declared.matches(schema))
+            })
+            .or_else(|| unaliased.find(|relation| relation.schema.is_none()))
+            .map_or(QualifierMatch::Missing, QualifierMatch::Relation);
+    }
+    let mut matching = refs.iter().rev().filter(|relation| {
         relation
             .alias
             .as_ref()
             .or(relation.name.as_ref())
-            .is_some_and(|name| name.matches(qualifier))
-    })
+            .is_some_and(|name| name.matches(&qualifier.name))
+    });
+    let Some(relation) = matching.next() else {
+        return QualifierMatch::Missing;
+    };
+    if relation.alias.is_none() && matching.any(|candidate| candidate.alias.is_none()) {
+        return QualifierMatch::Ambiguous;
+    }
+    QualifierMatch::Relation(relation)
+}
+
+enum RelationBinding<'a> {
+    Bound(&'a CatalogRelation),
+    Ambiguous(String),
+    Unavailable,
+}
+
+fn bind_relation<'a>(
+    catalog: &'a CompletionCatalog,
+    relation: &RelationRef,
+    ctes: &[SqlIdentifier],
+) -> RelationBinding<'a> {
+    let Some(name) = &relation.name else {
+        return RelationBinding::Unavailable;
+    };
+    if relation.schema.is_none() && ctes.iter().any(|cte| cte.matches(name)) {
+        return RelationBinding::Unavailable;
+    }
+
+    let name = name.canonical_name();
+    let mut relations = catalog
+        .relations
+        .iter()
+        .filter(|relation| relation.name == name.as_ref());
+    if let Some(schema) = &relation.schema {
+        let schema = schema.canonical_name();
+        return relations
+            .find(|relation| relation.schema == schema.as_ref())
+            .map_or(RelationBinding::Unavailable, RelationBinding::Bound);
+    }
+
+    // The object list can reveal a competing identity even when it has no
+    // column rows or this role cannot read it.
+    let first_relation = relations.next();
+    let mut schemas = first_relation
+        .into_iter()
+        .chain(relations)
+        .map(|relation| relation.schema.as_str())
+        .chain(catalog.objects.iter().filter_map(|object| {
+            (object.kind != CatalogObjectKind::Function && object.name == name.as_ref())
+                .then_some(object.schema.as_str())
+        }));
+    if let Some(first_schema) = schemas.next()
+        && schemas.any(|schema| schema != first_schema)
+    {
+        return RelationBinding::Ambiguous(name.to_string());
+    }
+    first_relation.map_or(RelationBinding::Unavailable, RelationBinding::Bound)
 }
 
 fn objects_in_schema(catalog: &CompletionCatalog, schema: &str) -> Vec<Candidate> {
@@ -881,19 +1008,18 @@ fn object_candidate(object: &CatalogObject, include_schema: bool) -> Candidate {
     }
 }
 
-fn columns_for_relation(relation: &CatalogRelation, source: &str) -> Vec<Candidate> {
-    relation
-        .columns
-        .iter()
-        .map(|column| Candidate {
-            label: column.name.clone(),
-            insert_text: quote_identifier(&column.name),
-            kind: CandidateKind::Column,
-            schema: Some(relation.schema.clone()),
-            source: Some(source.to_owned()),
-            detail: Some(column.data_type.clone()),
-        })
-        .collect()
+fn columns_for_relation<'a>(
+    relation: &'a CatalogRelation,
+    source: &'a str,
+) -> impl Iterator<Item = Candidate> + 'a {
+    relation.columns.iter().map(move |column| Candidate {
+        label: column.name.clone(),
+        insert_text: quote_identifier(&column.name),
+        kind: CandidateKind::Column,
+        schema: Some(relation.schema.clone()),
+        source: Some(source.to_owned()),
+        detail: Some(column.data_type.clone()),
+    })
 }
 
 fn keyword_candidates() -> Vec<Candidate> {
