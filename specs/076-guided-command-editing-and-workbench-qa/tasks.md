@@ -55,6 +55,9 @@
 - [x] T024 Distinguish similar filenames when opening saved queries in a
   40x8 workbench. Verify compact ASCII and Unicode rendering, exact open
   identity, and preservation of the earlier draft.
+- [x] T025 Keep the active Close key visible in Prepare at 40x8. Verify a shorter
+  configured alias, a long border fallback, a footer notice and no-match
+  filtering. Press the advertised keys and confirm the draft survives.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -72,3 +75,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Editor Save default verification](../../docs/status.md#save-defaults-in-the-editor-076-t022---4-december-2026)
 [Named prompt key verification](../../docs/status.md#named-prompt-keys-076-t023---4-december-2026)
 [Compact saved-query verification](../../docs/status.md#compact-saved-query-choices-076-t024---4-december-2026)
+[Prepare dismissal verification](../../docs/status.md#prepare-dismissal-at-40x8-076-t025---4-december-2026)

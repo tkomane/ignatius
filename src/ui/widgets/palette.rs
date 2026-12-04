@@ -1,5 +1,6 @@
 use super::{
     Region, hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
+    painted_width,
 };
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
@@ -1017,12 +1018,15 @@ pub(crate) fn render_palette(
         return;
     }
 
+    let preparing_psql = palette.purpose == Purpose::PreparePsql;
+    if preparing_psql && !footer_keys.close {
+        render_prepare_close(palette_area, keymap, theme, buf);
+    }
     let show_preview =
         palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS && inner.width >= 56;
     let compact_open = palette.purpose == Purpose::SavedQueries && !show_preview;
 
     let matches = palette.matches();
-    let preparing_psql = palette.purpose == Purpose::PreparePsql;
     let selected = matches.get(palette.selected.min(matches.len().saturating_sub(1)));
     let saved_action_key = if saved_close.is_some() {
         let label = selected.and_then(|entry| match &entry.command {
@@ -1367,11 +1371,45 @@ fn guided_key_line(
     theme: &Theme,
 ) -> Option<Line<'static>> {
     let (key, _) = keymap.contextual_hint(action)?;
-    Some(Line::from(vec![
+    Some(guided_key_caption(&key, label, theme))
+}
+
+fn guided_key_caption(key: &str, label: &str, theme: &Theme) -> Line<'static> {
+    Line::from(vec![
         Span::raw(" "),
         Span::styled(format!("[{key}]"), theme.keycap(Token::Focus)),
         Span::raw(format!(" {label}")),
-    ]))
+    ])
+}
+
+fn render_prepare_close(frame: Rect, keymap: &Keymap, theme: &Theme, buf: &mut Buffer) {
+    let width = frame.width.saturating_sub(2);
+    let label = "Close";
+    let caption_width = |line: &Line<'_>| {
+        line.spans
+            .iter()
+            .map(|span| painted_width(&span.content))
+            .sum::<usize>()
+    };
+    let Some((key, _)) = keymap.fitting_shortcut_hint(&Action::Dismiss, |key, _| {
+        caption_width(&guided_key_caption(key, label, theme)) <= usize::from(width)
+    }) else {
+        return;
+    };
+    let line = guided_key_caption(&key, label, theme);
+    let strip = Rect::new(
+        frame.x.saturating_add(1),
+        frame.bottom().saturating_sub(1),
+        u16::try_from(caption_width(&line)).unwrap_or(width),
+        1,
+    );
+    Paragraph::new(line)
+        .style(
+            theme
+                .surface(Token::SurfaceOverlay)
+                .patch(theme.style(Token::Text)),
+        )
+        .render(strip, buf);
 }
 
 fn render_saved_removal_close(

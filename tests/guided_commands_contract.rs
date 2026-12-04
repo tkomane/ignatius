@@ -638,6 +638,54 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
 }
 
 #[test]
+fn keyboard_only_compact_prepare_keeps_its_configured_close_available() {
+    const SIZE: (usize, usize) = (40, 8);
+    const ORIGINAL: &str = "SELECT 1;";
+    const DRAFT: &str = "/* draft */ SELECT 1;";
+    const DRAFT_ROW: &str = "| 1 |/* draft */ SELECT 1;";
+
+    for (dismiss, close, close_input) in [
+        (
+            r#"["ctrl+alt+shift+backspace", "ctrl+e"]"#,
+            "Ctrl+E Close",
+            b"\x05".as_slice(),
+        ),
+        (
+            r#""ctrl+alt+shift+page-down""#,
+            "[Ctrl+Alt+Shift+PageDown] Close",
+            b"\x1b[6;8~".as_slice(),
+        ),
+    ] {
+        let config =
+            format!("[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = {dismiss}\n");
+        let root = TempDir::new().unwrap();
+        let mut pty = Workbench::with_sql_and_config(root.path(), ORIGINAL, &config);
+        pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+        pty.send(b"\x1b[1;5H"); // Ctrl+Home
+        pty.send(b"/* draft */ ");
+        pty.expect_screen(&[DRAFT, "line 1, column 13"], &[]);
+        pty.resize("40", "8");
+        pty.expect_screen_at(SIZE, &[DRAFT_ROW], &[]);
+
+        pty.choose_action_at(SIZE, "Prepare psql command");
+        pty.expect_screen_at(SIZE, &["Prepare psql command", "[Enter] Stage", close], &[]);
+        pty.send(b"definitely-no-psql-command");
+        pty.expect_screen_at(
+            SIZE,
+            &["No psql command matches that.", close],
+            &["[Enter] Stage"],
+        );
+        pty.send(close_input);
+        pty.expect_screen_at(
+            SIZE,
+            &[DRAFT_ROW, "line 1, column 13"],
+            &["Prepare psql command", "[Enter] Stage", close],
+        );
+        pty.quit_with_mouse(false);
+    }
+}
+
+#[test]
 fn keyboard_only_compact_palette_entry_uses_the_configured_binding() {
     const CONFIG: &str =
         "[ui]\ncompletion = false\nmouse = false\n[keys]\nopen-palette = \"ctrl+e\"\n";

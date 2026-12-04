@@ -32,6 +32,11 @@
    **Remove command**, and **Keep**. Share editor and destination checks
    between the display and the edit. Keep the remove key with the final review
    rows, and leave the footer to show navigation and dismissal in these panels.
+   Resolve a fitting Prepare dismissal alias when reserving footer space and
+   when drawing the hint. If the footer omits Close, use the Prepare bottom
+   border for the full binding. Measure the keyboard cue and search path in
+   rendered cells. Keep the search, destination, Stage and pointer control in
+   their existing rows. Verify both remaps and an occupied footer.
    In the idle keyboard-only workbench, budget for one complete Palette pair
    before the search path and ordinary hints. Resolve fitting configured keys
    and verify the chord continuation through the keymap. Count the pair toward

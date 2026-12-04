@@ -34,11 +34,19 @@ use crate::query::value::display_width;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::{LayoutMode, Presentation, layout_mode, pane_geometry};
 use crate::ui::theme::Token;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Widget};
+
+/// Counts the cells Ratatui paints for a span of text.
+pub(crate) fn painted_width(text: &str) -> usize {
+    let span = Span::raw(text);
+    span.styled_graphemes(Style::default())
+        .map(|grapheme| usize::from(grapheme.symbol.cell_width()))
+        .sum()
+}
 
 /// A visible text cursor that belongs to the selected glyph tier.
 pub(crate) fn input_cursor(presentation: &Presentation) -> &'static str {
