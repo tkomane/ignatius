@@ -64,6 +64,9 @@
 - [x] T027 Keep the filter in focus when Enter has no choice in Prepare,
   Saved Queries and Remove Saved Query. Verify filter recovery, the selected
   action and the original draft at 40x8, plus an in-flight library listing.
+- [x] T028 Recover idle workbench geometry when the resize notification is
+  missing. Verify compact, too-small and restored layouts without key input,
+  and preserve the existing resize checks for queued events.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -84,3 +87,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Prepare dismissal verification](../../docs/status.md#prepare-dismissal-at-40x8-076-t025---4-december-2026)
 [Complete removal review verification](../../docs/status.md#complete-removal-reviews-076-t026---4-december-2026)
 [Empty picker focus verification](../../docs/status.md#empty-guided-picker-focus-076-t027---5-december-2026)
+[Idle viewport recovery verification](../../docs/status.md#idle-viewport-recovery-076-t028---5-december-2026)

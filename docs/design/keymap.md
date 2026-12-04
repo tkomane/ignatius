@@ -432,6 +432,8 @@ or click **Keep** to close the review with the directive in place.
 The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's
 **Undo** entry restores the directive and caret. Below 40x8, the palette pauses
 on the resize warning. The configured dismissal and quit keys still work.
+The idle workbench refreshes the layout from the current dimensions if a
+terminal resize notification is missed.
 Removal reviews wrap at terminal cell boundaries. Graphemes with no visible
 cells or wider than a review row appear as Unicode escapes.
 

@@ -28,6 +28,9 @@
    dedicated removal review gestures and draw the palette after a resize before applying
    pointer input at the new geometry. Suspend palette drawing and selection
    below the existing workbench minimum so the resize warning remains visible.
+   Check the actual terminal size on the existing idle notice tick when the
+   event queue is empty. Reuse the normal draw's resize transition and
+   retain the ordinary notice redraw and input geometry checks.
    Give mouse users a workbench header entry and a title control to leave the
    palette. Share their rectangles between drawing and hit testing, preserve
    compact safety labels, and refresh the frame before using resized input.

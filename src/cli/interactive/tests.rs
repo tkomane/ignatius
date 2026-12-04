@@ -549,6 +549,47 @@ fn runtime_geometry_first_frame_synchronizes_model_with_the_actual_buffer() {
 }
 
 #[test]
+fn runtime_geometry_idle_tick_recovers_a_missed_resize_after_queued_input() {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 32))
+        .expect("owned in-memory terminal");
+    let mut model = Model::new(100);
+    model.mouse_enabled = true;
+    model.editor.set_text("SELECT 1;");
+    model.editor.set_cursor(7);
+    let draft = model.editor_submission(None);
+    let keymap = Keymap::new();
+    let (send, mut messages) = mpsc::unbounded_channel();
+    draw(&mut terminal, &mut model, &keymap).unwrap();
+    let initial_frame = terminal.get_frame().count();
+
+    refresh_idle_frame(&mut terminal, &mut model, &keymap, &messages, false).unwrap();
+    assert_eq!(terminal.get_frame().count(), initial_frame);
+
+    terminal.backend_mut().resize(40, 8);
+    send.send(Message::Action(crate::app::Action::Activate))
+        .unwrap();
+    refresh_idle_frame(&mut terminal, &mut model, &keymap, &messages, false).unwrap();
+    assert_eq!(model.size, (120, 32));
+    assert_eq!(terminal.get_frame().count(), initial_frame);
+    assert!(matches!(
+        messages.try_recv(),
+        Ok(Message::Action(crate::app::Action::Activate))
+    ));
+
+    refresh_idle_frame(&mut terminal, &mut model, &keymap, &messages, false).unwrap();
+    assert_eq!(model.size, (40, 8));
+    assert_eq!(terminal.get_frame().count(), initial_frame + 1);
+    let frame = layout::buffer_to_string(terminal.backend().buffer());
+    assert!(frame.contains("[Menu]"), "{frame}");
+    assert_eq!(model.editor_submission(None), draft);
+    assert_eq!(model.editor.text(), "SELECT 1;");
+    assert_eq!(model.editor.cursor(), 7);
+
+    refresh_idle_frame(&mut terminal, &mut model, &keymap, &messages, true).unwrap();
+    assert_eq!(terminal.get_frame().count(), initial_frame + 2);
+}
+
+#[test]
 fn runtime_geometry_input_observes_backend_changes_without_a_resize_message() {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8))
         .expect("owned in-memory terminal");

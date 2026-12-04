@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Recover the idle workbench layout when a terminal resize notification is
+  missed.
 - Keep the filter active when Enter has no match in Prepare, Saved Queries
   or Remove Saved Query, so the user can correct the search.
 - Fixed Unicode clipping in command, saved-query and snippet removal
