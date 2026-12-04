@@ -21,9 +21,12 @@ use crate::app::model::{
     PasteNotice, PendingUpdate, QueryPhase, SubmissionSource, UpdateCandidate, UpdateLookup,
     UpdatePrompt,
 };
+use crate::platform::ReviewedRemoval;
 use crate::query::error_location::{self, StatementSource};
 use crate::query::result::ExecutionStatus;
 use crate::query::statements;
+
+const FILE_CHANGED_REVIEW_NOTE: &str = "File changed. Reopen.";
 
 /// Applies a message to the model and returns the effects to perform.
 ///
@@ -724,14 +727,25 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             result,
         } => {
             if let Some(state) = finish_snippet_request(model, request) {
-                state.status_message = Some(match *result {
-                    Ok(_) => {
+                match *result {
+                    Ok(ReviewedRemoval::Moved(_)) => {
                         state.library.snippets.retain(|snippet| snippet.id != id);
                         state.library.move_selection(0);
-                        format!("Moved '{id}' to recovery. Rename its .removed sibling to restore.")
+                        state.status_message = Some(format!(
+                            "Moved '{id}' to recovery. Rename its .removed sibling to restore."
+                        ));
                     }
-                    Err(error) => error.headline,
-                });
+                    Ok(ReviewedRemoval::Changed) => {
+                        state.status_message = Some(FILE_CHANGED_REVIEW_NOTE.to_owned());
+                    }
+                    Err(error) => {
+                        state.status_message = Some(error.headline.clone());
+                        // An unresolved recovery includes both paths in the diagnostic details.
+                        if !error.technical.is_empty() {
+                            model.error = Some(error);
+                        }
+                    }
+                }
             }
             Vec::new()
         }
@@ -6418,23 +6432,28 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
         model.snippet_library = Some(state);
         return Vec::new();
     }
-    if let Some((id, path)) = state.pending_remove.take() {
+    if let Some(review) = state.pending_remove.take() {
         let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
         let effects = match action {
             Action::Activate
-                if crate::ui::widgets::overlays::snippet_removal_visible(area, &id) =>
+                if crate::ui::widgets::overlays::snippet_removal_visible(area, &review.id) =>
             {
                 let request = next_snippet_request(model);
                 state.pending_io = Some(request);
                 state.status_message = Some("Moving snippet to recovery".to_owned());
-                vec![Effect::RemoveSnippet { request, id, path }]
+                vec![Effect::RemoveSnippet {
+                    request,
+                    id: review.id,
+                    path: review.path,
+                    version: review.version,
+                }]
             }
             Action::Dismiss => {
                 state.status_message = Some("Snippet kept".to_owned());
                 Vec::new()
             }
             _ => {
-                state.pending_remove = Some((id, path));
+                state.pending_remove = Some(review);
                 Vec::new()
             }
         };
@@ -6513,9 +6532,17 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 if selected.is_builtin {
                     state.status_message = Some("Cannot delete built-in snippet".into());
                 } else if let Some(path) = &selected.path {
-                    let id = selected.id.clone();
-                    state.status_message = None;
-                    state.pending_remove = Some((id, path.clone()));
+                    if let Some(version) = selected.version {
+                        state.status_message = None;
+                        state.pending_remove = Some(crate::app::model::PendingSnippetRemoval {
+                            id: selected.id.clone(),
+                            path: path.clone(),
+                            version,
+                        });
+                    } else {
+                        state.status_message =
+                            Some("Could not verify the snippet. Reopen the library.".into());
+                    }
                 } else {
                     state.status_message = Some("This snippet has no saved file".into());
                 }
@@ -9547,13 +9574,23 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     guided_commands::apply(model, source, edit);
                     Vec::new()
                 }
-                Some(crate::app::palette::PaletteCommand::ReviewSavedRemoval { name, path }) => {
-                    saved_queries::review_removal(model, name, path);
+                Some(crate::app::palette::PaletteCommand::ReviewSavedRemoval {
+                    name,
+                    path,
+                    version,
+                }) => {
+                    saved_queries::review_removal(model, name, path, version);
                     Vec::new()
                 }
-                Some(crate::app::palette::PaletteCommand::RemoveSavedQuery { name, path }) => {
-                    vec![Effect::RemoveSavedQuery { name, path }]
-                }
+                Some(crate::app::palette::PaletteCommand::RemoveSavedQuery {
+                    name,
+                    path,
+                    version,
+                }) => vec![Effect::RemoveSavedQuery {
+                    name,
+                    path,
+                    version,
+                }],
                 Some(crate::app::palette::PaletteCommand::KeepSavedQuery) => Vec::new(),
                 Some(crate::app::palette::PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);

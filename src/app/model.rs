@@ -1924,12 +1924,23 @@ impl SyntheticSeedState {
 pub struct SnippetLibraryState {
     /// Pure snippet library holding built-in and user-loaded snippets.
     pub library: crate::snippet::SnippetLibrary,
-    /// Exact snippet ID and path selected for removal.
-    pub pending_remove: Option<(String, std::path::PathBuf)>,
+    /// Exact snippet selected for removal.
+    pub pending_remove: Option<PendingSnippetRemoval>,
     /// Pending filesystem request owned by this overlay.
     pub pending_io: Option<u64>,
     /// Status or notification message shown in footer.
     pub status_message: Option<String>,
+}
+
+/// The file version selected in a snippet removal review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSnippetRemoval {
+    /// Snippet ID shown by the review.
+    pub id: String,
+    /// Source path shown by the review.
+    pub path: std::path::PathBuf,
+    /// Contents of the file that supplied the displayed snippet.
+    pub version: crate::platform::FileVersion,
 }
 
 impl Default for SnippetLibraryState {

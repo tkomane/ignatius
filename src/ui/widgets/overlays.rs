@@ -7459,9 +7459,9 @@ pub(crate) fn render_snippet_library(
         return;
     }
 
-    if let Some((id, _)) = &state.pending_remove {
+    if let Some(review) = &state.pending_remove {
         let keep = action_key_label(keymap, &Action::Dismiss);
-        let lines = if let Some(target) = snippet_removal_lines(area, id) {
+        let lines = if let Some(target) = snippet_removal_lines(area, &review.id) {
             let move_key = action_key_label(keymap, &Action::Activate);
             let mut lines = target
                 .into_iter()
@@ -7491,21 +7491,16 @@ pub(crate) fn render_snippet_library(
         return;
     }
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main split workspace
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkeys
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let body_area = chunks[2];
-    let status_area = chunks[3];
-    let footer_area = chunks[4];
+    let short = inner.height < 10;
+    // Keep one row for a storage outcome even in the smallest usable window.
+    let [capsule_area, _, body_area, status_area, footer_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(u16::from(!short)),
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(!short || state.status_message.is_some())),
+        Constraint::Length(u16::from(!short)),
+    ])
+    .areas(inner);
 
     let filtered = state.library.filtered_snippets();
     let total_count = state.library.total_count();

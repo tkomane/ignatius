@@ -16,9 +16,18 @@
    removed span as part of the existing undoable edit.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
-   replacing a file. Guard the removal effect with both reviewed name and path,
-   then publish the moved sibling without replacement. Bubble listing and
-   write failures. Skip, cancel, and stale selections have zero file effects.
+   replacing a file. Bind removal to the reviewed name, path and a fingerprint
+   of the exact bytes read for the listing. Recheck the bytes at confirmation,
+   publish the sibling without replacement and verify the recovered bytes. If
+   that last check fails, try to restore the original name without replacing
+   an entry that arrived concurrently. Report both paths when restore fails.
+   Read the current version through a regular file handle with a fixed memory
+   buffer. Keep fingerprints out of machine output. A stale review gets a
+   transient notice, leaving query results and diagnostics available. Keep the
+   notice visible at the minimum usable viewport. Failures that require
+   recovery inspection carry both paths in the diagnostic details.
+   Preserve the query size limit, readable non-UTF-8 entries and the existing
+   snippet format.
    Wrap the exact filename in each removal review. A viewport without room
    for the target withholds acceptance. Enter that observes a new viewport
    draws the new review before accepting the next activation.

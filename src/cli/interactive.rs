@@ -1556,9 +1556,9 @@ async fn event_loop(
                     let result = Box::new(library.load(&name));
                     let _ = tx.send(Message::QueryLoaded { name, source, result });
                 }
-                Effect::RemoveSavedQuery { name, path } => {
+                Effect::RemoveSavedQuery { name, path, version } => {
                     let _ = tx.send(Message::QueryRemoved(Box::new(
-                        library.remove_reviewed(&name, &path),
+                        library.remove_reviewed(&name, &path, version),
                     )));
                 }
                 Effect::ListSnippets(request) => {
@@ -1570,9 +1570,25 @@ async fn event_loop(
                     let result = crate::snippet::capture_editor(&paths.config_dir.join("snippets"), &sql);
                     let _ = tx.send(Message::SnippetCaptured { request, result: Box::new(result) });
                 }
-                Effect::RemoveSnippet { request, id, path } => {
-                    let result = crate::snippet::remove_reviewed(&paths.config_dir.join("snippets"), &id, &path);
-                    let _ = tx.send(Message::SnippetRemoved { request, id, result: Box::new(result) });
+                Effect::RemoveSnippet { request, id, path, version } => {
+                    let directory = paths.config_dir.join("snippets");
+                    let reviewed_id = id.clone();
+                    let removal = tokio::task::spawn_blocking(move || {
+                        crate::snippet::remove_reviewed(&directory, &reviewed_id, &path, version)
+                    });
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = removal.await.unwrap_or_else(|error| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "Could not complete the snippet move.",
+                                "removing a user snippet",
+                            )
+                            .likely_cause(error.to_string())
+                            .next_action("check the original file and its .removed sibling before retrying"))
+                        });
+                        let _ = tx.send(Message::SnippetRemoved { request, id, result: Box::new(result) });
+                    });
                 }
                 Effect::LoadHistory => {
                     let _ = tx.send(Message::HistoryLoaded(

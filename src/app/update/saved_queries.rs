@@ -1,10 +1,11 @@
 //! Saved SQL picker, editor identity and recoverable local removal.
 
-use super::{clear_find_replace, edit_editor, guided_commands};
+use super::{FILE_CHANGED_REVIEW_NOTE, clear_find_replace, edit_editor, guided_commands};
 use crate::app::message::Effect;
 use crate::app::model::{Focus, Model, SubmissionSource};
 use crate::app::palette::{Palette, PaletteCommand, PaletteEntry, Purpose};
-use crate::diagnostics::{Diagnostic, redact_text};
+use crate::diagnostics::{Diagnostic, DiagnosticKind, redact_text};
+use crate::platform::{FileVersion, ReviewedRemoval};
 use crate::queries::SavedQuery;
 use crate::query::result::Notice;
 use crate::query::value::sanitize_for_display;
@@ -123,7 +124,23 @@ pub(super) fn finish_open(
     }
 }
 
-pub(super) fn review_removal(model: &mut Model, name: String, path: PathBuf) {
+pub(super) fn review_removal(
+    model: &mut Model,
+    name: String,
+    path: PathBuf,
+    version: Option<FileVersion>,
+) {
+    let Some(version) = version else {
+        model.error = Some(
+            Diagnostic::new(
+                DiagnosticKind::Usage,
+                "Could not verify the saved query.",
+                "reviewing a saved query for removal",
+            )
+            .next_action("check that the file can be read, then reopen Saved Queries"),
+        );
+        return;
+    };
     let safe_name = sanitize_for_display(&redact_text(&name));
     let leaf = path
         .file_name()
@@ -145,7 +162,11 @@ pub(super) fn review_removal(model: &mut Model, name: String, path: PathBuf) {
             label: format!("Remove {safe_name}"),
             detail: format!("Move {file} to its .removed sibling"),
             group: "Remove",
-            command: PaletteCommand::RemoveSavedQuery { name, path },
+            command: PaletteCommand::RemoveSavedQuery {
+                name,
+                path,
+                version,
+            },
         },
     ]);
     palette.purpose = Purpose::ConfirmSavedRemoval;
@@ -153,13 +174,16 @@ pub(super) fn review_removal(model: &mut Model, name: String, path: PathBuf) {
     model.palette = Some(palette);
 }
 
-pub(super) fn finish_removal(model: &mut Model, result: Result<PathBuf, Diagnostic>) {
+pub(super) fn finish_removal(model: &mut Model, result: Result<ReviewedRemoval, Diagnostic>) {
     match result {
-        Ok(path) => {
+        Ok(ReviewedRemoval::Moved(path)) => {
             let file = sanitize_for_display(&redact_text(&path.display().to_string()));
             model.buffer_notice = Some(format!(
                 "Saved query moved to {file}. Rename it back to restore."
             ));
+        }
+        Ok(ReviewedRemoval::Changed) => {
+            model.buffer_notice = Some(FILE_CHANGED_REVIEW_NOTE.to_owned());
         }
         Err(error) => model.error = Some(error),
     }

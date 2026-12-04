@@ -150,11 +150,9 @@ fn relisting_a_capture_preserves_its_entire_sql_suffix() {
         "$payload$ AS text;\r\n\r\n"
     );
     let captured = capture_editor(directory.path(), sql).expect("capture exact SQL");
-    fs::write(
-        directory.path().join("manual.sql"),
-        "-- Title: Older note\n\nSELECT 1;\n",
-    )
-    .expect("write a legacy partial header");
+    let legacy_bytes = b"-- Title: Older note\n\nSELECT 1;\n";
+    fs::write(directory.path().join("manual.sql"), legacy_bytes)
+        .expect("write a legacy partial header");
 
     let mut library = SnippetLibrary::new();
     library.load_user_directory(directory.path());
@@ -163,6 +161,7 @@ fn relisting_a_capture_preserves_its_entire_sql_suffix() {
         .iter()
         .find(|snippet| snippet.id == captured.id);
     assert_eq!(loaded, Some(&captured));
+    assert_eq!(loaded.unwrap().version, captured.version);
     let manual = library
         .snippets
         .iter()
@@ -170,6 +169,7 @@ fn relisting_a_capture_preserves_its_entire_sql_suffix() {
         .unwrap();
     assert_eq!(manual.title, "Older note");
     assert_eq!(manual.sql, "SELECT 1;");
+    assert_eq!(manual.version, Some(FileVersion::from_bytes(legacy_bytes)));
 }
 
 #[test]
@@ -189,8 +189,17 @@ fn editor_capture_uses_a_gap_and_leaves_existing_and_recoverable_snippets_alone(
     let bytes = fs::read(&captured_path).unwrap();
     assert!(bytes.ends_with(sql.as_bytes()));
 
-    let removed = remove_reviewed(directory.path(), &captured.id, &captured_path).unwrap();
-    assert_eq!(removed, directory.path().join("user-snippet-2.sql.removed"));
+    let removed = directory.path().join("user-snippet-2.sql.removed");
+    assert_eq!(
+        remove_reviewed(
+            directory.path(),
+            &captured.id,
+            &captured_path,
+            captured.version.expect("captured version"),
+        )
+        .unwrap(),
+        ReviewedRemoval::Moved(removed.clone()),
+    );
     let next = capture_editor(directory.path(), "SELECT 4;").expect("leave the recovery name free");
     assert_eq!(next.id, "user-snippet-4");
     assert_eq!(fs::read_to_string(first).unwrap(), "SELECT 1;");
@@ -211,13 +220,37 @@ fn reviewed_removal_requires_an_exact_path_and_preserves_a_recovery_collision() 
     fs::write(&different, "SELECT 2;").unwrap();
     fs::write(&previous, "SELECT 3;").unwrap();
 
-    assert!(remove_reviewed(directory.path(), "report", &different).is_err());
-    assert!(remove_reviewed(directory.path(), "../report", &source).is_err());
-    let failure = remove_reviewed(directory.path(), "report", &source).expect_err("collision");
+    let source_version = FileVersion::from_bytes(&fs::read(&source).unwrap());
+    assert!(remove_reviewed(directory.path(), "report", &different, source_version,).is_err());
+    assert!(remove_reviewed(directory.path(), "../report", &source, source_version,).is_err());
+    let failure = remove_reviewed(directory.path(), "report", &source, source_version)
+        .expect_err("collision");
     assert!(failure.headline.contains("recovery entry already exists"));
     assert_eq!(fs::read_to_string(source).unwrap(), "SELECT 1;");
     assert_eq!(fs::read_to_string(different).unwrap(), "SELECT 2;");
     assert_eq!(fs::read_to_string(previous).unwrap(), "SELECT 3;");
+}
+
+#[test]
+fn reviewed_removal_refuses_a_replaced_file() {
+    let directory = tempfile::tempdir().expect("private snippets directory");
+    let captured = capture_editor(directory.path(), "SELECT 1;\r\n").expect("capture");
+    let path = captured.path.clone().expect("path");
+    let version = captured.version.expect("version");
+    let mut replacement = fs::read(&path).expect("read reviewed file");
+    let digit = replacement
+        .iter()
+        .position(|byte| *byte == b'1')
+        .expect("original marker");
+    replacement[digit] = b'2';
+    fs::write(&path, &replacement).expect("replace reviewed file");
+
+    assert_eq!(
+        remove_reviewed(directory.path(), &captured.id, &path, version).unwrap(),
+        ReviewedRemoval::Changed,
+    );
+    assert_eq!(fs::read(&path).unwrap(), replacement);
+    assert!(!path.with_extension("sql.removed").exists());
 }
 
 #[test]
@@ -258,7 +291,15 @@ fn capture_listing_and_removal_do_not_follow_linked_snippets() {
             .collect::<Vec<_>>(),
         vec![&captured]
     );
-    assert!(remove_reviewed(&directory, "user-snippet-1", &linked_snippet).is_err());
+    assert!(
+        remove_reviewed(
+            &directory,
+            "user-snippet-1",
+            &linked_snippet,
+            FileVersion::from_bytes(b"SELECT 2;"),
+        )
+        .is_err()
+    );
     assert!(linked_snippet.symlink_metadata().unwrap().is_symlink());
 
     let linked_directory = root.path().join("linked-snippets");
@@ -271,7 +312,8 @@ fn capture_listing_and_removal_do_not_follow_linked_snippets() {
         remove_reviewed(
             &linked_directory,
             "kept",
-            &linked_directory.join("kept.sql")
+            &linked_directory.join("kept.sql"),
+            FileVersion::from_bytes(b"SELECT 'keep';"),
         )
         .is_err()
     );

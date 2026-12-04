@@ -4589,6 +4589,7 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
                 tags: Vec::new(),
                 description: None,
                 path: "/tmp/monthly-revenue.sql".into(),
+                version: None,
                 summary: "SELECT sum(total) FROM orders;".into(),
                 preview: "SELECT sum(total) FROM orders;".into(),
             },
@@ -4598,6 +4599,7 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
                 tags: Vec::new(),
                 description: None,
                 path: "/tmp/stale-sessions.sql".into(),
+                version: None,
                 summary: "SELECT * FROM pg_stat_activity;".into(),
                 preview: "SELECT * FROM pg_stat_activity;".into(),
             },
@@ -4654,6 +4656,7 @@ fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
                 tags: vec!["finance".into(), "monthly".into()],
                 description: Some("Monthly gross revenue".into()),
                 path: "/tmp/billing/monthly-revenue.sql".into(),
+                version: None,
                 summary: "SELECT sum(total)".into(),
                 preview: "SELECT sum(total)\nFROM orders;".into(),
             },
@@ -4663,6 +4666,7 @@ fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
                 tags: vec!["locks".into()],
                 description: Some("Blocked sessions".into()),
                 path: "/tmp/ops/active-locks.sql".into(),
+                version: None,
                 summary: "SELECT pid FROM pg_stat_activity;".into(),
                 preview: "SELECT pid\nFROM pg_stat_activity;".into(),
             },
@@ -4862,12 +4866,13 @@ fn a_dismissed_saved_query_listing_cannot_reopen_or_replace_a_picker() {
 }
 
 #[test]
-fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path() {
+fn removing_saved_sql_defaults_to_keep_and_carries_the_reviewed_version() {
     use crate::app::palette::PaletteCommand;
 
     let mut model = connected();
     let name = "billing/report.sql.SQL";
     let path = std::path::PathBuf::from("/tmp/ignored/billing/report.sql.SQL");
+    let version = crate::platform::FileVersion::from_bytes(b"SELECT 1;");
     for accept in [false, true] {
         update(&mut model, Message::Action(Action::RemoveSavedQuery));
         complete_saved_query_listing(
@@ -4878,6 +4883,7 @@ fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path(
                 tags: Vec::new(),
                 description: None,
                 path: path.clone(),
+                version: Some(version),
                 summary: "SELECT 1;".into(),
                 preview: "SELECT 1;".into(),
             }],
@@ -4918,7 +4924,7 @@ fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path(
         let effects = update(&mut model, Message::Action(Action::Activate));
         if accept {
             assert!(
-                matches!(effects.as_slice(), [Effect::RemoveSavedQuery { name: selected, path: reviewed }] if selected == name && reviewed == &path)
+                matches!(effects.as_slice(), [Effect::RemoveSavedQuery { name: selected, path: reviewed, version: expected }] if selected == name && reviewed == &path && expected == &version)
             );
         } else {
             assert!(effects.is_empty());
@@ -4928,18 +4934,44 @@ fn removing_saved_sql_defaults_to_keep_and_effect_names_the_exact_reviewed_path(
 }
 
 #[test]
+fn an_unreadable_saved_query_never_offers_a_removal_action() {
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::RemoveSavedQuery));
+    complete_saved_query_listing(
+        &mut model,
+        vec![crate::queries::SavedQuery {
+            name: "report".into(),
+            collection: None,
+            tags: Vec::new(),
+            description: None,
+            path: "/unused/report.sql".into(),
+            version: None,
+            summary: "could not be read".into(),
+            preview: String::new(),
+        }],
+    );
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(
+        model.error.unwrap().headline,
+        "Could not verify the saved query."
+    );
+}
+
+#[test]
 fn saved_query_removal_waits_until_the_full_relative_filename_fits() {
     use crate::ui::{keymap::Keymap, layout};
     use ratatui::{buffer::Buffer, layout::Rect};
 
     let mut model = connected();
     update(&mut model, Message::Resized(40, 8));
+    let version = crate::platform::FileVersion::from_bytes(b"SELECT 1;");
     let prefix = "quarterly-financial-reporting-".repeat(5);
     for suffix in ["north.sql", "south.sql"] {
         let filename = format!("{prefix}{suffix}");
         let name = format!("billing/{filename}");
         let path = std::path::Path::new("/local/config/queries").join(&name);
-        saved_queries::review_removal(&mut model, name.clone(), path.clone());
+        saved_queries::review_removal(&mut model, name.clone(), path.clone(), Some(version));
         update(&mut model, Message::Action(Action::Move(Direction::Down)));
         let screen = |model: &Model| {
             let area = Rect::new(0, 0, model.size.0, model.size.1);
@@ -4963,7 +4995,7 @@ fn saved_query_removal_waits_until_the_full_relative_filename_fits() {
         assert!(full.contains(suffix), "{full}");
         let effects = update(&mut model, Message::Action(Action::Activate));
         assert!(
-            matches!(effects.as_slice(), [Effect::RemoveSavedQuery { name: reviewed, path: selected }] if reviewed == &name && selected == &path)
+            matches!(effects.as_slice(), [Effect::RemoveSavedQuery { name: reviewed, path: selected, version: expected }] if reviewed == &name && selected == &path && expected == &version)
         );
         update(&mut model, Message::Resized(40, 8));
     }
@@ -8592,6 +8624,7 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
                 tags: Vec::new(),
                 description: None,
                 path: "/unused/synthetic.sql".into(),
+                version: None,
                 summary: "SELECT 77".into(),
                 preview: "SELECT 77".into(),
             }],
@@ -8658,6 +8691,7 @@ fn notice_reader_empty_or_cancelled_palette_preserves_snapshot_and_baseline_open
             tags: Vec::new(),
             description: None,
             path: "/unused/synthetic.sql".into(),
+            version: None,
             summary: "SELECT 77".into(),
             preview: "SELECT 77".into(),
         }],

@@ -1,4 +1,4 @@
-//! Drive guided psql edits and saved query removal through a real terminal.
+//! Drive guided psql edits and local SQL file removal through a real terminal.
 #![cfg(unix)]
 
 #[path = "support/pty_screen.rs"]
@@ -158,17 +158,20 @@ before=$(stty -g) &&
         );
     }
 
-    fn review_saved_report(&mut self) -> String {
+    fn find_saved_query(&mut self, name: &str, preview: &str) {
         self.choose_action("Remove saved query");
         self.expect_screen(&["Choose a file to review"], &[]);
-        self.send(b"report.sql.sql");
-        self.expect_screen(&["Query: report.sql.sql", "SELECT 2 AS second_report"], &[]);
+        self.send(name.as_bytes());
+        self.expect_screen(&[&format!("Query: {name}"), preview], &[]);
+    }
+
+    fn review_saved_query(&mut self, name: &str) -> String {
         self.send(b"\r");
         self.expect_screen(
             &[
                 "Review saved query removal",
-                "Keep report.sql.sql",
-                "Remove report.sql.sql",
+                &format!("Keep {name}"),
+                &format!("Remove {name}"),
             ],
             &[],
         )
@@ -324,7 +327,8 @@ fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     fs::write(&selected, selected_bytes).unwrap();
 
     pty.expect_screen(&["SELECT current_database()"], &[]);
-    pty.review_saved_report();
+    pty.find_saved_query("report.sql.sql", "SELECT 2 AS second_report");
+    pty.review_saved_query("report.sql.sql");
     pty.send(b"\r"); // Keep is selected by default.
     pty.expect_screen(
         &["SELECT current_database()"],
@@ -334,7 +338,8 @@ fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     assert_eq!(fs::read(&selected).unwrap(), selected_bytes);
     assert!(!removed.try_exists().unwrap());
 
-    let review = pty.review_saved_report();
+    pty.find_saved_query("report.sql.sql", "SELECT 2 AS second_report");
+    let review = pty.review_saved_query("report.sql.sql");
     // Locate the unselected action in the visible ASCII list. SGR mouse
     // coordinates are one-based. A single click selects it for review.
     let (column, row) = review
@@ -350,5 +355,120 @@ fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     assert!(!selected.try_exists().unwrap());
     assert_eq!(fs::read(&removed).unwrap(), selected_bytes);
     assert_eq!(fs::read(&first).unwrap(), first_bytes);
+    pty.quit();
+}
+
+fn replace_fixture_preserving_metadata(path: &Path, replacement: &[u8]) {
+    let before = fs::metadata(path).unwrap();
+    let staged = path.with_extension("staged");
+    fs::write(&staged, replacement).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&staged)
+        .unwrap()
+        .set_modified(before.modified().unwrap())
+        .unwrap();
+    fs::rename(staged, path).unwrap();
+    let after = fs::metadata(path).unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+}
+
+#[test]
+fn saved_query_removal_uses_the_version_from_the_listing() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::start(root.path());
+    let queries = root.path().join("config/queries");
+    fs::create_dir_all(&queries).unwrap();
+    let source = queries.join("report.SQL");
+    let recovery = queries.join("report.SQL.removed");
+    let replacement = b"SELECT 2 AS report_version;\r\n";
+    fs::write(&source, b"SELECT 1 AS report_version;\r\n").unwrap();
+
+    pty.expect_screen(&["SELECT current_database()"], &[]);
+    pty.find_saved_query("report.SQL", "SELECT 1 AS report_version");
+    // The replacement arrives after preview and before the review opens.
+    replace_fixture_preserving_metadata(&source, replacement);
+    pty.review_saved_query("report.SQL");
+    pty.resize("40", "8");
+    pty.expect_screen_at((40, 8), &["Review saved query removal", "report.SQL"], &[]);
+    pty.send(b"\x1b[B\r");
+    pty.expect_screen_at(
+        (40, 8),
+        &["File changed. Reopen."],
+        &["Review saved query removal"],
+    );
+    assert_eq!(fs::read(&source).unwrap(), replacement);
+    assert!(!recovery.exists());
+
+    pty.resize("120", "32");
+    pty.expect_screen(&["SELECT current_database()"], &[]);
+    pty.find_saved_query("report.SQL", "SELECT 2 AS report_version");
+    pty.review_saved_query("report.SQL");
+    pty.send(b"\x1b[B\r");
+    pty.expect_screen(
+        &["Saved query moved to"],
+        &["Review saved query removal", "File changed."],
+    );
+    assert!(!source.exists());
+    assert_eq!(fs::read(recovery).unwrap(), replacement);
+    pty.quit();
+}
+
+#[test]
+fn snippet_removal_uses_the_version_selected_in_the_review() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::start(root.path());
+    let snippets = root.path().join("config/snippets");
+    fs::create_dir_all(&snippets).unwrap();
+    let source = snippets.join("review.sql");
+    let recovery = snippets.join("review.sql.removed");
+    let replacement = b"-- Title: Reviewed snippet\r\n\r\nSELECT 2 AS report_version;\r\n";
+    fs::write(
+        &source,
+        b"-- Title: Reviewed snippet\r\n\r\nSELECT 1 AS report_version;\r\n",
+    )
+    .unwrap();
+
+    pty.expect_screen(&["SELECT current_database()"], &[]);
+    pty.choose_action("Snippet library");
+    pty.expect_screen(&["SQL SNIPPET & SCRATCHPAD LIBRARY"], &[]);
+    pty.send(b"\t\t\t\t");
+    pty.expect_screen(&["Reviewed snippet", "SELECT 1 AS report_version"], &[]);
+    pty.send(b"d");
+    pty.expect_screen(&["Review snippet removal", "review.sql"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at((40, 8), &["Review snippet removal", "review.sql"], &[]);
+    replace_fixture_preserving_metadata(&source, replacement);
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        (40, 8),
+        &["File changed. Reopen."],
+        &["Review snippet removal"],
+    );
+    assert_eq!(fs::read(&source).unwrap(), replacement);
+    assert!(!recovery.exists());
+
+    pty.send(b"\x1b");
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &["SELECT current_database()"],
+        &["SQL SNIPPET & SCRATCHPAD LIBRARY"],
+    );
+    pty.choose_action("Snippet library");
+    pty.expect_screen(&["SQL SNIPPET & SCRATCHPAD LIBRARY"], &[]);
+    pty.send(b"\t\t\t\t");
+    pty.expect_screen(&["Reviewed snippet", "SELECT 2 AS report_version"], &[]);
+    pty.send(b"d");
+    pty.expect_screen(&["Review snippet removal", "review.sql"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen(&["Moved 'review' to recovery"], &["Review snippet removal"]);
+    assert!(!source.exists());
+    assert_eq!(fs::read(recovery).unwrap(), replacement);
+    pty.send(b"\x1b");
+    pty.expect_screen(
+        &["SELECT current_database()"],
+        &["SQL SNIPPET & SCRATCHPAD LIBRARY", "File changed."],
+    );
     pty.quit();
 }

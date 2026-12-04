@@ -1157,6 +1157,7 @@ fn saved_query_collection_origin_tags_description_and_multiline_sql_render_with_
         tags: vec!["finance".into(), "monthly".into()],
         description: Some("Monthly gross revenue".into()),
         path: "/tmp/queries/billing/monthly-revenue.sql".into(),
+        version: None,
         summary: "SELECT sum(total)".into(),
         preview: "SELECT sum(total)\nFROM orders;".into(),
     }];

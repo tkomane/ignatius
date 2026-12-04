@@ -13,6 +13,7 @@ use crate::app::message::Action;
 use crate::app::model::ExportFormat;
 use crate::app::model::SubmissionSource;
 use crate::config::ThemeChoice;
+use crate::platform::FileVersion;
 use crate::query::value::sanitize_for_display;
 use std::path::PathBuf;
 
@@ -36,9 +37,17 @@ pub enum PaletteCommand {
     /// Open a saved query by name.
     Open(String),
     /// Review a selected saved query's removal.
-    ReviewSavedRemoval { name: String, path: PathBuf },
+    ReviewSavedRemoval {
+        name: String,
+        path: PathBuf,
+        version: Option<FileVersion>,
+    },
     /// Move the confirmed saved query to a recovery sibling.
-    RemoveSavedQuery { name: String, path: PathBuf },
+    RemoveSavedQuery {
+        name: String,
+        path: PathBuf,
+        version: FileVersion,
+    },
     /// Close this picker without applying a change.
     KeepSavedQuery,
     /// Apply a guided edit to the editor that was reviewed.
@@ -363,6 +372,7 @@ impl Palette {
                         PaletteCommand::ReviewSavedRemoval {
                             name: query.name.clone(),
                             path: query.path.clone(),
+                            version: query.version,
                         }
                     } else {
                         PaletteCommand::Open(query.name.clone())

@@ -4,6 +4,7 @@
 //! `SymbolsNerdFontMono-Regular.ttf` asset is compiled directly into the binary
 //! and installed atomically into the current user's local font directory on demand.
 
+use super::atomic::{is_link, open_read_no_follow};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -193,19 +194,6 @@ fn font_io_error(action: &str, path: &Path, err: io::Error) -> Diagnostic {
     .next_action("check the font directory and its permissions")
 }
 
-fn is_link(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        // FILE_ATTRIBUTE_REPARSE_POINT also covers directory junctions.
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.is_symlink()
-    }
-}
-
 /// Returns false only for a missing destination. Occupied paths always produce
 /// either a verified match or an actionable error, never permission to replace.
 fn existing_bundle(path: &Path) -> Result<bool, Diagnostic> {
@@ -229,23 +217,7 @@ fn existing_bundle(path: &Path) -> Result<bool, Diagnostic> {
         return Err(reject_entry());
     }
     if metadata.len() == SYMBOLS_FONT_LEN as u64 {
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            use rustix::fs::OFlags;
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            // FILE_FLAG_OPEN_REPARSE_POINT prevents following a replacement link.
-            options.custom_flags(0x0020_0000);
-        }
-        let file = options
-            .open(path)
-            .map_err(|err| font_io_error("open", path, err))?;
+        let file = open_read_no_follow(path).map_err(|err| font_io_error("open", path, err))?;
         let opened = file
             .metadata()
             .map_err(|err| font_io_error("inspect", path, err))?;

@@ -16,6 +16,7 @@
 //! That check is a security boundary and is tested as one.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind, redact_text};
+use crate::platform::{FileVersion, ReviewedRemoval};
 use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,9 @@ pub struct SavedQuery {
     pub description: Option<String>,
     /// Where it is.
     pub path: PathBuf,
+    /// The bounded file contents observed when this entry was listed.
+    #[serde(skip)]
+    pub version: Option<FileVersion>,
     /// The first line of it, for the list.
     pub summary: String,
     /// Bounded, display-safe multi-line SQL preview.
@@ -175,9 +179,14 @@ impl Library {
 
     /// Moves the exact reviewed regular file to its `.removed` sibling.
     ///
-    /// The sibling keeps the original bytes and can be renamed back. An
-    /// existing sibling is preserved, with the source still in the library.
-    pub fn remove_reviewed(&self, name: &str, reviewed_path: &Path) -> Result<PathBuf, Diagnostic> {
+    /// The source must still match the reviewed version. The sibling keeps the
+    /// original bytes and can be renamed back. An existing sibling is preserved.
+    pub fn remove_reviewed(
+        &self,
+        name: &str,
+        reviewed_path: &Path,
+        version: FileVersion,
+    ) -> Result<ReviewedRemoval, Diagnostic> {
         const ATTEMPTED: &str = "removing a saved query";
         let (collection, path) = self.resolve_target(name)?;
         if path.as_os_str() != reviewed_path.as_os_str() {
@@ -202,26 +211,13 @@ impl Library {
 
         let mut sibling = path.as_os_str().to_os_string();
         sibling.push(".removed");
-        let removed = PathBuf::from(sibling);
-        crate::platform::rename_noreplace(&path, &removed).map_err(|error| {
-            let kind = error.kind();
-            let diagnostic = Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!("could not move {} to {}", path.display(), removed.display()),
-                ATTEMPTED,
-            )
-            .likely_cause(error.to_string());
-            if kind == std::io::ErrorKind::AlreadyExists
-                || (cfg!(windows)
-                    && kind == std::io::ErrorKind::PermissionDenied
-                    && removed.symlink_metadata().is_ok())
-            {
-                diagnostic.next_action("move the existing .removed entry before retrying")
-            } else {
-                diagnostic.next_action("check the directory's permissions and reopen Saved Queries")
-            }
-        })?;
-        Ok(removed)
+        crate::platform::move_reviewed_file(
+            &path,
+            PathBuf::from(sibling),
+            version,
+            ATTEMPTED,
+            "reopen Saved Queries and review the file again",
+        )
     }
 
     /// Every saved query across the root directory and 1-level real collection
@@ -348,34 +344,33 @@ impl Library {
                 return None;
             }
         }
-        if meta.len() > MAX_QUERY_FILE_BYTES {
-            return None;
-        }
-
-        match read_bounded_query_bytes(path, meta.len()) {
-            Ok(Some(text)) => {
-                let parsed = parse_query_metadata_and_preview(&text);
-                Some(SavedQuery {
-                    name: full_name,
-                    collection: collection.map(str::to_owned),
-                    tags: parsed.tags,
-                    description: parsed.description,
-                    path: path.to_path_buf(),
-                    summary: summarise(&text),
-                    preview: parsed.preview,
-                })
-            }
-            Ok(None) => None,
-            Err(_) => Some(SavedQuery {
-                name: full_name,
-                collection: collection.map(str::to_owned),
-                tags: Vec::new(),
-                description: None,
-                path: path.to_path_buf(),
-                summary: "could not be read".to_owned(),
-                preview: String::new(),
-            }),
-        }
+        let bytes = match read_bounded_query_bytes(path, meta.len()) {
+            Ok(Some(bytes)) => Some(bytes),
+            Ok(None) => return None,
+            Err(()) => None,
+        };
+        let version = bytes.as_deref().map(FileVersion::from_bytes);
+        let text = bytes
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok());
+        let ParsedQueryMetadata {
+            tags,
+            description,
+            preview,
+        } = text.map_or_else(
+            ParsedQueryMetadata::default,
+            parse_query_metadata_and_preview,
+        );
+        Some(SavedQuery {
+            name: full_name,
+            collection: collection.map(str::to_owned),
+            tags,
+            description,
+            path: path.to_path_buf(),
+            version,
+            summary: text.map_or_else(|| "could not be read".to_owned(), summarise),
+            preview,
+        })
     }
 
     /// Any collection folder inside the library root must be a real directory,
@@ -533,7 +528,7 @@ fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
         ));
     }
 
-    let file = std::fs::File::open(path).map_err(|err| read_failure(path, &err))?;
+    let file = crate::platform::open_regular_file(path).map_err(|err| read_failure(path, &err))?;
     let mut bytes = Vec::with_capacity(
         usize::try_from(metadata.len().min(MAX_QUERY_FILE_BYTES)).unwrap_or(4096),
     );
@@ -559,13 +554,13 @@ fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
     })
 }
 
-/// Returns `Ok(Some(text))` within the 1 MiB bound, `Ok(None)` if oversized, or
-/// `Err(())` if unreadable or invalid UTF-8.
-fn read_bounded_query_bytes(path: &Path, known_len: u64) -> Result<Option<String>, ()> {
+/// Returns the original bytes within the 1 MiB bound, `Ok(None)` if oversized,
+/// or `Err(())` if unreadable.
+fn read_bounded_query_bytes(path: &Path, known_len: u64) -> Result<Option<Vec<u8>>, ()> {
     if known_len > MAX_QUERY_FILE_BYTES {
         return Ok(None);
     }
-    let file = std::fs::File::open(path).map_err(|_| ())?;
+    let file = crate::platform::open_regular_file(path).map_err(|_| ())?;
     let mut bytes = Vec::with_capacity(usize::try_from(known_len.min(65_536)).unwrap_or(4096));
     file.take(MAX_QUERY_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -573,7 +568,7 @@ fn read_bounded_query_bytes(path: &Path, known_len: u64) -> Result<Option<String
     if bytes.len() as u64 > MAX_QUERY_FILE_BYTES {
         return Ok(None);
     }
-    String::from_utf8(bytes).map(Some).map_err(|_| ())
+    Ok(Some(bytes))
 }
 
 fn read_failure(path: &Path, err: &std::io::Error) -> Diagnostic {
@@ -599,6 +594,7 @@ fn oversized_query_diagnostic(path: &Path, bytes: u64, attempted: &'static str) 
     .next_action("trim the file to 1 MiB or open it directly outside the saved library")
 }
 
+#[derive(Default)]
 struct ParsedQueryMetadata {
     tags: Vec<String>,
     description: Option<String>,

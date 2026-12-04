@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Saved SQL removal checks the reviewed version (`076`) - 4 December 2026
+
+- Saved-query and snippet listings bind confirmation to the exact file bytes,
+  including content outside the visible preview. If the version changes,
+  the notice asks for a fresh review and the file stays in the library.
+- The move verifies the `.removed` copy and preserves an occupied recovery
+  path. If a late change prevents verification, the move tries to restore the
+  original name while it is vacant. Focused recovery cases exercised both a
+  successful restore and a concurrent source that blocked it.
+- Six macOS arm64 PTY contracts and seven snippet contracts passed. Both
+  removal journeys rejected replacements whose size and modification time
+  matched the reviewed file. Fresh reviews moved the exact replacement bytes.
+  The 40x8 window showed the full retry notice in both libraries.
+- Separate macOS arm64 PTYs connected to PostgreSQL 18.7 over `verify-full`
+  TLS. The reviews, retry notices, exact recovered bytes and terminal
+  restoration passed in ASCII with TrueColor, 256 colours and Basic16 at
+  60x20, and with `NO_COLOR` at 40x8.
+- The four synthetic resource and recovery contracts passed. Local debug
+  p95 was 4.56 ms for input, palette and completion and 4.95 ms for
+  interaction at the 1,000-row grid cap.
+- The locked verifier passed with plain and verified-TLS PostgreSQL. The
+  local Unix-socket fixture URI was unset. The 16 still buffers and 151
+  motion frames matched the README gallery captures byte for byte.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Guided command removal reviews the full directive (`076`) - 4 December 2026
 
 - The command review wraps the display-safe directive. A long review scrolls
@@ -30,9 +55,9 @@ before trusting anything else.
   verifier and all eight security gates passed. Live database tests used
   plain and verified-TLS PostgreSQL. The local Unix-socket fixture URI was
   unset.
-- Synthetic saved-query and snippet confirmations both moved replacement
-  files when the file changed at the reviewed path. Version checks for
-  those workflows remain open in T010.
+- The T009 verification also found that saved-query and snippet confirmations
+  moved replacement files when the file changed at the reviewed path. T010
+  covers the subsequent fix and retry checks.
   [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
 
 ## Column completion follows the named relation (`012`) - 4 December 2026

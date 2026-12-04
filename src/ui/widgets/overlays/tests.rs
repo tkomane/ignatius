@@ -516,7 +516,11 @@ fn snippet_removal_shows_the_full_filename_and_active_keep_key() {
 
     let mut state = crate::app::model::SnippetLibraryState::new();
     let id = format!("{}north", "quarterly-financial-reporting-".repeat(6));
-    state.pending_remove = Some((id, std::path::PathBuf::new()));
+    state.pending_remove = Some(crate::app::model::PendingSnippetRemoval {
+        id,
+        path: std::path::PathBuf::new(),
+        version: crate::platform::FileVersion::from_bytes(b"SELECT 1;"),
+    });
     let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
         "dismiss".to_owned(),
         KeySpec::Many(vec!["alt+f12".to_owned()]),

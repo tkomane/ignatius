@@ -42,6 +42,11 @@
   the editor uses an unused snippet name, preserves the SQL byte for byte
   and reports the actual storage outcome. The configured directory controls
   both operations.
+- Both removal reviews identify the raw file version that supplied the
+  listing. A changed version keeps its original name and directs the user to
+  reopen the library. A readable saved query with invalid UTF-8 remains
+  recoverable. If the file cannot be verified after the move, restore it
+  when the original path is vacant and otherwise show both paths.
 
 ## QA acceptance
 

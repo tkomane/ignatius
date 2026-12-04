@@ -376,8 +376,9 @@ scratchpad and snippet library:
 - `Tab` cycles the category filter (`ALL`, `ADMIN`, `PERFORMANCE`, `PATTERNS`, `USER`).
 - `a` captures the current editor buffer under an unused name in the configured snippet library.
 - `d` reviews removal of the selected user snippet. `Enter` moves it to its
-  `.removed` sibling once the full filename fits. `Esc` keeps it. Rename the
-  moved file back to recover it.
+  `.removed` sibling once the full filename fits and the file still matches
+  the preview. If it changed, reopen the library to review it again. `Esc`
+  keeps it. Rename the moved file back to recover it.
 - `j`, `k`, `Up`, `Down` navigate the snippet list.
 - `Esc` closes the overlay without side effects.
 
@@ -402,9 +403,10 @@ the caret with the remaining SQL. `Ctrl+Z` restores the directive and caret.
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Select **Keep** or
 press `Esc` to dismiss. **Remove** is available once the full filename fits.
-It moves the file beside the original location with `.removed` appended.
-Rename the file back to recover it. Saved query names for the Save prompt
-belong to their editor tabs.
+It moves the reviewed version beside the original location with `.removed`
+appended. If the file changed since the preview loaded, reopen the library to
+review it again. Rename the file back to recover it. Saved query names for the
+Save prompt belong to their editor tabs.
 
 Executing a `psql`-style backslash command in the SQL editor (`Ctrl+R` / `F5`) dispatches cleanly without spawning external shells (`\!` is refused explicitly):
 - `\d`, `\d+`, `\dt`, `\dt+`, `\dv`, `\dm`, `\di`, `\ds`, `\dn`, `\du`, `\dg`, `\df`, `\dx`, `\l`, `\l+`, `\conninfo` run bounded `pg_catalog` queries into the Results grid.
