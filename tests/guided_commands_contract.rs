@@ -880,7 +880,7 @@ fn compact_saved_query_review_responds_to_clicking_close() {
 
 #[test]
 fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
-    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
     const COMPACT: (usize, usize) = (40, 8);
     const ORIGINAL: &str = "SELECT 1 AS draft;";
     const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
@@ -924,10 +924,15 @@ fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
     pty.send(b"\x0bw"); // Ctrl+K then w, save the active buffer
     pty.expect_screen_at(
         COMPACT,
-        &["Save the buffer as", "Name: ops/monthly"],
-        &["Name: ops/monthly.sql"],
+        &[
+            "Save the buffer as",
+            "Name: ops/monthly",
+            "[Enter] Save",
+            "[Ctrl+E] Cancel",
+        ],
+        &["Name: ops/monthly.sql", "Esc to cancel"],
     );
-    pty.send(b"\x1b");
+    pty.send(b"\x05"); // Ctrl+E, the configured dismissal
     pty.expect_screen_at(COMPACT, &[CUE, SAVED], &["Save the buffer as"]);
     assert_eq!(fs::read_to_string(&source).unwrap(), stored);
 

@@ -1858,7 +1858,8 @@ fn the_save_prompt_shows_the_name_and_says_what_the_file_will_be() {
     model.name_prompt = Some(crate::app::model::NamePrompt::for_query("monthly-revenue"));
     let text = render_to_string(&model, &Keymap::new(), &rich(), 100, 30);
     assert!(text.contains("monthly-revenue"), "{text}");
-    assert!(text.contains("Enter to save"), "{text}");
+    assert!(text.contains("[Enter] Save"), "{text}");
+    assert!(text.contains("[Esc] Cancel"), "{text}");
     assert!(
         text.contains(".sql file you can open in anything"),
         "what it becomes is stated: {text}"

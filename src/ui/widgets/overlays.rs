@@ -1,8 +1,9 @@
 use super::{
     action_key_label, hairline_rule, highlighted_sql_spans, input_cursor, inset_empty_area,
-    overlay_block, overlay_block_line, syntax_token,
+    overlay_block, overlay_block_line, syntax_token, wrapped_line_count,
 };
-use crate::app::model::{Focus, Model};
+use crate::app::Action;
+use crate::app::model::{Focus, Model, NamePrompt, NamePurpose};
 use crate::query::value::{
     display_width, pad_to_width, sanitize_for_display, truncate_to_width, wrap_to_width,
 };
@@ -17,13 +18,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
-/// Asks for a name, for the one thing in this client that needs one.
-///
-/// Visible, unlike the password prompt: seeing what a query will be called is
-/// the point of asking, and the name is going to be a file name that the user
-/// will see in a directory listing afterwards.
+/// Shows the value being entered and the keys that act on this prompt.
 pub(crate) fn render_name_prompt(
-    prompt: &crate::app::model::NamePrompt,
+    prompt: &NamePrompt,
+    keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
@@ -31,60 +29,130 @@ pub(crate) fn render_name_prompt(
     let theme = &presentation.theme;
     let box_area = prompt_box(area, presentation, (70, 7));
     ratatui::widgets::Clear.render(box_area, buf);
-
-    let input_label = match prompt.purpose {
-        crate::app::model::NamePurpose::JumpToLine => "Line: ",
-        crate::app::model::NamePurpose::SetSearchPath => "Schemas: ",
-        crate::app::model::NamePurpose::SaveQuery
-        | crate::app::model::NamePurpose::ExportRows
-        | crate::app::model::NamePurpose::RenameBuffer => "Name: ",
+    let width = box_area.width.saturating_sub(2);
+    let height = box_area.height.saturating_sub(2);
+    let (title, input_label, accept_label) = match prompt.purpose {
+        NamePurpose::SaveQuery | NamePurpose::ExportRows => ("Save", "Name: ", "Save"),
+        NamePurpose::RenameBuffer => ("Rename buffer", "Name: ", "Apply"),
+        NamePurpose::JumpToLine => ("Jump to line", "Line: ", "Jump"),
+        NamePurpose::SetSearchPath => ("Set search_path", "Schemas: ", "Apply"),
     };
-    let lines = vec![
+
+    let subject = Line::from(Span::styled(
+        sanitize_for_display(&prompt.subject),
+        theme.style(Token::Text),
+    ));
+    let subject = if wrapped_line_count(std::slice::from_ref(&subject), width)
+        > height.saturating_sub(2).max(1)
+    {
+        // A long current title or search path must leave room for the field.
         Line::from(Span::styled(
-            sanitize_for_display(&prompt.subject),
-            theme.style(Token::Text),
-        )),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(input_label, theme.style(Token::Header)),
-            Span::styled(
-                sanitize_for_display(&prompt.typed),
-                theme.style(Token::Focus),
+            truncate_to_width(
+                &sanitize_for_display(&prompt.subject),
+                usize::from(width),
+                !presentation.glyphs.is_ascii(),
             ),
-            Span::styled(input_cursor(presentation), theme.style(Token::Focus)),
-        ]),
-        Line::from(""),
-        Line::from(Span::styled(
-            sanitize_for_display(&prompt.note),
-            theme.style(Token::Muted),
-        )),
-    ];
-
-    let title = match prompt.purpose {
-        crate::app::model::NamePurpose::RenameBuffer => format!(
-            " {}Rename buffer  Enter to apply, Esc to cancel ",
-            presentation.icon(Icon::Editor)
-        ),
-        crate::app::model::NamePurpose::JumpToLine => format!(
-            " {}Jump to line  Enter to jump, Esc to cancel ",
-            presentation.icon(Icon::Editor)
-        ),
-        crate::app::model::NamePurpose::SetSearchPath => format!(
-            " {}Set search_path  Enter to apply, Esc to cancel ",
-            presentation.icon(Icon::Editor)
-        ),
-        crate::app::model::NamePurpose::SaveQuery | crate::app::model::NamePurpose::ExportRows => {
-            format!(
-                " {}Save  Enter to save, Esc to cancel ",
-                presentation.icon(Icon::Editor)
-            )
-        }
+            theme.style(Token::Text),
+        ))
+    } else {
+        subject
     };
+    let input = Line::from(vec![
+        Span::styled(input_label, theme.style(Token::Header)),
+        Span::styled(
+            sanitize_for_display(&prompt.typed),
+            theme.style(Token::Focus),
+        ),
+        Span::styled(input_cursor(presentation), theme.style(Token::Focus)),
+    ]);
+    let note = Line::from(Span::styled(
+        sanitize_for_display(&prompt.note),
+        theme.style(Token::Muted),
+    ));
+    let mut lines = vec![subject, input, note];
+    if wrapped_line_count(&lines, width).saturating_add(2) <= height {
+        lines.insert(1, Line::from(""));
+        lines.insert(3, Line::from(""));
+    }
 
+    let mut title = Line::from(Span::styled(
+        format!("{}{title}", presentation.icon(Icon::Editor)),
+        theme.style(Token::Focus),
+    ));
+    let hints = name_prompt_hints(
+        &mut title,
+        keymap,
+        presentation,
+        accept_label,
+        usize::from(width),
+    );
+    let mut block = overlay_block_line(title, presentation);
+    if let Some(hints) = hints {
+        block = block.title_bottom(hints);
+    }
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
-        .block(overlay_block(title, presentation))
+        .block(block)
         .render(box_area, buf);
+}
+
+fn name_prompt_hints(
+    title: &mut Line<'static>,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    accept_label: &str,
+    width: usize,
+) -> Option<Line<'static>> {
+    let theme = &presentation.theme;
+    let title_width = width.saturating_sub(usize::from(presentation.spacing().title_padding) * 2);
+    // These actions have direct aliases. The name prompt consumes the prefix
+    // action, so no chord is a route into this input owner.
+    let has_direct = |action| {
+        keymap
+            .bindings()
+            .iter()
+            .any(|binding| &binding.action == action)
+    };
+    let accept_action = if has_direct(&Action::Activate) {
+        Action::Activate
+    } else {
+        Action::RunBuffer
+    };
+    let cancel_action = if has_direct(&Action::Dismiss) {
+        Action::Dismiss
+    } else {
+        Action::Cancel
+    };
+    let hint = |action, label: &str, available| {
+        if !has_direct(action) {
+            return None;
+        }
+        let (key, _) = keymap.fitting_shortcut_hint(action, |key, _| {
+            display_width(key) + display_width(label) + 4 <= available
+        })?;
+        Some(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("[{key}]"), theme.keycap(Token::Focus)),
+            Span::raw(format!(" {label}")),
+        ]))
+    };
+
+    let accept = hint(&accept_action, accept_label, width);
+    let spare = width.saturating_sub(accept.as_ref().map_or(0, Line::width));
+    let cancel =
+        hint(&cancel_action, "Cancel", spare).or_else(|| hint(&cancel_action, "Cancel", width));
+    match (accept, cancel) {
+        (Some(mut accept), Some(cancel)) if accept.width() + cancel.width() <= width => {
+            accept.spans.extend(cancel.spans);
+            Some(accept)
+        }
+        (Some(accept), Some(cancel)) if title.width() + accept.width() <= title_width => {
+            title.spans.extend(accept.spans);
+            Some(cancel)
+        }
+        (_, Some(cancel)) => Some(cancel),
+        (accept, None) => accept,
+    }
 }
 
 fn review_sql_row_mask(

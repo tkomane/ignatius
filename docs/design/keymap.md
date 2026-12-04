@@ -434,7 +434,10 @@ on the resize warning. The configured dismissal and quit keys still work.
 The idle editor border shows the active tab's **Save default**. This is the
 name prefilled by Save. After moving a saved query, an open editor copy keeps
 its default. A long name can show **Save default set** until the editor has
-enough width for the complete name.
+enough width for the complete name. Save, Rename and other named prompts
+show their active confirm and Cancel keys in the border. A configured
+Dismiss key takes priority, with the bound Cancel key available as a
+fallback. Long keys can use separate borders.
 
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Use the displayed

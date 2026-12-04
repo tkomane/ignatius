@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed stale dismissal hints in named prompts. Compact Save, Rename and
+  other name prompts show their active keys and keep the input visible.
 - Show the active editor tab's Save default after loading or saving a query.
   The editor keeps its title and uses a short cue for longer names.
 - Fixed compact Results hiding all data rows. When the warning and column

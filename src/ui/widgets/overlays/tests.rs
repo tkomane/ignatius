@@ -242,7 +242,7 @@ fn plan_summary_and_detail_render_multi_span_semantic_tokens_preserving_words() 
     let prompt = NamePrompt::for_query("saved_query_1");
     let prompt_area = Rect::new(0, 0, 80, 10);
     let mut prompt_buf = Buffer::empty(prompt_area);
-    render_name_prompt(&prompt, &pres, prompt_area, &mut prompt_buf);
+    render_name_prompt(&prompt, &Keymap::new(), &pres, prompt_area, &mut prompt_buf);
     let name_y = (0..10)
         .find(|&row| {
             (0..80)
@@ -2998,12 +2998,87 @@ fn find_replace_overlay_renders_counts_case_pill_replace_field_and_capped_count(
 }
 
 #[test]
+fn compact_name_prompt_uses_complete_configured_keys_and_keeps_the_field() {
+    use crate::config::schema::KeySpec;
+    use std::collections::BTreeMap;
+
+    const LONG: &str = "ctrl+alt+shift+backspace";
+    let title = "a very long current tab title that would otherwise wrap ".repeat(5);
+    let mut prompt = NamePrompt::for_buffer_rename(&title);
+    prompt.typed = "new title".into();
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let area = Rect::new(0, 0, 40, 8);
+    for (spec, dismiss) in [
+        (
+            KeySpec::Many(vec![LONG.into(), "ctrl+e".into()]),
+            "[Ctrl+E] Cancel",
+        ),
+        (
+            KeySpec::One(LONG.into()),
+            "[Ctrl+Alt+Shift+Backspace] Cancel",
+        ),
+    ] {
+        let keymap = Keymap::from_config(&BTreeMap::from([("dismiss".into(), spec)])).unwrap();
+        let mut buf = Buffer::empty(area);
+        render_name_prompt(&prompt, &keymap, &pres, area, &mut buf);
+        let text = buffer_to_string(&buf);
+        for expected in [
+            "Rename buffer",
+            "Name: new title|",
+            "[Enter] Apply",
+            dismiss,
+        ] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+        assert!(!text.contains("Esc"), "{text}");
+        if dismiss == "[Ctrl+E] Cancel" {
+            assert!(!text.contains("Ctrl+Alt+Shift"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn compact_name_prompt_uses_cancel_alias_only_when_the_route_is_bound() {
+    use crate::config::schema::KeySpec;
+    use std::collections::BTreeMap;
+
+    let mut settings = BTreeMap::from([("dismiss".into(), KeySpec::Many(Vec::new()))]);
+    let prompt = NamePrompt::for_jump_to_line(2, 12);
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let area = Rect::new(0, 0, 40, 8);
+    let mut bound = Buffer::empty(area);
+    let keymap = Keymap::from_config(&settings).unwrap();
+    render_name_prompt(&prompt, &keymap, &pres, area, &mut bound);
+    let frame = buffer_to_string(&bound);
+    assert!(frame.contains("[Ctrl+C] Cancel"), "{frame}");
+    assert!(!frame.contains("Esc"), "{frame}");
+
+    settings.insert("cancel".into(), KeySpec::Many(Vec::new()));
+    let mut unbound = Buffer::empty(area);
+    let keymap = Keymap::from_config(&settings).unwrap();
+    render_name_prompt(&prompt, &keymap, &pres, area, &mut unbound);
+    let frame = buffer_to_string(&unbound);
+    assert!(frame.contains("Line: |"), "{frame}");
+    assert!(frame.contains("[Enter] Jump"), "{frame}");
+    assert!(!frame.contains("Cancel"), "{frame}");
+    assert!(!frame.contains("Esc"), "{frame}");
+}
+
+#[test]
 fn jump_to_line_prompt_renders_line_label_and_title() {
     let prompt = NamePrompt::for_jump_to_line(2, 12);
     let pres = presentation(ColorDepth::TrueColor);
     let area = Rect::new(0, 0, 80, 10);
     let mut buf = Buffer::empty(area);
-    render_name_prompt(&prompt, &pres, area, &mut buf);
+    render_name_prompt(&prompt, &Keymap::new(), &pres, area, &mut buf);
     let text = buffer_to_string(&buf);
     assert!(text.contains("Jump to line"), "{text}");
     assert!(text.contains("Line:"), "{text}");
