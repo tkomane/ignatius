@@ -69,7 +69,12 @@
 - Open a saved query from the existing searchable list. Preserve a draft and
   an associated file by opening a new tab when necessary. Tab identity and
   editor revision govern async load and save acknowledgements. Save name
-  defaults belong to each tab.
+  defaults belong to each tab. The idle editor shows the active default on
+  its bottom border, where space allows. A complete **Save default set** cue
+  stands in for a long name. Preserve the tab title, caret and edit area.
+  The default follows the tab and stays visible for an open copy after the
+  library file is moved. Layout notices and running-query controls take
+  priority over the cue.
 - **Remove saved query** searches the same library. The review names the
   selected file within its collection and defaults to keeping it. Explicit
   acceptance after the full filename fits moves it to a sibling ending in

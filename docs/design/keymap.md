@@ -431,6 +431,11 @@ The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's
 **Undo** entry restores the directive and caret. Below 40x8, the palette pauses
 on the resize warning. The configured dismissal and quit keys still work.
 
+The idle editor border shows the active tab's **Save default**. This is the
+name prefilled by Save. After moving a saved query, an open editor copy keeps
+its default. A long name can show **Save default set** until the editor has
+enough width for the complete name.
+
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Use the displayed
 **Keep** key or the active **Close** key to dismiss. The compact review shows

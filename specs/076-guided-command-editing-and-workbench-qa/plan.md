@@ -72,7 +72,10 @@
    height. Share the Close strip between painting and pointer dismissal. Put the
    active key inside the selected action row, checking the existing filename
    visibility rule before displaying Move.
-   Scope save/load results and saved names to the initiating buffer.
+   Scope save/load results and saved names to the initiating buffer. Read
+   the same active-tab default for the Save prompt and editor border. Fit
+   the full name or a short cue without changing the gutter, tabs or edit
+   area. Leave the border to layout feedback and running-query controls.
    Give snippet capture and removal their own persistence effects and report
    success after the filesystem acknowledges the change. Use the current
    setup's resolved directory and the same no-replace publication policy.

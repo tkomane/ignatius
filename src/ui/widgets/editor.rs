@@ -6,6 +6,7 @@ use super::{
 };
 use crate::app::completion::CompletionMenu;
 use crate::app::model::{Focus, Model};
+use crate::diagnostics::redact_text;
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
@@ -1310,8 +1311,27 @@ pub(crate) fn render_editor(
         title_spans.push(Span::styled("  [focused]", focus_style));
     }
 
-    let block =
+    let mut block =
         pane_block_line_with_motion(Line::from(title_spans), focused, focus_pulse, presentation);
+    // The body border can carry a layout notice or Cancel cue. Leave it clear
+    // for those and use the existing border row only when the editor has room.
+    if area.height > 2
+        && !model.phase.is_busy()
+        && model.layout_notice.is_none()
+        && let Some(name) = model.buffers.active_buffer().saved_query_name.as_deref()
+    {
+        let name = sanitize_for_display(&redact_text(name));
+        let full = format!(" Save default {name} ");
+        let available = usize::from(area.width.saturating_sub(2));
+        let caption = if display_width(&full) <= available {
+            full
+        } else {
+            " Save default set ".to_owned()
+        };
+        if display_width(&caption) <= available {
+            block = block.title_bottom(Span::styled(caption, theme.style(Token::Info)));
+        }
+    }
     let inner = block.inner(area);
     block.render(area, buf);
     if inner.width == 0 || inner.height == 0 {

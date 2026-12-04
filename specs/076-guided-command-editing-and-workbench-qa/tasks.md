@@ -47,6 +47,11 @@
 - [x] T021 Keep a retained data row visible at 40x8 when the result grid
   can fit the column names and the row after safety disclosures. Verify
   keyboard paging, pointer geometry, both densities and resizing.
+- [x] T022 Show the active tab's Save default in the idle editor at 40x8 and
+  at full width. Verify it matches the Save prompt, follows the selected tab,
+  preserves the draft and stays with an open copy when its saved file moves.
+- [ ] T023 Show the active confirm and dismissal keys in named prompts at
+  40x8. Verify remapped and unbound keys and preserve a usable input row.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -61,3 +66,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Saved-query review key verification](../../docs/status.md#saved-query-review-keys-076-t018---4-december-2026)
 [Connection-loss verification](../../docs/status.md#connection-loss-and-retained-results-076-t019-t020---4-december-2026)
 [Compact Results verification](../../docs/status.md#data-rows-in-compact-results-076-t021---4-december-2026)
+[Editor Save default verification](../../docs/status.md#save-defaults-in-the-editor-076-t022---4-december-2026)
