@@ -1,12 +1,10 @@
 use super::{
     action_key_label, hairline_rule, highlighted_sql_spans, input_cursor, inset_empty_area,
-    overlay_block, overlay_block_line, syntax_token, wrapped_line_count,
+    overlay_block, overlay_block_line, syntax_token, wrap_review_text, wrapped_line_count,
 };
 use crate::app::Action;
 use crate::app::model::{Focus, Model, NamePrompt, NamePurpose};
-use crate::query::value::{
-    display_width, pad_to_width, sanitize_for_display, truncate_to_width, wrap_to_width,
-};
+use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::{OverlayAnchor, overlay_box, prompt_box};
@@ -7480,7 +7478,7 @@ fn snippet_removal_lines(area: Rect, id: &str) -> Option<Vec<String>> {
     let modal = snippet_library_box(area);
     let file = crate::diagnostics::redaction::redact_text(&format!("{id}.sql"));
     let detail = format!("File  {}", sanitize_for_display(&file));
-    let lines = wrap_to_width(&detail, usize::from(modal.width.saturating_sub(4)));
+    let lines = wrap_review_text(&detail, usize::from(modal.width.saturating_sub(4)));
     // Leave room inside the borders for the recovery note and key hints.
     (lines.len() <= usize::from(modal.height.saturating_sub(4))).then_some(lines)
 }

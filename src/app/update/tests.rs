@@ -5436,6 +5436,49 @@ fn saved_query_removal_waits_until_the_full_relative_filename_fits() {
     }
 }
 
+#[test]
+fn saved_query_removal_requires_room_for_the_painted_katakana_filename() {
+    let mut model = connected();
+    update(&mut model, Message::Resized(40, 8));
+    let segment = "ｶﾞ".repeat(18);
+    let name = format!("{segment}/{segment}_west");
+    let path = std::path::Path::new("/local/config/queries").join(format!("{name}.sql"));
+    let version = crate::platform::FileVersion::from_bytes(b"SELECT 42;");
+    saved_queries::review_removal(&mut model, name.clone(), path.clone(), Some(version));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+
+    let compact = guided_psql_frame(&model);
+    assert!(
+        compact.contains("Resize to see the full filename"),
+        "{compact}"
+    );
+    assert!(!compact.contains("[Enter] Move"), "{compact}");
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(
+        model.palette.as_ref().unwrap().purpose,
+        Purpose::ConfirmSavedRemoval
+    );
+
+    update(&mut model, Message::Resized(120, 32));
+    let full = guided_psql_frame(&model);
+    let target = full
+        .lines()
+        .skip_while(|line| !line.contains("Selected file"));
+    assert!(
+        target.take(3).any(|line| line.contains("_west.sql")),
+        "{full}"
+    );
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::RemoveSavedQuery {
+            name,
+            path,
+            version
+        }]
+    );
+    assert!(model.palette.is_none());
+}
+
 fn guided_psql_frame(model: &Model) -> String {
     use crate::ui::{keymap::Keymap, layout};
     use ratatui::{buffer::Buffer, layout::Rect};
@@ -5641,6 +5684,54 @@ fn preparing_and_removing_a_watch_are_each_one_undoable_local_edit() {
         assert_eq!(model.editor.text(), remaining);
         assert_eq!(model.editor.cursor(), after);
     }
+}
+
+#[test]
+fn guided_removal_requires_the_painted_katakana_command_before_accepting() {
+    use crate::ui::{keymap::Keymap, layout, widgets::palette::palette_box};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    let mut model = connected();
+    let command = format!(r#"\d "{}_west""#, "ｶﾞ".repeat(46));
+    let draft = format!("  {command}\r\n");
+    let caret = draft.find("_west").unwrap();
+    model.editor.set_text(&draft);
+    model.editor.set_cursor(caret);
+    update(&mut model, Message::Resized(40, 8));
+    update(&mut model, Message::Action(Action::RemovePsqlCommand));
+
+    let first = guided_psql_frame(&model);
+    assert!(first.contains("Scroll to end to remove"), "{first}");
+    assert!(!first.contains("[Enter] Remove command"), "{first}");
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.palette.as_ref().unwrap().purpose, Purpose::RemovePsql);
+    assert_eq!(model.editor.text(), draft);
+    assert_eq!(model.editor.cursor(), caret);
+
+    update(&mut model, Message::Action(Action::MoveBufferEnd));
+    let area = Rect::new(0, 0, 40, 8);
+    let frame = palette_box(model.palette.as_ref().unwrap(), &model.presentation, area);
+    let mut buf = Buffer::empty(area);
+    layout::render(&model, &Keymap::new(), area, &mut buf);
+    let end = layout::buffer_to_string(&buf);
+    assert!(end.contains("[Enter] Remove command"), "{end}");
+    // The suffix can wrap between command rows. Read only the command's cells.
+    let mut reviewed = String::new();
+    for y in frame.y + 1..frame.bottom() - 3 {
+        let row: String = (frame.x + 2..frame.right() - 2)
+            .map(|x| buf[(x, y)].symbol())
+            .collect();
+        reviewed.push_str(row.trim_end());
+    }
+    assert!(reviewed.ends_with("_west\""), "{end}");
+
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(model.editor.text(), "  \r\n");
+    assert_eq!(model.editor.cursor(), 2);
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), draft);
+    assert_eq!(model.editor.cursor(), caret);
 }
 
 #[test]
@@ -7821,6 +7912,54 @@ fn creating_a_new_tab_retires_a_mapped_marker_without_clearing_the_error() {
     assert_eq!(model.error, Some(diagnostic));
     assert_eq!(model.editor.text(), "");
     assert_eq!(model.editor.cursor(), 0);
+}
+
+#[test]
+fn snippet_removal_requires_room_for_the_painted_katakana_filename() {
+    use crate::app::model::{PendingSnippetRemoval, SnippetLibraryState};
+
+    let id = format!("{}{}_west", "ｶﾞ".repeat(30), "a".repeat(52));
+    let path = std::path::Path::new("/tmp/snippets").join(format!("{id}.sql"));
+    let version = crate::platform::FileVersion::from_bytes(b"SELECT 73;");
+    let review = PendingSnippetRemoval {
+        id: id.clone(),
+        path: path.clone(),
+        version,
+    };
+    let mut model = connected();
+    model.snippet_library = Some(SnippetLibraryState {
+        pending_remove: Some(review.clone()),
+        ..SnippetLibraryState::new()
+    });
+    update(&mut model, Message::Resized(40, 8));
+
+    let compact = guided_psql_frame(&model);
+    assert!(
+        compact.contains("Resize to see the full filename"),
+        "{compact}"
+    );
+    assert!(compact.contains("[Esc] Keep"), "{compact}");
+    assert!(!compact.contains("[Enter] Move"), "{compact}");
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let state = model.snippet_library.as_ref().unwrap();
+    assert_eq!(state.pending_remove.as_ref(), Some(&review));
+    assert!(state.pending_io.is_none());
+
+    update(&mut model, Message::Resized(120, 32));
+    let full = guided_psql_frame(&model);
+    assert!(full.contains("_west.sql"), "{full}");
+    assert!(full.contains("[Enter] Move"), "{full}");
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let request = model.snippet_library.as_ref().unwrap().pending_io.unwrap();
+    assert_eq!(
+        effects,
+        vec![Effect::RemoveSnippet {
+            request,
+            id,
+            path,
+            version
+        }]
+    );
 }
 
 #[test]

@@ -56,11 +56,14 @@
   source range as one undoable edit and preserves surrounding SQL and line
   endings. Backslashes inside SQL literals, comments, and quoted identifiers
   stay part of the SQL.
-- The review wraps the display-safe directive and lets the user scroll to the
-  end when it exceeds the viewport. The active **Remove command** key appears
-  with the final rows of a current review. The **Keep** key follows the active
-  dismissal binding throughout. An activation that first detects a resize
-  lets the new frame draw. A caret outside the removed text stays with its
+- The review wraps the display-safe directive using the renderer's grapheme
+  cell widths and lets the user scroll to the end when it exceeds the
+  viewport. It spells out a standalone invisible or too-wide grapheme with
+  Unicode escapes so its code points can be reviewed. The active
+  **Remove command** key appears with the final rows of a current review.
+  The **Keep** key follows the active dismissal binding throughout. An
+  activation that first detects a resize lets the new frame draw. A caret
+  outside the removed text stays with its
   surrounding SQL. A caret inside the deletion moves to its start, and undo
   restores the original caret and text.
 
@@ -93,15 +96,18 @@
   acceptance after the full filename fits moves it to a sibling ending in
   `.removed`, which can be renamed back. A collision leaves both files
   available. Open editor copies remain usable.
-- When the saved-query review covers the footer at 40x8 or in a wide, short
-  terminal, show the active Close key inside the border. A click on Close
+- Wrap the saved-query target with the same rendered cell widths and escapes
+  as the command removal review. When the saved-query review covers the
+  footer at 40x8 or in a wide, short terminal, show the active Close key
+  inside the border. A click on Close
   dismisses the review when mouse capture is on. Show the action key on the
   selected Keep or Move row. Keep stays available when the filename needs
   more room. Show Move only when the entire target is reviewable, and name
   the `.removed` destination when the filename uses the space for the note.
   Keep clipped workbench text out of the margins around the full-height review.
 - The snippet library confirms removal by name and keeps a recoverable
-  sibling. The review requires space for the complete filename. Capturing
+  sibling. The review requires room for the full filename and uses the same
+  rendered cell widths as the saved-query review. Capturing
   the editor uses an unused snippet name, preserves the SQL byte for byte
   and reports the actual storage outcome. The configured directory controls
   both operations.

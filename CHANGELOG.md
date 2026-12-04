@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed Unicode clipping in command, saved-query and snippet removal
+  reviews. Removal waits until the target can be fully reviewed.
 - Keep the configured Close key visible in compact Prepare psql command,
   including when the filter has no matches.
 - Fixed compact Saved Queries making similar names hard to tell apart. The

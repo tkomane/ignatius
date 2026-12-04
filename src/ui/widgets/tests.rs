@@ -22,6 +22,47 @@ use ratatui::style::Color;
 use std::time::Duration;
 
 #[test]
+fn removal_review_preserves_every_printable_ascii_cell() {
+    use super::wrap_review_text;
+    use crate::query::value::sanitize_for_display;
+
+    let target = sanitize_for_display("Command  \\d \"sales\tarchive\" ");
+    let rows = wrap_review_text(&target, 8);
+    assert_eq!(rows, ["Command ", " \\d \"sal", "es\\tarch", "ive\" "]);
+    assert_eq!(rows.concat(), target);
+    assert_eq!(wrap_review_text("", 8), [""]);
+    assert!(wrap_review_text(&target, 0).is_empty());
+}
+
+#[test]
+fn removal_review_wraps_complete_graphemes_and_escapes_unpaintable_ones() {
+    use super::{painted_width, wrap_review_text};
+
+    assert_eq!(
+        wrap_review_text("1234567e\u{301}ｶﾞ", 8),
+        ["1234567e\u{301}", "ｶﾞ"],
+    );
+
+    let oversized = format!("a{}", "\u{ff9e}".repeat(12));
+    assert!(painted_width(&oversized) > 8);
+    let text = format!("{oversized}\u{200b}");
+    let escaped: String = text.chars().flat_map(char::escape_unicode).collect();
+    let lines = wrap_review_text(&text, 8);
+    assert_eq!(lines.concat(), escaped);
+    assert!(lines.iter().all(|line| painted_width(line) <= 8));
+}
+
+#[test]
+fn removal_review_escapes_a_grapheme_larger_than_the_renderers_width_counter() {
+    let count = usize::from(u16::MAX) + 1;
+    let text = format!("a{}", "\u{ff9e}".repeat(count));
+    let lines = super::wrap_review_text(&text, 32);
+    assert!(lines.iter().all(|line| line.is_ascii() && line.len() <= 32));
+    let escaped: String = text.chars().flat_map(char::escape_unicode).collect();
+    assert!(lines.concat() == escaped);
+}
+
+#[test]
 fn density_title_padding_preserves_content_whitespace_on_panes_and_overlays() {
     for density in [
         crate::config::Density::Comfortable,
