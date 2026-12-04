@@ -135,6 +135,8 @@ Press `Ctrl+P` for the Spotlight command palette with fuzzy match highlighting, 
 
 With the SQL editor focused, press and release `Ctrl+K`, then press `Space`
 to open **Complete**. The command palette offers **Show schema completion**.
+Choose a visible suggestion to replace the word at the caret. Completion adds
+the schema when you select a database object at an unqualified reference.
 
 ### Guided psql editing
 

@@ -483,6 +483,11 @@ In the editor, press and release `Ctrl+K`, then press `Space` for completion.
 schema completion** offers local suggestions while disconnected. The active
 prefix is set by `keys.begin-prefix`, and custom direct bindings from
 `keys.complete` take precedence in shortcut hints.
+Completion replaces the whole word at the caret. When a database suggestion
+supplies the schema, the inserted SQL quotes both the schema and object name.
+An existing schema qualifier stays in place. In plain mode, `\use` accepts
+a list number or an unambiguous name. If several matches share the name,
+choose a number from the list.
 
 Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
 and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an

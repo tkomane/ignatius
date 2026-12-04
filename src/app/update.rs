@@ -96,10 +96,16 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                             .snippet_library
                             .as_ref()
                             .is_some_and(|state| state.pending_remove.is_some())));
+            let accepting_completion = action == Action::Activate
+                && model
+                    .completion
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.selected_candidate().is_some());
             if changed {
                 reduce(model, Message::Resized(columns, rows));
             }
-            if changed && accepting_review {
+            if changed && (accepting_review || accepting_completion) {
                 // The newly observed geometry has not been painted yet. A
                 // second explicit action follows the next frame and its gate.
                 Vec::new()
@@ -3115,7 +3121,13 @@ fn completion_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::Activate => {
-            let accepted = model.completion.menu.as_ref().and_then(|menu| {
+            if model.completion.menu.as_ref().is_some_and(|menu| {
+                menu.selected_candidate().is_some()
+                    && !crate::ui::widgets::editor::completion_candidate_visible(model, menu)
+            }) {
+                return Vec::new();
+            }
+            let accepted = model.completion.menu.take().and_then(|menu| {
                 menu.selected_candidate().map(|candidate| {
                     (
                         menu.result.replacement.clone(),
@@ -3123,7 +3135,6 @@ fn completion_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     )
                 })
             });
-            model.completion.menu = None;
             if let Some((range, replacement)) = accepted {
                 edit_editor(model, |editor| editor.replace_range(range, &replacement));
             }

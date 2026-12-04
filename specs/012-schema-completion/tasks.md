@@ -177,6 +177,17 @@ explicit rather than per-keystroke.
 - [x] T036 Advertise a portable completion chord and keep the direct alias,
   configured discovery, pane focus, and the offline palette route. Verify
   normal keyboard input in a PTY. Native Warp input remains unverified.
+- [x] T037 Replace a complete token when accepting from inside it and
+  preserve the quoted schema identity of catalogue object choices. Verify
+  bare and quoted tokens, case-sensitive schemas, and one-step editor undo.
+- [x] T038 Require a visible completion row for Enter. Verify the first-input
+  resize guard in the reducer and hidden Enter and recovery in a real PTY.
+- [x] T039 Keep ambiguous plain-mode name choices pending for a numbered
+  choice. Verify distinct same-named relations in disposable PostgreSQL.
+- [x] T040 Run the full local verification and security gates and reconcile
+  user documentation and the status record.
+
+[Completion verification](../../docs/status.md#completion-at-the-caret-and-after-resize-012---4-december-2026)
 
 ## Dependencies and execution order
 

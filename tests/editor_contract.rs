@@ -1,4 +1,4 @@
-//! Acceptance contract for Feature 005.
+//! Acceptance contract for the editor and completion.
 //!
 //! This deliberately drives the editor through `Message::Action` and the
 //! reducer rather than calling `Editor` methods directly. The Unix case also
@@ -162,7 +162,7 @@ fn clear_starter_sql() -> Vec<u8> {
 }
 
 #[cfg(unix)]
-fn drive_eight_lines(child: &mut Child, _: &Path) -> io::Result<()> {
+fn drive_eight_lines(child: &mut Child, _: &Path, _: &Path) -> io::Result<()> {
     let mut input = clear_starter_sql();
     // After five Up keys and Home, four inherited spaces plus `o.cust` put the
     // cursor immediately before the transposed `m` on line three.
@@ -200,6 +200,17 @@ fn wait_for_editor_frame(
     expected: &str,
     ready: impl Fn(&str) -> bool,
 ) -> io::Result<()> {
+    wait_for_editor_frame_at_size(child, display, (100, 30), expected, ready)
+}
+
+#[cfg(unix)]
+fn wait_for_editor_frame_at_size(
+    child: &mut Child,
+    display: &Path,
+    (columns, rows): (usize, usize),
+    expected: &str,
+    ready: impl Fn(&str) -> bool,
+) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(25);
     loop {
         if let Some(status) = child.try_wait()? {
@@ -208,7 +219,7 @@ fn wait_for_editor_frame(
             )));
         }
         let display = std::fs::read(display)?;
-        let screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&display), 100, 30);
+        let screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&display), columns, rows);
         let rendered = screen.join("\n");
         if ready(&rendered) {
             return Ok(());
@@ -244,12 +255,12 @@ fn quit_editor_in_pty(child: &mut Child) -> io::Result<ExitStatus> {
 #[cfg(unix)]
 fn run_editor_in_pty(
     config: Option<&str>,
-    drive: impl FnOnce(&mut Child, &Path) -> io::Result<()>,
+    drive: impl FnOnce(&mut Child, &Path, &Path) -> io::Result<()>,
 ) -> Option<String> {
     use std::process::{Command, Stdio};
 
     const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
-    const INNER: &str = r#"stty sane rows 30 cols 100 && exec "$IGNATIUS_EDITOR_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_EDITOR_PTY_TARGET""#;
+    const INNER: &str = r#"stty sane rows 30 cols 100 && tty > "$IGNATIUS_EDITOR_PTY_DEVICE" && exec "$IGNATIUS_EDITOR_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_EDITOR_PTY_TARGET""#;
     let state = tempfile::tempdir().expect("isolated editor PTY state");
     let config_dir = state.path().join("config");
     let data_dir = state.path().join("data");
@@ -260,6 +271,7 @@ fn run_editor_in_pty(
     }
     let stdout = tempfile::NamedTempFile::new_in(state.path()).expect("private PTY display");
     let stderr = tempfile::NamedTempFile::new_in(state.path()).expect("private PTY stderr");
+    let tty_record = state.path().join("tty-path");
 
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
@@ -294,6 +306,7 @@ fn run_editor_in_pty(
         .env("TERM", "xterm-256color")
         .env("IGNATIUS_EDITOR_PTY_BINARY", env!("CARGO_BIN_EXE_ignatius"))
         .env("IGNATIUS_EDITOR_PTY_TARGET", UNREACHABLE)
+        .env("IGNATIUS_EDITOR_PTY_DEVICE", &tty_record)
         .env("IGNATIUS_CONFIG_DIR", &config_dir)
         .env("IGNATIUS_DATA_DIR", &data_dir)
         .env("IGNATIUS_NO_SETUP", "1")
@@ -319,7 +332,7 @@ fn run_editor_in_pty(
     let result = wait_for_editor_frame(&mut child, stdout.path(), "the workbench", |screen| {
         screen.contains("Ctrl+Q")
     })
-    .and_then(|()| drive(&mut child, stdout.path()))
+    .and_then(|()| drive(&mut child, stdout.path(), &tty_record))
     .and_then(|()| quit_editor_in_pty(&mut child));
     if result.is_err() && !matches!(child.try_wait(), Ok(Some(_))) {
         // End the still-owned PTY supervisor before leaving its private state.
@@ -374,7 +387,7 @@ fn a_real_pty_can_type_correct_and_render_the_eight_line_statement() {
 }
 
 #[cfg(unix)]
-fn drive_completion(child: &mut Child, display: &Path) -> io::Result<()> {
+fn drive_completion(child: &mut Child, display: &Path, _: &Path) -> io::Result<()> {
     const SQL: &str = "SELECT 'audit value';";
     const GUIDE: &str = "Ctrl+K then";
     const COMPLETION: &str = "No candidates for this position.";
@@ -443,4 +456,87 @@ fn a_real_pty_can_open_completion_with_the_space_chord_and_ctrl_space() {
             "{mode} must be enabled and then restored"
         );
     }
+}
+
+#[cfg(unix)]
+fn resize_editor_pty(tty_record: &Path, columns: &str, rows: &str) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+
+    let terminal = std::fs::read_to_string(tty_record)?;
+    let device = std::fs::File::open(terminal.trim())?;
+    let output = Command::new("stty")
+        .args(["rows", rows, "cols", columns])
+        .stdin(Stdio::from(device))
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "resize the owned editor PTY: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn drive_hidden_completion(child: &mut Child, display: &Path, tty_record: &Path) -> io::Result<()> {
+    const TOO_SMALL: (usize, usize) = (30, 6);
+    const SMALL_FRAME: &str = "Terminal too small";
+    const GUIDE: &str = "Ctrl+K then";
+    let selected = |screen: &str| {
+        screen.contains(" 1 |SEL ")
+            && screen.contains("line 1, column 4")
+            && screen.contains("> SELECT ")
+    };
+
+    let mut input = clear_starter_sql();
+    input.extend_from_slice(b"SEL\x0b ");
+    send_editor_keys(child, &input)?;
+    wait_for_editor_frame(child, display, "the selected SELECT candidate", selected)?;
+
+    resize_editor_pty(tty_record, "30", "6")?;
+    wait_for_editor_frame_at_size(child, display, TOO_SMALL, "the small viewport", |screen| {
+        screen.contains(SMALL_FRAME) && !screen.contains("> SELECT ")
+    })?;
+    // The chord guide acknowledges input after Enter arrives. Escape closes
+    // the guide without closing the completion underneath.
+    send_editor_keys(child, b"\r\x0b")?;
+    wait_for_editor_frame_at_size(child, display, TOO_SMALL, "the chord guide", |screen| {
+        screen.contains(GUIDE)
+    })?;
+    send_editor_keys(child, b"\x1b")?;
+    wait_for_editor_frame_at_size(child, display, TOO_SMALL, "the dismissed guide", |screen| {
+        screen.contains(SMALL_FRAME) && !screen.contains(GUIDE)
+    })?;
+
+    resize_editor_pty(tty_record, "100", "30")?;
+    wait_for_editor_frame(
+        child,
+        display,
+        "the unchanged prefix and visible selection",
+        selected,
+    )?;
+    send_editor_keys(child, b"\r")?;
+    wait_for_editor_frame(
+        child,
+        display,
+        "the accepted visible completion",
+        |screen| {
+            screen.contains(" 1 |SELECT ")
+                && screen.contains("line 1, column 7")
+                && !screen.contains("> SELECT ")
+        },
+    )?;
+    send_editor_keys(child, b"\x1a")?;
+    wait_for_editor_frame(
+        child,
+        display,
+        "the prefix restored by one undo",
+        |screen| screen.contains(" 1 |SEL ") && screen.contains("line 1, column 4"),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_real_pty_can_accept_completion_only_while_the_candidate_is_visible() {
+    let _ = run_editor_in_pty(Some("[ui]\ncompletion = false\n"), drive_hidden_completion);
 }

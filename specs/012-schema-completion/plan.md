@@ -31,6 +31,20 @@ are available. Reuse the existing menu, focus, accept and undo transitions.
 Verify keyboard dispatch and labels, the real PTY journey with automatic
 completion off, and native Warp input separately.
 
+For mid-token completion, keep candidate matching on the text before the caret
+and give both clients the whole lexical token as the replacement range. Use
+the existing quoting helper on both parts of an unqualified catalogue-object
+choice. Reuse the typed schema in an already qualified reference, matching its
+PostgreSQL identifier case. Decode an open quote and any doubled quotes in the
+prefix before matching names. In plain mode, check candidate-name uniqueness
+before the existing replacement call and keep the list open after ambiguity.
+
+Use the editor popup's geometry for its visibility check at acceptance. When
+Enter detects a new viewport, let that frame draw before accepting. Exercise
+an actual resize while a candidate is selected, and prove undo restores the
+original caret and buffer. Run a plain-mode PostgreSQL journey with same-named
+tables in two schemas and choose the second table by its printed number.
+
 ## Technical Context
 
 **Language/Version**: Rust 1.90, edition 2024

@@ -247,7 +247,7 @@ pub fn help_text() -> String {
          \\c      show the connection and what it is protected by\n\
          \\format  format the pending SQL buffer locally\n\
          \\complete [prefix]  show schema-aware candidates for the SQL buffer\n\
-         \\use <number|name>  insert one candidate from that list\n\
+         \\use <number|name>  insert a candidate by number or unique name\n\
          Named values such as :customer_id are prompted without echo. For\n\
          scripts, pass --param-env NAME=VARIABLE; values stay out of arguments\n\
          and output remains data-only.\n\
@@ -432,14 +432,25 @@ pub fn run(
                     writeln!(err, "No completion list is open. Type \\complete first.").ok();
                     continue;
                 };
-                let chosen = choose_plain_completion(result, &choice);
-                let Some(candidate) = chosen else {
-                    writeln!(
-                        err,
-                        "There is no completion candidate {choice:?}; use its number or exact name."
-                    )
-                    .ok();
-                    continue;
+                let candidate = match choose_plain_completion(result, &choice) {
+                    PlainChoice::Selected(candidate) => candidate,
+                    PlainChoice::Ambiguous => {
+                        writeln!(
+                            err,
+                            "More than one completion candidate has that name. Use its printed number."
+                        )
+                        .ok();
+                        continue;
+                    }
+                    PlainChoice::Invalid => {
+                        writeln!(
+                            err,
+                            "There is no completion candidate {:?}. Use a printed number or unique name.",
+                            plain_ascii(&choice)
+                        )
+                        .ok();
+                        continue;
+                    }
                 };
                 let accepted =
                     reader.apply_completion(result.replacement.clone(), &candidate.insert_text);
@@ -775,21 +786,28 @@ fn write_plain_completion(
     } else {
         writeln!(
             err,
-            "Use \\use <number|exact-name> to insert one; Esc is not needed in plain mode."
+            "Use \\use <number|name> to insert a candidate by number or unique name."
         )
         .ok();
     }
 }
 
-/// Finds a numbered or exact-name candidate from a printed result.
+/// Result of selecting a candidate from a printed list.
+enum PlainChoice<'a> {
+    Selected(&'a crate::query::completion::Candidate),
+    Ambiguous,
+    Invalid,
+}
+
 fn choose_plain_completion<'a>(
     result: &'a crate::query::completion::CompletionResult,
     choice: &str,
-) -> Option<&'a crate::query::completion::Candidate> {
+) -> PlainChoice<'a> {
     if let Ok(number) = choice.trim().parse::<usize>() {
         return number
             .checked_sub(1)
-            .and_then(|index| result.candidates.get(index));
+            .and_then(|index| result.candidates.get(index))
+            .map_or(PlainChoice::Invalid, PlainChoice::Selected);
     }
     let choice = choice.trim();
     let choice = choice
@@ -801,10 +819,26 @@ fn choose_plain_completion<'a>(
                 .and_then(|value| value.strip_suffix('\''))
         })
         .unwrap_or(choice);
-    result
+    let mut exact = result
         .candidates
         .iter()
-        .find(|candidate| candidate.exact_name(choice))
+        .filter(|candidate| candidate.label == choice);
+    if let Some(candidate) = exact.next() {
+        return match exact.next() {
+            Some(_) => PlainChoice::Ambiguous,
+            None => PlainChoice::Selected(candidate),
+        };
+    }
+
+    let mut folded = result
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.exact_name(choice));
+    match (folded.next(), folded.next()) {
+        (Some(_), Some(_)) => PlainChoice::Ambiguous,
+        (Some(candidate), None) => PlainChoice::Selected(candidate),
+        (None, _) => PlainChoice::Invalid,
+    }
 }
 
 /// Escapes non-ASCII completion text for a plain transcript.
