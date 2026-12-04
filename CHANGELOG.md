@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Keep the filter active when Enter has no match in Prepare, Saved Queries
+  or Remove Saved Query, so the user can correct the search.
 - Fixed Unicode clipping in command, saved-query and snippet removal
   reviews. Removal waits until the target can be fully reviewed.
 - Keep the configured Close key visible in compact Prepare psql command,

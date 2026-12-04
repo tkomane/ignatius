@@ -5301,6 +5301,72 @@ fn a_dismissed_saved_query_listing_cannot_reopen_or_replace_a_picker() {
 }
 
 #[test]
+fn saved_query_picker_enter_keeps_the_pending_listing_and_filter() {
+    for (action, purpose) in [
+        (Action::OpenQuery, Purpose::SavedQueries),
+        (Action::RemoveSavedQuery, Purpose::RemoveSavedQueries),
+    ] {
+        let mut model = connected();
+        update(&mut model, Message::Resized(120, 32));
+        model.editor.set_text("SELECT 1;");
+        model.editor.set_cursor(7);
+        model.editor.restore_modified(true);
+        let draft = model.editor_submission(None);
+
+        let effects = update(&mut model, Message::Action(action));
+        assert!(matches!(effects.as_slice(), [Effect::ListQueries(_)]));
+        let request = model.saved_queries_request;
+        for character in "rep".chars() {
+            assert!(update(&mut model, Message::Action(Action::Insert(character))).is_empty());
+        }
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let picker = model
+            .palette
+            .as_ref()
+            .expect("Enter keeps the loading picker");
+        assert!(picker.loading);
+        assert_eq!(picker.purpose, purpose);
+        assert_eq!(picker.query, "rep");
+        assert_eq!(model.saved_queries_request, request);
+        let frame = guided_psql_frame(&model);
+        assert!(frame.contains("Esc Close"), "{frame}");
+        assert!(!frame.contains("Enter Choose"), "{frame}");
+
+        let sql = "SELECT 2;";
+        complete_saved_query_listing(
+            &mut model,
+            vec![crate::queries::SavedQuery {
+                name: "report".into(),
+                collection: None,
+                tags: Vec::new(),
+                description: None,
+                path: "/tmp/ignored/report.sql".into(),
+                version: Some(crate::platform::FileVersion::from_bytes(sql.as_bytes())),
+                summary: sql.into(),
+                preview: sql.into(),
+            }],
+        );
+        let picker = model.palette.as_ref().unwrap();
+        assert!(!picker.loading);
+        assert_eq!(picker.purpose, purpose);
+        assert_eq!(picker.query, "rep");
+        assert_eq!(picker.matches().len(), 1);
+        let frame = guided_psql_frame(&model);
+        assert!(frame.contains("Enter Choose"), "{frame}");
+
+        update(&mut model, Message::Action(Action::Insert('z')));
+        let frame = guided_psql_frame(&model);
+        assert!(frame.contains("No saved query matches that."), "{frame}");
+        assert!(frame.contains("Esc Close"), "{frame}");
+        assert!(!frame.contains("Enter Choose"), "{frame}");
+        assert_eq!(model.editor_submission(None), draft);
+        assert_eq!(model.editor.text(), "SELECT 1;");
+        assert_eq!(model.editor.cursor(), 7);
+        assert!(model.editor.is_modified());
+    }
+}
+
+#[test]
 fn removing_saved_sql_defaults_to_keep_and_carries_the_reviewed_version() {
     use crate::app::palette::PaletteCommand;
 

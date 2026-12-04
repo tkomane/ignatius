@@ -421,6 +421,7 @@ fn palette_title_line(
     palette: &crate::app::palette::Palette,
     presentation: &Presentation,
     budget: usize,
+    has_matches: bool,
 ) -> Line<'static> {
     let theme = &presentation.theme;
     let raw = palette.purpose.title().trim();
@@ -432,7 +433,9 @@ fn palette_title_line(
         !presentation.glyphs.is_ascii(),
     );
     let remaining = budget.saturating_sub(display_width(&title) + 2);
-    let instructions = if display_width(instructions) <= remaining {
+    let instructions = if !has_matches && palette.purpose.requires_match_to_accept() {
+        ""
+    } else if display_width(instructions) <= remaining {
         instructions
     } else {
         instructions
@@ -460,6 +463,7 @@ fn render_palette_frame(
     frame: Rect,
     buf: &mut Buffer,
     mouse_enabled: bool,
+    has_matches: bool,
 ) {
     let control = mouse_enabled
         .then(|| dismiss_control(palette.purpose, frame))
@@ -470,7 +474,7 @@ fn render_palette_frame(
     let budget = usize::from(title_width)
         .saturating_sub(2 + 2 * usize::from(presentation.spacing().title_padding));
     overlay_block_line(
-        palette_title_line(palette, presentation, budget),
+        palette_title_line(palette, presentation, budget, has_matches),
         presentation,
     )
     .render(frame, buf);
@@ -997,12 +1001,14 @@ pub(crate) fn render_palette(
     };
     ratatui::widgets::Clear.render(clear_area, buf);
 
+    let matches = palette.matches();
     render_palette_frame(
         palette,
         presentation,
         palette_area,
         buf,
         model.mouse_enabled,
+        !matches.is_empty(),
     );
     if let Some(strip) = saved_close {
         render_saved_removal_close(strip, model.mouse_enabled, keymap, theme, buf);
@@ -1026,7 +1032,6 @@ pub(crate) fn render_palette(
         palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS && inner.width >= 56;
     let compact_open = palette.purpose == Purpose::SavedQueries && !show_preview;
 
-    let matches = palette.matches();
     let selected = matches.get(palette.selected.min(matches.len().saturating_sub(1)));
     let saved_action_key = if saved_close.is_some() {
         let label = selected.and_then(|entry| match &entry.command {
@@ -1461,6 +1466,7 @@ fn render_psql_removal(
         layout.frame,
         buf,
         model.mouse_enabled,
+        true,
     );
 
     let lines = layout

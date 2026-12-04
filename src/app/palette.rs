@@ -313,6 +313,10 @@ impl Purpose {
     pub const fn lists_saved_queries(self) -> bool {
         matches!(self, Self::SavedQueries | Self::RemoveSavedQueries)
     }
+
+    pub(crate) const fn requires_match_to_accept(self) -> bool {
+        matches!(self, Self::PreparePsql) || self.lists_saved_queries()
+    }
 }
 
 impl Palette {
@@ -531,6 +535,14 @@ impl Palette {
             .collect()
     }
 
+    /// The footer needs only the first available saved-query match.
+    pub(crate) fn has_saved_query_match(&self) -> bool {
+        if self.query.trim().is_empty() {
+            return !self.entries.is_empty();
+        }
+        self.scored_entries().next().is_some()
+    }
+
     /// Returns the substring used for match highlighting in the palette list.
     ///
     /// For History palettes backed by rich metadata, strips inline `@db:`,
@@ -565,14 +577,21 @@ impl Palette {
         {
             return self.matched_history_indices();
         }
+        let mut scored: Vec<_> = self.scored_entries().collect();
+        // Sort by score, then by original position, so results never reshuffle
+        // between identical queries.
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, idx)| idx).collect()
+    }
+
+    fn scored_entries(&self) -> impl Iterator<Item = (i32, usize)> + '_ {
         let use_saved_metadata = self.purpose.lists_saved_queries()
             && !self.saved_queries.is_empty()
             && self.saved_queries.len() == self.entries.len();
-        let mut scored: Vec<(i32, usize)> = self
-            .entries
+        self.entries
             .iter()
             .enumerate()
-            .filter_map(|(index, entry)| {
+            .filter_map(move |(index, entry)| {
                 let score = if use_saved_metadata {
                     score_saved_query_entry(&self.query, entry, &self.saved_queries[index])
                 } else {
@@ -581,11 +600,6 @@ impl Palette {
                 };
                 score.map(|score| (score, index))
             })
-            .collect();
-        // Sort by score, then by original position, so results never reshuffle
-        // between identical queries.
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        scored.into_iter().map(|(_, idx)| idx).collect()
     }
 
     fn matched_history_indices(&self) -> Vec<usize> {

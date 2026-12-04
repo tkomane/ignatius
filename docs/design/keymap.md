@@ -424,7 +424,7 @@ compatible read statement also offers **Append to editor SQL** for `\watch` in
 the current tab.
 If Enter first detects a resize, review the new frame and press Enter again.
 At 40x8, find the configured **Close** key in the footer or picker border.
-Close stays available when the filter has no matches.
+With no matches, Enter keeps the filter open and Close stays available.
 **Remove psql command** previews an existing directive. Use the arrow keys,
 page keys or mouse wheel to reach the end of a long review. Press the displayed
 **Remove command** key or double-click the row. Use the displayed **Keep** key
@@ -439,6 +439,8 @@ Use `Ctrl+K o` or **Open a saved query** to search and open saved SQL. At
 40x8 the picker keeps room for two matches. Names that fit appear in full.
 Long names keep both ends visible, and typing any part of the full name
 still filters the list.
+The saved-query open and removal lists keep the filter active if Enter has
+no match, including while the library is loading.
 
 The idle editor border shows the active tab's **Save default**. This is the
 name prefilled by Save. After moving a saved query, an open editor copy keeps

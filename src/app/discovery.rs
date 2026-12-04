@@ -347,6 +347,7 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
                 (Action::Move(Direction::Down), "Scroll"),
                 (Action::Dismiss, "Keep"),
             ],
+            purpose if purpose.lists_saved_queries() && !palette.has_saved_query_match() => close,
             _ => vec![
                 (Action::Activate, "Choose"),
                 (Action::Move(Direction::Down), "Move"),

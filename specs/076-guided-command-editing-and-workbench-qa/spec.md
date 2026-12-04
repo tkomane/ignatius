@@ -35,6 +35,7 @@
   at 40x8. Use a dismissal alias that fits in the footer or show the binding
   in the picker border when the footer is full. Keep Close visible while
   a filter has no matches and preserve the current draft on dismissal.
+  Enter with zero matches keeps the filter active so the user can correct it.
 - While the workbench owns input and a query is running, show a complete
   active **Cancel** shortcut at 40x8. An alias that fits takes priority over
   the search path. If the footer is full, use a pane border and preserve the
@@ -73,6 +74,9 @@
   filenames such as `report.sql.sql` and files with an uppercase extension.
   A saved file fits the library's documented read limit after newline
   normalization. Listing errors are visible.
+- In the saved-query open and removal lists, Enter with no match keeps the
+  current filter in focus, including while the library is loading. Show
+  choice instructions when a matching row is available.
 - Open a saved query from the existing searchable list. When the SQL preview
   has no room, give the name the space used by the repeated category. Keep
   at least two match rows available at 40x8. Show the full name when it fits

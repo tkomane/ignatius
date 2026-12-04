@@ -61,6 +61,9 @@
 - [x] T026 Render the full removal target using actual cell widths. Verify
   that compact command review waits for the last row, Undo restores text
   and caret, and saved-query and snippet Move wait for all filename rows to fit.
+- [x] T027 Keep the filter in focus when Enter has no choice in Prepare,
+  Saved Queries and Remove Saved Query. Verify filter recovery, the selected
+  action and the original draft at 40x8, plus an in-flight library listing.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -80,3 +83,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Compact saved-query verification](../../docs/status.md#compact-saved-query-choices-076-t024---4-december-2026)
 [Prepare dismissal verification](../../docs/status.md#prepare-dismissal-at-40x8-076-t025---4-december-2026)
 [Complete removal review verification](../../docs/status.md#complete-removal-reviews-076-t026---4-december-2026)
+[Empty picker focus verification](../../docs/status.md#empty-guided-picker-focus-076-t027---5-december-2026)
