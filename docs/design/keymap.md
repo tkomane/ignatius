@@ -396,13 +396,16 @@ With the workbench active, `Ctrl+K !` (`lint-sql`) opens the offline SQL lint fi
 The scriptable `ignatius lint` CLI subcommand provides non-interactive table, JSON, and SARIF 2.1.0 parity.
 
 Choose **Prepare psql command** from the command palette (`Ctrl+P` by default).
-Search by name, for example `List user tables`, then select to stage `\dt`
-in the editor. A standalone command goes into an empty scratch tab or a new
-tab. A compatible read statement also offers **Append to editor SQL** for
-`\watch`. **Remove psql command** previews an existing directive. Use the
-arrow keys, page keys or mouse wheel to reach the end of a long review. When
-**Remove command** appears, press Enter or double-click the row. The edit keeps
-the caret with the remaining SQL. `Ctrl+Z` restores the directive and caret.
+Search by name, for example `List user tables`, or move through matches with
+the arrow keys or mouse wheel. Click a row to preview it and press Enter or
+double-click to stage it in the editor. A standalone command goes into an empty
+scratch tab or a new tab. A compatible read statement also offers
+**Append to editor SQL** for `\watch`. **Remove psql command** previews an
+existing directive. Use the arrow keys, page keys or mouse wheel to reach the
+end of a long review. When **Remove command** appears, press Enter or
+double-click the row. The edit keeps the caret with the remaining SQL. `Ctrl+Z`
+restores the directive and caret. Below 40x8, the palette pauses on the resize
+warning. Esc dismisses it and the quit key still exits.
 
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Select **Keep** or
@@ -569,7 +572,8 @@ The palette entry offers local suggestions before a database is connected.
 of chords. When automatic completion is enabled, editing can also open the menu.
 Enter or a double-click accepts a visible selection and replaces the entire
 word or quoted identifier at the caret. Click a row to select it, or scroll
-the wheel over the popup to move three rows at a time. After a resize or
+the wheel over the popup to move up to three rows at a time. A one-row popup
+moves one candidate per notch. After a resize or
 backend change that moves the suggestions, use the updated popup before
 accepting. Esc dismisses the popup and Ctrl+Z undoes an accepted replacement
 in one step. If the terminal shrinks until the popup is hidden, expand it to
@@ -739,9 +743,10 @@ table changes nothing.
 | Horizontal split bar | left Drag | - | move the editor/results split within documented minimums | `Ctrl+K ,` / `Ctrl+K .` |
 | Overlay item | left Down | - | select that item | arrows |
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
+| Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
 | Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |
-| Completion popup | ScrollDown / ScrollUp | - | move selection three rows per notch | arrows |
+| Completion popup | ScrollDown / ScrollUp | - | move selection up to three visible candidates per notch | arrows |
 | Pane under pointer | ScrollDown / ScrollUp | - | scroll that pane three rows per notch; keyboard focus does not move | `PageDown` / `PageUp`, arrows |
 | Results under pointer | ScrollDown / ScrollUp | Shift | scroll visible columns | the existing column scroll keys |
 | Header, footer, borders outside the regions above | any | any | nothing | not applicable |

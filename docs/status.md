@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided command picker mouse navigation (`076` T011, `012` T048) - 4 December 2026
+
+- A 70x14 ASCII PTY on `bdb431a` ignored wheel input in the psql picker.
+  Clicking a visible sequence command in a scrolled list moved it away from
+  the pointer before the second click could accept it.
+- The command palette and psql picker now move up to three matches per wheel
+  notch. The step fits the visible list in both pickers and SQL completion so
+  each candidate remains reachable when they can display just one or two rows.
+  Clicking selects the painted row in place. Double-click stages that command
+  through the same edit as Enter. Scrolling and resizing clear pending clicks.
+- At 36x7, the resize warning stays visible and the picker pauses. The
+  selection resumes at the supported size. Escape and Ctrl+Q still work.
+- 46 focused palette tests and seven guided PTY contracts passed. The compact
+  journey passed in TrueColor, 256 colours, 16 colours and without colour.
+  A wider split preview and a keyboard-only session with mouse capture
+  disabled also passed. The PTY checked exact staging, undo and terminal modes.
+- 81 focused completion tests passed. A 60x20 ASCII PTY moved from `ADD` to
+  `ALL` with either Down or a wheel notch. At 40x8, a wheel notch in the psql
+  picker moved from the watch template to `\d`.
+- On a native macOS arm64 PostgreSQL 18.7 socket, mouse input staged `\du`,
+  removed it and restored it with undo. The grid stayed empty until Ctrl+R
+  returned the fixture role. Ctrl+Q restored the terminal from the workbench
+  and from the 36x7 resize warning in separate PTYs.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Mouse selection in SQL completion (`012` T047) - 4 December 2026
 
 - An ASCII PTY on `9c4b663` displayed `SET`, yet clicking that row and

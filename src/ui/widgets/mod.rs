@@ -494,6 +494,7 @@ pub fn region_at(model: &Model, area: Rect, column: u16, row: u16) -> Option<Reg
         || model.pending_update.is_some()
         || model.pending_copy.is_some()
         || model.pending_plan.is_some()
+        || model.pending_import.is_some()
         || model.pending_run.is_some()
         || model.prefix_pending
         || model.connection_details
@@ -586,6 +587,7 @@ pub const fn overlay_blocks_panes(model: &Model) -> bool {
         || model.pending_update.is_some()
         || model.pending_copy.is_some()
         || model.pending_plan.is_some()
+        || model.pending_import.is_some()
         || model.pending_run.is_some()
         || model.prefix_pending
         || model.connection_details

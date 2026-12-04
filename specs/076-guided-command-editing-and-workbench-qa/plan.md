@@ -14,6 +14,12 @@
    action are visible. If activation first observes a resize, draw the new
    review before accepting another activation. Map the caret through the
    removed span as part of the existing undoable edit.
+   Use the same match window for drawing and hit testing regular palettes.
+   Retain the window when a visible match receives a click. Move up to three
+   matches per wheel notch, limited by the drawn list height. Preserve the
+   dedicated removal review gestures and draw the palette after a resize before applying
+   pointer input at the new geometry. Suspend palette drawing and selection
+   below the existing workbench minimum so the resize warning remains visible.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

@@ -216,11 +216,14 @@ explicit rather than per-keystroke.
   visible completion rows. Verify viewport stability, fresh input after resize
   or catalogue refresh, busy redraws and queued clicks, one-step undo, and
   terminal restoration in a real PTY.
+- [x] T048 Keep each candidate reachable with the wheel when the popup has
+  fewer than three visible rows. Verify one notch matches Down in a one-row PTY.
 
 [Column binding verification](../../docs/status.md#column-completion-follows-the-named-relation-012---4-december-2026)
 [Join completion verification](../../docs/status.md#join-completion-inserts-the-selected-source-012-t045---4-december-2026)
 [Transaction-safe catalogue verification](../../docs/status.md#catalogue-reads-preserve-transaction-setup-012-t046---4-december-2026)
 [Effective namespace verification](../../docs/status.md#completion-follows-the-query-backends-schema-order-012-t043t044---4-december-2026)
+[Compact pointer wheel verification](../../docs/status.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
 
 ## Dependencies and execution order
 

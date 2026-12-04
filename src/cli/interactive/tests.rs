@@ -195,6 +195,71 @@ fn completion_pointer_resize_requires_a_painted_viewport_before_selection() {
     assert_eq!(model.editor.text(), "SEL");
 }
 
+#[test]
+fn palette_pointer_resize_requires_a_painted_viewport_before_selection() {
+    use crate::app::Action;
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use crate::ui::widgets::{Region, region_at};
+    use ratatui::layout::{Rect, Size};
+
+    let mut model = Model::new(100);
+    model.size = (70, 14);
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let area = Rect::new(0, 0, 70, 14);
+    let (column, row) = (0..area.height)
+        .flat_map(|row| (0..area.width).map(move |column| (column, row)))
+        .find(|&(column, row)| {
+            region_at(&model, area, column, row) == Some(Region::OverlayItem { index: 1 })
+        })
+        .expect("a painted picker row");
+    let input = |kind| Message::Mouse {
+        kind,
+        column,
+        row,
+        modifiers: MouseModifiers::default(),
+        observed_at: None,
+    };
+    let click = input(MouseKind::Down(MouseButton::Left));
+    update(&mut model, click.clone());
+    assert!(model.mouse.last_click.is_some());
+    assert_eq!(model.palette.as_ref().unwrap().selected, 1);
+
+    let mut pasted = model.clone();
+    reduce_input_with_size(&mut pasted, Message::Pasted("filter".to_owned()), || {
+        Ok(Size::new(30, 6))
+    })
+    .unwrap();
+    let palette = pasted.palette.as_ref().unwrap();
+    assert_eq!(pasted.size, (30, 6));
+    assert!(palette.query.is_empty());
+    assert_eq!(palette.selected, 1);
+
+    reduce_input_with_size(&mut model, click.clone(), || Ok(Size::new(30, 6))).unwrap();
+    reduce_input_with_size(&mut model, Message::Action(Action::Activate), || {
+        Ok(Size::new(30, 6))
+    })
+    .unwrap();
+    update(&mut model, Message::Pasted("filter".to_owned()));
+    assert!(model.palette.as_ref().unwrap().query.is_empty());
+    let mut restoring = model.clone();
+    reduce_input_with_size(&mut restoring, Message::Action(Action::Activate), || {
+        Ok(Size::new(70, 14))
+    })
+    .unwrap();
+    assert!(restoring.palette.is_some());
+    reduce_input_with_size(&mut model, input(MouseKind::ScrollDown), || {
+        Ok(Size::new(70, 14))
+    })
+    .unwrap();
+    assert_eq!(model.size, (70, 14));
+    assert!(model.mouse.last_click.is_none());
+    assert_eq!(model.palette.as_ref().unwrap().selected, 1);
+
+    reduce_input_with_size(&mut model, click, || Ok(Size::new(70, 14))).unwrap();
+    assert!(model.mouse.last_click.is_some());
+    assert!(model.palette.is_some());
+}
+
 fn configured_colour_facts(is_terminal: bool) -> crate::diagnostics::doctor::TerminalFacts {
     crate::diagnostics::doctor::TerminalFacts {
         is_terminal,

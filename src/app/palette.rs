@@ -96,6 +96,8 @@ pub struct Palette {
     pub entries: Vec<PaletteEntry>,
     /// Selected position within the current matches.
     pub selected: usize,
+    /// The drawn list window retained during pointer navigation.
+    pointer_window_start: Option<usize>,
     /// First wrapped row shown in the guided psql removal review.
     pub(crate) review_scroll: usize,
     /// Whether what it lists is still being read.
@@ -246,6 +248,7 @@ impl Palette {
             query: String::new(),
             entries,
             selected: 0,
+            pointer_window_start: None,
             review_scroll: 0,
             loading: false,
             purpose: Purpose::GoTo,
@@ -597,12 +600,29 @@ impl Palette {
     pub fn push(&mut self, ch: char) {
         self.query.push(ch);
         self.selected = 0;
+        self.reset_window();
     }
 
     /// Deletes the last character.
     pub fn backspace(&mut self) {
         self.query.pop();
         self.selected = 0;
+        self.reset_window();
+    }
+
+    pub(crate) fn window_start(&self, visible: usize) -> usize {
+        let follow_selection = self.selected.saturating_sub(visible.saturating_sub(1));
+        self.pointer_window_start
+            .unwrap_or(follow_selection)
+            .clamp(follow_selection, self.selected)
+    }
+
+    pub(crate) fn preserve_window(&mut self, visible: usize) {
+        self.pointer_window_start = Some(self.window_start(visible));
+    }
+
+    pub(crate) fn reset_window(&mut self) {
+        self.pointer_window_start = None;
     }
 
     /// Moves the selection, clamped to the matches.

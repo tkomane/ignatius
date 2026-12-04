@@ -6,6 +6,14 @@
   plain-language intent and syntax. Selection shows the exact command and the
   editor destination. The user can edit the prepared command and choose when
   to run it.
+- The command palette and psql picker support arrow or wheel navigation.
+  Clicking a visible match selects it in place. A second click on that row
+  within the double-click interval stages the same command as Enter. A wheel
+  step moves up to three matches, limited to the visible rows. A wheel step
+  or resize cancels a pending double-click.
+- Below 40x8, the resize warning replaces the picker and suspends editing in
+  it. Escape dismisses the picker, the configured quit key exits, and resizing
+  to a supported size resumes the selection.
 - A blank scratch tab can receive the command. When the active tab contains
   text or belongs to a file, use a new scratch tab. Respect the 16-tab limit.
   Provide an explicit choice to append a watch directive to a compatible

@@ -89,18 +89,20 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.mouse.drag = None;
             model.mouse.last_click = None;
             let changed = model.size != (columns, rows);
+            let accepting_palette = action == Action::Activate
+                && model.palette.as_ref().is_some_and(|palette| {
+                    matches!(
+                        palette.purpose,
+                        Purpose::ConfirmSavedRemoval | Purpose::RemovePsql
+                    ) || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+                });
             let accepting_review = (matches!(action, Action::Activate | Action::RunBuffer)
                 && crate::ui::review::active_kind(model).is_some())
                 || (action == Action::Activate
-                    && (model.palette.as_ref().is_some_and(|palette| {
-                        matches!(
-                            palette.purpose,
-                            Purpose::ConfirmSavedRemoval | Purpose::RemovePsql
-                        )
-                    }) || model
+                    && model
                         .snippet_library
                         .as_ref()
-                        .is_some_and(|state| state.pending_remove.is_some())));
+                        .is_some_and(|state| state.pending_remove.is_some()));
             let accepting_completion = action == Action::Activate
                 && model
                     .completion
@@ -110,7 +112,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             if changed {
                 reduce(model, Message::Resized(columns, rows));
             }
-            if changed && (accepting_review || accepting_completion) {
+            if changed && (accepting_review || accepting_palette || accepting_completion) {
                 // The newly observed geometry has not been painted yet. A
                 // second explicit action follows the next frame and its gate.
                 Vec::new()
@@ -128,6 +130,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.help_scroll = 0;
                 if let Some(palette) = model.palette.as_mut() {
                     palette.review_scroll = 0;
+                    palette.reset_window();
                 }
                 if let Some(details) = model.notice_details.as_mut() {
                     details.scroll = 0;
@@ -6786,11 +6789,20 @@ fn handle_mouse(
         } else {
             Direction::Up
         };
+        let list_wheel_delta = |visible: usize| {
+            let step = isize::try_from(visible.min(3)).unwrap_or(3);
+            if direction == Direction::Down {
+                step
+            } else {
+                -step
+            }
+        };
         if let Some(palette) = model
             .palette
             .as_ref()
             .filter(|palette| palette.purpose == Purpose::RemovePsql)
         {
+            model.mouse.last_click = None;
             let review =
                 crate::ui::widgets::palette::palette_box(palette, &model.presentation, area);
             if column >= review.x
@@ -6802,16 +6814,36 @@ fn handle_mouse(
             }
             return Vec::new();
         }
-        if model.completion.menu.is_some()
+        if model.palette.is_some() {
+            model.mouse.last_click = None;
+            if matches!(
+                region_at(model, area, column, row),
+                Some(Region::OverlayItem { .. })
+            ) && let Some(palette) = model.palette.as_mut()
+                && palette.purpose != Purpose::ConfirmSavedRemoval
+            {
+                let visible =
+                    crate::ui::widgets::palette::visible_rows(palette, &model.presentation, area);
+                palette.preserve_window(visible);
+                palette.move_selection(list_wheel_delta(visible));
+            }
+            return Vec::new();
+        }
+        if let Some(menu) = model.completion.menu.as_ref()
             && let Some(
                 Region::CompletionCandidate { first_visible, .. }
                 | Region::CompletionChrome { first_visible },
             ) = region_at(model, area, column, row)
-            && let Some(menu) = model.completion.menu.as_mut()
         {
+            let visible = crate::ui::widgets::editor::completion_visible_rows(model, menu).len();
             model.mouse.last_click = None;
+            let menu = model
+                .completion
+                .menu
+                .as_mut()
+                .expect("visible completion menu");
             menu.preserve_window(first_visible);
-            menu.move_selection(if direction == Direction::Down { 3 } else { -3 });
+            menu.move_selection(list_wheel_delta(visible));
             return Vec::new();
         }
         if let Some(target_pane) = pane_at(model, area, column, row) {
@@ -7080,8 +7112,10 @@ fn handle_mouse(
             model.layout_notice = None;
             model.buffer_notice = None;
             if let Some(palette) = model.palette.as_mut() {
-                let max = palette.matches().len().saturating_sub(1);
-                palette.selected = index.min(max);
+                let visible =
+                    crate::ui::widgets::palette::visible_rows(palette, &model.presentation, area);
+                palette.preserve_window(visible);
+                palette.selected = index;
             }
             if is_double {
                 return apply_action(model, Action::Activate);
@@ -9562,6 +9596,11 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
         return Vec::new();
     };
     let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    if crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall
+        && !matches!(action, Action::Dismiss | Action::Quit)
+    {
+        return Vec::new();
+    }
     let reviewing_command = palette.purpose == Purpose::RemovePsql;
     if reviewing_command
         && let Some(scroll) = crate::ui::widgets::palette::psql_removal_scroll(
@@ -9611,16 +9650,6 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Activate => {
             use crate::app::palette::PaletteCommand;
 
-            let reviewed = palette.purpose.lists_saved_queries()
-                || matches!(
-                    palette.purpose,
-                    Purpose::PreparePsql | Purpose::RemovePsql | Purpose::ConfirmSavedRemoval
-                );
-            if reviewed
-                && crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall
-            {
-                return Vec::new();
-            }
             if reviewing_command
                 && !crate::ui::widgets::palette::psql_removal_ready(
                     palette,
@@ -9896,7 +9925,9 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         return Vec::new();
     }
     if let Some(palette) = model.palette.as_mut() {
-        if palette.purpose != Purpose::RemovePsql {
+        if crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+            && palette.purpose != Purpose::RemovePsql
+        {
             for character in text.chars() {
                 palette.push(character);
             }

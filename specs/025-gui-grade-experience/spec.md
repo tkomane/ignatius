@@ -542,9 +542,9 @@ output never contain banner bytes.
   capability.
 - **FR-2519**: The documented mouse verb set for this feature is: click to
   focus and select, click a header to sort, double click to inspect, wheel
-  to scroll the pane under the pointer, drag a split to resize panes, and
-  drag a column edge to resize a column. Right-button input MUST remain
-  unbound and every undocumented event MUST change nothing.
+  to scroll the pane or palette match list under the pointer, drag a split to
+  resize panes, and drag a column edge to resize a column. Right-button input
+  MUST remain unbound and every undocumented event MUST change nothing.
 - **FR-2520**: Pane splits MUST be adjustable by the documented keys and
   by dragging within documented minimums; `Ctrl+K z` MUST zoom the focused
   pane to the body area and restore the exact prior layout on repeat; split

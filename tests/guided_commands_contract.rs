@@ -244,6 +244,76 @@ fn prepare_cancel_remove_and_undo_a_psql_command_in_a_real_pty() {
 }
 
 #[test]
+fn prepare_palette_scroll_and_double_click_keep_the_same_command_target() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::start(root.path());
+    pty.expect_screen(&["SELECT current_database()"], &[]);
+    pty.choose_action("Prepare psql command");
+    pty.expect_screen(&["Choose a command to edit"], &[]);
+    pty.resize("36", "7");
+    pty.expect_screen_at(
+        (36, 7),
+        &["Terminal too small", "Now 36x7, need 40x8"],
+        &["Prepare psql command"],
+    );
+    pty.resize("40", "8");
+    let one_row = pty.expect_screen_at((40, 8), &[r"\watch  Append"], &[r"\d  List"]);
+    let (column, row) = one_row
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| line.find(r"\watch").map(|column| (column + 1, row + 1)))
+        .expect("a single visible match at the minimum footprint");
+    pty.send(format!("\x1b[<65;{column};{row}M").as_bytes());
+    pty.expect_screen_at((40, 8), &[r"\d  List"], &[r"\watch  Append"]);
+    pty.send(format!("\x1b[<64;{column};{row}M").as_bytes());
+    pty.expect_screen_at((40, 8), &[r"\watch  Append"], &[r"\d  List"]);
+    pty.resize("70", "14");
+    let initial = pty.expect_screen_at(
+        (70, 14),
+        &["Choose a command to edit", r"\dt"],
+        &[r"\ds  List sequences"],
+    );
+    let (scroll_column, scroll_row) = initial
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| line.find(r"\dt").map(|column| (column + 1, row + 1)))
+        .expect("the first visible palette page contains the table command");
+    let scroll = format!("\x1b[<65;{scroll_column};{scroll_row}M");
+    pty.send(scroll.repeat(4).as_bytes());
+    let scrolled = pty.expect_screen_at((70, 14), &[r"\ds  List sequences", r"\ds+"], &[]);
+    let (column, row) = scrolled
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| {
+            line.find(r"\ds  List sequences")
+                .map(|column| (column + 1, row + 1))
+        })
+        .expect("the scrolled palette contains the sequence command");
+    assert!(
+        scrolled
+            .lines()
+            .skip(row)
+            .any(|line| line.contains(r"\ds+")),
+        "the clicked command must not be the last visible row: {scrolled}"
+    );
+
+    let click = format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m");
+    pty.send(click.repeat(2).as_bytes());
+    pty.expect_screen_at(
+        (70, 14),
+        &[r"Prepared \ds.", r" 1 |\ds "],
+        &["Choose a command to edit"],
+    );
+    pty.send(b"\x1a"); // Ctrl+Z
+    pty.expect_screen_at(
+        (70, 14),
+        &["line 1, column 1", "BUFFERS: 2/16"],
+        &[r" 1 |\ds "],
+    );
+    pty.quit();
+}
+
+#[test]
 fn remove_watch_keeps_caret_and_undoes_the_splice_before_typing() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::with_sql(root.path(), "SELECT (1 + 2) AS total;\n\\watch 3");
