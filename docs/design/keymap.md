@@ -574,6 +574,9 @@ clause, such as `FROM public.orders`, to see that table's columns.
 For duplicate columns in a join, the menu shows each available source
 qualifier. Enter inserts the selected reference in one edit. A `USING`
 list offers the unused names shared by the two inputs.
+If the workbench shares the query connection, press `Ctrl+K r` to retry a
+deferred reload once the session is idle. With Objects focused, `r` also
+reloads the catalogue. The previous snapshot remains available for completion.
 
 `Ctrl+Shift+F` formats the complete editor buffer as one local edit. The footer
 reports whether it changed, did nothing, or refused safely, and `Ctrl+Z` undoes

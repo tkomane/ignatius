@@ -6,8 +6,8 @@
 //!
 //! - A result whose job identity is not the one in flight is discarded. A slow
 //!   query that finishes after a newer one cannot overwrite the newer result.
-//! - Cancelling moves to `CancellationRequested`, never to "cancelled". Only the
-//!   server's answer produces the cancelled state.
+//! - A submitted statement remains cancellation-requested until the server
+//!   replies. The runtime can also confirm that it withdrew a queued job.
 //! - Statements are never sent on a connection that is not usable.
 //! - Nothing is ever re-run automatically.
 
@@ -17,9 +17,9 @@ use crate::app::palette::Purpose;
 mod guided_commands;
 mod saved_queries;
 use crate::app::model::{
-    ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, Model, ParameterPrompt,
-    PasteNotice, PendingUpdate, QueryPhase, SubmissionSource, UpdateCandidate, UpdateLookup,
-    UpdatePrompt,
+    ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, MetadataLink, Model,
+    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, SubmissionSource, UpdateCandidate,
+    UpdateLookup, UpdatePrompt,
 };
 use crate::platform::ReviewedRemoval;
 use crate::query::error_location::{self, StatementSource};
@@ -456,6 +456,36 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::CancellationDelivered(_) => Vec::new(),
+        Message::CancelledBeforeSubmission(job) => {
+            if model.phase == (QueryPhase::CancellationRequested { job }) {
+                const WITHDRAWN: &str = "Query cancelled before submission";
+                model.phase = QueryPhase::Idle;
+                model.running_for = None;
+                model.running_sql = None;
+                model.running_source = None;
+                model.running_parameterized = false;
+                model.running_cell_update = false;
+                model.running_refresh = false;
+                model.refresh_pending = false;
+                model.refresh_notice = None;
+                if model.plan.job() == Some(job) {
+                    model.plan.failed(
+                        model.plan.analyzed(),
+                        WITHDRAWN,
+                        "run the plan again when ready",
+                    );
+                } else {
+                    model.error_expanded = false;
+                    clear_error_location(model);
+                    model.error = Some(crate::diagnostics::Diagnostic::new(
+                        crate::diagnostics::DiagnosticKind::Cancelled,
+                        WITHDRAWN,
+                        "waiting for the query connection",
+                    ));
+                }
+            }
+            Vec::new()
+        }
         Message::CancellationFailed { job, diagnostic } => {
             if model.phase == (QueryPhase::CancellationRequested { job }) {
                 model.error = Some(*diagnostic);
@@ -616,27 +646,29 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Message::CompletionLoaded {
-            request,
-            loaded_at,
-            result,
-        } => {
+        Message::CatalogueReloaded { request, result } => {
             if !model.completion.accepts(request) {
                 return Vec::new();
             }
             match *result {
-                Ok(catalog) => {
-                    model.completion.catalog =
-                        crate::app::completion::CatalogStatus::Ready { catalog, loaded_at };
-                    refresh_completion_menu(model);
-                }
-                Err(error) => {
-                    model.completion.catalog = crate::app::completion::CatalogStatus::Unavailable {
-                        message: error.headline,
+                Ok(refresh) => {
+                    reduce(model, Message::SchemasLoaded(Box::new(refresh.schemas)));
+                    model.completion.catalog = match refresh.completion {
+                        Ok(catalog) => crate::app::completion::CatalogStatus::Ready {
+                            catalog,
+                            loaded_at: refresh.loaded_at,
+                        },
+                        Err(error) => crate::app::completion::CatalogStatus::Unavailable {
+                            message: error.headline,
+                        },
                     };
-                    refresh_completion_menu(model);
+                }
+                Err(reason) => {
+                    model.tree.loading = false;
+                    model.completion.defer(reason);
                 }
             }
+            refresh_completion_menu(model);
             Vec::new()
         }
         Message::MetadataLoaded {
@@ -654,6 +686,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     model.tree.apply_failure(request, &path, &error.headline);
                 }
             }
+            Vec::new()
+        }
+        Message::MetadataDeferred { request, path } => {
+            model.tree.defer_node(request, &path);
             Vec::new()
         }
         Message::UpdateTargetLoaded {
@@ -772,8 +808,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::MetadataConnection(link) => {
+            let finished_opening = model.metadata_link == MetadataLink::Opening
+                && matches!(link, MetadataLink::Dedicated | MetadataLink::Unavailable(_));
             model.metadata_link = link;
-            Vec::new()
+            if finished_opening && model.connection.is_usable() {
+                reload_effects(model)
+            } else {
+                Vec::new()
+            }
         }
         Message::DefinitionLoaded { request, result } => {
             // A definition that is not the one being waited for is discarded,
@@ -2258,8 +2300,11 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             // The tree loads the first time it is shown, not at startup, so a
             // user who never opens it never pays for it.
-            if model.sidebar_visible && model.tree.roots.is_empty() && !model.tree.loading {
-                model.tree.begin_loading();
+            if model.sidebar_visible
+                && model.connection.is_usable()
+                && model.tree.roots.is_empty()
+                && !model.tree.loading
+            {
                 return reload_effects(model);
             }
             Vec::new()
@@ -2321,7 +2366,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ReloadObjects => {
-            model.tree.begin_loading();
+            if !model.connection.is_usable() {
+                return Vec::new();
+            }
             reload_effects(model)
         }
         Action::Complete if model.focus == Focus::Editor => {
@@ -3043,11 +3090,9 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Starts the tree and completion reads as one visible refresh operation.
 fn reload_effects(model: &mut Model) -> Vec<Effect> {
+    model.tree.begin_loading();
     let request = model.completion.begin_loading();
-    vec![
-        Effect::LoadSchemas,
-        Effect::LoadCompletionCatalog { request },
-    ]
+    vec![Effect::ReloadCatalogue { request }]
 }
 
 /// Opens completion at the current editor cursor.
@@ -9936,7 +9981,12 @@ fn expand_selected(model: &mut Model) -> Vec<Effect> {
         }
         return Vec::new();
     }
-    if row.expanded {
+    if row.expanded
+        && model
+            .tree
+            .node(&row.path)
+            .is_some_and(|node| node.loaded || node.pending.is_some())
+    {
         model.tree.collapse_selected();
         return Vec::new();
     }

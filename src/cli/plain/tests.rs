@@ -164,7 +164,7 @@ fn numbered_plain_completion_displays_and_inserts_the_selected_join_source() {
     };
 
     let mut output = Vec::new();
-    write_plain_completion(&mut output, &result, true);
+    write_plain_completion(&mut output, &result, true, false);
     let output = String::from_utf8(output).expect("plain completion is UTF-8");
     assert!(output.contains(r#"1  "l"."shared_id""#), "{output}");
     assert!(output.contains(r#"2  "r"."shared_id""#), "{output}");

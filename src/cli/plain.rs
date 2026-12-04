@@ -405,7 +405,7 @@ pub fn run(
                 continue;
             }
             Input::Command(Command::Complete { prefix }) => {
-                if completion_catalog.is_none() {
+                if completion_catalog.is_none() && transaction == TransactionState::Autocommit {
                     writeln!(err, "Loading schema snapshot for completion...").ok();
                     let loaded = runtime.block_on(session.completion_catalog());
                     match loaded {
@@ -423,7 +423,12 @@ pub fn run(
                     catalog,
                     prefix.as_deref(),
                 );
-                write_plain_completion(err, &result, catalog.is_some());
+                write_plain_completion(
+                    err,
+                    &result,
+                    catalog.is_some(),
+                    completion_catalog.is_none(),
+                );
                 pending_completion = Some(result);
                 continue;
             }
@@ -752,6 +757,7 @@ fn write_plain_completion(
     err: &mut impl std::io::Write,
     result: &crate::query::completion::CompletionResult,
     catalog_ready: bool,
+    catalog_deferred: bool,
 ) {
     writeln!(
         err,
@@ -764,6 +770,12 @@ fn write_plain_completion(
     .ok();
     if catalog_ready {
         writeln!(err, "Candidates come from one local schema snapshot.").ok();
+    } else if catalog_deferred {
+        writeln!(
+            err,
+            "Catalogue deferred until the shared session is idle. Run \\complete again when idle."
+        )
+        .ok();
     } else {
         writeln!(
             err,

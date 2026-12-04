@@ -1297,6 +1297,44 @@ mod with_server {
         };
     }
 
+    struct SqlFixture {
+        uri: String,
+        cleanup: String,
+    }
+
+    impl SqlFixture {
+        fn seed(uri: &str, setup: &str, cleanup: String) -> Self {
+            let setup = format!("BEGIN; {setup} COMMIT;");
+            let output = binary()
+                .args(["query", uri, "-c", &setup])
+                .output()
+                .expect("seed committed synthetic fixture");
+            assert_eq!(code(&output), 0, "{}", stderr(&output));
+            Self {
+                uri: uri.to_owned(),
+                cleanup,
+            }
+        }
+    }
+
+    impl Drop for SqlFixture {
+        fn drop(&mut self) {
+            match binary()
+                .args(["query", &self.uri, "-c", &self.cleanup])
+                .output()
+            {
+                Ok(output) if !std::thread::panicking() => {
+                    assert_eq!(code(&output), 0, "{}", stderr(&output));
+                }
+                Ok(_) => {}
+                Err(error) if !std::thread::panicking() => {
+                    panic!("teardown committed synthetic fixture: {error}");
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
     #[test]
     fn streamed_export_publishes_only_after_copy_completion_and_keeps_prior_final() {
         let uri = uri_or_skip!();
@@ -2654,6 +2692,85 @@ mod with_server {
     }
 
     #[test]
+    fn plain_mode_defers_cold_completion_inside_a_transaction_and_retries_after_rollback() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let fixture = tempfile::tempdir().expect("private completion fixture state");
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .env(
+                "IGNATIUS_CONFIG_DIR",
+                fixture.path().join("config").as_path(),
+            )
+            .env("IGNATIUS_DATA_DIR", fixture.path().join("data").as_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(
+                b"BEGIN;\n\\complete sel\nSET TRANSACTION ISOLATION LEVEL SERIALIZABLE;\nSHOW transaction_isolation;\nSELECT order_id FROM orders ORDER BY order_id;\nROLLBACK;\nSELECT * FROM ord\n\\complete\n\\use orders\n;\n\\q\n",
+            )
+            .expect("write");
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let messages = stderr(&output);
+        let data = stdout(&output);
+        let deferred = messages
+            .find("Catalogue deferred until the shared session is idle. Run \\complete again when idle.")
+            .expect("deferred first completion");
+        assert!(
+            !messages.contains(
+                "Only SQL keywords are available because the schema snapshot is unavailable."
+            ),
+            "a transaction deferral must not look like a failed acquisition: {messages}"
+        );
+        let select = messages.find("SELECT").expect("printed SELECT candidate");
+        let loaded = messages
+            .find("Candidates come from one local schema snapshot.")
+            .expect("loaded retry completion");
+        assert!(
+            deferred < select && select < loaded,
+            "completion phases were reversed: {messages}"
+        );
+        assert_eq!(
+            messages
+                .matches("Loading schema snapshot for completion...")
+                .count(),
+            1,
+            "only the post-rollback completion may load the catalogue: {messages}"
+        );
+        assert!(
+            messages.contains("Candidates come from one local schema snapshot."),
+            "the retry must eventually publish a named-object snapshot: {messages}"
+        );
+        assert!(messages.contains("orders"), "{messages}");
+        assert!(messages.contains("Completion inserted"), "{messages}");
+        assert!(
+            data.lines().any(|line| line.trim() == "serializable"),
+            "{data}"
+        );
+        assert!(data.contains("(3 rows)"), "{data}");
+        assert!(!messages.contains("25001"), "SET was rejected: {messages}");
+        assert!(
+            !messages.contains("25P02"),
+            "transaction remained failed: {messages}"
+        );
+        assert!(!messages.contains("Query error"), "{messages}");
+        assert!(messages.is_ascii(), "{messages:?}");
+        assert!(data.is_ascii(), "{data}");
+    }
+
+    #[test]
     fn plain_mode_completion_is_explicit_numbered_and_does_not_run_until_sql_is_finished() {
         use std::io::Write;
         use std::process::Stdio;
@@ -2707,23 +2824,25 @@ mod with_server {
             .collect();
         let first_schema = format!("a_choice_{suffix}");
         let second_schema = format!("b_choice_{suffix}");
-        let input = format!(
-            r"BEGIN;
-CREATE SCHEMA {first_schema};
-CREATE SCHEMA {second_schema};
-CREATE TABLE {first_schema}.ignatius_choice (value text);
-CREATE TABLE {second_schema}.ignatius_choice (value text);
-INSERT INTO {first_schema}.ignatius_choice VALUES ('first');
-INSERT INTO {second_schema}.ignatius_choice VALUES ('second');
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {first_schema}; CREATE SCHEMA {second_schema}; \
+                 CREATE TABLE {first_schema}.ignatius_choice (value text); \
+                 CREATE TABLE {second_schema}.ignatius_choice (value text); \
+                 INSERT INTO {first_schema}.ignatius_choice VALUES ('first'); \
+                 INSERT INTO {second_schema}.ignatius_choice VALUES ('second');"
+            ),
+            format!("DROP SCHEMA {first_schema} CASCADE; DROP SCHEMA {second_schema} CASCADE;"),
+        );
+        let input = r"
 SELECT value FROM ignatius_cho
 \complete
 \use ignatius_choice
 \use 2
 ;
-ROLLBACK;
 \q
-"
-        );
+";
         let mut child = binary()
             .args(["--plain", "connect", &uri])
             .env("TERM", "dumb")
@@ -2789,14 +2908,22 @@ ROLLBACK;
             .collect();
         let lower_schema = format!("t041_case_{suffix}");
         let upper_schema = format!("T041_CASE_{suffix}");
-        let input = format!(
-            r#"BEGIN;
-CREATE SCHEMA "{lower_schema}";
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                r##"CREATE SCHEMA "{lower_schema}";
 CREATE SCHEMA "{upper_schema}";
 CREATE TABLE "{lower_schema}"."ChoiceTable" (marker text, lower_pred text);
 CREATE TABLE "{upper_schema}".choicetable (marker text, upper_pred text);
 INSERT INTO "{lower_schema}"."ChoiceTable" VALUES ('lower-marker', 'lower-filter');
-INSERT INTO "{upper_schema}".choicetable VALUES ('upper-marker', 'upper-filter');
+INSERT INTO "{upper_schema}".choicetable VALUES ('upper-marker', 'upper-filter');"##
+            ),
+            format!(
+                "DROP SCHEMA \"{lower_schema}\" CASCADE; DROP SCHEMA \"{upper_schema}\" CASCADE;"
+            ),
+        );
+        let input = format!(
+            r#"
 SELECT marker FROM "{lower_schema}"."ChoiceTable" AS chosen WHERE chosen.lower_pre
 \complete
 \use lower_pred
@@ -2805,7 +2932,6 @@ SELECT marker FROM "{upper_schema}".choicetable AS chosen WHERE chosen.upper_pre
 \complete
 \use upper_pred
  = 'upper-filter';
-ROLLBACK;
 \q
 "#
         );
@@ -2868,14 +2994,21 @@ ROLLBACK;
             .collect();
         let first_schema = format!("a_t042_{suffix}");
         let second_schema = format!("b_t042_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {first_schema}; CREATE SCHEMA {second_schema}; \
+                 CREATE TABLE {first_schema}.duplicate_relation (marker text, id text, wrong_prefix text); \
+                 CREATE TABLE {second_schema}.duplicate_relation (marker text, id text, right_prefix text); \
+                 INSERT INTO {first_schema}.duplicate_relation VALUES ('wrong-marker', 'a-id', 'wrong-filter'); \
+                 INSERT INTO {second_schema}.duplicate_relation VALUES ('right-marker', 'b-id', 'right-filter');"
+            ),
+            format!("DROP SCHEMA {first_schema} CASCADE; DROP SCHEMA {second_schema} CASCADE;"),
+        );
         let input = format!(
-            r#"BEGIN;
-CREATE SCHEMA {first_schema};
-CREATE SCHEMA {second_schema};
-CREATE TABLE {first_schema}.duplicate_relation (marker text, id text, wrong_prefix text);
-CREATE TABLE {second_schema}.duplicate_relation (marker text, id text, right_prefix text);
-INSERT INTO {first_schema}.duplicate_relation VALUES ('wrong-marker', 'a-id', 'wrong-filter');
-INSERT INTO {second_schema}.duplicate_relation VALUES ('right-marker', 'b-id', 'right-filter');
+            r#"
+\complete sel
+BEGIN;
 SET LOCAL search_path = {second_schema}, {first_schema}, public;
 SELECT marker FROM duplicate_relation AS d WHERE d.
 \complete wrong
@@ -2941,17 +3074,23 @@ ROLLBACK;
             .map(|character| character.to_ascii_lowercase())
             .collect();
         let schema = format!("t045_join_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.left_item (shared_id integer, left_marker text); \
+                 CREATE TABLE {schema}.right_item (shared_id integer, right_marker text); \
+                 CREATE TABLE {schema}.using_left (shared_id integer, left_marker text); \
+                 CREATE TABLE {schema}.using_right (shared_id integer, right_marker text); \
+                 INSERT INTO {schema}.left_item VALUES (1, 'left-on-marker'); \
+                 INSERT INTO {schema}.right_item VALUES (2, 'right-on-marker'); \
+                 INSERT INTO {schema}.using_left VALUES (1, 'left-using-marker'); \
+                 INSERT INTO {schema}.using_right VALUES (2, 'right-using-marker');"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
         let input = format!(
-            r#"BEGIN;
-CREATE SCHEMA {schema};
-CREATE TABLE {schema}.left_item (shared_id integer, left_marker text);
-CREATE TABLE {schema}.right_item (shared_id integer, right_marker text);
-CREATE TABLE {schema}.using_left (shared_id integer, left_marker text);
-CREATE TABLE {schema}.using_right (shared_id integer, right_marker text);
-INSERT INTO {schema}.left_item VALUES (1, 'left-on-marker');
-INSERT INTO {schema}.right_item VALUES (2, 'right-on-marker');
-INSERT INTO {schema}.using_left VALUES (1, 'left-using-marker');
-INSERT INTO {schema}.using_right VALUES (2, 'right-using-marker');
+            r#"
 SELECT l.left_marker FROM {schema}.left_item AS l JOIN {schema}.right_item AS r
   ON l.shared_id < r.shared_id WHERE sha
 \complete
@@ -2973,7 +3112,6 @@ SELECT shared_id, right_marker FROM {schema}.using_left
 \complete
 \use shared_id
  = 2;
-ROLLBACK;
 \q
 "#
         );

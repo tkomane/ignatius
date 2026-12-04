@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed shared-connection catalogue reads consuming the first statement after
+  `BEGIN`. A deferred reload keeps the previous completion snapshot available.
 - Fixed quitting with a single `Ctrl+Q` while the chord guide is open.
 - Fixed duplicate column suggestions in joined queries. Completion inserts the
   selected source qualifier and preserves merged `USING` and `NATURAL JOIN`

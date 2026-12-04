@@ -12,13 +12,14 @@
 //! that all lives in [`crate::app::update()`].
 
 use crate::ExitCode;
-use crate::app::message::ImportFailure;
+use crate::app::message::{CatalogueRefresh, ImportFailure};
 use crate::app::{Effect, Message, Model, update};
 use crate::cli::{ConnectionOptions, Presentation};
 use crate::config::{Config, Paths};
 use crate::connection::{ConnectionTarget, EnvSnapshot};
 use crate::diagnostics::doctor::{Check, CheckStatus};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::postgres::session::{CatalogueDeferral, StatementCancellation};
 use crate::postgres::{Session, session};
 use crate::query::result::{
     Execution, ExecutionStatus, JobId, NoticeCounts, NoticeReport, Reported,
@@ -854,6 +855,7 @@ async fn event_loop(
     let mut recovery_error_reported = false;
     let mut watch_next_at: Option<(u64, u64, tokio::time::Instant)> = None;
     let active_bench_cancel: ActiveBenchCancel = Arc::new(std::sync::Mutex::new(None));
+    let mut active_workbench_cancel = None;
 
     loop {
         for (index,pending) in pending_installs.iter_mut().enumerate() {
@@ -984,6 +986,7 @@ async fn event_loop(
                     );
                 }
                 Effect::ConnectProfile { profile } => {
+                    active_workbench_cancel = None;
                     *active_bench_cancel
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -1046,13 +1049,14 @@ async fn event_loop(
                         tx.clone(),
                         Arc::clone(&session),
                         job,
-                        sql,
+                        (sql, None),
                         model.row_cap,
                         ConnectionScope {
                             generation: Arc::clone(&connection_generation),
                             request: connection_generation
                                 .load(std::sync::atomic::Ordering::SeqCst),
                         },
+                        track_workbench_job(&mut active_workbench_cancel, job),
                     );
                 }
                 Effect::ExecuteParameterized {
@@ -1060,18 +1064,18 @@ async fn event_loop(
                     sql,
                     parameters,
                 } => {
-                    spawn_execute_parameterized(
+                    spawn_execute(
                         tx.clone(),
                         Arc::clone(&session),
                         job,
-                        sql,
-                        parameters,
+                        (sql, Some(parameters)),
                         model.row_cap,
                         ConnectionScope {
                             generation: Arc::clone(&connection_generation),
                             request: connection_generation
                                 .load(std::sync::atomic::Ordering::SeqCst),
                         },
+                        track_workbench_job(&mut active_workbench_cancel, job),
                     );
                 }
                 Effect::Explain { job, sql, analyze } => {
@@ -1086,6 +1090,7 @@ async fn event_loop(
                             request: connection_generation
                                 .load(std::sync::atomic::Ordering::SeqCst),
                         },
+                        track_workbench_job(&mut active_workbench_cancel, job),
                     );
                 }
                 Effect::CopyValue { payload } => {
@@ -1093,36 +1098,26 @@ async fn event_loop(
                     let _ = tx.send(message);
                 }
                 Effect::Cancel { job } => {
-                    spawn_cancel(
-                        tx.clone(),
-                        Arc::clone(&session),
-                        job,
-                        ConnectionScope {
-                            generation: Arc::clone(&connection_generation),
-                            request: connection_generation
-                                .load(std::sync::atomic::Ordering::SeqCst),
-                        },
-                    );
+                    if let Some((active, cancellation)) = &active_workbench_cancel
+                        && *active == job
+                    {
+                        spawn_cancel(
+                            tx.clone(),
+                            cancellation.clone(),
+                            job,
+                            ConnectionScope {
+                                generation: Arc::clone(&connection_generation),
+                                request: connection_generation
+                                    .load(std::sync::atomic::Ordering::SeqCst),
+                            },
+                        );
+                    }
                 }
-                Effect::LoadSchemas => {
-                    let generation =
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst);
-                    spawn_load_schemas(
+                Effect::ReloadCatalogue { request } => {
+                    spawn_reload_catalogue(
                         tx.clone(),
-                        reader(&session, &metadata),
-                        Arc::clone(&connection_generation),
-                        generation,
-                    );
-                }
-                Effect::LoadCompletionCatalog { request } => {
-                    let generation =
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst);
-                    spawn_load_completion_catalog(
-                        tx.clone(),
-                        reader(&session, &metadata),
+                        CatalogueRoute::new(&session, &metadata, &connection_generation),
                         request,
-                        Arc::clone(&connection_generation),
-                        generation,
                     );
                 }
                 Effect::LoadMetadata {
@@ -1132,12 +1127,10 @@ async fn event_loop(
                 } => {
                     spawn_load_metadata(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        CatalogueRoute::new(&session, &metadata, &connection_generation),
                         request,
                         path,
                         query,
-                        Arc::clone(&connection_generation),
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
                 Effect::LoadUpdateTarget { request, relation } => {
@@ -1157,21 +1150,17 @@ async fn event_loop(
                 Effect::LoadDefinition { request, object } => {
                     spawn_load_definition(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        CatalogueRoute::new(&session, &metadata, &connection_generation),
                         request,
                         *object,
-                        Arc::clone(&connection_generation),
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
                 Effect::LoadDependencies { request, object } => {
                     spawn_load_dependencies(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        CatalogueRoute::new(&session, &metadata, &connection_generation),
                         request,
                         *object,
-                        Arc::clone(&connection_generation),
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
                 Effect::LoadSchemaDiagram { request, schema } => {
@@ -2197,16 +2186,6 @@ fn spawn_connect(
                     request,
                     Message::Connected(Box::new(info)),
                 ));
-                // The tree is populated as soon as there is something to read it
-                // from, so the sidebar is useful the moment it appears.
-                if !connection_generation_is_current(&generation, request) {
-                    return;
-                }
-                send_connection_message(
-                    &tx,
-                    request,
-                    Message::Action(crate::app::Action::ReloadObjects),
-                );
                 spawn_metadata_connect(
                     tx,
                     install_tx,
@@ -2382,89 +2361,67 @@ fn spawn_metadata_connect(
         if !connection_generation_is_current(&generation, request) {
             return;
         }
-        let _ = tx.send(connection_message(
-            request,
-            Message::MetadataConnection(link),
-        ));
+        // The initial read prefers the dedicated connection as soon as its
+        // opening attempt completes. The query connection is already usable.
+        send_connection_message(&tx, request, Message::MetadataConnection(link));
     });
+}
+
+fn track_workbench_job(
+    active: &mut Option<(JobId, StatementCancellation)>,
+    job: JobId,
+) -> StatementCancellation {
+    let cancellation = StatementCancellation::new();
+    *active = Some((job, cancellation.clone()));
+    cancellation
 }
 
 fn spawn_execute(
     tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    slot: SessionSlot,
     job: JobId,
-    sql: String,
+    statement: (String, Option<crate::query::ParameterBindings>),
     row_cap: usize,
     scope: ConnectionScope,
+    cancellation: StatementCancellation,
 ) {
     tokio::spawn(async move {
         if !scope.is_current() {
             return;
         }
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
+        let opened = slot.read().await.clone();
         let Some(session) = opened else {
             return;
         };
         if !scope.is_current() {
             return;
         }
+        let (sql, parameters) = statement;
         let execution = session
-            .execute_for_workbench(&sql, None, row_cap, job)
+            .execute_cancellable_for_workbench(
+                &sql,
+                parameters.as_ref(),
+                row_cap,
+                job,
+                &cancellation,
+            )
             .await;
         if !scope.is_current() {
             return;
         }
-        send_operation_notice(&tx, &session, &execution.notice_report);
-        if execution.status == ExecutionStatus::ConnectionLost {
-            let _ = tx.send(connection_message(scope.request, Message::ConnectionLost));
-        }
-        let _ = tx.send(connection_message(
-            scope.request,
-            Message::ExecutionFinished(Box::new(execution)),
-        ));
-    });
-}
-
-fn spawn_execute_parameterized(
-    tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
-    job: JobId,
-    sql: String,
-    parameters: crate::query::ParameterBindings,
-    row_cap: usize,
-    scope: ConnectionScope,
-) {
-    tokio::spawn(async move {
-        if !scope.is_current() {
-            return;
-        }
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
+        let Some(execution) = execution else {
+            send_connection_message(&tx, scope.request, Message::CancelledBeforeSubmission(job));
             return;
         };
-        if !scope.is_current() {
-            return;
-        }
-        let execution = session
-            .execute_for_workbench(&sql, Some(&parameters), row_cap, job)
-            .await;
-        if !scope.is_current() {
-            return;
-        }
         send_operation_notice(&tx, &session, &execution.notice_report);
         if execution.status == ExecutionStatus::ConnectionLost {
-            let _ = tx.send(connection_message(scope.request, Message::ConnectionLost));
+            send_connection_message(&tx, scope.request, Message::ConnectionLost);
         }
-        let _ = tx.send(connection_message(
+        send_connection_message(
+            &tx,
             scope.request,
             Message::ExecutionFinished(Box::new(execution)),
-        ));
+        );
     });
 }
 
@@ -2475,6 +2432,7 @@ fn spawn_explain(
     sql: String,
     analyzed: bool,
     scope: ConnectionScope,
+    cancellation: StatementCancellation,
 ) {
     tokio::spawn(async move {
         if !scope.is_current() {
@@ -2505,7 +2463,19 @@ fn spawn_explain(
             return;
         };
         let started = std::time::Instant::now();
-        let reported = session.explain_reported(&sql, analyzed).await;
+        let reported = session
+            .explain_cancellable_for_workbench(&sql, analyzed, &cancellation)
+            .await;
+        let Some(reported) = reported else {
+            if scope.is_current() {
+                send_connection_message(
+                    &tx,
+                    scope.request,
+                    Message::CancelledBeforeSubmission(job),
+                );
+            }
+            return;
+        };
         let result = match reported.value.result {
             Ok(json) => crate::query::PlanDocument::parse(&json, analyzed).map_err(|error| {
                 Diagnostic::new(
@@ -2543,7 +2513,7 @@ fn spawn_explain(
 
 fn spawn_cancel(
     tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    cancellation: StatementCancellation,
     job: JobId,
     scope: ConnectionScope,
 ) {
@@ -2551,161 +2521,155 @@ fn spawn_cancel(
         if !scope.is_current() {
             return;
         }
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        if !scope.is_current() {
-            return;
-        }
-        let handle = session.cancel_handle();
-        match handle.cancel().await {
-            Ok(()) => {
-                if !scope.is_current() {
-                    return;
-                }
-                let _ = tx.send(connection_message(
-                    scope.request,
-                    Message::CancellationDelivered(job),
-                ));
-            }
-            Err(diagnostic) => {
-                if !scope.is_current() {
-                    return;
-                }
-                let _ = tx.send(connection_message(
-                    scope.request,
-                    Message::CancellationFailed {
-                        job,
-                        diagnostic: Box::new(diagnostic),
-                    },
-                ));
-            }
+        let outcome = cancellation.request_cancel().await;
+        if scope.is_current() {
+            let message = match outcome {
+                Ok(()) => Message::CancellationDelivered(job),
+                Err(diagnostic) => Message::CancellationFailed {
+                    job,
+                    diagnostic: Box::new(diagnostic),
+                },
+            };
+            send_connection_message(&tx, scope.request, message);
         }
     });
 }
 
-fn spawn_load_schemas(
-    tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
-) {
-    tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.schemas().await;
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
-        }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::SchemasLoaded(Box::new(result)),
-        ));
-    });
+/// Connection selection and admission for the object tree and its completion snapshot.
+struct CatalogueRoute {
+    query: SessionSlot,
+    dedicated: SessionSlot,
+    scope: ConnectionScope,
 }
 
-fn spawn_load_completion_catalog(
-    tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
-    request: u64,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
-) {
-    tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.completion_catalog().await;
-        let loaded_at = chrono::Local::now()
-            .format("%Y-%m-%d %H:%M:%S %:z")
-            .to_string();
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
-        }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::CompletionLoaded {
-                request,
-                loaded_at,
-                result: Box::new(result),
+impl CatalogueRoute {
+    fn new(
+        query: &SessionSlot,
+        dedicated: &SessionSlot,
+        generation: &Arc<std::sync::atomic::AtomicU64>,
+    ) -> Self {
+        Self {
+            query: Arc::clone(query),
+            dedicated: Arc::clone(dedicated),
+            scope: ConnectionScope {
+                generation: Arc::clone(generation),
+                request: generation.load(std::sync::atomic::Ordering::SeqCst),
             },
-        ));
+        }
+    }
+
+    fn owns(&self, connection: &InstalledSession) -> bool {
+        self.scope.is_current()
+            && connection.generation == self.scope.request
+            && !connection.retired.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn read<T>(
+        &self,
+        read: impl AsyncFnOnce(&Session) -> T,
+    ) -> Option<Result<T, CatalogueDeferral>> {
+        if !self.scope.is_current() {
+            return None;
+        }
+        let dedicated = self.dedicated.read().await.clone();
+        if let Some(session) = dedicated.filter(|session| self.owns(session)) {
+            return Some(Ok(read(&session).await));
+        }
+        let shared = self.query.read().await.clone()?;
+        if !self.owns(&shared) {
+            return None;
+        }
+        shared
+            .read_shared_catalogue(async {
+                if self.owns(&shared) {
+                    Some(read(&shared).await)
+                } else {
+                    None
+                }
+            })
+            .await
+            .transpose()
+    }
+
+    fn publish(&self, tx: &mpsc::UnboundedSender<Message>, message: Message) {
+        if self.scope.is_current() {
+            send_connection_message(tx, self.scope.request, message);
+        }
+    }
+}
+
+fn spawn_reload_catalogue(tx: mpsc::UnboundedSender<Message>, route: CatalogueRoute, request: u64) {
+    tokio::spawn(async move {
+        let result = route
+            .read(async |session| {
+                // The two reads have independent errors, but a shared backend
+                // admits them together under one gate and one ReadyForQuery check.
+                let (schemas, completion) =
+                    tokio::join!(session.schemas(), session.completion_catalog());
+                CatalogueRefresh {
+                    schemas,
+                    completion,
+                    loaded_at: chrono::Local::now()
+                        .format("%Y-%m-%d %H:%M:%S %:z")
+                        .to_string(),
+                }
+            })
+            .await;
+        if let Some(result) = result {
+            route.publish(
+                &tx,
+                Message::CatalogueReloaded {
+                    request,
+                    result: Box::new(result),
+                },
+            );
+        }
     });
 }
 
 fn spawn_load_metadata(
     tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    route: CatalogueRoute,
     request: crate::app::tree::RequestId,
     path: crate::app::tree::NodePath,
     query: crate::app::tree::MetadataQuery,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
 ) {
     use crate::app::tree::{MetadataPayload, MetadataQuery};
     tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        // This runs on the tree's own connection where there is one, so a long
-        // statement on the session cannot delay it. Where there is not, it
-        // shares and waits behind that statement on the server; the interface
-        // stays responsive either way and the node shows that it is waiting.
-        let payload = match query {
-            MetadataQuery::Schemas => session.schemas().await.map(MetadataPayload::Schemas),
-            MetadataQuery::Objects { schema, kind } => session
-                .objects(&schema, kind)
-                .await
-                .map(MetadataPayload::Objects),
-            MetadataQuery::Relation { schema, relation } => {
-                // Two catalogue queries, one answer: a relation's columns and
-                // its indexes arrive together so the node fills in one step.
-                match session.columns(&schema, &relation).await {
-                    Ok(columns) => session
-                        .indexes(&schema, &relation)
-                        .await
-                        .map(|indexes| MetadataPayload::Relation { columns, indexes }),
-                    Err(error) => Err(error),
-                }
-            }
-            MetadataQuery::Extensions => {
-                session
-                    .extensions()
+        let result = route
+            .read(async |session| match query {
+                MetadataQuery::Schemas => session.schemas().await.map(MetadataPayload::Schemas),
+                MetadataQuery::Objects { schema, kind } => session
+                    .objects(&schema, kind)
                     .await
-                    .map(|extensions| MetadataPayload::Relation {
-                        columns: Vec::new(),
-                        indexes: extensions,
-                    })
-            }
-        };
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
+                    .map(MetadataPayload::Objects),
+                MetadataQuery::Relation { schema, relation } => {
+                    let columns = session.columns(&schema, &relation).await?;
+                    let indexes = session.indexes(&schema, &relation).await?;
+                    Ok(MetadataPayload::Relation { columns, indexes })
+                }
+                MetadataQuery::Extensions => {
+                    session
+                        .extensions()
+                        .await
+                        .map(|extensions| MetadataPayload::Relation {
+                            columns: Vec::new(),
+                            indexes: extensions,
+                        })
+                }
+            })
+            .await;
+        if let Some(result) = result {
+            let message = match result {
+                Ok(payload) => Message::MetadataLoaded {
+                    request,
+                    path,
+                    payload: Box::new(payload),
+                },
+                Err(_) => Message::MetadataDeferred { request, path },
+            };
+            route.publish(&tx, message);
         }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::MetadataLoaded {
-                request,
-                path,
-                payload: Box::new(payload),
-            },
-        ));
     });
 }
 
@@ -2759,11 +2723,8 @@ fn spawn_load_update_target(
     });
 }
 
-/// The connection the catalogue is read on: its own where there is one.
-///
-/// Falling back to the session's connection rather than failing is the point.
-/// A tree that waits behind a long query is worse than one that does not, and
-/// both are better than no tree.
+/// Chooses a connection for auxiliary server panels. Object-tree and
+/// completion operations use `CatalogueRoute` for gated shared reads.
 fn reader(
     session: &Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     metadata: &Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
@@ -2778,31 +2739,30 @@ fn reader(
 /// Reads an object's definition.
 fn spawn_load_definition(
     tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    route: CatalogueRoute,
     request: crate::app::tree::RequestId,
     object: crate::postgres::metadata::ObjectSummary,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
 ) {
     tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.definition(&object).await;
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
+        let result = route
+            .read(async |session| session.definition(&object).await)
+            .await;
+        if let Some(result) = result {
+            let result = result.unwrap_or_else(|reason| {
+                Err(Diagnostic::new(
+                    DiagnosticKind::Query,
+                    reason.message(),
+                    "reading the object's definition",
+                ))
+            });
+            route.publish(
+                &tx,
+                Message::DefinitionLoaded {
+                    request,
+                    result: Box::new(result),
+                },
+            );
         }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::DefinitionLoaded {
-                request,
-                result: Box::new(result),
-            },
-        ));
     });
 }
 
@@ -2941,31 +2901,30 @@ fn expand_home(path: &str) -> std::path::PathBuf {
 /// Reads what an object depends on and what depends on it.
 fn spawn_load_dependencies(
     tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    route: CatalogueRoute,
     request: crate::app::tree::RequestId,
     object: crate::postgres::metadata::ObjectSummary,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
 ) {
     tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.dependencies(&object).await;
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
+        let result = route
+            .read(async |session| session.dependencies(&object).await)
+            .await;
+        if let Some(result) = result {
+            let result = result.unwrap_or_else(|reason| {
+                Err(Diagnostic::new(
+                    DiagnosticKind::Query,
+                    reason.message(),
+                    "reading the object's dependencies",
+                ))
+            });
+            route.publish(
+                &tx,
+                Message::DependenciesLoaded {
+                    request,
+                    result: Box::new(result),
+                },
+            );
         }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::DependenciesLoaded {
-                request,
-                result: Box::new(result),
-            },
-        ));
     });
 }
 

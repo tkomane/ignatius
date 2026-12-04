@@ -4,6 +4,30 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Catalogue reads preserve transaction setup (`012` T046) - 4 December 2026
+
+- On `da27b5e`, cold plain completion and a workbench reload on a shared
+  backend occupied the first-query boundary after `BEGIN`. PostgreSQL 18.7
+  rejected the next `SET TRANSACTION` with SQLSTATE `25001`.
+- The shared workbench connection now checks `ReadyForQuery` under the user
+  SQL gate and defers tree and completion reads until idle. It retains the
+  previous snapshot and allows a deferred tree group to be retried directly.
+  Cancelling a job queued behind a catalogue read withdraws it before sending
+  SQL or recording history. Cold plain completion offers keywords and retries
+  catalogue acquisition on an explicit `\complete` after the session is idle.
+- On plain TCP and verified TLS to PostgreSQL 18.7, the focused regressions
+  confirmed that `SET TRANSACTION` still works after deferral and that a
+  queued query can be withdrawn while a catalogue read holds the gate.
+  macOS arm64 PTYs on both transports verified one- and two-backend roles.
+  The shared route retained cached completion at 60x20 and loaded new
+  objects after rollback. The dedicated route loaded the same kind of new
+  objects during `BEGIN`. Both routes read back `serializable`, then
+  recovered `read committed` and restored terminal modes on exit.
+- Separate workbench PTYs cancelled an active statement on both transports,
+  showed SQLSTATE `57014` and executed a recovery query on the same connection.
+- Server-observed effective namespace binding remains open in T043/T044.
+  [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+
 ## Ctrl+Q exits from the chord guide (`001` T063) - 4 December 2026
 
 - On `7c70b4f`, the pending chord consumed the first `Ctrl+Q`. The
@@ -38,8 +62,8 @@ before trusting anything else.
 - A separate plain-mode test showed that the first `\complete` after
   `BEGIN` loads the catalogue on the user session. PostgreSQL rejected
   the subsequent `SET TRANSACTION` with SQLSTATE `25001` on both
-  transports. Catalogue isolation and effective namespace binding remain
-  open in T043/T044.
+  transports. T046 covers catalogue isolation and T043/T044 cover effective
+  namespace binding.
   [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
 
 ## Transaction status preserves isolation setup (`001` T062) - 4 December 2026

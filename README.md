@@ -85,7 +85,7 @@ While a query runs, a 5-cell phosphor comet glides back and forth beside `Runnin
   </picture>
 </p>
 
-Press `Ctrl+C` at any time to send a PostgreSQL cancel request; the comet turns amber (`Cancellation requested`) until the server confirms with SQLSTATE `57014`. In-flight A/B benchmarks cancel cleanly through the same bounded socket-EOF handoff and roll back without leaving an open transaction behind.
+Press `Ctrl+C` to cancel the current query. A query waiting for the shared connection is withdrawn before submission. For a query already on the server, the comet turns amber (`Cancellation requested`) while Ignatius waits for the outcome. PostgreSQL confirms cancellation with SQLSTATE `57014`. In-flight A/B benchmarks use the same PostgreSQL cancel request and roll back with rollback protection enabled.
 
 ### Formatting, EXPLAIN ANALYZE forensics, and A/B benchmarks
 
@@ -139,6 +139,9 @@ Choose a visible suggestion to replace the word at the caret. Completion adds
 the schema when you select a database object at an unqualified reference.
 When joined inputs share a column name, choose the qualified source you want.
 `USING` and `NATURAL JOIN` offer a merged column when its bare name is unique.
+When a shared connection is busy, completion can keep using the previous
+catalogue. Choose **Reload objects** when the session is idle to refresh it.
+In plain mode, repeat a deferred `\complete` after the transaction ends.
 
 ### Guided psql editing
 

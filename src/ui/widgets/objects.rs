@@ -14,14 +14,17 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
-/// The row rectangle after the pane border and optional filter prompt.
+/// The row rectangle after the pane border, optional filter and reload notice.
 pub(crate) fn content_area(model: &Model, inner: Rect) -> Rect {
-    if model.tree.filtering || !model.tree.filter.is_empty() {
-        let [_, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner);
-        rest
-    } else {
-        inner
-    }
+    let filter_height = u16::from(model.tree.filtering || !model.tree.filter.is_empty());
+    let notice_height = 2 * u16::from(model.completion.catalog.deferral().is_some());
+    let reserved = (filter_height + notice_height).min(inner.height);
+    Rect::new(
+        inner.x,
+        inner.y + reserved,
+        inner.width,
+        inner.height - reserved,
+    )
 }
 
 pub(crate) fn content_capacity(model: &Model, pane: Rect) -> usize {
@@ -165,6 +168,33 @@ pub(crate) fn render_objects(
             filter_spans.push(Span::styled(" ".repeat(pad), theme.stripe()));
         }
         Paragraph::new(Line::from(filter_spans).style(theme.stripe())).render(filter_area, buf);
+    }
+
+    if let Some(reason) = model.completion.catalog.deferral() {
+        let offset = u16::from(model.tree.filtering || !model.tree.filter.is_empty());
+        if offset < inner.height {
+            let notice = Rect::new(
+                inner.x,
+                inner.y + offset,
+                inner.width,
+                (inner.height - offset).min(2),
+            );
+            let title = crate::postgres::session::CatalogueDeferral::TITLE;
+            Paragraph::new(vec![
+                Line::from(Span::styled(
+                    truncate_to_width(title, usize::from(notice.width), unicode),
+                    theme.style(Token::Info),
+                )),
+                Line::from(Span::styled(
+                    truncate_to_width(reason.hint(), usize::from(notice.width), unicode),
+                    theme.style(Token::Muted),
+                )),
+            ])
+            .render(notice, buf);
+        }
+        if model.tree.roots.is_empty() {
+            return;
+        }
     }
 
     if rows.is_empty() {

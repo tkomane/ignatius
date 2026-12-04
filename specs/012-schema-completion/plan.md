@@ -89,6 +89,20 @@ resolution, including schema visibility and implicit namespaces. Verify the
 `SHOW` observation route on earlier supported servers.
 [PostgreSQL 18 parameter status](https://www.postgresql.org/docs/18/protocol-flow.html#PROTOCOL-ASYNC)
 
+Load the root tree and completion catalogue as one request. The runtime
+chooses an installed metadata session for the current connection generation
+or uses the query backend's SQL gate. On the shared backend, attempt the
+gate without queuing a read behind user SQL and require an idle ReadyForQuery
+response before sending catalogue SQL. Keep this gate through the read.
+Apply the same admission rule to uncached object-tree expansion. Retain a
+complete snapshot and request identity across deferral. Dedicated reads do
+not inspect the query backend. For cold plain completion, use the state
+reported by the last serial execution and retry on the next explicit
+completion after autocommit resumes. Preserve query cancellation by binding
+it to the foreground job admitted under the SQL gate. A job cancelled before
+admission emits no SQL or history entry. Exercise both connections by holding
+the role to one or two disposable backends on plain and verified TLS routes.
+
 ## Technical Context
 
 **Language/Version**: Rust 1.90, edition 2024

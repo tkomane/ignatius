@@ -9,6 +9,7 @@ use crate::app::model::ConnectingStep;
 use crate::diagnostics::Diagnostic;
 use crate::platform::ReviewedRemoval;
 use crate::postgres::SessionInfo;
+use crate::postgres::session::CatalogueDeferral;
 use crate::query::plan::PlanDocument;
 use crate::query::result::{Execution, JobId, TransactionState};
 use std::time::Duration;
@@ -510,6 +511,17 @@ pub enum ImportFailure {
     Execution(Diagnostic),
 }
 
+/// Independent root-tree and completion results from one catalogue reload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueRefresh {
+    /// The schema list result.
+    pub schemas: Result<Vec<crate::postgres::metadata::SchemaSummary>, Diagnostic>,
+    /// The complete snapshot result.
+    pub completion: Result<crate::query::completion::CompletionCatalog, Diagnostic>,
+    /// Time label observed by the runtime.
+    pub loaded_at: String,
+}
+
 /// Everything that can change the model.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -588,6 +600,8 @@ pub enum Message {
     ClipboardFailed(Box<Diagnostic>),
     /// The cancellation request was delivered to the server.
     CancellationDelivered(JobId),
+    /// The job was withdrawn while waiting for the SQL gate.
+    CancelledBeforeSubmission(JobId),
     /// The cancellation request could not be delivered.
     CancellationFailed {
         /// The query for which cancellation was requested.
@@ -661,14 +675,12 @@ pub enum Message {
     NoticeRetirementFinished(u64),
     /// The schema list finished loading.
     SchemasLoaded(Box<Result<Vec<crate::postgres::metadata::SchemaSummary>, Diagnostic>>),
-    /// The completion catalogue finished loading.
-    CompletionLoaded {
+    /// The root-tree and completion reload finished or the shared read was deferred.
+    CatalogueReloaded {
         /// Identity of the reload that requested it.
         request: u64,
-        /// Time label captured by the runtime, not invented by the reducer.
-        loaded_at: String,
-        /// Snapshot data, or why it could not be read.
-        result: Box<Result<crate::query::completion::CompletionCatalog, Diagnostic>>,
+        /// Independent read results, or why neither read was admitted.
+        result: Box<Result<CatalogueRefresh, CatalogueDeferral>>,
     },
     /// A node's children finished loading. Carries the request identity so a
     /// stale answer can be discarded.
@@ -679,6 +691,13 @@ pub enum Message {
         path: crate::app::tree::NodePath,
         /// What came back.
         payload: Box<Result<crate::app::tree::MetadataPayload, Diagnostic>>,
+    },
+    /// A node could not load on the shared connection yet.
+    MetadataDeferred {
+        /// Which load this answers.
+        request: crate::app::tree::RequestId,
+        /// The node that asked.
+        path: crate::app::tree::NodePath,
     },
     /// Live relation metadata finished loading for a pending cell update.
     UpdateTargetLoaded {
@@ -1089,10 +1108,8 @@ pub enum Effect {
     },
     /// Leave the application.
     Quit,
-    /// Load the schema list.
-    LoadSchemas,
-    /// Load the one catalogue snapshot used by local completion.
-    LoadCompletionCatalog {
+    /// Load the root tree and local completion catalogue together.
+    ReloadCatalogue {
         /// Identity used to discard a late response after another reload.
         request: u64,
     },

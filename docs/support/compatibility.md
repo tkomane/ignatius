@@ -501,6 +501,13 @@ its own identity when a table has the same name.
 In a joined SELECT, duplicate columns show and insert the selected source
 qualifier. A `USING` list offers unused shared names. A `USING` or
 `NATURAL JOIN` offers the merged column when its bare name is unique.
+On a shared workbench connection, catalogue reads require an idle backend.
+If a reload is deferred, the workbench keeps any previous tree and completion
+snapshot available. End the transaction or let the active query finish, then
+choose **Reload objects**. A dedicated metadata connection can refresh during
+a user transaction. In plain mode, a cold `\complete` offers keywords while
+a transaction is open and can load the schema on the next `\complete` after
+the session returns to idle.
 
 Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
 and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an

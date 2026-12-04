@@ -166,8 +166,7 @@ impl ConnectionState {
 /// client opened two.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum MetadataLink {
-    /// The tree shares the session's connection, so a load waits behind a long
-    /// statement on the server.
+    /// The tree shares the session's connection and needs an idle backend.
     #[default]
     Shared,
     /// A second connection is being opened for it.

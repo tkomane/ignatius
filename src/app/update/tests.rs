@@ -3214,7 +3214,7 @@ fn a_late_completion_catalogue_cannot_replace_a_newer_reload() {
     let first_request = first
         .iter()
         .find_map(|effect| match effect {
-            Effect::LoadCompletionCatalog { request } => Some(*request),
+            Effect::ReloadCatalogue { request } => Some(*request),
             _ => None,
         })
         .expect("completion request");
@@ -3222,7 +3222,7 @@ fn a_late_completion_catalogue_cannot_replace_a_newer_reload() {
     let second_request = second
         .iter()
         .find_map(|effect| match effect {
-            Effect::LoadCompletionCatalog { request } => Some(*request),
+            Effect::ReloadCatalogue { request } => Some(*request),
             _ => None,
         })
         .expect("second completion request");
@@ -3230,14 +3230,110 @@ fn a_late_completion_catalogue_cannot_replace_a_newer_reload() {
 
     update(
         &mut model,
-        Message::CompletionLoaded {
+        Message::CatalogueReloaded {
             request: first_request,
-            loaded_at: "old".into(),
-            result: Box::new(Ok(completion_catalog())),
+            result: Box::new(Ok(crate::app::message::CatalogueRefresh {
+                schemas: Ok(vec![schema_summary("old", 1)]),
+                completion: Ok(completion_catalog()),
+                loaded_at: "old".into(),
+            })),
         },
     );
     assert!(
-        matches!(model.completion.catalog, crate::app::completion::CatalogStatus::Loading { request } if request == second_request)
+        matches!(model.completion.catalog, crate::app::completion::CatalogStatus::Loading { request, .. } if request == second_request)
+    );
+    assert!(
+        model.tree.roots.is_empty(),
+        "stale schemas must also be ignored"
+    );
+}
+
+#[test]
+fn deferred_catalogue_keeps_tree_selection_and_completion_until_reload_succeeds() {
+    use crate::app::completion::CatalogStatus;
+    use crate::app::message::CatalogueRefresh;
+    use crate::postgres::session::CatalogueDeferral;
+
+    let mut model = with_tree();
+    model.tree.move_selection(1);
+    let selected = model.tree.selected_row().expect("selected schema").path;
+    let original = completion_catalog();
+    model.completion.catalog = CatalogStatus::Ready {
+        catalog: original.clone(),
+        loaded_at: "first snapshot".into(),
+    };
+    model.editor.set_text("SELECT * FROM ord");
+    let effects = update(&mut model, Message::Action(Action::ReloadObjects));
+    let [Effect::ReloadCatalogue { request }] = effects.as_slice() else {
+        panic!("expected a single catalogue request");
+    };
+    assert_eq!(model.completion.catalog.catalog(), Some(&original));
+
+    update(
+        &mut model,
+        Message::CatalogueReloaded {
+            request: *request,
+            result: Box::new(Err(CatalogueDeferral::Transaction)),
+        },
+    );
+    assert!(!model.tree.loading);
+    assert_eq!(
+        model.tree.selected_row().expect("retained selection").path,
+        selected
+    );
+    assert_eq!(model.completion.catalog.catalog(), Some(&original));
+    assert!(
+        model
+            .completion
+            .catalog
+            .message()
+            .contains("first snapshot")
+    );
+    update(&mut model, Message::Action(Action::Complete));
+    let menu = model.completion.menu.as_ref().expect("cached completion");
+    assert!(
+        menu.result
+            .candidates
+            .iter()
+            .any(|candidate| candidate.label == "orders")
+    );
+    assert_eq!(model.editor.text(), "SELECT * FROM ord");
+
+    let effects = update(&mut model, Message::Action(Action::ReloadObjects));
+    let [Effect::ReloadCatalogue { request: retry }] = effects.as_slice() else {
+        panic!("expected a single retry request");
+    };
+    assert_ne!(retry, request);
+    update(
+        &mut model,
+        Message::CatalogueReloaded {
+            request: *request,
+            result: Box::new(Err(CatalogueDeferral::Busy)),
+        },
+    );
+    assert!(
+        model.tree.loading,
+        "an older deferral cannot finish the retry"
+    );
+    update(
+        &mut model,
+        Message::CatalogueReloaded {
+            request: *retry,
+            result: Box::new(Ok(CatalogueRefresh {
+                schemas: Ok(vec![schema_summary("refreshed", 1)]),
+                completion: Ok(original),
+                loaded_at: "second snapshot".into(),
+            })),
+        },
+    );
+    assert!(!model.tree.loading);
+    assert!(model.tree.rows().iter().any(|row| row.label == "refreshed"));
+    assert!(
+        model
+            .completion
+            .catalog
+            .message()
+            .contains("second snapshot")
     );
 }
 
@@ -3417,6 +3513,11 @@ fn a_queued_old_profile_failure_cannot_replace_the_current_connection() {
 fn a_queued_old_connect_reload_cannot_start_current_catalogue_work() {
     let mut model = connected();
     model.connection_generation = 2;
+    update(
+        &mut model,
+        Message::MetadataConnection(MetadataLink::Opening),
+    );
+    update(&mut model, Message::Action(Action::BeginPrefix));
     let tree = model.tree.clone();
     let completion = model.completion.clone();
 
@@ -3424,25 +3525,30 @@ fn a_queued_old_connect_reload_cannot_start_current_catalogue_work() {
         &mut model,
         Message::ForConnection {
             generation: 1,
-            message: Box::new(Message::Action(Action::ReloadObjects)),
+            message: Box::new(Message::MetadataConnection(MetadataLink::Dedicated)),
         },
     );
     assert!(effects.is_empty());
     assert_eq!(model.tree, tree);
     assert_eq!(model.completion, completion);
+    assert_eq!(model.metadata_link, MetadataLink::Opening);
 
     let effects = update(
         &mut model,
         Message::ForConnection {
             generation: 2,
-            message: Box::new(Message::Action(Action::ReloadObjects)),
+            message: Box::new(Message::MetadataConnection(MetadataLink::Dedicated)),
         },
     );
     assert!(model.tree.loading);
-    assert!(effects.contains(&Effect::LoadSchemas));
+    assert_eq!(model.metadata_link, MetadataLink::Dedicated);
+    assert!(
+        model.prefix_pending,
+        "background loading must preserve the user's chord"
+    );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::LoadSchemas, Effect::LoadCompletionCatalog { .. }]
+        [Effect::ReloadCatalogue { .. }]
     ));
 }
 
@@ -3482,6 +3588,35 @@ fn cancelling_requests_but_does_not_claim_cancellation() {
             .label(),
         "Query cancelled by server"
     );
+}
+
+#[test]
+fn a_withdrawn_job_keeps_the_previous_result_and_transaction() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    let previous = execution(JobId(900), ExecutionStatus::Succeeded, &["previous row"]);
+    model.last_execution = Some(*previous.clone());
+    model.transaction = TransactionState::Open;
+    model.editor.set_text("SELECT 2;");
+    update(&mut model, Message::Action(Action::RunBuffer));
+    let job = model.phase.job().expect("running job");
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Cancel)),
+        vec![Effect::Cancel { job }]
+    );
+    update(&mut model, Message::CancelledBeforeSubmission(JobId(900)));
+    assert_eq!(model.phase, QueryPhase::CancellationRequested { job });
+
+    let effects = update(&mut model, Message::CancelledBeforeSubmission(job));
+    assert!(effects.is_empty(), "unsubmitted SQL has no history entry");
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert_eq!(model.transaction, TransactionState::Open);
+    assert_eq!(model.last_execution.as_ref(), Some(previous.as_ref()));
+    assert_eq!(model.editor.text(), "SELECT 2;");
+    let error = model.error.as_ref().expect("withdrawal status");
+    assert_eq!(error.kind, DiagnosticKind::Cancelled);
+    assert_eq!(error.headline, "Query cancelled before submission");
 }
 
 #[test]
@@ -4150,10 +4285,7 @@ fn the_tree_loads_the_first_time_the_sidebar_is_shown_and_not_again() {
     let effects = update(&mut model, Message::Action(Action::ToggleSidebar));
     assert_eq!(
         effects,
-        vec![
-            Effect::LoadSchemas,
-            Effect::LoadCompletionCatalog { request: 1 },
-        ],
+        vec![Effect::ReloadCatalogue { request: 1 }],
         "showing it loads the tree and one schema snapshot"
     );
     assert!(model.sidebar_visible);
@@ -4200,6 +4332,69 @@ fn opening_a_schema_costs_no_round_trip_but_opening_a_group_does() {
     assert!(
         matches!(effects.as_slice(), [Effect::LoadMetadata { .. }]),
         "opening a group asks the server: {effects:?}"
+    );
+}
+
+#[test]
+fn a_deferred_tree_group_can_be_retried_without_a_root_reload() {
+    let mut model = with_tree();
+    model.focus = Focus::Objects;
+    update(&mut model, Message::Action(Action::Move(Direction::Right)));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let effects = update(&mut model, Message::Action(Action::Move(Direction::Right)));
+    let [Effect::LoadMetadata { request, path, .. }] = effects.as_slice() else {
+        panic!("expected a group read");
+    };
+    update(
+        &mut model,
+        Message::MetadataDeferred {
+            request: *request,
+            path: path.clone(),
+        },
+    );
+    assert!(
+        model
+            .tree
+            .rows()
+            .iter()
+            .any(|row| row.label.contains("Catalogue deferred"))
+    );
+    let effects = update(&mut model, Message::Action(Action::Move(Direction::Right)));
+    let [
+        Effect::LoadMetadata {
+            request: retry,
+            path: retry_path,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected a retry of the deferred group");
+    };
+    assert_ne!(retry, request);
+    assert_eq!(retry_path, path);
+    update(
+        &mut model,
+        Message::MetadataLoaded {
+            request: *retry,
+            path: retry_path.clone(),
+            payload: Box::new(Ok(crate::app::tree::MetadataPayload::Objects(vec![
+                crate::postgres::ObjectSummary {
+                    kind: crate::postgres::ObjectKind::Table,
+                    schema: "public".into(),
+                    name: "orders".into(),
+                    readable: true,
+                    detail: None,
+                },
+            ]))),
+        },
+    );
+    assert!(model.tree.rows().iter().any(|row| row.label == "orders"));
+    assert!(
+        !model
+            .tree
+            .rows()
+            .iter()
+            .any(|row| row.label.contains("Catalogue deferred"))
     );
 }
 

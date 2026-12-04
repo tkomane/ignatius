@@ -100,10 +100,12 @@ exact-bound-review stages; only final confirmation sends one write. The prior
 result remains a snapshot. A refresh explicitly reruns the eligible retained
 source once, ignores later editor edits and re-prompts for parameters.
 
-An outcome may be completed, failed, cancelled by the server or unknown after
-connection loss. `Cancellation requested` and a successfully delivered cancel
-packet cannot establish which of those occurred. Never infer a commit,
-rollback, affected row or fresh result from losing the transport.
+An admitted query can complete, fail, be cancelled by the server, or have an
+unknown outcome after connection loss. `Cancellation requested` and delivery
+of a cancel packet leave the outcome pending. A workbench query still waiting
+for the shared SQL gate can be withdrawn locally before submission. The prior
+transaction and result remain visible. Never infer a commit, rollback,
+affected row or fresh result from losing the transport.
 
 ### The object tree's connection
 
@@ -119,12 +121,14 @@ Two things differ, on purpose, and both are visible in `pg_stat_activity`:
 | `application_name` gains ` (objects)` | So someone reading the server's activity can tell the tree from the query |
 | The session is read-only | Reading the catalogue is all it ever does, and the server is what enforces that rather than a guess here |
 
-Failing to open it is not a failure of the session. The tree falls back to the
-connection that is already there, and the header says `[objects: shared
-connection]`, because a connection limit or a pooler is a real place to be and
-the reason the tree can be slow behind a long query is worth knowing.
-History status occupies a separate header part, so both messages are visible
-when the terminal has room.
+If the second connection cannot open, the workbench header shows `[objects:
+shared connection]`. Object refreshes, expansion, definitions and dependencies
+use the shared backend only when the user SQL gate is available and the
+backend confirms idle status through `ReadyForQuery`. The gate covers the
+status check and the entire read. A deferral leaves the previous tree and
+completion snapshot available. Reload or retry the node when the query
+connection is idle. The dedicated connection can refresh during a transaction
+on the query connection. History status occupies a separate part of the header.
 
 `ignatius connect --check` states that the interactive client opens this second
 connection, since a second connection is a real cost on a constrained server.

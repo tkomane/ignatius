@@ -404,6 +404,7 @@ impl ObjectTree {
             return None;
         }
         node.pending = Some(request);
+        node.children.clear();
         Some((request, path, query))
     }
 
@@ -483,6 +484,22 @@ impl ObjectTree {
         node.loaded = true;
         node.children = vec![Node::new(NodeKind::Message(reason.to_owned()))];
         true
+    }
+
+    /// Shows a temporary refusal without marking the node loaded permanently.
+    pub(crate) fn defer_node(&mut self, request: RequestId, path: &[usize]) {
+        if let Some(node) = self.node_mut(path)
+            && node.pending == Some(request)
+        {
+            node.pending = None;
+            node.children = [
+                crate::postgres::session::CatalogueDeferral::TITLE,
+                "Retry node when idle.",
+            ]
+            .into_iter()
+            .map(|line| Node::new(NodeKind::Message(line.to_owned())))
+            .collect();
+        }
     }
 
     /// The load a node needs when it is opened.

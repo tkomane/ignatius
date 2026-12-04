@@ -7,12 +7,9 @@
 //! every iteration in `BEGIN` and an unconditional `ROLLBACK` (on both `Ok`
 //! and `Err`) so DML statements never persist mutations.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures_util::StreamExt;
-use tokio::sync::Notify;
 use tokio_postgres::{Client, SimpleQueryMessage, Statement, types::ToSql};
 
 use crate::bench::{BenchConfig, BenchSample, BenchStats, compute_bench_stats};
@@ -21,111 +18,9 @@ use crate::postgres::error::from_query_error;
 use crate::postgres::session::CancelHandle;
 use crate::query::statements;
 
-/// Thread-safe, non-blocking cancel controller for a running benchmark.
-///
-/// Cancellation sets an atomic flag checked before `BEGIN` and before each
-/// iteration, and dispatches [`CancelHandle::cancel`] only while the benchmark
-/// owns the session's SQL gate and is actively inside `execute_timed_statement`
-/// (never during `BEGIN`, `ROLLBACK`, or between iterations).
-#[derive(Clone, Default)]
-pub struct BenchmarkCancelHandle {
-    state: Arc<BenchCancelState>,
-}
-
-#[derive(Default)]
-struct BenchCancelState {
-    cancelled: AtomicBool,
-    cancelled_notify: Notify,
-    executing_cancel: std::sync::Mutex<Option<CancelHandle>>,
-}
-
-impl std::fmt::Debug for BenchmarkCancelHandle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BenchmarkCancelHandle")
-            .field("cancelled", &self.is_cancelled())
-            .finish_non_exhaustive()
-    }
-}
-
-impl BenchmarkCancelHandle {
-    /// Creates a fresh cancel handle for a benchmark run.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether cancellation has been requested for this benchmark run.
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        self.state.cancelled.load(Ordering::SeqCst)
-    }
-
-    /// Whether two handles refer to the same underlying benchmark run state.
-    #[must_use]
-    pub fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.state, &other.state)
-    }
-
-    /// Subscribes to cancellation notifications for gate-wait racing.
-    pub(super) fn notified(&self) -> tokio::sync::futures::Notified<'_> {
-        self.state.cancelled_notify.notified()
-    }
-
-    /// Requests cancellation without blocking on the session's SQL gate.
-    ///
-    /// Marks the benchmark cancelled for all upcoming iterations and, if a
-    /// timed user statement is currently executing, sends PostgreSQL's cancel
-    /// packet after releasing the internal lock.
-    pub async fn request_cancel(&self) -> Result<(), Diagnostic> {
-        let handle = {
-            let slot = self
-                .state
-                .executing_cancel
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.state.cancelled.store(true, Ordering::SeqCst);
-            self.state.cancelled_notify.notify_waiters();
-            slot.clone()
-        };
-        if let Some(handle) = handle {
-            handle.cancel().await?;
-        }
-        Ok(())
-    }
-
-    /// Installs the active [`CancelHandle`] only if cancellation has not already
-    /// been requested, returning a guard that clears it before `ROLLBACK` runs.
-    fn install_executing(
-        &self,
-        handle: CancelHandle,
-    ) -> Result<ExecutingCancelGuard<'_>, Diagnostic> {
-        let mut slot = self
-            .state
-            .executing_cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.state.cancelled.load(Ordering::SeqCst) {
-            return Err(cancelled_diagnostic());
-        }
-        *slot = Some(handle);
-        Ok(ExecutingCancelGuard { state: &self.state })
-    }
-}
-
-struct ExecutingCancelGuard<'a> {
-    state: &'a BenchCancelState,
-}
-
-impl Drop for ExecutingCancelGuard<'_> {
-    fn drop(&mut self) {
-        let mut slot = self
-            .state
-            .executing_cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = None;
-    }
-}
+/// Cancellation bound to an admitted benchmark iteration. The benchmark does
+/// not install a cancel handle for its BEGIN or ROLLBACK commands.
+pub use crate::postgres::session::StatementCancellation as BenchmarkCancelHandle;
 
 /// Diagnostic returned when a benchmark stops because cancellation was
 /// requested locally before `BEGIN` or between iterations.
@@ -328,7 +223,11 @@ async fn execute_with_cancel_guard(
     cancel: Option<(&CancelHandle, &BenchmarkCancelHandle)>,
 ) -> Result<(f64, u64), Diagnostic> {
     let guard = match cancel {
-        Some((handle, controller)) => Some(controller.install_executing(handle.clone())?),
+        Some((handle, controller)) => Some(
+            controller
+                .admit(handle.clone())
+                .ok_or_else(cancelled_diagnostic)?,
+        ),
         None => None,
     };
     let res = execute_timed_statement(client, stmt_text).await;
