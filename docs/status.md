@@ -4,6 +4,35 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Compact command palette controls (`076` T016) - 4 December 2026
+
+- On `b206134` the open Command palette covered both workbench rails at 40x8.
+  Ctrl+E still dismissed it after remapping Close, while the visible instructions
+  could name Escape or obscure the active key.
+- The command palette now fits between the workbench rails. Help and Notice
+  Details keep their place in the input stack. A missing footer shortcut appears
+  as a complete key beside the matches. The filter and one matching row or
+  the complete empty message stay visible at 40x8.
+- 211 layout, palette and footer unit tests and 12 guided PTY contracts passed.
+  Offline ASCII PTYs verified selection, remapped dismissal, resize down to
+  36x7 and recovery in TrueColor, 256 colours, 16 colours and `NO_COLOR`.
+  In a stacked keyboard-only PTY, Close returned from Commands to Help and
+  then from Help to the unchanged editor.
+- On a macOS arm64 PTY with PostgreSQL 18.7 over a private Unix socket,
+  Commands kept the workbench rails from both the Editor and retained Results.
+  The Prepare picker opened from the filtered command. Ctrl+E returned to the
+  original draft and the retained synthetic result remained visible.
+- The four isolated resource contracts passed. Input, palette and completion
+  measured 4.42 ms p95. The 1,000-row grid measured 5.53 ms p95. All eight
+  locked security gates passed.
+- The locked verification suite passed 2,760 tests with disposable plain TCP,
+  TLS and Unix socket fixtures.
+- The mouse completion PTY test now waits for the settled offline workbench and
+  the actual SET cell before clicking. The six-test editor contract passed
+  five consecutive runs with six test threads.
+- T017 tracks the running-query footer, where the search path can crowd out
+  Cancel at 40x8. [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Keyboard-only command palette entry (`076` T015) - 4 December 2026
 
 - On `08166bf`, remapped Ctrl+E opened the palette at 40x8. The shortcut was

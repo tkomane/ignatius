@@ -9,8 +9,9 @@ use crate::query::value::{display_width, sanitize_for_display, truncate_to_width
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::Presentation;
-use crate::ui::layout::{LayoutMode, OverlayAnchor, layout_mode, overlay_box};
+use crate::ui::layout::{LayoutMode, OverlayAnchor, body_area, layout_mode, overlay_box};
 use crate::ui::theme::{ColorDepth, Theme, Token};
+use crate::ui::widgets::footer::PaletteFooterKeys;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -62,7 +63,17 @@ fn palette_row_layout(
     let standing = standing_rows(palette.purpose);
     // The confirmation reserves one input row and both action rows.
     let avail_for_notes = inner_h.saturating_sub(if confirm_removal { 3 } else { 2 });
-    notes.truncate(avail_for_notes);
+    if palette.purpose == Purpose::Commands {
+        // Keep the filter, a match and the standing rail. A context row can
+        // carry a second shortcut when two complete pairs need separate rows.
+        let context_rows = avail_for_notes.saturating_sub(standing);
+        notes.truncate(context_rows);
+        if notes.is_empty() && context_rows > 0 {
+            notes.push(String::new());
+        }
+    } else {
+        notes.truncate(avail_for_notes);
+    }
     let effective_standing = standing.min(avail_for_notes.saturating_sub(notes.len()));
     let visible = inner_h
         .saturating_sub(1 + notes.len() + effective_standing)
@@ -137,13 +148,18 @@ fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) ->
     } else {
         76
     };
-    overlay_box(
+    let frame = overlay_box(
         area,
         presentation,
         (max_width, target_height),
         minimum,
         OverlayAnchor::Top,
-    )
+    );
+    if palette.purpose == Purpose::Commands {
+        frame.intersection(body_area(area))
+    } else {
+        frame
+    }
 }
 
 struct PsqlRemovalLayout {
@@ -862,6 +878,7 @@ pub(crate) fn render_palette(
     keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
+    footer_keys: PaletteFooterKeys,
     buf: &mut Buffer,
 ) {
     if layout_mode(area) == LayoutMode::TooSmall {
@@ -913,6 +930,22 @@ pub(crate) fn render_palette(
     } else {
         Token::Muted
     });
+    let mut note_lines: Vec<_> = note_lines
+        .into_iter()
+        .map(|note| Line::styled(format!(" {}", sanitize_for_display(&note)), note_style))
+        .collect();
+    let command_keys = (palette.purpose == Purpose::Commands && effective_standing > 0)
+        .then(|| {
+            command_palette_keys(
+                keymap,
+                footer_keys,
+                selected.is_some(),
+                inner.width,
+                theme,
+                &mut note_lines,
+            )
+        })
+        .flatten();
     let highlight_query = palette.highlight_query();
     let standing_lines = if preparing_psql && effective_standing > 0 {
         let stage = match selected.and_then(|entry| palette.psql_edit_check(model, entry)) {
@@ -925,6 +958,8 @@ pub(crate) fn render_palette(
             Some(Err(PsqlEditBlock::AtLimit)) | None => Line::default(),
         };
         vec![stage]
+    } else if let Some(keys) = command_keys {
+        vec![keys]
     } else {
         palette
             .purpose
@@ -952,15 +987,7 @@ pub(crate) fn render_palette(
             inner.width,
             inner.height.saturating_sub(1),
         );
-        let mut lines: Vec<Line<'static>> = note_lines
-            .iter()
-            .map(|note| {
-                Line::from(Span::styled(
-                    format!(" {}", sanitize_for_display(note)),
-                    note_style,
-                ))
-            })
-            .collect();
+        let mut lines = note_lines;
 
         let offset = palette.window_start(visible);
         let target_width = usize::from(inner.width);
@@ -998,12 +1025,8 @@ pub(crate) fn render_palette(
     }
 
     let mut top_offset = 1u16;
-    for note in &note_lines {
-        let note_line = Line::from(Span::styled(
-            format!(" {}", sanitize_for_display(note)),
-            note_style,
-        ));
-        Paragraph::new(note_line)
+    for note in note_lines {
+        Paragraph::new(note)
             .style(theme.surface(Token::SurfaceOverlay))
             .render(
                 Rect::new(inner.x, inner.y + top_offset, inner.width, 1),
@@ -1167,6 +1190,43 @@ pub(crate) fn render_palette(
             .style(theme.surface(Token::SurfaceOverlay))
             .wrap(Wrap { trim: false })
             .render(preview_area, buf);
+    }
+}
+
+fn command_palette_keys(
+    keymap: &Keymap,
+    footer_keys: PaletteFooterKeys,
+    has_match: bool,
+    width: u16,
+    theme: &Theme,
+    notes: &mut [Line<'static>],
+) -> Option<Line<'static>> {
+    let key_line = |action, label| {
+        guided_key_line(keymap, action, label, theme)
+            .map(|line| line.style(theme.style(Token::Text)))
+    };
+    let choose = (!footer_keys.choose && has_match)
+        .then(|| key_line(&Action::Activate, "Choose"))
+        .flatten();
+    let close = (!footer_keys.close)
+        .then(|| key_line(&Action::Dismiss, "Close"))
+        .flatten();
+    match (choose, close) {
+        (Some(mut choose), Some(close)) => {
+            // Leave one cell between the two complete hints.
+            if choose.width() + close.width() < usize::from(width) {
+                choose.spans.push(Span::raw(" "));
+                choose.spans.extend(close.spans);
+                Some(choose)
+            } else {
+                if let Some(note) = notes.last_mut() {
+                    *note = choose;
+                }
+                Some(close)
+            }
+        }
+        (choose, None) => choose,
+        (None, close) => close,
     }
 }
 

@@ -37,6 +37,12 @@
    and verify the chord continuation through the keymap. Count the pair toward
    the existing hint cap and retain status and transaction state. Verify the
    displayed key opens the palette from the editor and retained results.
+   Fit the general command palette inside the workbench body using its shared
+   rendering and pointer geometry. Preserve the rail cells already drawn for
+   the palette when Help or Notice Details is underneath. Use the hints drawn
+   by the footer to fill the palette's guidance rows with any missing active
+   keys. Reserve the filter and one match or empty state before adding guidance.
+   Verify remapped dismissal and mouse selection across resizes.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed the compact command palette covering the workbench header and footer.
+  When a shortcut does not fit in the footer, the palette shows the active
+  Choose or Close key inside the panel.
 - Improved keyboard discovery for the compact command palette. With mouse
   capture off, the idle workbench footer shows a complete working Palette
   shortcut when it fits beside status and transaction state.

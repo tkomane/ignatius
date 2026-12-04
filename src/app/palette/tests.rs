@@ -195,16 +195,21 @@ fn result_grid_palettes_name_the_surface_and_search_their_entries() {
 fn command_palette_names_search_and_prerequisite_guidance() {
     let palette = Palette::over_commands(
         vec![entry("Run the whole buffer")],
-        "Focus: Editor. Connect before running SQL. Type to search; Esc closes.",
+        "Focus: Editor. Connect before running SQL.",
     );
     assert_eq!(palette.purpose, Purpose::Commands);
     assert!(palette.purpose.title().contains("Command palette"));
     assert!(palette.purpose.title().contains("Type to search"));
     assert_eq!(
         palette.context_note.as_deref(),
-        Some("Focus: Editor. Connect before running SQL. Type to search; Esc closes.")
+        Some("Focus: Editor. Connect before running SQL.")
     );
-    assert!(palette.purpose.empty_message().contains("applicable"));
+    assert!(
+        palette
+            .purpose
+            .empty_message()
+            .contains("No commands match.")
+    );
 }
 
 #[test]

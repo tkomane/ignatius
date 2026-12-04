@@ -1237,7 +1237,6 @@ pub fn palette_note(model: &Model) -> String {
     if ctx.history == HistoryPosture::Empty {
         notes.push("No history is available until a statement finishes.".to_owned());
     }
-    notes.push("Type to search; Esc closes.".to_owned());
     notes.join(" ")
 }
 

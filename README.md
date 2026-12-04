@@ -155,12 +155,13 @@ In plain mode, repeat a deferred `\complete` after the transaction ends.
 </p>
 
 Click **Palette** in the workbench header (**Menu** in a narrow window), or
-press `Ctrl+P`. Choose **Prepare psql command** to put a supported directive
-in the editor for review before you run it. Browse with the arrow keys or mouse
-wheel. The picker shows the exact selected command, its destination, and the
-**Stage** key when the edit is available. Press that key or double-click a row
-to stage the command. Choose **Append to editor SQL** to add `\watch` to the
-current statement.
+press `Ctrl+P`. The command palette keeps the workbench header and status in
+view. Use the displayed **Choose** and **Close** keys. Choose **Prepare psql
+command** to put a supported directive in the editor for review before you run
+it. Browse with the arrow keys or mouse wheel. The picker shows the exact
+selected command, its destination, and the **Stage** key when the edit is
+available. Press that key or double-click a row to stage the command. Choose
+**Append to editor SQL** to add `\watch` to the current statement.
 **Remove psql command** previews a directive or trailing `\watch`.
 Scroll to the end of a long review to see the **Remove command** key.
 Use the displayed **Keep** key or click **Keep** to leave the directive in

@@ -17,9 +17,11 @@
 //!   text that says the same thing.
 
 use crate::app::model::{Focus, Model, SplitState};
+use crate::app::palette::Purpose;
 use crate::query::value::display_width;
 use crate::ui::keymap::Keymap;
 use crate::ui::theme::Token;
+use crate::ui::widgets::footer::PaletteFooterKeys;
 use crate::ui::widgets::{
     render_banner, render_chords, render_cluster_config, render_compact_header, render_completion,
     render_confirmation, render_connection_details, render_connection_pool,
@@ -188,7 +190,7 @@ fn render_with(
     area: Rect,
     buf: &mut Buffer,
 ) {
-    render_workbench(model, keymap, presentation, area, buf);
+    let palette_keys = render_workbench(model, keymap, presentation, area, buf);
     // ASCII mode is the plainest presentation, so like motion it shows the
     // workbench exactly as it is, whatever the colour depth.
     if workbench_recedes(model)
@@ -197,7 +199,7 @@ fn render_with(
     {
         recede_workbench(&presentation.theme, curtain_body(model, area), buf);
     }
-    render_overlays(model, keymap, presentation, area, buf);
+    render_overlays(model, keymap, presentation, area, palette_keys, buf);
 }
 
 /// Whether a blocking overlay is open, so the workbench behind it recedes.
@@ -258,7 +260,7 @@ fn render_workbench(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> PaletteFooterKeys {
     // The frame owns its background: at depths that paint surfaces this cell
     // fill is the base elevation level, so no cell shows the terminal's own
     // background. At 16-colour depth and below it collapses to the existing
@@ -272,11 +274,15 @@ fn render_workbench(
         )
         .render(area, buf);
 
-    match layout_mode(area) {
-        LayoutMode::TooSmall => render_too_small(presentation, area, buf),
-        LayoutMode::Compact => render_compact(model, keymap, presentation, area, buf),
-        LayoutMode::Full => render_full(model, keymap, presentation, area, buf),
-    }
+    let palette_keys = match layout_mode(area) {
+        LayoutMode::TooSmall => {
+            render_too_small(presentation, area, buf);
+            PaletteFooterKeys::default()
+        }
+        LayoutMode::Compact | LayoutMode::Full => {
+            render_panes(model, keymap, presentation, area, buf)
+        }
+    };
 
     // Completion belongs to the editor it annotates, so it is drawn with the
     // workbench and is the first layer Esc peels.
@@ -286,6 +292,7 @@ fn render_workbench(
     if model.find_replace.is_some() {
         render_find_replace(model, presentation, area, buf);
     }
+    palette_keys
 }
 
 /// Every overlay above the workbench. They are drawn in the order Esc peels
@@ -295,6 +302,7 @@ fn render_overlays(
     keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
+    palette_keys: PaletteFooterKeys,
     buf: &mut Buffer,
 ) {
     let shadow_body =
@@ -303,6 +311,21 @@ fn render_overlays(
         && presentation.theme.color
         && presentation.theme.depth.paints_surfaces()
         && !presentation.glyphs.is_ascii();
+    // Help and notice details can fill the terminal beneath Commands. Keep the
+    // workbench rails drawn for the active palette while preserving the stack.
+    let palette_rails = (shadow_body.is_some()
+        && (model.help_open || model.notice_details.is_some())
+        && model
+            .palette
+            .as_ref()
+            .is_some_and(|p| p.purpose == Purpose::Commands))
+    .then(|| {
+        [area.top(), area.bottom().saturating_sub(1)]
+            .into_iter()
+            .flat_map(|y| (area.left()..area.right()).map(move |x| (x, y)))
+            .filter_map(|position| buf.cell(position).map(|cell| (position, cell.clone())))
+            .collect::<Vec<_>>()
+    });
     let mut render_layer = |require_overlay_bg: bool, draw: &mut dyn FnMut(&mut Buffer)| {
         if !shadow_active {
             draw(buf);
@@ -473,8 +496,11 @@ fn render_overlays(
         });
     }
     if let Some(palette) = &model.palette {
-        render_layer(false, &mut |b| {
-            render_palette(palette, model, keymap, presentation, area, b);
+        render_layer(palette_rails.is_some(), &mut |b| {
+            for (position, cell) in palette_rails.iter().flatten() {
+                b[*position].clone_from(cell);
+            }
+            render_palette(palette, model, keymap, presentation, area, palette_keys, b);
         });
     }
     if model.connection_details {
@@ -842,35 +868,13 @@ pub(crate) fn objects_page(model: &Model) -> usize {
         .max(1)
 }
 
-fn render_full(
-    model: &Model,
-    keymap: &Keymap,
-    presentation: &Presentation,
-    area: Rect,
-    buf: &mut Buffer,
-) {
-    render_panes(model, keymap, presentation, area, buf);
-}
-
-/// Compact layout retains the existing failed-transaction and source/error
-/// safety views; it shares geometry with navigation and hit testing.
-fn render_compact(
-    model: &Model,
-    keymap: &Keymap,
-    presentation: &Presentation,
-    area: Rect,
-    buf: &mut Buffer,
-) {
-    render_panes(model, keymap, presentation, area, buf);
-}
-
 fn render_panes(
     model: &Model,
     keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> PaletteFooterKeys {
     let geometry = pane_geometry(model, area);
     let mut header = geometry.header;
     if let Some((control, label)) = crate::ui::widgets::header::palette_control(model, header) {
@@ -942,8 +946,8 @@ fn render_panes(
             }
         }
     }
-    let notice_fits_footer = render_footer(model, keymap, presentation, geometry.footer, buf);
-    if !notice_fits_footer
+    let footer = render_footer(model, keymap, presentation, geometry.footer, buf);
+    if !footer.layout_notice_fits
         && let Some(notice) = model.layout_notice
         && geometry.body.height > 0
         && geometry.body.width > 2
@@ -971,6 +975,7 @@ fn render_panes(
             )
             .render(rail, buf);
     }
+    footer.palette_keys
 }
 
 fn render_too_small(presentation: &Presentation, area: Rect, buf: &mut Buffer) {

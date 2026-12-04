@@ -141,7 +141,11 @@ overlay's own keys in its own words, such as `Enter Choose`, `Up/Down Move` and
 `Esc Close` for the palette; a prompt, confirmation or review offers only
 `Esc Cancel`, because its acceptance wording belongs beside what is accepted.
 The way out is the last overlay key a short rail gives up: movement goes
-first, then the accept key, and the search path gives way before `Esc` does.
+first, then the accept key, and the search path gives way before the dismissal
+key.
+The command palette fits between the header and footer. It shows the active
+**Close** and **Choose** keys beside the search results when the footer omits
+them. The filter and a match or empty message stay visible at 40x8.
 
 ## Narrow and small
 

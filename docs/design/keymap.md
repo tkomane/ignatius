@@ -402,8 +402,10 @@ With the workbench active, `Ctrl+K !` (`lint-sql`) opens the offline SQL lint fi
 The scriptable `ignatius lint` CLI subcommand provides non-interactive table, JSON, and SARIF 2.1.0 parity.
 
 Click **Palette** in the workbench header, or **Menu** in a narrow terminal.
-The default keyboard route is `Ctrl+P`. Choose **Prepare psql command** from
-the palette. **Close** dismisses the picker.
+The default keyboard route is `Ctrl+P`. The command palette keeps the header
+and footer visible. Use **Choose** on the selected match or **Close** to return.
+If either key does not fit in the footer, the palette shows the available key
+inside its frame. Choose **Prepare psql command** from the palette.
 Search by name, for example `List user tables`, or move through matches with
 the arrow keys or mouse wheel. Click a row to select it. Check the exact command
 and destination above the matches, then press the displayed **Stage** key or

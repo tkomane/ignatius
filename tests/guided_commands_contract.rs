@@ -659,6 +659,57 @@ fn keyboard_only_compact_palette_entry_uses_the_configured_binding() {
 }
 
 #[test]
+fn keyboard_only_compact_commands_preserve_the_rails_and_remapped_close() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
+    const SIZE: (usize, usize) = (40, 8);
+    const EDITOR: &str = "| 1 |SELECT 1;";
+    const IDLE: &str = "Ctrl+P Palette";
+    const CLOSE: &str = "Ctrl+E Close";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["Connection failed", EDITOR, IDLE], &["[Menu]"]);
+
+    pty.send(b"\x10");
+    let opened = pty.expect_screen_at(
+        SIZE,
+        &["Command palette", "Type to filter", "[Enter] Choose", CLOSE],
+        &[
+            IDLE,
+            "[Close]",
+            "[Ctrl+E] Close",
+            "Esc closes",
+            "Esc to cancel",
+        ],
+    );
+    assert!(
+        opened.lines().next().unwrap().contains("Connection failed"),
+        "{opened}"
+    );
+    let footer = opened.lines().last().unwrap();
+    assert!(
+        footer.contains("Ready|Autocommit") && footer.contains(CLOSE),
+        "{opened}"
+    );
+
+    pty.send(b"prepare");
+    let filtered = pty.expect_screen_at(
+        SIZE,
+        &["prepare", "Prepare psql command", "[Enter] Choose", CLOSE],
+        &[EDITOR],
+    );
+    assert!(
+        filtered.lines().last().unwrap().contains(CLOSE),
+        "{filtered}"
+    );
+    pty.send(b"\x05");
+    pty.expect_screen_at(SIZE, &[EDITOR, IDLE], &["Command palette", CLOSE]);
+    pty.quit_with_mouse(false);
+}
+
+#[test]
 fn keep_then_remove_the_exact_saved_query_file_in_a_real_pty() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::start(root.path());
