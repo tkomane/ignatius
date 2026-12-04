@@ -53,6 +53,19 @@ catalogue object identities and column identities to detect duplicate bare
 names, including tables whose columns are absent. Keep the completion UI
 actionable by asking the user to qualify an ambiguous name.
 
+Resolve references from the active statement's joined inputs and output
+columns. A join condition uses the two operands visible at that point. A
+`USING` list uses the exact shared names in those operands and excludes other
+entries already in the list. Follow PostgreSQL join order when building merged
+outputs so a later join can distinguish a merged name from an independent
+column with the same name. Keep merged outer-join outputs distinct from the
+inputs available by qualifier. Use the existing relation binder and identifier
+quoting. Preserve name matching on the column name and show the qualified
+insertion when it identifies a source. Resolve catalogue refresh selection
+by source and column identity. Keep the analysis local to the editor buffer
+and snapshot, with the existing acceptance effects and undo step.
+[PostgreSQL 18 table expressions](https://www.postgresql.org/docs/18/queries-table-expressions.html)
+
 Observe effective namespace order from the backend that executes SQL. The
 object-tree metadata backend can have a different path and temporary schema.
 Use existing session observations where possible, validate startup, path

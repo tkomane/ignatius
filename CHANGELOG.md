@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed duplicate column suggestions in joined queries. Completion inserts the
+  selected source qualifier and preserves merged `USING` and `NATURAL JOIN`
+  columns.
 - Fixed: Transaction status checks preserve the ability to set isolation in a
   separate submission immediately after `BEGIN`.
 - Fixed column completion for quoted table names, schema-qualified references

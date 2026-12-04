@@ -4,6 +4,28 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Join completion inserts the selected source (`012` T045) - 4 December 2026
+
+- On `434794c`, both numbered choices for a shared `JOIN ... ON` column
+  inserted the same bare name and PostgreSQL returned SQLSTATE `42702`.
+  Workbench and plain completion now show and insert the selected qualifier.
+  A `USING` list offers unused shared names. A `USING` or `NATURAL JOIN`
+  offers the merged output when its bare name is unique.
+- The plain regression executed both numbered choices and returned distinct
+  rows on plain TCP and verified TLS against PostgreSQL 18.7. Both full
+  outer joins returned the unmatched right-hand key and row.
+- macOS arm64 PTYs connected over verified TLS to PostgreSQL 18.7. The
+  captured ASCII menus showed both names at 60x20 in TrueColor, 256 colours
+  and Basic16, and at 40x20 with `NO_COLOR`. In all four modes one undo
+  restored the exact draft and caret, choosing the right source returned
+  customer `10483`, and Ctrl+Q restored the terminal.
+- A separate plain-mode test showed that the first `\complete` after
+  `BEGIN` loads the catalogue on the user session. PostgreSQL rejected
+  the subsequent `SET TRANSACTION` with SQLSTATE `25001` on both
+  transports. Catalogue isolation and effective namespace binding remain
+  open in T043/T044.
+  [Feature 012 tasks](../specs/012-schema-completion/tasks.md)
+
 ## Transaction status preserves isolation setup (`001` T062) - 4 December 2026
 
 - On `5c29355`, the plain client received SQLSTATE `25001` when it submitted

@@ -201,8 +201,14 @@ explicit rather than per-keystroke.
 - [ ] T044 Exercise startup and live path changes, `SET LOCAL` and rollback,
   and implicit namespace shadowing with distinct disposable relations through
   the workbench and plain mode.
+- [x] T045 Insert the selected source for duplicate `JOIN ... ON` columns and
+  preserve merged `USING` and `NATURAL` columns. Verify quoted qualifiers,
+  join-list context, catalogue refresh, plain numbered choices and one-step
+  workbench undo. Execute both source choices and the unmatched outer-join
+  control against disposable PostgreSQL.
 
 [Column binding verification](../../docs/status.md#column-completion-follows-the-named-relation-012---4-december-2026)
+[Join completion verification](../../docs/status.md#join-completion-inserts-the-selected-source-012-t045---4-december-2026)
 
 ## Dependencies and execution order
 

@@ -106,18 +106,18 @@ impl CompletionMenu {
         };
     }
 
-    /// Keeps the selected label when a local refresh changes the result list.
+    /// Keeps the selected source when a local refresh changes the result list.
     #[must_use]
     pub fn refreshed(&self, result: CompletionResult) -> Self {
-        let selected_label = self
+        let selected = self
             .selected_candidate()
-            .map(|candidate| candidate.label.clone());
-        let selected = selected_label
-            .and_then(|label| {
-                result
-                    .candidates
-                    .iter()
-                    .position(|candidate| candidate.label == label)
+            .and_then(|previous| {
+                result.candidates.iter().position(|candidate| {
+                    candidate.kind == previous.kind
+                        && candidate.label == previous.label
+                        && candidate.schema == previous.schema
+                        && candidate.source == previous.source
+                })
             })
             .unwrap_or(0);
         Self {
@@ -180,3 +180,6 @@ impl CompletionState {
         self.catalog.catalog()
     }
 }
+
+#[cfg(test)]
+mod tests;

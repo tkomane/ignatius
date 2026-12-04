@@ -2925,6 +2925,118 @@ ROLLBACK;
     }
 
     #[test]
+    fn plain_mode_join_columns_qualify_on_and_merge_using_columns() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let fixture = tempfile::tempdir().expect("private join fixture state");
+        let suffix: String = fixture
+            .path()
+            .file_name()
+            .expect("fixture directory name")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let schema = format!("t045_join_{suffix}");
+        let input = format!(
+            r#"BEGIN;
+CREATE SCHEMA {schema};
+CREATE TABLE {schema}.left_item (shared_id integer, left_marker text);
+CREATE TABLE {schema}.right_item (shared_id integer, right_marker text);
+CREATE TABLE {schema}.using_left (shared_id integer, left_marker text);
+CREATE TABLE {schema}.using_right (shared_id integer, right_marker text);
+INSERT INTO {schema}.left_item VALUES (1, 'left-on-marker');
+INSERT INTO {schema}.right_item VALUES (2, 'right-on-marker');
+INSERT INTO {schema}.using_left VALUES (1, 'left-using-marker');
+INSERT INTO {schema}.using_right VALUES (2, 'right-using-marker');
+SELECT l.left_marker FROM {schema}.left_item AS l JOIN {schema}.right_item AS r
+  ON l.shared_id < r.shared_id WHERE sha
+\complete
+\use shared_id
+\use 1
+ = 1;
+SELECT r.right_marker FROM {schema}.left_item AS l JOIN {schema}.right_item AS r
+  ON l.shared_id < r.shared_id WHERE sha
+\complete
+\use 2
+ = 2;
+SELECT shared_id, right_marker FROM {schema}.using_left
+  FULL JOIN {schema}.using_right USING (sh
+\complete
+\use shared_id
+);
+SELECT shared_id, right_marker FROM {schema}.using_left
+  NATURAL FULL JOIN {schema}.using_right WHERE sha
+\complete
+\use shared_id
+ = 2;
+ROLLBACK;
+\q
+"#
+        );
+        let mut child = binary()
+            .args(["--plain", "connect", &uri])
+            .env("TERM", "dumb")
+            .env(
+                "IGNATIUS_CONFIG_DIR",
+                fixture.path().join("config").as_path(),
+            )
+            .env("IGNATIUS_DATA_DIR", fixture.path().join("data").as_path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write");
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let messages = stderr(&output);
+        let data = stdout(&output);
+        assert!(
+            messages.contains("Completion inserted: \"l\".\"shared_id\"")
+                && messages.contains("Completion inserted: \"r\".\"shared_id\""),
+            "JOIN ON choices must be explicitly qualified: {messages}"
+        );
+        assert!(
+            messages.contains("More than one completion candidate has that name"),
+            "bare shared_id must remain a numbered choice: {messages}"
+        );
+        assert!(
+            messages.contains(
+                "Completion for shared columns for USING. Showing 1 of 1 matching candidates (1 available)."
+            ),
+            "incomplete USING should expose only legal merged columns: {messages}"
+        );
+        assert_eq!(
+            messages.matches("Completion inserted: shared_id").count(),
+            2,
+            "USING and NATURAL must both insert the bare merged name: {messages}"
+        );
+        assert!(!messages.contains("42702"), "{messages}");
+        assert!(!messages.contains("Query error"), "{messages}");
+        assert!(data.contains("left-on-marker"), "{data}");
+        assert!(data.contains("right-on-marker"), "{data}");
+        assert_eq!(
+            data.lines()
+                .filter(|line| line.contains('2') && line.contains("right-using-marker"))
+                .count(),
+            2,
+            "both outer joins must return the unmatched right key and marker: {data}"
+        );
+        assert!(messages.is_ascii(), "{messages:?}");
+        assert!(data.is_ascii(), "{data}");
+    }
+
+    #[test]
     fn plain_mode_formats_pending_sql_on_the_message_stream_without_running_until_finished() {
         use std::io::Write;
         use std::process::Stdio;

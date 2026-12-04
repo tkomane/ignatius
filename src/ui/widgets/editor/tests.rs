@@ -49,6 +49,7 @@ fn test_completion_result() -> CompletionResult {
         scope: CompletionScope::Keywords,
         candidates: vec![
             Candidate {
+                qualified: false,
                 label: "SELECT".into(),
                 insert_text: "SELECT".into(),
                 kind: CandidateKind::Keyword,
@@ -57,6 +58,7 @@ fn test_completion_result() -> CompletionResult {
                 detail: None,
             },
             Candidate {
+                qualified: false,
                 label: "users".into(),
                 insert_text: "users".into(),
                 kind: CandidateKind::Object(CatalogObjectKind::Table),
@@ -65,6 +67,7 @@ fn test_completion_result() -> CompletionResult {
                 detail: None,
             },
             Candidate {
+                qualified: false,
                 label: "now".into(),
                 insert_text: "now()".into(),
                 kind: CandidateKind::Object(CatalogObjectKind::Function),
@@ -73,6 +76,7 @@ fn test_completion_result() -> CompletionResult {
                 detail: Some("() -> timestamp".into()),
             },
             Candidate {
+                qualified: false,
                 label: "id".into(),
                 insert_text: "id".into(),
                 kind: CandidateKind::Column,
@@ -81,6 +85,7 @@ fn test_completion_result() -> CompletionResult {
                 detail: Some("bigint".into()),
             },
             Candidate {
+                qualified: false,
                 label: "cte_data".into(),
                 insert_text: "cte_data".into(),
                 kind: CandidateKind::Cte,
@@ -1443,6 +1448,7 @@ fn completion_popup_scrolls_and_avoids_covering_caret_on_short_terminal() {
 
     let candidates: Vec<Candidate> = (0..25)
         .map(|i| Candidate {
+            qualified: false,
             label: format!("table_{i:02}"),
             insert_text: format!("table_{i:02}"),
             kind: CandidateKind::Object(CatalogObjectKind::Table),
@@ -1475,4 +1481,52 @@ fn completion_popup_scrolls_and_avoids_covering_caret_on_short_terminal() {
         text.contains("table_22"),
         "selected candidate past bottom must scroll into popup:\n{text}"
     );
+}
+
+#[test]
+fn compact_ascii_completion_keeps_join_sources_distinguishable() {
+    let mut model = Model::new(20);
+    model.size = (40, 20);
+    model.focus = crate::app::model::Focus::Editor;
+    model.editor.set_text("SELECT sh");
+    model.editor.move_buffer_end();
+
+    let candidates = ["left_side", "right_side"]
+        .into_iter()
+        .map(|source| Candidate {
+            label: "shared_id".into(),
+            insert_text: format!(r#""{source}"."shared_id""#),
+            qualified: true,
+            kind: CandidateKind::Column,
+            schema: Some("schema_name_that_would_hide_the_source".into()),
+            source: Some(source.into()),
+            detail: Some("integer".into()),
+        })
+        .collect();
+    let mut menu = CompletionMenu::new(
+        CompletionResult {
+            replacement: 7..9,
+            prefix: "sh".into(),
+            scope: CompletionScope::Columns,
+            candidates,
+            matching_count: 2,
+            total_count: 2,
+        },
+        true,
+    );
+    menu.move_selection(1);
+    model.completion.menu = Some(menu);
+
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        true,
+    );
+    let area = Rect::new(0, 0, 40, 20);
+    let mut buf = Buffer::empty(area);
+    render_completion(&model, &pres, area, &mut buf);
+
+    let text = buffer_to_string(&buf);
+    assert!(text.contains(r#""left_side"."shared_id""#), "{text}");
+    assert!(text.contains(r#"> "right_side"."shared_id""#), "{text}");
 }

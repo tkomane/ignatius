@@ -114,7 +114,7 @@ fn completion_layout(
         .result
         .candidates
         .iter()
-        .map(|candidate| display_width(&sanitize_for_display(&candidate.label)))
+        .map(|candidate| display_width(&sanitize_for_display(candidate.display_label())))
         .max()
         .unwrap_or(12)
         .clamp(12, 28);
@@ -234,7 +234,7 @@ pub(crate) fn render_completion(
         let icon_w = display_width(&kind_icon);
         let label_width = name_width.min(content_width.saturating_sub(8 + icon_w));
         let name = truncate_to_width(
-            &sanitize_for_display(&candidate.label),
+            &sanitize_for_display(candidate.display_label()),
             label_width,
             unicode,
         );

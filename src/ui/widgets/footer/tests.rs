@@ -722,6 +722,7 @@ fn overlay_families() -> Vec<(&'static str, Model)> {
                         prefix: "sel".into(),
                         scope: CompletionScope::Keywords,
                         candidates: vec![Candidate {
+                            qualified: false,
                             label: "SELECT".into(),
                             insert_text: "SELECT".into(),
                             kind: CandidateKind::Keyword,
