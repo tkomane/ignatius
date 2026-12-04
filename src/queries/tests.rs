@@ -65,7 +65,8 @@ fn saved_query_links_cannot_read_or_overwrite_outside_the_library() {
     symlink(&outside, &link).expect("query link");
     assert!(library.save("linked", "SELECT 2").is_err());
     assert!(library.load("linked").is_err());
-    assert!(library.remove_reviewed("linked", &link).is_err());
+    let version = FileVersion::from_bytes(b"private outside text");
+    assert!(library.remove_reviewed("linked", &link, version).is_err());
     assert!(library.list().expect("list").is_empty());
     assert_eq!(
         std::fs::read_to_string(&outside).unwrap(),
@@ -93,7 +94,11 @@ fn collection_directory_symlinks_and_collection_file_symlinks_are_refused() {
     assert!(library.load("linked_col/secret").is_err());
     assert!(
         library
-            .remove_reviewed("linked_col/secret", &linked_col.join("secret.sql"))
+            .remove_reviewed(
+                "linked_col/secret",
+                &linked_col.join("secret.sql"),
+                FileVersion::from_bytes(b"SELECT 'secret';\n"),
+            )
             .is_err()
     );
     assert!(library.list().expect("list").is_empty());
@@ -127,7 +132,12 @@ fn a_non_regular_query_entry_is_refused_without_losing_its_contents() {
     std::fs::write(path.join("keep"), "preserve").expect("original contents");
     assert!(library.save("directory", "SELECT 1").is_err());
     assert!(library.load("directory").is_err());
-    assert!(library.remove_reviewed("directory", &path).is_err());
+    let version = FileVersion::from_bytes(b"preserve");
+    assert!(
+        library
+            .remove_reviewed("directory", &path, version)
+            .is_err()
+    );
     assert!(library.list().expect("list").is_empty());
     assert_eq!(
         std::fs::read_to_string(path.join("keep")).unwrap(),
@@ -346,29 +356,35 @@ fn reviewed_removal_only_moves_the_exact_file_and_keeps_its_bytes() {
     let bytes = b"-- @tag: recovery\r\nSELECT 2;\r\n";
     std::fs::write(&selected, bytes).expect("seed original bytes");
 
-    assert!(
-        library
-            .remove_reviewed("billing/report.sql", &selected)
-            .is_err()
-    );
-    assert_eq!(std::fs::read(&selected).unwrap(), bytes);
     let reviewed = library
         .list()
         .expect("list before removal")
         .into_iter()
         .find(|item| item.name == combined)
         .expect("exact list entry");
-    let removed = library
-        .remove_reviewed(&reviewed.name, &reviewed.path)
-        .expect("move selected entry");
-    assert_eq!(removed, selected.with_file_name("report.sql.SQL.removed"));
+    let version = reviewed.version.expect("version of exact original bytes");
+    assert_eq!(version, FileVersion::from_bytes(bytes));
+    assert_eq!(library.load(&reviewed.name).unwrap().as_bytes(), bytes);
+    assert!(
+        library
+            .remove_reviewed("billing/report.sql", &selected, version)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&selected).unwrap(), bytes);
+    let removed = selected.with_file_name("report.sql.SQL.removed");
+    assert_eq!(
+        library
+            .remove_reviewed(&reviewed.name, &reviewed.path, version)
+            .unwrap(),
+        ReviewedRemoval::Moved(removed.clone()),
+    );
     assert_eq!(std::fs::read(removed).unwrap(), bytes);
     assert!(!selected.exists());
     assert_eq!(std::fs::read_to_string(original).unwrap(), "SELECT 1;\n");
     assert_eq!(library.list().unwrap()[0].name, "billing/report");
     assert!(
         library
-            .remove_reviewed(&reviewed.name, &reviewed.path)
+            .remove_reviewed(&reviewed.name, &reviewed.path, version)
             .is_err()
     );
 }
@@ -381,13 +397,100 @@ fn reviewed_removal_refuses_to_replace_an_existing_recovery_copy() {
     let prior = original.with_file_name("report.sql.removed");
     std::fs::write(&prior, "SELECT 1;\n").expect("seed recovery copy");
 
+    let reviewed = library.list().expect("review report").pop().unwrap();
     let diagnostic = library
-        .remove_reviewed("report", &original)
+        .remove_reviewed("report", &original, reviewed.version.expect("version"))
         .expect_err("collision");
     assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
     assert_eq!(std::fs::read_to_string(original).unwrap(), "SELECT 2;\n");
     assert_eq!(std::fs::read_to_string(prior).unwrap(), "SELECT 1;\n");
     assert_eq!(library.list().unwrap()[0].name, "report");
+}
+
+#[test]
+fn reviewed_removal_refuses_a_replacement_with_the_same_preview() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let prefix = "SELECT 1;\n".repeat(MAX_PREVIEW_LINES + 1);
+    let original = format!("{prefix}SELECT 2;\n");
+    let replacement = format!("{prefix}SELECT 3;\n");
+    let name = "billing/report.sql.SQL";
+    let path = library.save(name, &original).expect("save report");
+    let reviewed = library.list().expect("review original").pop().unwrap();
+    let removed = path.with_file_name("report.sql.SQL.removed");
+
+    library.save(name, &replacement).expect("replace report");
+    let current = library.list().expect("review replacement").pop().unwrap();
+    assert_eq!(reviewed.preview, current.preview);
+    assert_ne!(reviewed.version, current.version);
+    assert_eq!(
+        library
+            .remove_reviewed(name, &path, reviewed.version.expect("original version"))
+            .unwrap(),
+        ReviewedRemoval::Changed,
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), replacement.as_bytes());
+    assert!(!removed.exists());
+
+    assert_eq!(
+        library
+            .remove_reviewed(name, &path, current.version.expect("replacement version"))
+            .expect("move newly reviewed report"),
+        ReviewedRemoval::Moved(removed.clone()),
+    );
+    assert_eq!(std::fs::read(removed).unwrap(), replacement.as_bytes());
+    assert!(!path.exists());
+}
+
+#[test]
+fn invalid_utf8_keeps_a_private_version_and_can_be_recovered_byte_for_byte() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    std::fs::create_dir_all(library.directory()).expect("library");
+    let path = library.path_for("report").expect("query path");
+    let bytes = b"SELECT '\xff';\r\n";
+    std::fs::write(&path, bytes).expect("seed non-UTF-8 query");
+
+    let reviewed = library
+        .list()
+        .expect("list unreadable preview")
+        .pop()
+        .unwrap();
+    assert_eq!(reviewed.summary, "could not be read");
+    assert!(reviewed.preview.is_empty());
+    assert!(library.load(&reviewed.name).is_err());
+    let json = serde_json::to_value(&reviewed).expect("serialize saved-query listing");
+    assert_eq!(json["summary"], "could not be read");
+    assert!(json.get("version").is_none());
+
+    let version = reviewed.version.expect("fingerprint of readable bytes");
+    assert_eq!(version, FileVersion::from_bytes(bytes));
+    let removed = path.with_file_name("report.sql.removed");
+    assert_eq!(
+        library
+            .remove_reviewed(&reviewed.name, &reviewed.path, version)
+            .unwrap(),
+        ReviewedRemoval::Moved(removed.clone()),
+    );
+    assert_eq!(std::fs::read(removed).unwrap(), bytes);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_file_that_vanishes_before_reading_has_no_reviewable_version() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let path = library.save("report", "SELECT 1;").expect("save report");
+    let metadata = path.symlink_metadata().expect("discover report");
+    std::fs::remove_file(&path).expect("file disappears before preview read");
+
+    let entry = library
+        .inspect_query_file(None, &path, &metadata)
+        .expect("fallback entry");
+    assert_eq!(entry.name, "report");
+    assert_eq!(entry.summary, "could not be read");
+    assert!(entry.preview.is_empty());
+    assert!(entry.version.is_none());
 }
 
 #[test]

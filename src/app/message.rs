@@ -7,6 +7,7 @@
 
 use crate::app::model::ConnectingStep;
 use crate::diagnostics::Diagnostic;
+use crate::platform::ReviewedRemoval;
 use crate::postgres::SessionInfo;
 use crate::query::plan::PlanDocument;
 use crate::query::result::{Execution, JobId, TransactionState};
@@ -716,7 +717,7 @@ pub enum Message {
         result: Box<Result<String, Diagnostic>>,
     },
     /// Outcome of moving a confirmed saved query to its recovery sibling.
-    QueryRemoved(Box<Result<std::path::PathBuf, Diagnostic>>),
+    QueryRemoved(Box<Result<ReviewedRemoval, Diagnostic>>),
     /// The snippet library was read for this overlay.
     SnippetsListed {
         /// Overlay request.
@@ -731,14 +732,14 @@ pub enum Message {
         /// The created snippet or save failure.
         result: Box<Result<crate::snippet::Snippet, Diagnostic>>,
     },
-    /// A reviewed snippet was moved to a recovery sibling, or the move failed.
+    /// Outcome of confirming a reviewed snippet removal.
     SnippetRemoved {
         /// Overlay request.
         request: u64,
         /// Identity of the reviewed snippet.
         id: String,
-        /// The recovery file or the failure.
-        result: Box<Result<std::path::PathBuf, Diagnostic>>,
+        /// The confirmed removal outcome or a storage diagnostic.
+        result: Box<Result<ReviewedRemoval, Diagnostic>>,
     },
     /// An object's dependencies finished loading.
     DependenciesLoaded {
@@ -1137,6 +1138,8 @@ pub enum Effect {
         name: String,
         /// Exact reviewed path associated with that name.
         path: std::path::PathBuf,
+        /// Exact raw file contents captured when the listing was read.
+        version: crate::platform::FileVersion,
     },
     /// Read snippets from the configured library for this request.
     ListSnippets(u64),
@@ -1155,6 +1158,8 @@ pub enum Effect {
         id: String,
         /// Exact reviewed source path.
         path: std::path::PathBuf,
+        /// Exact raw file contents captured when the snippet was loaded or saved.
+        version: crate::platform::FileVersion,
     },
     /// Read what an object depends on and what depends on it.
     LoadDependencies {

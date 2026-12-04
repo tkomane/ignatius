@@ -466,11 +466,14 @@ database or network calls. In the full-screen client, opening a saved query
 preserves an existing draft by using a new tab when needed.
 
 **Remove saved query** shows the exact relative filename, including its
-collection, and defaults to **Keep**. When the complete filename fits and
-removal is confirmed, the file moves to its `.removed` sibling. An existing
-sibling is preserved. Rename the moved file to its original name to recover it.
-User snippets have the same reviewed removal and recovery in the snippet
-library (`Ctrl+K ;`). [Keymap](../design/keymap.md#chords)
+collection, and defaults to **Keep**. When the complete filename fits, confirm
+to move the reviewed file to its `.removed` sibling. Confirmation checks the
+bytes that supplied the preview, including bytes beyond the visible portion.
+If the file changed or cannot be verified, reopen the library to review it
+again. An existing recovery sibling is preserved. Rename the moved file to
+its original name to recover it. User snippets follow the same confirmation
+and recovery rules in the snippet library (`Ctrl+K ;`).
+[Keymap](../design/keymap.md#chords)
 
 ## Adaptive chord guide and buffer tabs
 

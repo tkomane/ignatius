@@ -34,6 +34,8 @@ source can generate user-facing notes.
   edit. Remove a reviewed saved-query file to a recoverable sibling.
 - Fixed: Guided psql removal preserves the caret in the remaining SQL and
   reveals the remove action at the end of a wrapped, scrollable review.
+- Fixed: Saved-query and snippet removal checks the file version shown in the
+  library. If the file changes, open a fresh review before removing it.
 - Fixed: Saved-query previews and loads identify the same file. Saves enforce
   the read limit and acknowledge the initiating editor tab. A PostgreSQL
   backend-ending response now reports connection loss and retains SQLSTATE.

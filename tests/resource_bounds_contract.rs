@@ -372,6 +372,7 @@ fn w10_local_input_palette_and_completion_p95_within_100ms_and_state_invariant()
                     tags: Vec::new(),
                     description: None,
                     path: PathBuf::from("/tmp/queries/monthly_active_users.sql"),
+                    version: None,
                     summary: "SELECT user_id, count(*) FROM public.table_0 GROUP BY 1;".into(),
                     preview: "SELECT user_id, count(*) FROM public.table_0 GROUP BY 1;".into(),
                 },
@@ -381,6 +382,7 @@ fn w10_local_input_palette_and_completion_p95_within_100ms_and_state_invariant()
                     tags: Vec::new(),
                     description: None,
                     path: PathBuf::from("/tmp/queries/daily_revenue_breakdown.sql"),
+                    version: None,
                     summary: "SELECT date, sum(amount) FROM analytics.table_1 GROUP BY 1;".into(),
                     preview: "SELECT date, sum(amount) FROM analytics.table_1 GROUP BY 1;".into(),
                 },
@@ -390,6 +392,7 @@ fn w10_local_input_palette_and_completion_p95_within_100ms_and_state_invariant()
                     tags: Vec::new(),
                     description: None,
                     path: PathBuf::from("/tmp/queries/stale_session_cleanup.sql"),
+                    version: None,
                     summary:
                         "DELETE FROM public.table_2 WHERE updated_at < now() - interval '7 days';"
                             .into(),

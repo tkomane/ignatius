@@ -7,6 +7,54 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
+pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also covers directory junctions.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.is_symlink()
+    }
+}
+
+pub(super) fn open_read_no_follow(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT prevents following a replacement link.
+        options.custom_flags(0x0020_0000);
+    }
+    options.open(path)
+}
+
+pub(crate) fn open_regular_file(path: &Path) -> io::Result<fs::File> {
+    let check_type = |metadata: fs::Metadata| {
+        if metadata.is_file() && !is_link(&metadata) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the entry must be a regular file",
+            ))
+        }
+    };
+    check_type(fs::symlink_metadata(path)?)?;
+    let file = open_read_no_follow(path)?;
+    check_type(file.metadata()?)?;
+    Ok(file)
+}
+
 /// Writes a private sibling and replaces the destination only after syncing it.
 /// Existing temporary entries are never opened or removed by this operation.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {

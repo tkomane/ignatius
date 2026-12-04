@@ -323,6 +323,7 @@ fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
                 request,
                 id,
                 path: selected,
+                version,
             },
         ] = effects.as_slice()
         else {
@@ -330,6 +331,7 @@ fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
         };
         assert_eq!(id, &original.id);
         assert_eq!(selected, path);
+        assert_eq!(Some(*version), original.version);
         assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
         let result = if fail {
             Err(Diagnostic::new(
@@ -338,7 +340,7 @@ fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
                 "removing snippet",
             ))
         } else {
-            remove_reviewed(directory.path(), id, selected)
+            remove_reviewed(directory.path(), id, selected, *version)
         };
         update(
             &mut model,

@@ -1,7 +1,9 @@
 //! Persistent scratchpads and SQL snippet library.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::platform::{FileVersion, ReviewedRemoval};
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -67,6 +69,9 @@ pub struct Snippet {
     pub is_builtin: bool,
     /// Optional underlying filesystem path if persisted.
     pub path: Option<PathBuf>,
+    /// Identity of the exact persisted bytes reviewed for removal.
+    #[serde(skip)]
+    pub version: Option<FileVersion>,
 }
 
 /// Saves the editor text under an unused `user-snippet-N` name.
@@ -106,6 +111,7 @@ pub fn capture_editor(directory: &Path, sql: &str) -> Result<Snippet, Diagnostic
                     sql: sql.to_owned(),
                     is_builtin: false,
                     path: Some(path),
+                    version: Some(FileVersion::from_bytes(text.as_bytes())),
                 });
             }
             Err(error) if destination_exists(&error, &path) => continue,
@@ -125,7 +131,8 @@ pub fn remove_reviewed(
     directory: &Path,
     id: &str,
     reviewed_path: &Path,
-) -> Result<PathBuf, Diagnostic> {
+    version: FileVersion,
+) -> Result<ReviewedRemoval, Diagnostic> {
     const ATTEMPTED: &str = "removing a user snippet";
     SnippetLibrary::validate_name(id)?;
     if id.contains(':') || id.chars().any(char::is_control) {
@@ -157,20 +164,13 @@ pub fn remove_reviewed(
         .next_action("reopen the snippet library and select a regular .sql file"));
     }
 
-    let removed = removed_sibling(&path);
-    crate::platform::rename_noreplace(&path, &removed).map_err(|error| {
-        if destination_exists(&error, &removed) {
-            Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!("a recovery entry already exists at {}", removed.display()),
-                ATTEMPTED,
-            )
-            .next_action("move the existing .removed entry before retrying")
-        } else {
-            storage_error(&path, ATTEMPTED, &error)
-        }
-    })?;
-    Ok(removed)
+    crate::platform::move_reviewed_file(
+        &path,
+        removed_sibling(&path),
+        version,
+        ATTEMPTED,
+        "reopen the snippet library and review the file again",
+    )
 }
 
 fn removed_sibling(path: &Path) -> PathBuf {
@@ -338,6 +338,7 @@ SELECT
 FROM pg_statio_user_tables;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "table-sizes".into(),
@@ -355,6 +356,7 @@ ORDER BY pg_total_relation_size(relid) DESC
 LIMIT 20;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "active-locks".into(),
@@ -387,6 +389,7 @@ JOIN pg_catalog.pg_stat_activity blocking_activity ON blocking_activity.pid = bl
 WHERE NOT blocked_locks.granted;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "index-bloat".into(),
@@ -404,6 +407,7 @@ ORDER BY pg_relation_size(indexrelid) DESC
 LIMIT 25;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "kill-idle-tx".into(),
@@ -422,6 +426,7 @@ WHERE state = 'idle in transaction'
 ORDER BY idle_duration DESC;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "keyset-pagination".into(),
@@ -437,6 +442,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "upsert-conflict".into(),
@@ -453,6 +459,7 @@ SET email = EXCLUDED.email,
 RETURNING id, updated_at;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
             Snippet {
                 id: "audit-trigger".into(),
@@ -471,6 +478,7 @@ END;
 $$ LANGUAGE plpgsql;"#.into(),
                 is_builtin: true,
                 path: None,
+                version: None,
             },
         ];
     }
@@ -569,7 +577,7 @@ $$ LANGUAGE plpgsql;"#.into(),
         Self::validate_name(name)?;
 
         let id = name.trim().to_lowercase().replace(' ', "-");
-        let path = if let Some(dir) = directory {
+        let (path, version) = if let Some(dir) = directory {
             std::fs::create_dir_all(dir).map_err(|e| {
                 Diagnostic::new(
                     DiagnosticKind::Usage,
@@ -579,16 +587,17 @@ $$ LANGUAGE plpgsql;"#.into(),
             })?;
             let file_path = dir.join(format!("{id}.sql"));
             let text = encode_snippet(title, description, category, sql);
-            std::fs::write(&file_path, text).map_err(|e| {
+            let version = FileVersion::from_bytes(text.as_bytes());
+            std::fs::write(&file_path, text.as_bytes()).map_err(|e| {
                 Diagnostic::new(
                     DiagnosticKind::Usage,
                     format!("could not write snippet file {}: {e}", file_path.display()),
                     "saving snippet",
                 )
             })?;
-            Some(file_path)
+            (Some(file_path), Some(version))
         } else {
-            None
+            (None, None)
         };
 
         // Remove existing snippet with same id if present
@@ -603,6 +612,7 @@ $$ LANGUAGE plpgsql;"#.into(),
             sql: sql.to_string(),
             is_builtin: false,
             path,
+            version,
         });
 
         let idx = self.snippets.len() - 1;
@@ -631,9 +641,14 @@ $$ LANGUAGE plpgsql;"#.into(),
             {
                 continue;
             }
-            let Ok(content) = std::fs::read_to_string(&path) else {
+            let Ok(mut file) = crate::platform::open_regular_file(&path) else {
                 continue;
             };
+            let mut content = String::new();
+            if file.read_to_string(&mut content).is_err() {
+                continue;
+            }
+            let version = FileVersion::from_bytes(content.as_bytes());
 
             let (title, description, category, sql) = decode_snippet(stem, &content);
             let id = stem.to_string();
@@ -648,6 +663,7 @@ $$ LANGUAGE plpgsql;"#.into(),
                 sql,
                 is_builtin: false,
                 path: Some(path),
+                version: Some(version),
             });
         }
     }
