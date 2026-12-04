@@ -569,6 +569,9 @@ replacement in one step. If the terminal shrinks until the popup is hidden,
 expand it to see and accept the selection. Tab moves focus between panes.
 When completion asks you to qualify a relation, use its schema in the source
 clause, such as `FROM public.orders`, to see that table's columns.
+For duplicate columns in a join, the menu shows each available source
+qualifier. Enter inserts the selected reference in one edit. A `USING`
+list offers the unused names shared by the two inputs.
 
 `Ctrl+Shift+F` formats the complete editor buffer as one local edit. The footer
 reports whether it changed, did nothing, or refused safely, and `Ctrl+Z` undoes

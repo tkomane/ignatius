@@ -612,3 +612,236 @@ fn context_ranges_are_utf8_boundaries() {
     assert!(sql.is_char_boundary(result.replacement.end));
     assert_eq!(result.prefix, "café");
 }
+
+fn join_catalog() -> CompletionCatalog {
+    let relations = [
+        (
+            "app",
+            "items",
+            [
+                ("left_marker", "text"),
+                ("shared_id", "bigint"),
+                ("shared_tag", "text"),
+            ],
+        ),
+        (
+            "archive",
+            "items",
+            [
+                ("right_marker", "text"),
+                ("shared_id", "bigint"),
+                ("shared_tag", "text"),
+            ],
+        ),
+        (
+            "app",
+            "extra",
+            [
+                ("shared_id", "bigint"),
+                ("extra_flag", "boolean"),
+                ("shared_other", "text"),
+            ],
+        ),
+    ]
+    .map(|(schema, name, columns)| CatalogRelation {
+        schema: schema.into(),
+        name: name.into(),
+        columns: columns
+            .into_iter()
+            .map(|(name, data_type)| CatalogColumn {
+                name: name.into(),
+                data_type: data_type.into(),
+            })
+            .collect(),
+    });
+    CompletionCatalog {
+        objects: relations
+            .iter()
+            .map(|relation| CatalogObject {
+                kind: CatalogObjectKind::Table,
+                schema: relation.schema.clone(),
+                name: relation.name.clone(),
+                readable: true,
+                detail: None,
+            })
+            .collect(),
+        relations: relations.to_vec(),
+    }
+}
+
+fn complete_join(sql: &str) -> CompletionResult {
+    let (before, after) = sql.split_once('¦').expect("caret marker");
+    complete(
+        &format!("{before}{after}"),
+        before.len(),
+        Some(&join_catalog()),
+    )
+}
+
+fn inserted_columns(result: &CompletionResult) -> Vec<&str> {
+    result
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.kind == CandidateKind::Column)
+        .map(|candidate| candidate.insert_text.as_str())
+        .collect()
+}
+
+#[test]
+fn join_completion_qualifies_duplicate_names_in_the_select_condition_and_filter() {
+    for sql in [
+        r#"SELECT shared_i¦d FROM app.items AS l JOIN archive.items AS "R.part""a" ON true"#,
+        r#"SELECT * FROM app.items AS l JOIN archive.items AS "R.part""a" ON shared_i¦d > 0"#,
+        r#"SELECT * FROM app.items AS l JOIN archive.items AS "R.part""a" ON true WHERE shared_i¦d > 0"#,
+    ] {
+        let result = complete_join(sql);
+        assert_eq!(result.scope, CompletionScope::Columns, "{sql}");
+        assert_eq!(
+            inserted_columns(&result),
+            [r#""l"."shared_id""#, r#""R.part""a"."shared_id""#],
+            "{sql}"
+        );
+    }
+
+    let result = complete_join(
+        r#"SELECT * FROM app.items AS l JOIN archive.items AS r ON true WHERE r.shared_i¦d > 0"#,
+    );
+    assert_eq!(result.scope, CompletionScope::QualifiedColumns("r".into()));
+    assert_eq!(inserted_columns(&result), [r#""shared_id""#]);
+
+    let result =
+        complete_join("SELECT * FROM app.items JOIN archive.items ON true WHERE shared_i¦");
+    assert_eq!(
+        inserted_columns(&result),
+        [
+            r#""app"."items"."shared_id""#,
+            r#""archive"."items"."shared_id""#
+        ]
+    );
+    let result = complete_join(
+        "SELECT * FROM app.items JOIN archive.items ON true WHERE archive.items.shared_i¦",
+    );
+    assert_eq!(inserted_columns(&result), [r#""shared_id""#]);
+}
+
+#[test]
+fn join_condition_sees_its_operands_and_leaves_a_set_operation_sort_unqualified() {
+    let result = complete_join(
+        "SELECT * FROM app.extra AS x, app.items AS l JOIN archive.items AS r \
+         ON shared_i¦ > 0 JOIN app.extra AS later USING (shared_id)",
+    );
+    assert_eq!(
+        inserted_columns(&result),
+        [r#""l"."shared_id""#, r#""r"."shared_id""#]
+    );
+    let result = complete_join(
+        "SELECT * FROM app.items AS l JOIN LATERAL (SELECT 42 AS shared_id) AS opaque \
+         ON true WHERE shared_i¦",
+    );
+    assert_eq!(inserted_columns(&result), [r#""l"."shared_id""#]);
+    let result = complete_join(
+        "SELECT shared_id FROM app.items UNION ALL \
+         SELECT l.shared_id FROM app.items AS l JOIN archive.items AS r ON true ORDER BY shared_i¦",
+    );
+    assert!(inserted_columns(&result).is_empty(), "{result:?}");
+}
+
+#[test]
+fn completion_inside_a_table_function_cannot_see_a_later_join_source() {
+    let result = complete_join(
+        "SELECT * FROM app.items AS l CROSS JOIN LATERAL unnest(ARRAY[r.shared_i¦]) AS f \
+         CROSS JOIN archive.items AS r",
+    );
+    assert!(result.candidates.is_empty(), "{result:?}");
+}
+
+#[test]
+fn join_using_list_completes_unused_shared_names_and_replaces_the_current_entry() {
+    for sql in [
+        "SELECT * FROM app.items l JOIN archive.items r USING (shared_id, shared_t¦)",
+        "SELECT * FROM app.items l JOIN archive.items r USING (shared_t¦ag, shared_id)",
+        "SELECT * FROM app.items l JOIN archive.items r USING (shared_id, shared_t¦",
+    ] {
+        let result = complete_join(sql);
+        assert_eq!(result.scope, CompletionScope::JoinUsing, "{sql}");
+        assert_eq!(result.total_count, 1, "{result:?}");
+        assert_eq!(inserted_columns(&result), [r#""shared_tag""#]);
+    }
+
+    let result = complete_join("SELECT * FROM app.items l JOIN archive.items r USING (l.¦)");
+    assert_eq!(result.scope, CompletionScope::JoinUsing);
+    assert!(result.candidates.is_empty(), "{result:?}");
+}
+
+#[test]
+fn joined_outputs_keep_natural_columns_merged_and_using_aliases_addressable() {
+    let result = complete_join("SELECT shared_i¦ FROM app.items NATURAL FULL JOIN archive.items");
+    assert_eq!(inserted_columns(&result), [r#""shared_id""#]);
+    assert!(result.candidates[0].source.is_none());
+
+    let result = complete_join(
+        "SELECT shared_i¦ FROM app.items l FULL JOIN archive.items r USING (shared_id) \
+         CROSS JOIN app.extra AS x",
+    );
+    assert_eq!(inserted_columns(&result), [r#""x"."shared_id""#]);
+    let result = complete_join(
+        "SELECT shared_i¦ FROM app.items l FULL JOIN archive.items r USING (shared_id) AS j \
+         CROSS JOIN app.extra AS x",
+    );
+    assert_eq!(
+        inserted_columns(&result),
+        [r#""j"."shared_id""#, r#""x"."shared_id""#]
+    );
+    let result = complete_join(
+        "SELECT j.shared_i¦ FROM app.items l FULL JOIN archive.items r USING (shared_id) AS j",
+    );
+    assert_eq!(inserted_columns(&result), [r#""shared_id""#]);
+}
+
+#[test]
+fn completion_preserves_join_output_order_when_a_group_renames_its_columns() {
+    let result = complete_join(
+        "SELECT x.out_¦ FROM (app.items FULL JOIN archive.items USING (shared_id)) \
+         AS x(out_key, out_left, out_left_tag, out_right, out_right_tag)",
+    );
+    assert_eq!(
+        result
+            .candidates
+            .iter()
+            .map(|candidate| (candidate.label.as_str(), candidate.detail.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("out_key", Some("joined column")),
+            ("out_left", Some("text")),
+            ("out_left_tag", Some("text")),
+            ("out_right", Some("text")),
+            ("out_right_tag", Some("text")),
+        ]
+    );
+    let result = complete_join(
+        "SELECT items.left_¦ FROM (app.items FULL JOIN archive.items USING (shared_id)) AS x",
+    );
+    assert!(result.candidates.is_empty(), "{result:?}");
+}
+
+#[test]
+fn join_completion_keeps_sampled_sources_and_bounds_the_visible_list() {
+    use std::fmt::Write;
+
+    let result = complete_join(
+        "SELECT shared_i¦ FROM app.items AS l TABLESAMPLE SYSTEM (10) REPEATABLE (5) \
+         JOIN archive.items AS r ON true",
+    );
+    assert_eq!(
+        inserted_columns(&result),
+        [r#""l"."shared_id""#, r#""r"."shared_id""#]
+    );
+    let mut sql = String::from("SELECT shared_i¦ FROM app.items AS s000");
+    for index in 1..128 {
+        write!(sql, " CROSS JOIN app.items AS s{index:03}").unwrap();
+    }
+    let result = complete_join(&sql);
+    assert_eq!(result.matching_count, 128);
+    assert_eq!(result.candidates.len(), MAX_VISIBLE_CANDIDATES);
+    assert_eq!(result.candidates[0].insert_text, r#""s000"."shared_id""#);
+}

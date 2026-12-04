@@ -458,7 +458,7 @@ pub fn run(
                     writeln!(
                         err,
                         "Completion inserted: {}",
-                        plain_ascii(&candidate.label)
+                        plain_ascii(candidate.display_label())
                     )
                     .ok();
                     pending_completion = None;
@@ -776,7 +776,7 @@ fn write_plain_completion(
             err,
             "{}  {}  {}",
             index + 1,
-            plain_ascii(&candidate.label),
+            plain_ascii(candidate.display_label()),
             plain_ascii(&candidate.plain_detail())
         )
         .ok();

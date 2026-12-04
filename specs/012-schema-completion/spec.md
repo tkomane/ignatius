@@ -169,6 +169,14 @@ Principle I, applied to the one feature most tempted to bluff.
   from the available snapshot, omit the ambiguous columns and show how to
   qualify the relation. Observation MUST preserve the user's transaction setup,
   state and statement outcomes.
+- **FR-1215**: For a duplicate column in a join expression, each proven
+  source choice MUST display and insert its valid qualified reference. A
+  proven `USING` or `NATURAL` merge MUST offer the merged output as one choice
+  when its bare name resolves uniquely. A `USING` list MUST offer only proven,
+  unused shared column names as bare identifiers. If scope or binding is
+  uncertain, withhold the ambiguous insertion. Plain numbering, workbench
+  acceptance, selection across catalogue refresh and editor undo MUST retain
+  the selected source identity.
 
 ### Security
 

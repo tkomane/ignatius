@@ -12,6 +12,8 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
 
+mod joins;
+
 /// The maximum number of candidates drawn or printed at once.
 pub const MAX_VISIBLE_CANDIDATES: usize = 12;
 
@@ -163,6 +165,8 @@ pub enum CompletionScope {
     Schema(String),
     /// Columns restricted to one relation or alias.
     QualifiedColumns(String),
+    /// Shared column names available in a join's USING list.
+    JoinUsing,
     /// A bare relation name identifies more than one schema in the snapshot.
     AmbiguousRelation(String),
     /// Both useful SQL words and context objects are relevant.
@@ -179,6 +183,7 @@ impl CompletionScope {
             Self::Columns => "columns in scope".to_owned(),
             Self::Schema(schema) => format!("objects in schema {schema}"),
             Self::QualifiedColumns(name) => format!("columns from {name}"),
+            Self::JoinUsing => "shared columns for USING".to_owned(),
             Self::AmbiguousRelation(name) => format!("qualify {name} with its schema"),
             Self::Mixed => "SQL keywords and objects".to_owned(),
         }
@@ -227,6 +232,8 @@ pub struct Candidate {
     pub label: String,
     /// Text inserted on acceptance.
     pub insert_text: String,
+    /// The insertion identifies a column's source with a qualifier.
+    pub qualified: bool,
     /// What kind of thing it is.
     pub kind: CandidateKind,
     /// Source schema, when there is one.
@@ -238,6 +245,16 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Label for selection and confirmation. Source-qualified choices show the inserted SQL.
+    #[must_use]
+    pub fn display_label(&self) -> &str {
+        if self.qualified {
+            &self.insert_text
+        } else {
+            &self.label
+        }
+    }
+
     /// Whether this candidate is an exact name match for a plain-mode choice.
     #[must_use]
     pub fn exact_name(&self, name: &str) -> bool {
@@ -314,22 +331,29 @@ pub fn complete_with_prefix(
     }
 
     let lexemes = lexemes(sql);
-    let before_all: Vec<_> = lexemes
-        .iter()
-        .take_while(|lexeme| lexeme.end <= context.replacement.start)
-        .collect();
-    let before_start = before_all
+    let before_end = lexemes.partition_point(|lexeme| lexeme.end <= context.replacement.start);
+    let statement_start = lexemes[..before_end]
         .iter()
         .rposition(|lexeme| lexeme.kind == LexemeKind::Symbol && lexeme.text == ";")
         .map_or(0, |index| index + 1);
-    let before: Vec<_> = before_all[before_start..]
+    let statement_end = lexemes[before_end..]
         .iter()
-        .copied()
+        .position(|lexeme| lexeme.kind == LexemeKind::Symbol && lexeme.text == ";")
+        .map_or(lexemes.len(), |index| before_end + index);
+    let statement: Vec<_> = lexemes[statement_start..statement_end]
+        .iter()
         .filter(|lexeme| !is_comment(lexeme))
         .collect();
-    let refs = relation_refs(&before);
-    let ctes = cte_names(&before);
-    let (scope, mut candidates) = candidates_for_context(&before, &refs, &ctes, catalog);
+    let caret = statement.partition_point(|lexeme| lexeme.end <= context.replacement.start);
+    let before = &statement[..caret];
+    let ctes = cte_names(before);
+    let joined = catalog.and_then(|catalog| {
+        joins::candidates(&statement, caret, &context.replacement, &ctes, catalog)
+    });
+    let (scope, mut candidates) = joined.unwrap_or_else(|| {
+        let refs = relation_refs(before);
+        candidates_for_context(before, &refs, &ctes, catalog)
+    });
 
     let display_prefix = prefix_override.map_or_else(|| context.prefix.clone(), ToOwned::to_owned);
     let prefix = display_prefix.to_ascii_lowercase();
@@ -624,8 +648,12 @@ fn alias_after(lexemes: &[&Lexeme], mut index: usize) -> Option<SqlIdentifier> {
     if word_at(lexemes, index).is_some_and(|word| word.eq_ignore_ascii_case("as")) {
         index += 1;
     }
-    identifier_at(lexemes, index)
-        .filter(|identifier| identifier.quoted || !highlight::is_keyword(&identifier.text))
+    identifier_at(lexemes, index).filter(|identifier| {
+        identifier.quoted
+            || (!highlight::is_keyword(&identifier.text)
+                && !identifier.text.eq_ignore_ascii_case("natural")
+                && !identifier.text.eq_ignore_ascii_case("tablesample"))
+    })
 }
 
 fn cte_names(lexemes: &[&Lexeme]) -> Vec<SqlIdentifier> {
@@ -713,6 +741,7 @@ fn candidates_for_context(
         candidates.extend(ctes.iter().map(|name| Candidate {
             label: name.text.clone(),
             insert_text: quote_identifier(&name.canonical_name()),
+            qualified: false,
             kind: CandidateKind::Cte,
             schema: None,
             source: None,
@@ -997,6 +1026,7 @@ fn object_candidate(object: &CatalogObject, include_schema: bool) -> Candidate {
     Candidate {
         label: object.name.clone(),
         insert_text,
+        qualified: false,
         kind: CandidateKind::Object(object.kind),
         schema: Some(object.schema.clone()),
         source: None,
@@ -1015,6 +1045,7 @@ fn columns_for_relation<'a>(
     relation.columns.iter().map(move |column| Candidate {
         label: column.name.clone(),
         insert_text: quote_identifier(&column.name),
+        qualified: false,
         kind: CandidateKind::Column,
         schema: Some(relation.schema.clone()),
         source: Some(source.to_owned()),
@@ -1028,6 +1059,7 @@ fn keyword_candidates() -> Vec<Candidate> {
         .map(|word| Candidate {
             label: word.to_ascii_uppercase(),
             insert_text: word.to_ascii_uppercase(),
+            qualified: false,
             kind: CandidateKind::Keyword,
             schema: None,
             source: None,

@@ -497,6 +497,9 @@ Column completion follows the exact schema and table written in SQL. Quoted
 names preserve case and bare names fold to lowercase. For duplicate relation
 names across schemas, qualify the relation to see its columns. A CTE keeps
 its own identity when a table has the same name.
+In a joined SELECT, duplicate columns show and insert the selected source
+qualifier. A `USING` list offers unused shared names. A `USING` or
+`NATURAL JOIN` offers the merged column when its bare name is unique.
 
 Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
 and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an

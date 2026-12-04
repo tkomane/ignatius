@@ -94,6 +94,7 @@ fn plain_completion_name_choice_prefers_case_exact_then_unique_case_insensitive(
     use crate::query::completion::{Candidate, CandidateKind, CompletionResult, CompletionScope};
 
     let candidate = |label: &str| Candidate {
+        qualified: false,
         label: label.into(),
         insert_text: format!("\"{label}\""),
         kind: CandidateKind::Keyword,
@@ -133,6 +134,50 @@ fn plain_completion_name_choice_prefers_case_exact_then_unique_case_insensitive(
         choose_plain_completion(&unique, "missing"),
         PlainChoice::Invalid
     ));
+}
+
+#[test]
+fn numbered_plain_completion_displays_and_inserts_the_selected_join_source() {
+    use crate::query::completion::{Candidate, CandidateKind, CompletionResult, CompletionScope};
+
+    let mut reader = Reader::default();
+    assert_eq!(reader.feed("SELECT sh"), Input::Incomplete);
+    let end = reader.completion_cursor();
+    let result = CompletionResult {
+        replacement: end - 2..end,
+        prefix: "sh".into(),
+        scope: CompletionScope::Columns,
+        candidates: ["l", "r"]
+            .into_iter()
+            .map(|source| Candidate {
+                label: "shared_id".into(),
+                insert_text: format!(r#""{source}"."shared_id""#),
+                qualified: true,
+                kind: CandidateKind::Column,
+                schema: Some("public".into()),
+                source: Some(source.into()),
+                detail: Some("integer".into()),
+            })
+            .collect(),
+        matching_count: 2,
+        total_count: 2,
+    };
+
+    let mut output = Vec::new();
+    write_plain_completion(&mut output, &result, true);
+    let output = String::from_utf8(output).expect("plain completion is UTF-8");
+    assert!(output.contains(r#"1  "l"."shared_id""#), "{output}");
+    assert!(output.contains(r#"2  "r"."shared_id""#), "{output}");
+    assert!(matches!(
+        choose_plain_completion(&result, "shared_id"),
+        PlainChoice::Ambiguous
+    ));
+
+    let PlainChoice::Selected(candidate) = choose_plain_completion(&result, "2") else {
+        panic!("the printed choice must select the right source");
+    };
+    assert!(reader.apply_completion(result.replacement.clone(), &candidate.insert_text));
+    assert_eq!(reader.buffer().trim_end(), r#"SELECT "r"."shared_id""#);
 }
 
 #[test]
