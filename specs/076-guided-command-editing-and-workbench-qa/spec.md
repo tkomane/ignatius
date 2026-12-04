@@ -15,6 +15,12 @@
   source range as one undoable edit and preserves surrounding SQL and line
   endings. Backslashes inside SQL literals, comments, and quoted identifiers
   stay part of the SQL.
+- The review wraps the display-safe directive and lets the user scroll to the
+  end when it exceeds the viewport. The remove action appears with the final
+  review rows. An activation that first detects a resize lets the new frame
+  draw. A caret outside the removed text stays with its surrounding SQL. A
+  caret inside the deletion moves to its start, and undo restores the
+  original caret and text.
 
 ## Work with saved SQL
 

@@ -348,8 +348,10 @@ Deliberate differences:
   in the command palette to put a supported directive into an empty scratch tab
   or a new tab for review and explicit execution. **Append to editor SQL** adds
   `\watch` to a compatible read statement. **Remove psql command** previews a
-  standalone command or trailing watch directive and removes it as one undoable
-  editor change. [Guided command walkthrough](../product/journeys.md#when-a-psql-command-needs-preparing-or-removing)
+  standalone command or trailing watch directive. The wrapped review exposes
+  removal at the end. It removes the exact directive in one undoable editor
+  change and retains the caret's position within the remaining SQL.
+  [Guided command walkthrough](../product/journeys.md#when-a-psql-command-needs-preparing-or-removing)
 
 ## SQL buffer formatting
 

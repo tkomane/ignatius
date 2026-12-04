@@ -9,6 +9,11 @@
    rechecks the destination, and uses the editor's existing undo transaction.
    Show a complete primary action in compact ASCII. The reducer performs the
    edit and ordinary Run performs any later execution.
+   Derive wrapping, scroll bounds, action visibility and mouse hit testing from
+   the same palette geometry. Accept only once the end of the review and its
+   action are visible. If activation first observes a resize, draw the new
+   review before accepting another activation. Map the caret through the
+   removed span as part of the existing undoable edit.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Guard the removal effect with both reviewed name and path,

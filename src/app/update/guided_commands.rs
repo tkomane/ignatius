@@ -1,6 +1,7 @@
 //! Preview and apply local edits for the psql commands the client understands.
 
 use super::{edit_editor, sync_editor_after_buffer_change};
+use crate::app::message::Action;
 use crate::app::model::{Focus, Model, SubmissionSource};
 use crate::app::palette::{Palette, PaletteCommand, PaletteEntry, PsqlEdit, Purpose};
 use crate::buffer::MAX_EDITOR_BUFFERS;
@@ -50,9 +51,13 @@ pub(super) fn review_removal(model: &mut Model) {
     };
     let directive = &model.editor.text()[span.clone()];
     let directive = sanitize_for_display(&redact_text(directive));
+    let detail = crate::ui::widgets::bound_key(model, &Action::Dismiss).map_or_else(
+        || "Undo restores the directive.".to_owned(),
+        |key| format!("[{key}] Keep  Undo restores."),
+    );
     let mut palette = Palette::new(vec![PaletteEntry {
-        label: format!("Remove {directive}"),
-        detail: "Current tab | Undo restores the directive".to_owned(),
+        label: "Remove command".to_owned(),
+        detail,
         group: "psql",
         command: PaletteCommand::EditPsql {
             source: model.editor_submission(None),
@@ -60,6 +65,7 @@ pub(super) fn review_removal(model: &mut Model) {
         },
     }]);
     palette.purpose = Purpose::RemovePsql;
+    palette.context_note = Some(directive);
     model.palette = Some(palette);
 }
 
@@ -82,7 +88,16 @@ pub(super) fn apply(model: &mut Model, source: SubmissionSource, edit: PsqlEdit)
             "Watch added. Run the buffer to start it.".to_owned()
         }
         PsqlEdit::Remove(span) => {
-            edit_editor(model, |editor| editor.replace_range(span, ""));
+            edit_editor(model, |editor| {
+                let caret = editor.cursor();
+                let caret = if caret >= span.end {
+                    caret - span.len()
+                } else {
+                    caret.min(span.start)
+                };
+                editor.replace_range(span, "");
+                editor.set_cursor(caret);
+            });
             "psql command removed. Undo restores it.".to_owned()
         }
     };

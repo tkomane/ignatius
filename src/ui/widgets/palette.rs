@@ -1,13 +1,14 @@
 use super::{
     hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
 };
+use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
 use crate::app::palette::{Palette, Purpose, theme_family_label};
 use crate::config::ThemeChoice;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width, wrap_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::layout::Presentation;
-use crate::ui::layout::{OverlayAnchor, overlay_box};
+use crate::ui::layout::{LayoutMode, OverlayAnchor, layout_mode, overlay_box};
 use crate::ui::theme::{ColorDepth, Theme, Token};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -75,23 +76,35 @@ pub(crate) fn saved_removal_visible(
 }
 
 pub(crate) fn palette_box(palette: &Palette, presentation: &Presentation, area: Rect) -> Rect {
-    let notes = palette
-        .context_note
-        .as_deref()
-        .map_or(0, |note| split_note_lines(note).len());
-    let standing = palette
-        .purpose
-        .standing_note()
-        .map_or(0, |note| split_note_lines(note).len());
-    let minimum = if palette.purpose == Purpose::ConfirmSavedRemoval {
+    if palette.purpose == Purpose::RemovePsql {
+        return psql_removal_layout(palette, presentation, area)
+            .map_or_else(Rect::default, |review| review.frame);
+    }
+    palette_bounds(palette, presentation, area)
+}
+
+fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) -> Rect {
+    let minimum = if matches!(
+        palette.purpose,
+        Purpose::ConfirmSavedRemoval | Purpose::RemovePsql
+    ) {
         crate::ui::USABLE_ROWS
     } else {
+        let notes = palette
+            .context_note
+            .as_deref()
+            .map_or(0, |note| split_note_lines(note).len());
+        let standing = palette
+            .purpose
+            .standing_note()
+            .map_or(0, |note| split_note_lines(note).len());
         u16::try_from(notes + standing)
             .unwrap_or(u16::MAX)
             .saturating_add(4)
     };
     let target_height = ((u32::from(area.height) * 4 / 5) as u16).max(minimum);
-    let max_width = if palette.supports_preview() && area.width >= crate::ui::MIN_COLUMNS {
+    let wide = palette.supports_preview() || palette.purpose == Purpose::RemovePsql;
+    let max_width = if wide && area.width >= crate::ui::MIN_COLUMNS {
         area.width.saturating_sub(4).clamp(76, 96).min(area.width)
     } else {
         76
@@ -105,6 +118,107 @@ pub(crate) fn palette_box(palette: &Palette, presentation: &Presentation, area: 
     )
 }
 
+struct PsqlRemovalLayout {
+    frame: Rect,
+    command: Rect,
+    lines: Vec<String>,
+    offset: usize,
+    max_offset: usize,
+}
+
+impl PsqlRemovalLayout {
+    fn ready(&self) -> bool {
+        self.offset == self.max_offset
+    }
+
+    fn action_row(&self) -> Rect {
+        Rect::new(
+            self.frame.x + 1,
+            self.command.bottom(),
+            self.frame.width - 2,
+            1,
+        )
+    }
+}
+
+fn psql_removal_layout(
+    palette: &Palette,
+    presentation: &Presentation,
+    area: Rect,
+) -> Option<PsqlRemovalLayout> {
+    if palette.purpose != Purpose::RemovePsql || layout_mode(area) == LayoutMode::TooSmall {
+        return None;
+    }
+    palette.entries.first()?;
+    let directive = palette.context_note.as_deref()?;
+    // Two border rows and two review rows leave the rest for the command.
+    const CHROME_ROWS: u16 = 4;
+    let bounds = palette_bounds(palette, presentation, area);
+    let command_width = bounds.width.saturating_sub(4);
+    if command_width == 0 || bounds.height <= CHROME_ROWS {
+        return None;
+    }
+    let lines = wrap_to_width(&format!("Command  {directive}"), usize::from(command_width));
+    let required = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(CHROME_ROWS);
+    let frame = Rect {
+        height: bounds.height.min(required),
+        ..bounds
+    };
+    let command = Rect::new(
+        frame.x + 2,
+        frame.y + 1,
+        command_width,
+        frame.height - CHROME_ROWS,
+    );
+    let max_offset = lines.len().saturating_sub(usize::from(command.height));
+    Some(PsqlRemovalLayout {
+        frame,
+        command,
+        lines,
+        offset: palette.review_scroll.min(max_offset),
+        max_offset,
+    })
+}
+
+/// Whether the removal action is visible below the last wrapped command row.
+pub(crate) fn psql_removal_ready(
+    palette: &Palette,
+    presentation: &Presentation,
+    area: Rect,
+) -> bool {
+    psql_removal_layout(palette, presentation, area).is_some_and(|layout| layout.ready())
+}
+
+/// Maps review navigation to a bounded wrapped-command row offset.
+pub(crate) fn psql_removal_scroll(
+    palette: &Palette,
+    presentation: &Presentation,
+    area: Rect,
+    action: &Action,
+) -> Option<usize> {
+    let destination: fn(&PsqlRemovalLayout) -> usize = match action {
+        Action::Move(Direction::Up) => |layout| layout.offset.saturating_sub(1),
+        Action::Move(Direction::Down) => |layout| layout.offset.saturating_add(1),
+        Action::MovePage(Direction::Up) => |layout| {
+            layout
+                .offset
+                .saturating_sub(usize::from(layout.command.height))
+        },
+        Action::MovePage(Direction::Down) => |layout| {
+            layout
+                .offset
+                .saturating_add(usize::from(layout.command.height))
+        },
+        Action::MoveLineStart | Action::MoveBufferStart => |_| 0,
+        Action::MoveLineEnd | Action::MoveBufferEnd => |layout| layout.max_offset,
+        _ => return None,
+    };
+    let layout = psql_removal_layout(palette, presentation, area)?;
+    Some(destination(&layout).min(layout.max_offset))
+}
+
 /// The number of visible match rows in the palette overlay.
 #[cfg(test)]
 pub(crate) fn visible_rows(
@@ -112,6 +226,9 @@ pub(crate) fn visible_rows(
     presentation: &Presentation,
     area: Rect,
 ) -> usize {
+    if palette.purpose == Purpose::RemovePsql {
+        return usize::from(psql_removal_ready(palette, presentation, area));
+    }
     palette_row_layout(palette, presentation, area).3
 }
 
@@ -123,6 +240,12 @@ pub(crate) fn hit_row(
     column: u16,
     row: u16,
 ) -> Option<usize> {
+    if palette.purpose == Purpose::RemovePsql {
+        let layout = psql_removal_layout(palette, presentation, area)?;
+        let action = layout.action_row();
+        return (layout.ready() && row == action.y && (action.x..action.right()).contains(&column))
+            .then_some(0);
+    }
     let (palette_area, note_lines, _, visible) = palette_row_layout(palette, presentation, area);
     let inner = Rect {
         x: palette_area.x.saturating_add(1),
@@ -638,6 +761,10 @@ pub(crate) fn render_palette(
     area: Rect,
     buf: &mut Buffer,
 ) {
+    if palette.purpose == Purpose::RemovePsql {
+        render_psql_removal(palette, presentation, area, buf);
+        return;
+    }
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
     let (palette_area, note_lines, effective_standing, visible) =
@@ -908,6 +1035,49 @@ pub(crate) fn render_palette(
             .wrap(Wrap { trim: false })
             .render(preview_area, buf);
     }
+}
+
+fn render_psql_removal(
+    palette: &Palette,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    let Some(layout) = psql_removal_layout(palette, presentation, area) else {
+        return;
+    };
+    let theme = &presentation.theme;
+    ratatui::widgets::Clear.render(layout.frame, buf);
+    overlay_block_line(palette_title_line(palette, presentation), presentation)
+        .render(layout.frame, buf);
+
+    let lines = layout
+        .lines
+        .iter()
+        .skip(layout.offset)
+        .take(usize::from(layout.command.height))
+        .map(|line| Line::from(line.as_str()))
+        .collect::<Vec<_>>();
+    Paragraph::new(lines)
+        .style(theme.style(Token::Text))
+        .render(layout.command, buf);
+
+    let action = layout.action_row();
+    let (label, style) = if layout.ready() {
+        (
+            palette.entries[0].label.as_str(),
+            theme.style(Token::Selection),
+        )
+    } else {
+        ("Scroll to end to remove", theme.style(Token::Warning))
+    };
+    Paragraph::new(format!(" {label}"))
+        .style(style)
+        .render(action, buf);
+
+    Paragraph::new(format!(" {}", palette.entries[0].detail))
+        .style(theme.style(Token::Muted))
+        .render(Rect::new(action.x, action.bottom(), action.width, 1), buf);
 }
 
 fn pad_line_to_width(mut spans: Vec<Span<'static>>, width: usize, fill: Style) -> Line<'static> {

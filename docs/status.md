@@ -4,6 +4,37 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided command removal reviews the full directive (`076`) - 4 December 2026
+
+- The command review wraps the display-safe directive. A long review scrolls
+  and exposes **Remove command** with the final rows. The active cancel
+  binding remains visible inside the review. The first activation after an
+  input-detected resize draws the new frame before accepting another action.
+- Removal keeps the caret in the remaining SQL, preserves line endings,
+  and uses one undo step. Reducer checks covered caret positions before,
+  within and after the removed span, as well as undo, redo, wheel, mouse
+  selection and resizing.
+- Four real macOS arm64 PTY contracts passed. The watch removal accepted
+  the next keystroke at the original SQL position. At 40x8, Enter waited
+  for the final wrapped row, and removing the directive left the loaded
+  source file intact. Escape, undo and Ctrl+Q completed their respective
+  review, editor and terminal journeys.
+- Separate real PTYs against verified-TLS PostgreSQL 18.7 showed the
+  blocked and ready compact reviews in TrueColor, 256 colours, Basic16
+  and `NO_COLOR`. A 30x6 ASCII PTY withheld activation across three Enter
+  presses and restored the review at 40x8. The 16 still buffers and 151
+  motion frames matched the README gallery capture byte for byte.
+- All four resource and recovery contracts passed. The synthetic local
+  debug run measured p95 of 4.43 ms for input, palette and completion
+  and 5.19 ms for the grid at the 1,000-row retention cap. The locked
+  verifier and all eight security gates passed. Live database tests used
+  plain and verified-TLS PostgreSQL. The local Unix-socket fixture URI was
+  unset.
+- Synthetic saved-query and snippet confirmations both moved replacement
+  files when the file changed at the reviewed path. Version checks for
+  those workflows remain open in T010.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Column completion follows the named relation (`012`) - 4 December 2026
 
 - The `d058379` plain client offered the same column for two names that

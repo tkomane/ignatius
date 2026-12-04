@@ -87,6 +87,8 @@ pub struct Palette {
     pub entries: Vec<PaletteEntry>,
     /// Selected position within the current matches.
     pub selected: usize,
+    /// First wrapped row shown in the guided psql removal review.
+    pub(crate) review_scroll: usize,
     /// Whether what it lists is still being read.
     ///
     /// The definition panel opens while it waits rather than after; so does
@@ -98,7 +100,7 @@ pub struct Palette {
     /// The same widget searches commands, objects and past statements. Saying
     /// which is open is the difference between one overlay and three.
     pub purpose: Purpose,
-    /// Current focus and prerequisite guidance for the general command palette.
+    /// Context for a picker, or the display-safe target of a removal review.
     pub context_note: Option<String>,
     /// Rich saved-query metadata when populated from `Library::list()`.
     saved_queries: Vec<crate::queries::SavedQuery>,
@@ -153,7 +155,7 @@ impl Purpose {
             Self::RemoveSavedQueries => " Remove saved query  Choose a file to review ",
             Self::ConfirmSavedRemoval => " Review saved query removal ",
             Self::PreparePsql => " Prepare psql command  Choose a command to edit ",
-            Self::RemovePsql => " Remove psql command  Choose the edit to apply ",
+            Self::RemovePsql => " Remove psql command ",
             Self::ResultControls => " Result grid  Enter applies, Esc to cancel ",
             Self::ResultColumns => " Result columns  Enter toggles, Esc to cancel ",
             Self::Connections => " Connection picker  Enter to connect, Esc to cancel ",
@@ -201,11 +203,10 @@ impl Purpose {
             Self::Dependencies => Some(
                 " Views and foreign keys only. What a function body reads is not recorded by PostgreSQL.",
             ),
-            Self::SavedQueries => None,
+            Self::SavedQueries | Self::RemovePsql => None,
             Self::RemoveSavedQueries => Some("Review the file before moving it."),
             Self::ConfirmSavedRemoval => Some("Moves to a .removed sibling."),
             Self::PreparePsql => Some("Prepare the command here, then use Run when ready."),
-            Self::RemovePsql => Some("Undo restores the directive."),
             Self::ResultControls => Some(
                 "These controls only change the current retained result view. They never rerun SQL.",
             ),
@@ -236,6 +237,7 @@ impl Palette {
             query: String::new(),
             entries,
             selected: 0,
+            review_scroll: 0,
             loading: false,
             purpose: Purpose::GoTo,
             context_note: None,
@@ -613,7 +615,6 @@ impl Palette {
             | Purpose::RemoveSavedQueries
             | Purpose::ConfirmSavedRemoval
             | Purpose::PreparePsql
-            | Purpose::RemovePsql
             | Purpose::Connections
             | Purpose::Dependencies => true,
             Purpose::History => !self.history_entries.is_empty(),
@@ -873,7 +874,7 @@ impl PaletteEntry {
                 }
                 lines
             }
-            Purpose::PreparePsql | Purpose::RemovePsql | Purpose::ConfirmSavedRemoval => vec![
+            Purpose::PreparePsql | Purpose::ConfirmSavedRemoval => vec![
                 sanitize_for_display(&self.label),
                 sanitize_for_display(&self.detail),
             ],

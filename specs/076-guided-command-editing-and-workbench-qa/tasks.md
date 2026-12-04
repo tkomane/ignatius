@@ -8,5 +8,11 @@
 - [x] T006 Exercise live backend loss and oversized write-result recovery in disposable PostgreSQL.
 - [x] T007 Verify the rendered journeys, resource measurements, and full local gates.
 - [x] T008 Confirm snippet removal and prove collision-safe capture and truthful outcomes.
+- [x] T009 Preserve the caret through guided removal and keep the action with
+  the final review rows. Verify wrapping, scrolling, resizing, mouse
+  selection, cancellation and undo through the editor and real PTY.
+- [ ] T010 Verify saved-query and snippet removal against the reviewed version
+  when another instance or an external editor changes the named file.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
+[Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
