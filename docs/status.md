@@ -4,6 +4,26 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Selected psql command destinations (`076` T013) - 4 December 2026
+
+- On `9bc2821`, the picker showed a generic new scratch-tab note at 40x8 and
+  80x8 while the selected `\watch` appended to the current editor.
+- The picker now shows the selected literal and its destination together. It
+  identifies when a new command needs a free tab. Enter that discovers a resize
+  lets the new frame draw first, and an editor association that changes the
+  destination requires a fresh selection.
+- Four focused reducer tests and nine guided PTY contracts passed. The full
+  preview fit at 40x8 and 80x8 in ASCII TrueColor, 256 colours, 16 colours and
+  `NO_COLOR`. The checks also covered keyboard-only operation, a resize below
+  the minimum, exact staging, undo and terminal restoration.
+- A macOS arm64 PTY double-clicked the watch choice on a PostgreSQL 18.7 Unix
+  socket. The edit stayed in the existing SQL tab and left the results empty
+  until Ctrl+R. The second 2-second tick returned `314159`. The stop chord
+  ended the watch and Ctrl+Q restored the terminal.
+- The locked verification suite passed with disposable plain TCP, TLS and
+  Unix socket fixtures. All eight locked security gates passed.
+  [Feature 076 tasks](../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+
 ## Mouse route through guided psql editing (`076` T012) - 4 December 2026
 
 - On `e7038ec`, the 120x32 footer Palette hint and the 70x14 picker Close

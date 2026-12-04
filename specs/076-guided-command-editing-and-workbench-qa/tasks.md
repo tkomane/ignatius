@@ -19,9 +19,13 @@
 - [x] T012 Open and dismiss the guided pickers by mouse. Drive prepare,
   review, keep, remove and undo through the normal palette in a real PTY.
   Verify that the compact entry and safety labels stay visible.
+- [x] T013 Show the selected command and its actual destination at the
+  minimum size and in a wide, short terminal. Verify the tab-limit notice,
+  stale destinations, and keyboard and mouse staging after resizing.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
 [Saved SQL removal verification](../../docs/status.md#saved-sql-removal-checks-the-reviewed-version-076---4-december-2026)
 [Picker navigation verification](../../docs/status.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
 [Mouse editing verification](../../docs/status.md#mouse-route-through-guided-psql-editing-076-t012---4-december-2026)
+[Selected destination verification](../../docs/status.md#selected-psql-command-destinations-076-t013---4-december-2026)

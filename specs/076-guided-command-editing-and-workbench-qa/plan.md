@@ -24,6 +24,10 @@
    palette. Share their rectangles between drawing and hit testing, preserve
    compact safety labels, and refresh the frame before using resized input.
    Use the current palette opening, dismissal and editor undo/redo actions.
+   Reserve a full-width row for the selected command literal and destination
+   at every usable size. Show when it needs a free tab. Keep the reviewed
+   destination with the picker, recheck it on activation, and allow the next
+   frame to draw when Enter first observes a resized terminal.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

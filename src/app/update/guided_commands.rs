@@ -3,24 +3,27 @@
 use super::{edit_editor, sync_editor_after_buffer_change};
 use crate::app::message::Action;
 use crate::app::model::{Focus, Model, SubmissionSource};
-use crate::app::palette::{Palette, PaletteCommand, PaletteEntry, PsqlEdit, Purpose};
+use crate::app::palette::{
+    Palette, PaletteCommand, PaletteEntry, PsqlEdit, PsqlScratchTarget, Purpose,
+};
 use crate::buffer::MAX_EDITOR_BUFFERS;
 use crate::diagnostics::redact_text;
-use crate::metacommand::{COMMAND_TEMPLATES, command_span, watch_suffix};
+use crate::metacommand::{
+    COMMAND_TEMPLATES, DEFAULT_WATCH_INTERVAL_SECS, command_span, watch_suffix,
+};
 use crate::query::value::sanitize_for_display;
 
 pub(super) fn prepare(model: &mut Model) {
     let source = model.editor_submission(None);
-    let destination = if uses_current_tab(model) {
-        "Current scratch tab"
-    } else {
-        "New scratch tab"
-    };
+    let target = scratch_target(model);
+    let destination = target.tab_label();
     let mut entries = Vec::with_capacity(COMMAND_TEMPLATES.len() + 1);
     if let Some(suffix) = watch_suffix(model.editor.text()) {
         entries.push(PaletteEntry {
             label: r"\watch  Append to editor SQL".to_owned(),
-            detail: "Current tab | Run the buffer to watch this query every 2s".to_owned(),
+            detail: format!(
+                "Current tab | Run to watch this query every {DEFAULT_WATCH_INTERVAL_SECS}s"
+            ),
             group: "psql",
             command: PaletteCommand::EditPsql {
                 source,
@@ -39,7 +42,7 @@ pub(super) fn prepare(model: &mut Model) {
     }));
     let mut palette = Palette::new(entries);
     palette.purpose = Purpose::PreparePsql;
-    palette.context_note = Some(format!("{destination} for standalone commands"));
+    palette.psql_scratch_target = Some(target);
     model.palette = Some(palette);
 }
 
@@ -69,14 +72,24 @@ pub(super) fn review_removal(model: &mut Model) {
     model.palette = Some(palette);
 }
 
-pub(super) fn apply(model: &mut Model, source: SubmissionSource, edit: PsqlEdit) {
+pub(super) fn apply(
+    model: &mut Model,
+    source: SubmissionSource,
+    edit: PsqlEdit,
+    reviewed_target: Option<PsqlScratchTarget>,
+) {
     if source != model.editor_submission(None) {
         model.buffer_notice = Some("The editor changed. Open the command picker again.".to_owned());
         return;
     }
     let notice = match edit {
         PsqlEdit::Prepare(literal) => {
-            if !uses_current_tab(model) && !new_scratch_tab(model) {
+            let target = scratch_target(model);
+            if reviewed_target != Some(target) {
+                model.buffer_notice = Some("Tab target changed. Reopen the picker.".to_owned());
+                return;
+            }
+            if target != PsqlScratchTarget::Current && !new_scratch_tab(model) {
                 return;
             }
             edit_editor(model, |editor| editor.replace_range(0..0, literal));
@@ -105,11 +118,18 @@ pub(super) fn apply(model: &mut Model, source: SubmissionSource, edit: PsqlEdit)
     model.buffer_notice = Some(notice);
 }
 
-fn uses_current_tab(model: &Model) -> bool {
+fn scratch_target(model: &Model) -> PsqlScratchTarget {
     let buffer = model.buffers.active_buffer();
-    model.editor.text().is_empty()
+    if model.editor.text().is_empty()
         && buffer.file_path.is_none()
         && buffer.saved_query_name.is_none()
+    {
+        PsqlScratchTarget::Current
+    } else if model.buffers.count() < MAX_EDITOR_BUFFERS {
+        PsqlScratchTarget::New
+    } else {
+        PsqlScratchTarget::AtLimit
+    }
 }
 
 pub(super) fn new_scratch_tab(model: &mut Model) -> bool {

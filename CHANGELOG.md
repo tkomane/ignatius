@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed guided psql previews at compact terminal sizes. The picker shows the
+  exact command and destination before staging, including when a new tab is
+  required and all 16 tabs are open.
 - Improved mouse access to guided psql editing. Open the palette from the
   workbench header, click Close or Keep to dismiss a picker, and choose Undo
   or Redo from the palette when the active editor has matching history.
