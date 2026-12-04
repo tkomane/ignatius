@@ -48,6 +48,13 @@ Someone starts typing a query against a database they do not know well.
 6. **Given** a table suggestion from a different schema, **When** it is
    accepted in an unqualified position, **Then** the inserted name identifies
    the selected schema and table even when they are outside `search_path`.
+7. **Given** schemas or tables that differ only by case, **When** completing
+   columns for an explicitly qualified table or its alias, **Then** match the
+   schema and relation the SQL actually names.
+8. **Given** multiple schemas containing the same unqualified relation name,
+   **When** the query session's effective path is known, **Then** column
+   completion follows its order. When the catalogue cannot decide which
+   relation is in scope, ask for a schema qualifier and omit its columns.
 
 ### User Story 2 - Never insert what was not chosen (Priority: P1)
 
@@ -151,6 +158,16 @@ Principle I, applied to the one feature most tempted to bluff.
 - **FR-1212**: Plain-mode name selection prefers one exact-case match, then
   accepts one case-insensitive match if there is no exact match. If several
   candidates match at the applicable level, require a list number.
+- **FR-1213**: Both column completion routes MUST share exact relation
+  binding. Quoted names preserve case, bare names fold to lowercase, and SQL
+  comments cannot change the binding. A CTE shadows a same-named unqualified
+  relation. Treat a schema-qualified column reference as a reference to the
+  named unaliased relation.
+- **FR-1214**: Unqualified relations with duplicate names MUST be resolved
+  using effective namespace evidence from the query backend. Acquire and
+  update that evidence outside key handling. Until an identity can be proven
+  from the available snapshot, omit the ambiguous columns and show how to
+  qualify the relation.
 
 ### Security
 
