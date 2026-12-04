@@ -912,3 +912,146 @@ fn first_run_studio_tuner_reports_a_failed_default_write_and_restores() {
         "the failed write must preserve the directory"
     );
 }
+
+/// Wait for an actual Run to finish even when both consecutive commands show
+/// the same result summary, as BEGIN and SET TRANSACTION do.
+fn run_transaction_editor_sql(
+    child: &mut Child,
+    display: &Path,
+    erase: usize,
+    sql: &str,
+    expected: &[&str],
+) -> io::Result<()> {
+    let mut edit = b"\x1b[1;5H".to_vec(); // Ctrl+Home
+    edit.extend(b"\x1b[3~".repeat(erase)); // Delete
+    edit.extend_from_slice(sql.as_bytes());
+    send_tuner_input(child, &edit)?;
+    wait_for_pty_screen(child, display, &[&format!(" 1 |{sql}")])?;
+
+    let start = std::fs::read(display)?.len();
+    send_tuner_input(child, b"\x12")?; // Ctrl+R runs just this editor buffer.
+    let mut screen = String::new();
+    let completed = wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
+        let Ok(bytes) = std::fs::read(display) else {
+            return false;
+        };
+        let transcript = String::from_utf8_lossy(&bytes);
+        screen = pty_screen::rendered_screen(&transcript, 100, 30).join("\n");
+        // The first R can be shared with the previous Ready footer. The
+        // transcript keeps the busy redraw even if polling missed that frame.
+        bytes
+            .get(start..)
+            .is_some_and(|new| new.windows(6).any(|word| word == b"unning"))
+            && screen
+                .lines()
+                .last()
+                .is_some_and(|line| line.contains("Ready"))
+            && screen.contains("Completed")
+            && !screen.contains("[TX FAILED]")
+            && expected.iter().all(|marker| screen.contains(marker))
+            && (!expected.contains(&"Autocommit") || !screen.contains("[TX ACTIVE]"))
+    });
+    if completed {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "expected {sql:?} to complete with {expected:?}; last screen:\n{screen}"
+    )))
+}
+
+fn drive_transaction_setup(child: &mut Child, display: &Path) -> io::Result<()> {
+    wait_for_pty_screen(
+        child,
+        display,
+        &["SELECT current_database()", "public", "Ready"],
+    )?;
+    // Checking completion is local. Wait for the startup object tree and the
+    // completion snapshot to finish before opening the transaction.
+    send_tuner_input(child, b"\x0b ")?; // Ctrl+K, then Space
+    wait_for_pty_screen(child, display, &["Schema snapshot load"])?;
+    send_tuner_input(child, b"\x05")?; // Isolated Ctrl+E dismiss binding.
+
+    const SHOW: &str = "SHOW transaction_isolation;";
+    let mut erase = 160; // The documented two-line starter buffer.
+    for (sql, expected) in [
+        (
+            "SET default_transaction_isolation TO 'read committed';",
+            &["Autocommit"][..],
+        ),
+        (SHOW, &["read committed", "Autocommit"][..]),
+        ("BEGIN;", &["[TX ACTIVE]", "In transaction"][..]),
+        (
+            "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;",
+            &["[TX ACTIVE]", "In transaction"][..],
+        ),
+        (
+            SHOW,
+            &["transaction_isolation", "serializable", "[TX ACTIVE]"][..],
+        ),
+        ("ROLLBACK;", &["Autocommit"][..]),
+        (
+            SHOW,
+            &["transaction_isolation", "read committed", "Autocommit"][..],
+        ),
+    ] {
+        run_transaction_editor_sql(child, display, erase, sql, expected)?;
+        erase = sql.len();
+    }
+    Ok(())
+}
+
+#[test]
+fn live_postgres_pty_can_set_isolation_after_a_separate_begin() {
+    let Some(uri) = resolve_live_uri("IGNATIUS_TEST_PG_URI") else {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    };
+    const INNER: &str = r#"stty sane rows 30 cols 100 &&
+before=$(stty -g) &&
+"$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET" &&
+[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
+    let mut command = Command::new("script");
+    if cfg!(target_os = "linux") {
+        command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+    } else {
+        command.args(["-q", "/dev/null", "sh", "-c", INNER]);
+    }
+    let state = isolate_terminal_command(&mut command);
+    std::fs::write(
+        state.path().join("config/config.toml"),
+        "[ui]\ncompletion = false\nreduced-motion = true\nmouse = true\n[keys]\ndismiss = \"ctrl+e\"\n",
+    )
+    .expect("write isolated transaction workbench config");
+    let display =
+        tempfile::NamedTempFile::new_in(state.path()).expect("private transaction display");
+    let spawned = command
+        .env("SHELL", "/bin/sh")
+        .env("TERM", "xterm-256color")
+        .env("IGNATIUS_TEST_PTY_BINARY", env!("CARGO_BIN_EXE_ignatius"))
+        .env("IGNATIUS_TEST_PTY_TARGET", uri)
+        .stdin(Stdio::piped())
+        .stdout(display.reopen().expect("open private display writer"))
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            eprintln!("skipping: `script` is not available to allocate a pty");
+            return;
+        }
+        Err(error) => panic!("spawn transaction workbench under a PTY: {error}"),
+    };
+
+    let drive = drive_transaction_setup(&mut child, display.path());
+    // Try the ordinary exit even when a SQL or screen assertion failed. This
+    // also closes the session and rolls back any unfinished transaction.
+    let quit = send_tuner_input(&mut child, QUIT);
+    let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
+    let bytes = std::fs::read(display.path()).expect("read owned transaction display");
+    let transcript = String::from_utf8_lossy(&bytes);
+    assert!(
+        quit.is_ok() && !timed_out && status.success() && transcript.contains("PTY-restored"),
+        "transaction workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}; drive={drive:?}"
+    );
+    assert_clean_terminal_restoration(&transcript);
+    drive.expect("transaction setup and recovery in the workbench");
+}

@@ -7,7 +7,7 @@ use crate::copy_out::CopyOutStream;
 #[cfg(feature = "runtime")]
 use crate::keepalive::KeepaliveConfig;
 use crate::query::RowStream;
-use crate::simple_query::SimpleQueryStream;
+use crate::simple_query::{SimpleQueryStream, TransactionStatus};
 #[cfg(feature = "runtime")]
 use crate::tls::MakeTlsConnect;
 use crate::tls::TlsConnect;
@@ -680,6 +680,13 @@ impl Client {
     /// them to this method!
     pub async fn simple_query_raw(&self, query: &str) -> Result<SimpleQueryStream, Error> {
         simple_query::simple_query(self.inner(), query).await
+    }
+
+    /// Reads the backend's current transaction state with an empty Query exchange.
+    ///
+    /// The status belongs to the ReadyForQuery response for this request.
+    pub async fn transaction_status(&self) -> Result<TransactionStatus, Error> {
+        simple_query::transaction_status(self.inner()).await
     }
 
     /// Executes a sequence of SQL statements using the simple query protocol.

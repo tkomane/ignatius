@@ -1,4 +1,4 @@
-// Modified by Ignatius to retain the backend RowDescription column identity.
+// Modified by Ignatius to retain RowDescription identity and read transaction status.
 use crate::client::{InnerClient, Responses};
 use crate::codec::FrontendMessage;
 use crate::connection::RequestMessages;
@@ -52,6 +52,17 @@ impl SimpleColumn {
     }
 }
 
+/// The backend's transaction state from a ReadyForQuery response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionStatus {
+    /// The backend is idle outside a transaction block.
+    Idle,
+    /// The transaction block is open and can accept statements.
+    InTransaction,
+    /// The transaction block must be rolled back before ordinary statements can run.
+    FailedTransaction,
+}
+
 pub async fn simple_query(client: &InnerClient, query: &str) -> Result<SimpleQueryStream, Error> {
     debug!("executing simple query: {query}");
 
@@ -79,6 +90,23 @@ pub async fn batch_execute(client: &InnerClient, query: &str) -> Result<(), Erro
             | Message::DataRow(_) => {}
             _ => return Err(Error::unexpected_message()),
         }
+    }
+}
+
+pub async fn transaction_status(client: &InnerClient) -> Result<TransactionStatus, Error> {
+    let buf = encode(client, "")?;
+    let mut responses = client.send(RequestMessages::Single(FrontendMessage::Raw(buf)))?;
+    if !matches!(responses.next().await?, Message::EmptyQueryResponse) {
+        return Err(Error::unexpected_message());
+    }
+    let Message::ReadyForQuery(body) = responses.next().await? else {
+        return Err(Error::unexpected_message());
+    };
+    match body.status() {
+        b'I' => Ok(TransactionStatus::Idle),
+        b'T' => Ok(TransactionStatus::InTransaction),
+        b'E' => Ok(TransactionStatus::FailedTransaction),
+        _ => Err(Error::unexpected_message()),
     }
 }
 

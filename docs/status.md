@@ -4,6 +4,40 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Transaction status preserves isolation setup (`001` T062) - 4 December 2026
+
+- On `5c29355`, the plain client received SQLSTATE `25001` when it submitted
+  `SET TRANSACTION ISOLATION LEVEL` immediately after `BEGIN`. PostgreSQL 18.7
+  accepted the same sequence in psql. The client's transaction-state SELECT
+  had occupied the transaction's first-query boundary.
+- Transaction status now comes from the query backend's `ReadyForQuery`
+  response to an empty Query. This preserves the first-query boundary and
+  reports idle, open, failed and unavailable states through the existing UI.
+- The plain regression failed before the fix and passed on both TCP transports.
+  macOS arm64 PTYs on plain and verified-TLS PostgreSQL 18.7 submitted `BEGIN`,
+  `SET TRANSACTION`, the isolation read-back and `ROLLBACK` separately. Both
+  rendered the active transaction and the `serializable` value, recovered the
+  session default and restored the terminal. A second TLS session imported the
+  exact repeatable-read snapshot exported by the first session.
+- Fresh ASCII PTY frames kept `In transaction` visible in TrueColor, 256
+  colours and Basic16 at 60x20, and in `NO_COLOR` at 40x8. The read-back,
+  rollback and Ctrl+Q restoration passed in each mode.
+- Seven focused TLS contracts passed for cancellation, SQLSTATE retention,
+  failed transactions, rollback and loss of the backend. Four resource and
+  recovery contracts passed. Local debug p95 was 4.48 ms for input, palette and
+  completion and 5.57 ms for the 1,000-row grid.
+- The locked workspace verifier passed against plain and verified-TLS
+  PostgreSQL. The Unix-socket fixture URI was unset locally. All 16 still
+  buffers and 151 motion frames matched the README gallery captures.
+- PostgreSQL 18.7 reported `SET LOCAL search_path` and its rollback through
+  `ParameterStatus`. A temporary relation changed the effective namespace order
+  while the declared setting stayed the same. `SHOW search_path` preserved the
+  first-query boundary. A `current_schemas` read inside a rolled-back savepoint
+  occupied it. Forced overlap with shared metadata on the query backend and
+  effective-path completion remain open.
+  [Foundation tasks](../specs/001-foundation-vertical-slice/tasks.md)
+  [Completion tasks](../specs/012-schema-completion/tasks.md)
+
 ## Saved SQL removal checks the reviewed version (`076`) - 4 December 2026
 
 - Saved-query and snippet listings bind confirmation to the exact file bytes,

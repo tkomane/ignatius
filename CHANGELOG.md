@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: Transaction status checks preserve the ability to set isolation in a
+  separate submission immediately after `BEGIN`.
 - Fixed column completion for quoted table names, schema-qualified references
   and CTEs. When a bare relation name matches several schemas, completion asks
   for the schema before offering that relation's columns.

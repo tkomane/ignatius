@@ -167,7 +167,8 @@ Principle I, applied to the one feature most tempted to bluff.
   using effective namespace evidence from the query backend. Acquire and
   update that evidence outside key handling. Until an identity can be proven
   from the available snapshot, omit the ambiguous columns and show how to
-  qualify the relation.
+  qualify the relation. Observation MUST preserve the user's transaction setup,
+  state and statement outcomes.
 
 ### Security
 

@@ -151,6 +151,11 @@ assert the exit code for both success and failure.
   unambiguously.
 - **FR-009**: The client MUST load, validate and migrate versioned configuration,
   and MUST NOT migrate implicitly.
+- **FR-010**: The client MUST report idle, open and failed transaction states
+  from the query backend's protocol. Observing transaction state MUST preserve
+  PostgreSQL's opportunity to set isolation or import a snapshot before the
+  user's first query. If the backend state is unavailable, report it as unknown
+  and preserve the outcome already received for the user's statement.
 
 ### User experience
 
