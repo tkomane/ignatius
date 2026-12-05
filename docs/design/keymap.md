@@ -423,9 +423,9 @@ the arrow keys or mouse wheel. An exact listed command such as `\dt` ranks first
 Click a row to select it. Check the exact command and destination above the
 matches, then press the displayed **Stage** key or double-click the row. A
 standalone command uses the current empty scratch tab or a new scratch tab.
-The preview tells you when you need to close a tab. When a read statement can
-be watched, searching for `\watch` puts **Append to editor SQL** first and
-keeps the standalone choice available.
+The preview tells you when you need to close a tab. For a compatible read
+statement without named parameters, searching for `\watch` puts **Append
+to editor SQL** first. The standalone choice repeats the last query.
 **Run the whole buffer** remains searchable while disconnected for local help,
 timing and expanded display commands. It also stops a watch while one is
 active. Use the active **Run** key or choose the command from the palette.

@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Offer watch append for read statements without named parameters. Running
+  a watch on SQL with named parameters explains the requirement before
+  prompting or sending SQL.
 - Preserve LF and CRLF line breaks when moving SQL lines up or down.
 - Insert snippets at the caret as one undoable editor change. At the tab
   limit, keep the snippet selected and explain how to open it in a new tab.

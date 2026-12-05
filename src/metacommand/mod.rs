@@ -245,7 +245,7 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
     CommandTemplate::new(
         r"\watch",
         r"\watch [1..3600]",
-        r"Re-run SQL every N seconds (default 2s, max 1000 iterations)",
+        r"Last query, re-run every N seconds (default 2s, max 1000 iterations)",
     ),
     CommandTemplate::new(
         r"\watch stop",
@@ -338,7 +338,7 @@ fn directive_location(input: &str) -> Option<(Range<usize>, bool)> {
     ))
 }
 
-/// Suffix that appends a watch to a single read-classified editor statement.
+/// Suffix that appends a watch to a single read-classified editor statement without parameters.
 /// The resulting text has to parse with the original SQL as its companion.
 #[must_use]
 pub fn watch_suffix(sql: &str) -> Option<&'static str> {
@@ -349,7 +349,9 @@ pub fn watch_suffix(sql: &str) -> Option<&'static str> {
     let [statement] = statements.as_slice() else {
         return None;
     };
-    if crate::query::classify(statement) != crate::query::Impact::Read {
+    if crate::query::classify(statement) != crate::query::Impact::Read
+        || validate_watch_parameters(sql).is_err()
+    {
         return None;
     }
     let suffix = if sql.ends_with('\n') {
@@ -367,6 +369,24 @@ pub fn watch_suffix(sql: &str) -> Option<&'static str> {
         })) if companion == sql.trim() => Some(suffix),
         _ => None,
     }
+}
+
+/// Prompted values are supplied for one execution, so a watch needs parameter-free SQL.
+pub(crate) fn validate_watch_parameters(sql: &str) -> Result<(), Diagnostic> {
+    if !sql.contains(':') {
+        return Ok(());
+    }
+    let template = crate::query::discover_parameters(sql)
+        .map_err(|error| error.diagnostic(r"starting \watch"))?;
+    if template.is_empty() {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        "Watch requires SQL without named parameters",
+        r"starting \watch",
+    )
+    .next_action("Run the SQL by itself to enter parameter values for one execution."))
 }
 
 /// Builds the static, in-memory help table returned for `\?` and `\h`.

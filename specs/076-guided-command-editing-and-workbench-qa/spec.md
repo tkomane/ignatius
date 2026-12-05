@@ -101,7 +101,9 @@
   new scratch tab. At the 16-tab limit, tell the user when the selected command
   needs a free tab.
   Provide an explicit choice to append a watch directive to a compatible
-  editor statement in the current tab. If the reviewed scratch destination
+  editor statement in the current tab. The Append choice requires a read
+  statement without named parameters. The standalone choice describes
+  repeating the last query. If the reviewed scratch destination
   changes while the picker is open, require a fresh selection. If Enter first
   detects a resize, draw the new frame before accepting another activation.
 - **Remove psql command** offers the recognized standalone directive or

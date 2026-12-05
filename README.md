@@ -168,7 +168,9 @@ it. Browse with the arrow keys or mouse wheel. The picker shows the exact
 selected command, its destination, and the **Stage** key when the edit is
 available. An exact command such as `\dt` ranks ahead of similar commands.
 Press the displayed key or double-click a row to stage it. Choose **Append to
-editor SQL** to add `\watch` to the current statement.
+editor SQL** to add `\watch` to a read statement without named parameters.
+Standalone `\watch` repeats the last query. Run a named-parameter query
+by itself to enter values for one execution.
 Use the displayed **Arguments** key (Tab by default) or click **Arguments**
 when you want to supply a pattern, display setting or watch interval before
 staging. **Stage** writes the command and argument in one undoable edit.

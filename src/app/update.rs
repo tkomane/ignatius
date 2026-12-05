@@ -9181,12 +9181,13 @@ fn run_metacommand(
                     }
                 }
             }
+            if let Err(diag) = crate::metacommand::validate_watch_parameters(&target_sql) {
+                model.error = Some(diag);
+                clear_error_location(model);
+                return Vec::new();
+            }
             let effects = run_sql_statement(model, target_sql.clone(), source);
-            if model.pending_run.is_none()
-                && model.parameter_prompt.is_none()
-                && model.error.is_none()
-                && !effects.is_empty()
-            {
+            if matches!(effects.as_slice(), [Effect::Execute { .. }]) {
                 model.watch = Some(crate::app::model::WatchState {
                     sql: target_sql,
                     interval_secs,
