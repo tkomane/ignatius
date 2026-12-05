@@ -134,8 +134,15 @@
    height. Share the Close strip between painting and pointer dismissal. Put the
    active key inside the selected action row, checking the existing filename
    visibility rule before displaying Move.
-   Scope save/load results and saved names to the initiating buffer. Read
-   the same active-tab default for the Save prompt and editor border. Fit
+   Scope save/load results and saved names to the initiating buffer. Carry
+   the editor submission with the Save prompt and check its tab ID and
+   revision before emitting the write. Reuse the captured source for the
+   acknowledgement. On a stale confirmation, close Save and show the
+   recovery notice. The reducer contract holds a real picker load effect
+   until Save opens, then supplies a second tab with the same revision.
+   Also exercise a clean tab replaced in place by a late open, and check
+   that the recovery action stays visible at 40x8 in ASCII.
+   Read the same active-tab default for the Save prompt and editor border. Fit
    the full name or a short cue without changing the gutter, tabs or edit
    area. Leave the border to layout feedback and running-query controls.
    Fit the named prompt's direct bindings in the border. Use the active

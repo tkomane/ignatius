@@ -239,7 +239,10 @@ fn plan_summary_and_detail_render_multi_span_semantic_tokens_preserving_words() 
     assert_eq!(detail_buf[(nested_idx, 0)].fg, header_fg);
 
     // Test render_name_prompt styling
-    let prompt = NamePrompt::for_query("saved_query_1");
+    let prompt = NamePrompt::for_query(
+        "saved_query_1",
+        crate::app::model::SubmissionSource::WatchedQuery,
+    );
     let prompt_area = Rect::new(0, 0, 80, 10);
     let mut prompt_buf = Buffer::empty(prompt_area);
     render_name_prompt(
@@ -3149,7 +3152,15 @@ fn compact_psql_argument_prompt_shows_selection_and_configured_keys_without_mous
     let pres = presentation(ColorDepth::None);
     assert!(psql_argument_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 39, 8), true).is_none());
     assert!(psql_argument_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 40, 7), true).is_none());
-    assert!(psql_argument_prompt_buttons(&NamePrompt::for_query(""), &pres, area, true).is_none());
+    assert!(
+        psql_argument_prompt_buttons(
+            &NamePrompt::for_query("", crate::app::model::SubmissionSource::WatchedQuery),
+            &pres,
+            area,
+            true
+        )
+        .is_none()
+    );
 }
 
 #[test]

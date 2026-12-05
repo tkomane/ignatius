@@ -119,7 +119,10 @@
   instructions in the title. Search the full name and open the selected
   file. Preserve a draft and an associated file by opening a new tab when
   necessary. Tab identity and editor revision govern async load and save
-  acknowledgements. Save name defaults belong to each tab. The idle editor
+  acknowledgements. The Save prompt binds the suggested name to the current
+  tab and revision. The same source must be active to submit the write. A
+  changed source closes the prompt and asks the user to reopen Save query.
+  Save name defaults belong to each tab. The idle editor
   shows the active default on its bottom border, where space allows. A
   complete **Save default set** cue stands in for a long name. Preserve the
   tab title, caret and edit area.

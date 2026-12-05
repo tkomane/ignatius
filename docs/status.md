@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Save confirmation for the reviewed editor (`076` T037) - 5 December 2026
+
+- On `9fddd47`, a held Open result changed the active editor after Save
+  proposed `billing/monthly`. Confirming emitted a write request pairing
+  that name with `SELECT 2;` from `audit/monthly`. The reproduction
+  observed the reducer effect using synthetic SQL.
+- Save binds the file name prompt to the active editor tab and revision.
+  A different tab or revision closes the prompt and shows **Reopen Save
+  query**. The recovery action fits at 40x8 in ASCII.
+- The 26 focused unit checks, eight saved-query PTY tests and 26
+  documentation contracts passed. The late-load regressions covered a
+  different tab with the same revision and a new revision in the same tab.
+- A macOS 27.2.1 arm64 PTY saved edited SQL to the selected `billing/monthly`
+  entry at 40x8. The `audit/monthly` entry and original editor file kept
+  their exact bytes. Ctrl+Q restored the terminal.
+- The full locked verifier passed 2,828 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket.
+
 ## Guided psql argument editing (`076` T036) - 5 December 2026
 
 - **Edit psql arguments** opens a selected catalogue pattern, display setting

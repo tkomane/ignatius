@@ -462,7 +462,8 @@ its default. A long name can show **Save default set** until the editor has
 enough width for the complete name. Save, Rename and other named prompts
 show their active confirm and Cancel keys in the border. A configured
 Dismiss key takes priority, with the bound Cancel key available as a
-fallback. Long keys can use separate borders.
+fallback. Long keys can use separate borders. If a pending Open changes
+the active editor while Save is open, reopen Save from the intended tab.
 
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Use the displayed

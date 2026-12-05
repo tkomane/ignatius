@@ -1804,7 +1804,10 @@ fn split_modal_models() -> Vec<Model> {
     password.password_prompt = Some(crate::app::model::PasswordPrompt::new("target", "reason"));
     cases.push(password);
     let mut name = base.clone();
-    name.name_prompt = Some(crate::app::model::NamePrompt::for_query(""));
+    name.name_prompt = Some(crate::app::model::NamePrompt::for_query(
+        "",
+        name.editor_submission(None),
+    ));
     cases.push(name);
     let mut details = base.clone();
     details.connection_details = true;
@@ -5005,6 +5008,118 @@ fn an_empty_buffer_has_nothing_to_save_and_an_empty_name_saves_nothing() {
 
     update(&mut model, Message::Action(Action::Dismiss));
     assert!(model.name_prompt.is_none());
+}
+
+#[test]
+fn a_late_open_cannot_save_a_different_tab_under_the_old_name() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    model.editor.restore_modified(true);
+    model.editor.set_cursor(4);
+    model.buffers.active_buffer_mut().saved_query_name = Some("billing/monthly".into());
+    let billing_draft = model.editor.clone();
+    let billing_source = model.editor_submission(None);
+    let billing_id = model.buffers.active_buffer().id;
+
+    update(&mut model, Message::Action(Action::OpenQuery));
+    complete_saved_query_listing(
+        &mut model,
+        vec![crate::queries::SavedQuery {
+            name: "audit/monthly".into(),
+            collection: Some("audit".into()),
+            tags: Vec::new(),
+            description: None,
+            path: "/tmp/audit/monthly.sql".into(),
+            version: None,
+            summary: "SELECT 2;".into(),
+            preview: "SELECT 2;".into(),
+        }],
+    );
+    let open_effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::LoadQuery { name, source }] = open_effects.as_slice() else {
+        panic!("expected one saved query load, got {open_effects:?}");
+    };
+    assert_eq!(name, "audit/monthly");
+
+    update(&mut model, Message::Action(Action::SaveQuery));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "billing/monthly");
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: name.clone(),
+            source: *source,
+            result: Box::new(Ok("SELECT 2;".into())),
+        },
+    );
+    assert_ne!(model.buffers.active_buffer().id, billing_id);
+    assert_eq!(model.editor.revision(), billing_draft.revision());
+    let audit_draft = model.editor.clone();
+
+    let save_effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(
+        save_effects.is_empty(),
+        "stale Save emitted {save_effects:?}"
+    );
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Reopen Save query. Editor changed.")
+    );
+    assert_eq!(model.editor, audit_draft);
+    assert_eq!(model.editor.text(), "SELECT 2;");
+    assert_eq!(
+        model.buffers.active_buffer().saved_query_name.as_deref(),
+        Some("audit/monthly")
+    );
+    let presentation = crate::ui::layout::Presentation::new(
+        crate::ui::theme::Theme::new(crate::config::ThemeChoice::Dark, false),
+        crate::ui::glyphs::Glyphs::new(crate::ui::glyphs::GlyphTier::Ascii),
+        true,
+    );
+    let frame = crate::ui::layout::render_to_string(
+        &model,
+        &crate::ui::Keymap::new(),
+        &presentation,
+        40,
+        8,
+    );
+    assert!(
+        frame.lines().last().unwrap().contains("Reopen Save query."),
+        "{frame}"
+    );
+
+    update(&mut model, Message::Action(Action::PrevEditorBuffer));
+    assert_eq!(model.editor, billing_draft);
+    update(&mut model, Message::Action(Action::SaveQuery));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "billing/monthly");
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Activate)).as_slice(),
+        [Effect::SaveQuery { name, sql, source }]
+            if name == "billing/monthly" && sql == "SELECT 1;" && *source == billing_source
+    ));
+}
+
+#[test]
+fn a_late_open_cannot_save_a_replaced_revision_of_the_same_tab() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    let source = model.editor_submission(None);
+    let buffer_id = model.buffers.active_buffer().id;
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted("draft".into()));
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: "audit/monthly".into(),
+            source,
+            result: Box::new(Ok("SELECT 2;".into())),
+        },
+    );
+    assert_eq!(model.buffers.active_buffer().id, buffer_id);
+    assert_ne!(model.editor_submission(None), source);
+    assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert_eq!(model.editor.text(), "SELECT 2;");
 }
 
 #[test]
@@ -9356,7 +9471,10 @@ fn paste_empty_clears_a_stale_notice() {
 #[test]
 fn paste_reaches_the_name_prompt() {
     let mut model = connected();
-    model.name_prompt = Some(crate::app::model::NamePrompt::for_query(""));
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_query(
+        "",
+        model.editor_submission(None),
+    ));
 
     let effects = update(&mut model, Message::Pasted("saved_query.sql".into()));
 
