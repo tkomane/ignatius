@@ -15684,6 +15684,142 @@ fn a_bare_watch_refuses_the_latest_parameterized_run_without_replaying_older_sql
 }
 
 #[test]
+fn production_companion_write_watches_preserve_the_active_read_watch() {
+    const READ: &str = "SELECT 1;";
+    let mut model = connected();
+    let mut info = session();
+    info.environment = Environment::Production;
+    update(&mut model, Message::Connected(info));
+
+    model.editor.set_text(format!("{READ} \\watch 60"));
+    let first = update(&mut model, Message::Action(Action::RunBuffer));
+    let [Effect::Execute { job, sql }] = first.as_slice() else {
+        panic!("expected one initial production read, got {first:?}");
+    };
+    assert_eq!(sql, READ);
+    assert!(model.pending_run.is_none());
+    update(
+        &mut model,
+        Message::ExecutionFinished(execution(*job, ExecutionStatus::Succeeded, &["1"])),
+    );
+    let watch = model.watch.clone().expect("production read watch is armed");
+    assert_eq!(
+        (watch.sql.as_str(), watch.interval_secs, watch.iteration),
+        (READ, 60, 1)
+    );
+    let next_job = model.next_job;
+
+    for (input, headline) in [
+        (
+            "UPDATE watch_fixture SET value = value WHERE false;\n\\watch 2",
+            "PROD watch needs a read query",
+        ),
+        (
+            "SELECT 2;\nUPDATE watch_fixture SET value = value WHERE false;\n\\watch 2",
+            "PROD watch needs a read query",
+        ),
+        (
+            "UPDATE watch_fixture SET value = :sample WHERE false;\n\\watch 2",
+            "Watch requires SQL without named parameters",
+        ),
+    ] {
+        model.editor.set_text(input);
+        let refused = update(&mut model, Message::Action(Action::RunBuffer));
+        assert!(refused.is_empty(), "rejected watch emitted {refused:?}");
+        assert!(model.pending_run.is_none());
+        assert!(model.parameter_prompt.is_none());
+        assert_eq!(model.phase, QueryPhase::Idle);
+        assert_eq!(model.next_job, next_job);
+        assert_eq!(model.watch.as_ref(), Some(&watch));
+        assert_eq!(model.last_sql.as_deref(), Some(READ));
+        let diagnostic = model.error.as_ref().expect("watch refusal");
+        assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+        assert_eq!(diagnostic.headline, headline);
+    }
+
+    let tick = update(&mut model, Message::WatchTick);
+    assert!(matches!(tick.as_slice(), [Effect::Execute { sql, .. }] if sql == READ));
+    assert_eq!(
+        model.watch.as_ref(),
+        Some(&crate::app::model::WatchState {
+            iteration: 2,
+            ..watch
+        })
+    );
+}
+
+#[test]
+fn production_bare_watch_refuses_a_previously_confirmed_destructive_run() {
+    const SQL: &str = "DROP TABLE watch_fixture;";
+    let mut model = connected();
+    let mut info = session();
+    info.environment = Environment::Production;
+    update(&mut model, Message::Connected(info));
+
+    model.editor.set_text(SQL);
+    assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+    let pending = model
+        .pending_run
+        .as_ref()
+        .expect("ordinary Run asks for review");
+    assert_eq!(pending.sql, SQL);
+    assert_eq!(pending.required, "orders");
+    assert!(pending.impact.needs_typed_confirmation());
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert!(model.pending_run.is_some());
+
+    for ch in "orders".chars() {
+        assert!(update(&mut model, Message::Action(Action::Insert(ch))).is_empty());
+    }
+    let confirmed = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::Execute { job, sql }] = confirmed.as_slice() else {
+        panic!("expected one confirmed execution, got {confirmed:?}");
+    };
+    assert_eq!(sql, SQL);
+    assert!(model.pending_run.is_none());
+    let mut completed = execution(*job, ExecutionStatus::Succeeded, &[]);
+    completed.statements[0].result_set = None;
+    update(&mut model, Message::ExecutionFinished(completed));
+    assert_eq!(model.last_sql.as_deref(), Some(SQL));
+    assert!(model.watch.is_none());
+
+    let next_job = model.next_job;
+    model.editor.set_text(r"\watch 2");
+    let refused = update(&mut model, Message::Action(Action::RunBuffer));
+    assert!(refused.is_empty(), "rejected watch emitted {refused:?}");
+    assert!(model.pending_run.is_none());
+    assert!(model.parameter_prompt.is_none());
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert_eq!(model.next_job, next_job);
+    assert_eq!(model.last_sql.as_deref(), Some(SQL));
+    assert!(model.watch.is_none());
+    let diagnostic = model.error.as_ref().expect("watch refusal");
+    assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+    assert_eq!(diagnostic.headline, "PROD watch needs a read query");
+}
+
+#[test]
+fn a_local_manual_write_watch_still_executes_immediately_and_on_a_tick() {
+    const SQL: &str = "UPDATE watch_fixture SET value = value WHERE false;";
+    let mut model = connected();
+    model.editor.set_text(format!("{SQL} \\watch 60"));
+    let first = update(&mut model, Message::Action(Action::RunBuffer));
+    let [Effect::Execute { job, sql }] = first.as_slice() else {
+        panic!("expected one initial local write, got {first:?}");
+    };
+    assert_eq!(sql, SQL);
+    assert!(model.pending_run.is_none());
+    let mut completed = execution(*job, ExecutionStatus::Succeeded, &[]);
+    completed.statements[0].result_set = None;
+    update(&mut model, Message::ExecutionFinished(completed));
+
+    let tick = update(&mut model, Message::WatchTick);
+    assert!(matches!(tick.as_slice(), [Effect::Execute { sql, .. }] if sql == SQL));
+    assert_eq!(model.watch.as_ref().map(|watch| watch.iteration), Some(2));
+}
+
+#[test]
 fn a_watch_tick_waits_for_parameterized_result_refresh() {
     let mut model = connected();
     complete_watch_test_query(&mut model, r"SELECT 1; \watch 60");

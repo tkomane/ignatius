@@ -431,6 +431,8 @@ standalone command uses the current empty scratch tab or a new scratch tab.
 The preview tells you when you need to close a tab. For a compatible read
 statement without named parameters, searching for `\watch` puts **Append
 to editor SQL** first. The standalone choice repeats the last query.
+On a PROD connection, watch requires read-classified SQL. Run the SQL by
+itself to review an execution that needs production confirmation.
 **Run the whole buffer** remains searchable while disconnected for local help,
 timing and expanded display commands. It also stops a watch while one is
 active. Use the active **Run** key or choose the command from the palette.

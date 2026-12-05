@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Explain when a PROD watch needs a read query before opening a review
+  or sending SQL. Ordinary Run offers the one-time production review.
 - Treat CRLF as one line break during caret movement, deletion and commenting.
   Enter and Duplicate line use the surrounding line ending.
 - Offer watch append for read statements without named parameters. Running
