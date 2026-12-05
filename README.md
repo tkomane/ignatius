@@ -466,6 +466,10 @@ recovery decision is pending, the restored workspace keeps the draft beside
 the recovered tabs. If they exceed 16 tabs together, both the current
 workspace and the journal stay available.
 
+If recovery retained only the beginning of a draft, the capsule, recovery
+status and SQL export identify the missing tail. The warning stays with
+the recovered draft through later edits and checkpoints.
+
 On Unix, an external `SIGTERM` closes the workbench and keeps interrupted
 drafts available for recovery. Deliberate Quit records a clean exit after any
 earlier recovery decision has been resolved.

@@ -389,14 +389,19 @@ struct RecoveryPty {
     child: Child,
     stdout: std::fs::File,
     client_pid: PathBuf,
+    columns: usize,
 }
 
 #[cfg(unix)]
 impl RecoveryPty {
     fn start(root: &Path, stage: &str) -> Self {
+        Self::with_columns(root, stage, 100)
+    }
+
+    fn with_columns(root: &Path, stage: &str, columns: usize) -> Self {
         use std::os::unix::process::CommandExt as _;
 
-        const INNER: &str = r#"stty sane rows 30 cols 100 &&
+        const INNER: &str = r#"stty sane rows 30 cols "$IGNATIUS_TEST_COLUMNS" &&
 (set -C; printf '%s\n' "$$" > "$IGNATIUS_TEST_CLIENT_PID") &&
 exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGET""#;
         let client_pid = root.join(format!("{stage}.pid"));
@@ -421,6 +426,7 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
             .env("IGNATIUS_NO_SETUP", "1")
             .env("IGNATIUS_TEST_BINARY", env!("CARGO_BIN_EXE_ignatius"))
             .env("IGNATIUS_TEST_CLIENT_PID", &client_pid)
+            .env("IGNATIUS_TEST_COLUMNS", columns.to_string())
             .env("IGNATIUS_TEST_TARGET", UNREACHABLE)
             .env("PGPASSFILE", root.join("missing.pgpass"))
             .process_group(0)
@@ -433,6 +439,7 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
             child,
             stdout: stdout.into_file(),
             client_pid,
+            columns,
         }
     }
 
@@ -463,7 +470,7 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
             let painted = transcript
                 .rsplit_once("\x1b[?25l")
                 .map_or("", |(frame, _)| frame);
-            let frame = pty_screen::rendered_screen(painted, 100, 30, false).join("\n");
+            let frame = pty_screen::rendered_screen(painted, self.columns, 30, false).join("\n");
             assert!(
                 self.child.try_wait().expect("poll recovery PTY").is_none(),
                 "PTY exited before {description}: {frame}"
@@ -723,4 +730,96 @@ fn sigterm_preserves_the_draft_until_an_explicit_restore_and_quit() {
         .expect("journal after explicit quit");
     assert!(saved.clean_exit);
     assert_eq!(saved.buffers[saved.active_buffer_idx].sql, DRAFT);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_restored_truncated_draft_keeps_its_warning_after_a_second_crash() {
+    use ignatius::recovery::MAX_RECOVERED_BUFFER_BYTES;
+
+    if !script_available() {
+        eprintln!("skipping: `script` is not available to allocate a pty");
+        return;
+    }
+    const FIRST_LINE: &str = "SELECT 'truncated draft';";
+    const FILLER: &str = "-- synthetic recovery fixture\n";
+    let mut sql = format!(
+        "{FIRST_LINE}\n{}",
+        FILLER.repeat(MAX_RECOVERED_BUFFER_BYTES / FILLER.len() + 1)
+    );
+    sql.truncate(MAX_RECOVERED_BUFFER_BYTES);
+    sql.push_str("\nSELECT 'omitted tail';");
+    let expected = &sql[..MAX_RECOVERED_BUFFER_BYTES];
+
+    let root = tempfile::TempDir::new().expect("private recovery state");
+    let journal_dir = recovery_dir(root.path());
+    let mut manager = BufferManager::new();
+    let editor = &mut manager.active_buffer_mut().editor;
+    editor.set_text(&sql);
+    editor.insert(' ');
+    editor.set_cursor(0);
+    let seed = RecoveryJournal::from_buffers(&manager, "first-crash", false);
+    assert!(seed.buffers[0].truncated);
+    seed.save_to_disk(&journal_dir)
+        .expect("seed bounded journal");
+
+    let export_sql = || {
+        let output = binary(root.path())
+            .args(["recovery", "restore", "--format", "sql"])
+            .output()
+            .expect("export recovered SQL");
+        assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+        String::from_utf8(output.stdout).expect("UTF-8 SQL output")
+    };
+    let before = export_sql();
+    let header = before
+        .strip_suffix('\n')
+        .and_then(|body| body.strip_suffix(expected))
+        .expect("the export must end with the exact bounded prefix");
+    assert!(
+        header
+            .lines()
+            .any(|line| line.starts_with("--") && line.contains("tail")),
+        "the first export must identify the missing tail"
+    );
+
+    let mut pty = RecoveryPty::with_columns(root.path(), "truncated", 200);
+    pty.wait_for_frame("the truncated recovery capsule", |frame| {
+        frame.contains("CRASH RECOVERY") && frame.contains("TRUNCATED") && frame.contains("Restore")
+    });
+    pty.send(b"\x0br");
+    pty.wait_for_frame("the restored draft and its new checkpoint", |frame| {
+        if frame.contains("CRASH RECOVERY") || !frame.contains(FIRST_LINE) {
+            return false;
+        }
+        RecoveryJournal::load_from_disk(&journal_dir)
+            .expect("read the new checkpoint")
+            .is_some_and(|journal| {
+                journal.session_id != seed.session_id
+                    && !journal.clean_exit
+                    && journal
+                        .buffers
+                        .get(journal.active_buffer_idx)
+                        .is_some_and(|buffer| buffer.dirty && buffer.sql == expected)
+            })
+    });
+    assert!(
+        pty.signal_client("-KILL"),
+        "SIGKILL must reach the owned client"
+    );
+    pty.wait_for_exit("second crash after the restored checkpoint");
+
+    let status = binary(root.path())
+        .args(["recovery", "status", "--format", "json"])
+        .output()
+        .expect("inspect recovery after the second crash");
+    assert_eq!(code(&status), 0, "stderr: {}", stderr(&status));
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status JSON");
+    assert_eq!(report["clean_exit"], false);
+    assert_eq!(report["truncated_buffers"], 1);
+    let after = export_sql();
+    assert!(
+        after == before,
+        "the SQL export must retain the warning and the exact prefix"
+    );
 }

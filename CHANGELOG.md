@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Preserve the missing-tail warning when a recovered draft is edited and
+  checkpointed again.
 - Guide watch edits when the draft already has a directive. Prepare offers a
   standalone watch, and Remove asks for an edit when one line has repeated
   watch tokens.

@@ -47,13 +47,13 @@ pub struct RecoveredBuffer {
     pub title: String,
     /// Optional underlying file path.
     pub file_path: Option<PathBuf>,
-    /// The full SQL content in the buffer.
+    /// The stored SQL, which may have a missing tail.
     pub sql: String,
     /// Cursor offset position within the buffer.
     pub cursor_offset: usize,
     /// Whether the buffer contained unsaved edits.
     pub dirty: bool,
-    /// Whether `sql` was cut at [`MAX_RECOVERED_BUFFER_BYTES`].
+    /// Whether this or an earlier checkpoint omitted the tail of the source.
     #[serde(default)]
     pub truncated: bool,
 }
@@ -70,7 +70,7 @@ impl RecoveredBuffer {
             }
             (text[..end].to_owned(), true)
         } else {
-            (text.to_owned(), false)
+            (text.to_owned(), buffer.editor.has_missing_recovery_tail())
         };
         Self {
             id: buffer.id,
@@ -191,7 +191,7 @@ impl RecoveryJournal {
             .count()
     }
 
-    /// Number of buffers whose stored SQL was bounded at capture time.
+    /// Number of buffers whose source was truncated by recovery.
     #[must_use]
     pub fn truncated_buffer_count(&self) -> usize {
         self.buffers.iter().filter(|b| b.truncated).count()
@@ -220,6 +220,7 @@ impl RecoveryJournal {
             ed_buf.file_path = b.file_path.clone();
             ed_buf.editor.set_cursor(b.cursor_offset);
             ed_buf.editor.restore_modified(b.dirty);
+            ed_buf.editor.restore_missing_recovery_tail(b.truncated);
             target.buffers.push(ed_buf);
         }
 
@@ -492,13 +493,14 @@ pub fn structure_signature(buffers: &BufferManager) -> u64 {
     hasher.finish()
 }
 
-/// A content identity covering text and cursor position.
+/// A content identity covering text, cursor position and any missing tail.
 #[must_use]
 pub fn content_signature(buffers: &BufferManager) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for buffer in &buffers.buffers {
         buffer.editor.text().hash(&mut hasher);
         buffer.editor.cursor().hash(&mut hasher);
+        buffer.editor.has_missing_recovery_tail().hash(&mut hasher);
     }
     hasher.finish()
 }

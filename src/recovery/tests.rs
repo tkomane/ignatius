@@ -462,10 +462,54 @@ fn oversized_buffers_are_truncated_on_a_char_boundary_and_reported() {
 
     let journal = RecoveryJournal::from_buffers(&manager, "s-large", false);
     let buffer = &journal.buffers[0];
+    assert_eq!(manager.active_buffer().editor.text(), text);
+    assert!(!manager.active_buffer().editor.has_missing_recovery_tail());
     assert!(buffer.truncated);
     assert_eq!(buffer.sql.len(), MAX_RECOVERED_BUFFER_BYTES - 1);
     assert_eq!(journal.truncated_buffer_count(), 1);
     assert!(buffer.sql.is_char_boundary(buffer.sql.len()));
+}
+
+#[test]
+fn checkpointing_an_edited_recovered_prefix_keeps_its_missing_tail() {
+    let mut manager = BufferManager::new();
+    manager.active_buffer_mut().editor.set_text("SELECT 123;");
+    let mut journal = RecoveryJournal::from_buffers(&manager, "previous", false);
+    journal.buffers[0].truncated = true;
+
+    let mut recovered = BufferManager::new();
+    assert_eq!(journal.restore_into(&mut recovered), 1);
+    let unchanged = RecoveredBuffer::capture(recovered.active_buffer());
+    assert!(unchanged.truncated);
+    assert_eq!(unchanged.sql, "SELECT 123;");
+
+    let editor = &mut recovered.active_buffer_mut().editor;
+    editor.replace_range(7..10, "1");
+    editor.move_buffer_end();
+    let shortened = RecoveredBuffer::capture(recovered.active_buffer());
+    assert!(shortened.truncated);
+    assert_eq!(shortened.sql, "SELECT 1;");
+
+    let before_replacement = content_signature(&recovered);
+    recovered.active_buffer_mut().editor.set_text("SELECT 1;");
+    assert_ne!(content_signature(&recovered), before_replacement);
+    assert!(!RecoveredBuffer::capture(recovered.active_buffer()).truncated);
+}
+
+#[test]
+fn a_v1_buffer_without_a_truncation_field_restores_as_complete() {
+    let mut manager = BufferManager::new();
+    manager.active_buffer_mut().editor.set_text("SELECT 1;");
+    let journal = RecoveryJournal::from_buffers(&manager, "legacy", false);
+    let mut json = serde_json::to_value(journal).expect("serialize journal");
+    json["buffers"][0]
+        .as_object_mut()
+        .expect("buffer object")
+        .remove("truncated");
+
+    let legacy: RecoveryJournal = serde_json::from_value(json).expect("read v1 journal");
+    assert_eq!(legacy.restore_into(&mut manager), 1);
+    assert!(!RecoveredBuffer::capture(manager.active_buffer()).truncated);
 }
 
 #[test]

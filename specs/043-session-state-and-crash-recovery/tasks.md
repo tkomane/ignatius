@@ -55,3 +55,9 @@ clean quit. [Wave 79](../../docs/status.md#wave-79---recover-cleared-file-backed
   and record a clean exit on deliberate Quit after acceptance.
 
 [SIGTERM recovery results](../../docs/status.md#preserve-drafts-on-unix-sigterm-043-t016---5-december-2026)
+
+- [x] T017 Preserve the missing-tail warning when accepting a truncated draft.
+  Verify exact restored bytes, edits and whole-source replacement, Undo and
+  Redo, a second crash, and the same headless warning and status count.
+
+[Truncated draft recovery results](../../docs/status.md#keep-the-missing-tail-warning-after-recovery-043-t017---5-december-2026)

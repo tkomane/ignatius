@@ -136,3 +136,12 @@ the clean checkpoint. Exercise the painted draft after an owned SIGTERM, the
 headless restore, interruption while a decision is pending, and explicit Quit
 after accepting recovery. Keep the cooked-terminal contract in the terminal
 restoration suite.
+
+## Preserve the warning on recovered prefixes
+
+Load the version 1 missing-tail field into the editor and keep it beside
+stored text in Undo and Redo. Explicit whole-source replacement starts a
+complete draft. Include the field in checkpoint identity so a change of
+source can trigger a new checkpoint even when the text is identical.
+Reuse the journal's current limit and format. Verify a recovered prefix,
+edits and replacement, a second owned crash, and exact headless output.

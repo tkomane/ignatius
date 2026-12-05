@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keep the missing-tail warning after recovery (`043` T017) - 5 December 2026
+
+- An owned PTY restored a truncated draft and checkpointed its exact
+  1 MiB prefix. After a second crash, the old client reported zero
+  truncated buffers and omitted the SQL warning. The new PTY test failed
+  on that runtime.
+- The editor now carries the existing version 1 missing-tail marker through
+  edits, saves and checkpoints. Loading a complete source clears it even
+  with identical bytes. Undo and Redo restore the marker with the text.
+- The 86 focused checks passed. An owned macOS 27.2.1 arm64 PTY exercised
+  acceptance, a second crash and headless restore. It verified the exact
+  prefix and warning, with one truncated draft still reported. The existing
+  SIGTERM and both guided-watch PTYs passed alongside it.
+- The full locked verifier passed 2,962 tests across 56 suites, with
+  PostgreSQL 18.7 over plain TCP, verified TLS and a native Unix socket.
+  All eight locked security gates passed. The delivery PR records hosted
+  checks.
+
 ## Guide watch edits for existing directives (`076` T059) - 5 December 2026
 
 - An owned PTY reproduced two guided-watch defects. Prepare offered Append

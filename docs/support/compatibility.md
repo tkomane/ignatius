@@ -1165,6 +1165,10 @@ recovery journal when recovery is enabled. Owned macOS PTY checks cover a
 successful exit, restored modes and cooked input after a single signal, and
 reopening a preserved draft.
 
+Recovery status, the startup capsule and SQL export continue to identify a
+missing tail when a saved recovery prefix was edited and checkpointed again.
+The version 1 JSON recovery format keeps the same truncation field.
+
 On macOS, owned-PTY children prove error-return and caught-panic cleanup through
 the actual terminal guard/hook for all mouse/paste/alternate-screen options.
 The hook attempts acquired-mode restoration before previous-hook details and

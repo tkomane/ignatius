@@ -288,6 +288,47 @@ fn undo_takes_back_a_word_at_a_time_and_redo_puts_it_back() {
 }
 
 #[test]
+fn editing_and_saving_a_recovered_prefix_preserve_its_missing_tail() {
+    let mut editor = Editor::with_text("select 1");
+    editor.restore_missing_recovery_tail(true);
+    editor.replace_range(0..6, "SELECT");
+    editor.move_buffer_end();
+    editor.insert(';');
+    editor.mark_saved();
+    assert!(!editor.is_modified());
+    assert!(editor.has_missing_recovery_tail());
+
+    editor.set_text("SELECT 2;");
+    assert!(!editor.has_missing_recovery_tail());
+    editor.undo();
+    assert_eq!(editor.text(), "SELECT 1;");
+    assert!(editor.has_missing_recovery_tail());
+    editor.redo();
+    assert_eq!(editor.text(), "SELECT 2;");
+    assert!(!editor.has_missing_recovery_tail());
+}
+
+#[test]
+fn an_identical_complete_source_replaces_only_a_recovered_prefix() {
+    let mut editor = Editor::with_text("SELECT 1;");
+    editor.set_cursor(3);
+    editor.set_text("SELECT 1;");
+    assert_eq!(editor.cursor(), 3);
+    assert!(!editor.can_undo());
+
+    editor.restore_missing_recovery_tail(true);
+    editor.set_text("SELECT 1;");
+    assert!(!editor.has_missing_recovery_tail());
+    editor.undo();
+    assert_eq!(editor.text(), "SELECT 1;");
+    assert_eq!(editor.cursor(), 3);
+    assert!(editor.has_missing_recovery_tail());
+    editor.redo();
+    assert_eq!(editor.text(), "SELECT 1;");
+    assert!(!editor.has_missing_recovery_tail());
+}
+
+#[test]
 fn undo_covers_deletions_and_a_replaced_buffer() {
     let mut editor = Editor::with_text("SELECT 1;");
     editor.set_text("DROP TABLE orders;");
