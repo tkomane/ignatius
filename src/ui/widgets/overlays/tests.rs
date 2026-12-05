@@ -3361,3 +3361,206 @@ fn saved_query_buttons_match_the_painted_state_when_ready_or_pending() {
         assert!(name_prompt_buttons(&prompt, &pres, small, true).is_none());
     }
 }
+
+#[test]
+fn guided_field_maps_whole_graphemes_controls_and_the_mask_to_painted_cells() {
+    use ratatui::buffer::CellWidth;
+    use ratatui::layout::Position;
+    let area = Rect::new(4, 2, 120, 32);
+    let pres = presentation(ColorDepth::TrueColor);
+    let value = "ｶﾞ界e\u{301}\u{1b} password=demo_fixture z";
+    let mut prompt = NamePrompt::for_query(value, Model::new(10).editor_submission(None));
+    let mask = value.find("demo_fixture").unwrap();
+    prompt.place_field_caret(mask + 3);
+    let mut buf = Buffer::empty(area);
+    render_name_prompt(&prompt, &Keymap::new(), &pres, area, true, &mut buf);
+    let field = name_field_area(prompt_box(area, &pres, NAME_PROMPT_SIZE), "Name: ");
+    let painted: Vec<_> = (field.x..field.right())
+        .map(|x| buf[(x, field.y)].symbol())
+        .collect();
+    let hit = |col| {
+        name_prompt_caret_at(
+            &prompt,
+            &pres,
+            area,
+            true,
+            Position::new(field.x + col, field.y),
+        )
+    };
+    let kana_cells = "ｶﾞ".cell_width();
+    assert_eq!(painted[0], "ｶﾞ");
+    for col in 0..kana_cells {
+        if col > 0 {
+            assert_eq!(painted[usize::from(col)], " ");
+        }
+        assert_eq!(hit(col), Some(0));
+    }
+    for (after_kana, symbol, source) in [
+        (0, "界", "ｶﾞ".len()),
+        (1, " ", "ｶﾞ".len()),
+        (2, "e\u{301}", "ｶﾞ界".len()),
+        (3, "\\", value.find('\u{1b}').unwrap()),
+        (6, "B", value.find('\u{1b}').unwrap()),
+        (17, input_cursor(&pres), mask),
+        (18, "[", mask),
+        (27, "]", mask),
+        (28, " ", mask + "demo_fixture".len()),
+        (29, "z", value.len() - 1),
+        (30, " ", value.len()),
+    ] {
+        let col = kana_cells + after_kana;
+        assert_eq!(
+            painted[usize::from(col)],
+            symbol,
+            "column {col}: {painted:?}"
+        );
+        assert_eq!(hit(col), Some(source), "column {col}: {painted:?}");
+    }
+    let frame = buffer_to_string(&buf);
+    assert!(!frame.contains("demo_fixture"));
+    for position in [
+        Position::new(field.x - 1, field.y),
+        Position::new(field.right(), field.y),
+        Position::new(field.x, field.y + 1),
+    ] {
+        assert!(name_prompt_caret_at(&prompt, &pres, area, true, position).is_none());
+    }
+    let position = Position::new(field.x, field.y);
+    assert!(name_prompt_caret_at(&prompt, &pres, area, false, position).is_none());
+    assert!(name_prompt_caret_at(&prompt, &pres, Rect::new(0, 0, 39, 8), true, position).is_none());
+    assert!(
+        name_prompt_caret_at(
+            &NamePrompt::for_jump_to_line(1, 2),
+            &pres,
+            area,
+            true,
+            position
+        )
+        .is_none()
+    );
+    if let NamePurpose::SaveQuery { request, .. } = &mut prompt.purpose {
+        *request = Some(1);
+    }
+    assert!(name_prompt_caret_at(&prompt, &pres, area, true, position).is_none());
+}
+
+#[test]
+fn compact_guided_field_centres_the_caret_and_keeps_both_edges_reachable() {
+    let area = Rect::new(0, 0, 40, 8);
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let text = format!(
+        r"\dt HEAD{}beforeafter{}TAIL",
+        "a".repeat(100),
+        "b".repeat(100)
+    );
+    let arg = crate::metacommand::editable_argument(&text).unwrap();
+    let mut prompt = NamePrompt::for_psql_argument(&arg, Model::new(10).editor_submission(None));
+    let mid = prompt.typed.find("after").unwrap();
+    for (at, expected) in [
+        (0, "|HEAD"),
+        (mid, "before|after"),
+        (prompt.typed.len(), "TAIL|"),
+    ] {
+        prompt.place_field_caret(at);
+        let panel = prompt_box(area, &pres, NAME_PROMPT_SIZE);
+        let mut buf = Buffer::empty(area);
+        buf[(0, panel.y)].set_symbol("x");
+        buf[(0, area.y)].set_symbol("H");
+        render_name_prompt(&prompt, &Keymap::new(), &pres, area, true, &mut buf);
+        let frame = buffer_to_string(&buf);
+        assert!(frame.contains(expected), "{frame}");
+        assert_eq!(buf[(0, panel.y)].symbol(), " ");
+        assert_eq!(buf[(0, area.y)].symbol(), "H");
+        let field = name_field_area(panel, "Value: ");
+        let marker = (field.x..field.right())
+            .find(|&x| buf[(x, field.y)].symbol() == "|")
+            .unwrap();
+        assert_eq!(
+            name_prompt_caret_at(&prompt, &pres, area, true, (marker, field.y).into()),
+            Some(at)
+        );
+    }
+}
+
+#[test]
+fn narrow_field_never_paints_or_hits_part_of_a_mask() {
+    let pres = presentation(ColorDepth::None);
+    let value = "password=demo_fixture end";
+    let mut prompt = NamePrompt::for_query(value, Model::new(10).editor_submission(None));
+    let start = value.find("demo_fixture").unwrap();
+    let end = start + "demo_fixture".len();
+    for (raw, boundary) in [(start, start), (start + 3, start), (end, end)] {
+        prompt.place_field_caret(raw);
+        for width in 1..=18 {
+            let view = name_field::FieldView::new(&prompt, &pres, width);
+            let area = Rect::new(0, 0, width, 1);
+            let mut buf = Buffer::empty(area);
+            view.render(area, Style::default(), &mut buf);
+            let row = buffer_to_string(&buf);
+            assert!(row.contains(input_cursor(&pres)), "{row}");
+            if row.contains('[') || row.contains(']') {
+                assert!(row.contains("[redacted]"), "{row}");
+            }
+            for x in 0..width {
+                let offset = view.caret_at(usize::from(x));
+                assert!(offset <= start || offset >= end, "{row}");
+                if buf[(x, 0)].symbol() == input_cursor(&pres) {
+                    assert_eq!(offset, boundary);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mask_edges_include_a_grapheme_that_crosses_the_secret_boundary() {
+    let pres = presentation(ColorDepth::None);
+    for (value, first, last, visible) in [
+        (
+            "password=\u{301}fixture z",
+            "password".len(),
+            "password=\u{301}fixture".len(),
+            "password",
+        ),
+        (
+            "password='fixture'\u{301} z",
+            "password=".len(),
+            "password='fixture'\u{301}".len(),
+            "password=",
+        ),
+    ] {
+        let mut prompt = NamePrompt::for_query(value, Model::new(10).editor_submission(None));
+        prompt.place_field_caret(value.find("fixture").unwrap() + 1);
+        let area = Rect::new(0, 0, 40, 1);
+        let view = name_field::FieldView::new(&prompt, &pres, area.width);
+        let mut buf = Buffer::empty(area);
+        view.render(area, Style::default(), &mut buf);
+        assert!(
+            buffer_to_string(&buf)
+                .contains(&format!("{visible}{}[redacted] z", input_cursor(&pres)))
+        );
+        for x in first..=first + "[redacted]".len() {
+            assert_eq!(view.caret_at(x), first);
+        }
+        assert_eq!(view.caret_at(first + 1 + "[redacted]".len()), last);
+    }
+}
+
+#[test]
+fn an_oversized_grapheme_has_one_selectable_placeholder() {
+    let pres = presentation(ColorDepth::None);
+    let value = format!("aｶ{}z", "ﾞ".repeat(100));
+    let mut prompt = NamePrompt::for_query(&value, Model::new(10).editor_submission(None));
+    prompt.place_field_caret(1);
+    let area = Rect::new(0, 0, 12, 1);
+    let view = name_field::FieldView::new(&prompt, &pres, area.width);
+    let mut buf = Buffer::empty(area);
+    view.render(area, Style::default(), &mut buf);
+    assert!(buffer_to_string(&buf).contains(&format!("a{}?z", input_cursor(&pres))));
+    assert_eq!(view.caret_at(2), 1);
+    assert_eq!(view.caret_at(3), value.len() - 1);
+}

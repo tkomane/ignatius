@@ -111,12 +111,7 @@ pub(super) fn open_prepare_arguments(model: &mut Model) {
 }
 
 pub(super) fn input_argument(prompt: &mut NamePrompt, text: &str) {
-    let NamePurpose::EditPsqlArguments {
-        replace_on_input,
-        error,
-        ..
-    } = &mut prompt.purpose
-    else {
+    let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose else {
         return;
     };
     if text
@@ -126,11 +121,8 @@ pub(super) fn input_argument(prompt: &mut NamePrompt, text: &str) {
         *error = Some("Use one line without controls");
         return;
     }
-    if std::mem::take(replace_on_input) {
-        prompt.typed.clear();
-    }
-    prompt.typed.push_str(text);
     *error = None;
+    prompt.insert_field_text(text);
 }
 
 pub(super) fn argument_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -155,23 +147,14 @@ pub(super) fn argument_action(model: &mut Model, action: Action) -> Vec<Effect> 
     };
     match action {
         Action::Insert(ch) => input_argument(prompt, ch.encode_utf8(&mut [0; 4])),
-        Action::Backspace => {
-            if let NamePurpose::EditPsqlArguments {
-                replace_on_input,
-                error,
-                ..
-            } = &mut prompt.purpose
-            {
-                if std::mem::take(replace_on_input) {
-                    prompt.typed.clear();
-                } else {
-                    prompt.typed.pop();
-                }
+        Action::Backspace | Action::DeleteForward => {
+            prompt.delete_from_field(action == Action::Backspace);
+            if let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose {
                 *error = None;
             }
         }
         Action::Activate | Action::RunBuffer => apply_argument(model),
-        _ => {}
+        _ => prompt.move_field_caret(&action),
     }
     Vec::new()
 }

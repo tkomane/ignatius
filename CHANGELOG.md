@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Edit Save names and psql arguments at the caret with arrow keys, Home,
+  End, Backspace and Delete. With mouse capture on, click the value to move
+  the caret.
 - Keep an invalid saved-query name editable and show a correction in the
   Save prompt before requesting a write.
 - Complete standalone psql command names in the current editor tab with the

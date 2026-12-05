@@ -287,3 +287,9 @@
    control while PostgreSQL is unavailable. Drain output independently and
    use a private Windows Job to bound process teardown on failure. Record
    this headless Windows evidence separately from W08 hand observations.
+8. Share grapheme-aware editing between the Save name and psql argument
+   prompts. Keep selection collapse, candidate validation and confirmation in
+   their existing flows. Calculate caret placement and pointer hit targets
+   from the same clipped field, masking the complete value before display.
+   Verify in-place repairs and exact text through compact PTY input and the
+   existing Windows ConPTY driver.

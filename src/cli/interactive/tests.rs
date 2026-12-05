@@ -726,6 +726,55 @@ fn runtime_geometry_save_requires_a_painted_field_before_pointer_confirmation() 
 }
 
 #[test]
+fn runtime_geometry_save_waits_for_the_current_field_before_placing_the_caret() {
+    use crate::app::Action;
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use ratatui::layout::Size;
+
+    let mut model = Model::new(100);
+    model.size = (40, 8);
+    model.editor.set_text("SELECT 1;");
+    model.mouse_enabled = true;
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted("ops/audt".into()));
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8)).unwrap();
+    draw(&mut terminal, &mut model, &Keymap::new()).unwrap();
+    let screen = layout::buffer_to_string(terminal.backend().buffer());
+    let (row, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("ops/audt"))
+        .unwrap();
+    let column = line[..line.find("ops/audt").unwrap()].chars().count() + "ops/aud".len();
+    let click = Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column: u16::try_from(column).unwrap(),
+        row: u16::try_from(row).unwrap(),
+        modifiers: MouseModifiers::default(),
+        observed_at: None,
+    };
+    for size in [Size::new(24, 2), Size::new(40, 8)] {
+        assert!(
+            reduce_input_with_size(&mut model, click.clone(), || Ok(size))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(model.name_prompt.as_ref().unwrap().field_caret(), 8);
+    }
+
+    draw(&mut terminal, &mut model, &Keymap::new()).unwrap();
+    assert!(
+        reduce_input_with_size(&mut model, click, || Ok(Size::new(40, 8)))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(model.name_prompt.as_ref().unwrap().field_caret(), 7);
+    assert!(update(&mut model, Message::Action(Action::Insert('i'))).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "ops/audit");
+    assert_eq!(model.editor.text(), "SELECT 1;");
+}
+
+#[test]
 fn runtime_geometry_input_observes_backend_changes_without_a_resize_message() {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8))
         .expect("owned in-memory terminal");

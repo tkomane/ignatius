@@ -9,6 +9,7 @@
 use crate::app::discovery::KeymapSnapshot;
 pub use crate::app::editor::Editor;
 use crate::app::grid::ResultGridState;
+use crate::app::message::{Action, Direction};
 use crate::app::plan::PlanView;
 use crate::connection::Environment;
 use crate::diagnostics::Diagnostic;
@@ -17,6 +18,7 @@ use crate::query::error_location::{ErrorLocation, StatementSource};
 use crate::query::result::{Execution, JobId, Notice};
 use secrecy::{ExposeSecret, SecretString};
 use std::time::Duration;
+use unicode_segmentation::GraphemeCursor;
 
 /// Which pane has keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2978,6 +2980,8 @@ impl ExportFormat {
 pub struct NamePrompt {
     /// What has been typed so far.
     pub typed: String,
+    /// A byte offset in Save or psql argument input. None follows the end.
+    caret: Option<usize>,
     /// What is being named, for the title.
     pub subject: String,
     /// What the name is for.
@@ -3010,6 +3014,7 @@ impl NamePrompt {
         };
         Self {
             typed: argument.value.to_owned(),
+            caret: None,
             subject: format!("{} {label}", argument.command),
             purpose: NamePurpose::EditPsqlArguments {
                 source,
@@ -3051,11 +3056,139 @@ impl NamePrompt {
         self.edits_psql_argument() || self.saves_query()
     }
 
+    pub(crate) fn field_caret(&self) -> usize {
+        self.caret
+            .filter(|&offset| self.typed.is_char_boundary(offset))
+            .unwrap_or(self.typed.len())
+    }
+
+    fn take_replacement_selection(&mut self) -> bool {
+        match &mut self.purpose {
+            NamePurpose::EditPsqlArguments {
+                replace_on_input, ..
+            } => std::mem::take(replace_on_input),
+            _ => false,
+        }
+    }
+
+    fn grapheme_cursor(&self, offset: usize) -> GraphemeCursor {
+        GraphemeCursor::new(offset, self.typed.len(), true)
+    }
+
+    fn remember_field_caret(&mut self, offset: usize) {
+        self.caret = (offset < self.typed.len()).then_some(offset);
+    }
+
+    pub(crate) fn place_field_caret(&mut self, offset: usize) {
+        if !self.typed.is_char_boundary(offset) {
+            return;
+        }
+        self.take_replacement_selection();
+        let mut cursor = self.grapheme_cursor(offset);
+        let offset = if cursor.is_boundary(&self.typed, 0) == Ok(true) {
+            offset
+        } else {
+            cursor
+                .prev_boundary(&self.typed, 0)
+                .ok()
+                .flatten()
+                .unwrap_or(0)
+        };
+        self.remember_field_caret(offset);
+    }
+
+    pub(crate) fn move_field_caret(&mut self, action: &Action) {
+        let len = self.typed.len();
+        let mut cursor = self.grapheme_cursor(self.field_caret());
+        let selected = matches!(
+            self.purpose,
+            NamePurpose::EditPsqlArguments {
+                replace_on_input: true,
+                ..
+            }
+        );
+        let offset = match action {
+            Action::MoveLineStart | Action::MoveBufferStart => 0,
+            Action::MoveLineEnd | Action::MoveBufferEnd => len,
+            Action::Move(Direction::Left) if selected => 0,
+            Action::Move(Direction::Right) if selected => len,
+            Action::Move(Direction::Left) => cursor
+                .prev_boundary(&self.typed, 0)
+                .ok()
+                .flatten()
+                .unwrap_or(0),
+            Action::Move(Direction::Right) => cursor
+                .next_boundary(&self.typed, 0)
+                .ok()
+                .flatten()
+                .unwrap_or(len),
+            _ => return,
+        };
+        self.take_replacement_selection();
+        self.remember_field_caret(offset);
+    }
+
+    pub(crate) fn insert_field_text(&mut self, text: &str) {
+        if self.take_replacement_selection() {
+            self.typed.clear();
+            self.caret = None;
+        }
+        let start = self.field_caret();
+        self.typed.insert_str(start, text);
+        self.realign_field_caret(start + text.len());
+    }
+
+    pub(crate) fn delete_from_field(&mut self, backward: bool) -> bool {
+        if self.take_replacement_selection() {
+            self.typed.clear();
+            self.caret = None;
+            return true;
+        }
+        let offset = self.field_caret();
+        let mut cursor = self.grapheme_cursor(offset);
+        let range = if backward {
+            cursor
+                .prev_boundary(&self.typed, 0)
+                .ok()
+                .flatten()
+                .map(|start| start..offset)
+        } else {
+            cursor
+                .next_boundary(&self.typed, 0)
+                .ok()
+                .flatten()
+                .map(|end| offset..end)
+        };
+        let Some(range) = range else {
+            return false;
+        };
+        let start = range.start;
+        self.typed.replace_range(range, "");
+        self.realign_field_caret(start);
+        true
+    }
+
+    fn realign_field_caret(&mut self, offset: usize) {
+        let mut cursor = self.grapheme_cursor(offset);
+        // Edits can join neighbouring clusters, for example by adding a ZWJ.
+        let offset = if cursor.is_boundary(&self.typed, 0) == Ok(true) {
+            offset
+        } else {
+            cursor
+                .next_boundary(&self.typed, 0)
+                .ok()
+                .flatten()
+                .unwrap_or(self.typed.len())
+        };
+        self.remember_field_caret(offset);
+    }
+
     /// Opens a prompt for the name of a saved query.
     #[must_use]
     pub fn for_query(suggestion: impl Into<String>, source: SubmissionSource) -> Self {
         Self {
             typed: suggestion.into(),
+            caret: None,
             subject: "Save the buffer as".to_owned(),
             purpose: NamePurpose::SaveQuery {
                 source,
@@ -3076,6 +3209,7 @@ impl NamePrompt {
     pub fn for_export(format: ExportFormat, note: impl Into<String>) -> Self {
         Self {
             typed: String::new(),
+            caret: None,
             subject: format!("Write the retained rows as {} to", format.label()),
             purpose: NamePurpose::ExportRows,
             note: note.into(),
@@ -3089,6 +3223,7 @@ impl NamePrompt {
     pub fn for_buffer_rename(current_title: &str) -> Self {
         Self {
             typed: String::new(),
+            caret: None,
             subject: format!(
                 "Rename tab {} to",
                 crate::query::value::sanitize_for_display(current_title)
@@ -3108,6 +3243,7 @@ impl NamePrompt {
     pub fn for_jump_to_line(current_line: usize, total_lines: usize) -> Self {
         Self {
             typed: String::new(),
+            caret: None,
             subject: format!("Jump to line (1-{total_lines}, currently {current_line})"),
             purpose: NamePurpose::JumpToLine,
             note: "Enter a 1-based line number; lines past the end clamp to the last line."
@@ -3122,6 +3258,7 @@ impl NamePrompt {
     pub fn for_search_path(suggestion: impl Into<String>, current_search_path: &str) -> Self {
         Self {
             typed: suggestion.into(),
+            caret: None,
             subject: format!(
                 "Set session search_path (currently {})",
                 crate::query::value::sanitize_for_display(current_search_path)

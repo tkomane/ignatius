@@ -137,6 +137,9 @@
 - [x] T048 Observe painted removal reviews before resizing the redacted
   filename PTY. Verify Keep on the painted compact review and preserve the
   original files, safe snippet tab and terminal restoration.
+- [x] T049 Edit Save names and psql arguments at a visible caret. Verify
+  grapheme movement and deletion, redaction, mouse placement, compact
+  input, exact Save and Apply results, and Undo in the editor.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -177,3 +180,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Completion and file review verification](../../docs/status.md#complete-psql-commands-and-review-file-removals-076-t045-t046---5-december-2026)
 [Save name correction verification](../../docs/status.md#keep-an-invalid-save-name-editable-076-t047---5-december-2026)
 [Painted removal review verification](../../docs/status.md#wait-for-painted-file-removal-reviews-076-t048---5-december-2026)
+[Guided prompt caret verification](../../docs/status.md#edit-save-names-and-psql-arguments-at-the-caret-076-t049---5-december-2026)

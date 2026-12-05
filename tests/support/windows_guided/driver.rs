@@ -240,8 +240,19 @@ impl Session {
             ],
             &[COMMANDS],
         )?;
-        self.send("replace the selected argument", b"on")?;
-        self.expect(&[PROMPT, r"\x setting", "Value: on|"], &["Replace: off|"])?;
+        self.send("collapse the selection at its right edge", b"\x1b[C")?;
+        self.expect(
+            &[PROMPT, "Value: off|", OFF_ROW],
+            &["Replace: off|", ON_ROW],
+        )?;
+        self.send("move left before the final f", b"\x1b[D")?;
+        self.expect(&[PROMPT, "Value: of|f", OFF_ROW], &[ON_ROW])?;
+        self.send("remove the f before the caret", b"\x7f")?;
+        self.expect(&[PROMPT, "Value: o|f", OFF_ROW], &[ON_ROW])?;
+        self.send("remove the f after the caret", b"\x1b[3~")?;
+        self.expect(&[PROMPT, "Value: o|", OFF_ROW], &["Value: o|f", ON_ROW])?;
+        self.send("insert n at the caret without applying", b"n")?;
+        self.expect(&[PROMPT, "Value: on|", OFF_ROW], &[ON_ROW])?;
         self.send("apply the argument without running it", b"\r")?;
         self.expect(
             &[ARGUMENT_TAB, ON_ROW, "Argument updated.", CONNECT_ATTEMPT],

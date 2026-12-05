@@ -11,7 +11,7 @@ use crate::ui::keymap::Keymap;
 use crate::ui::layout::{LayoutMode, OverlayAnchor, layout_mode, overlay_box, prompt_box};
 use crate::ui::layout::{Presentation, definition_box, definition_viewport};
 use crate::ui::theme::{Theme, Token};
-use ratatui::buffer::{Buffer, CellWidth};
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -70,22 +70,55 @@ pub(crate) fn name_prompt_buttons(
     Some((apply, cancel))
 }
 
-/// Return a suffix that fits beside the cursor, without splitting painted graphemes.
-fn name_field_tail(value: &str, width: usize) -> &str {
-    if value.is_ascii() {
-        return &value[value.len().saturating_sub(width)..];
-    }
-    let mut cells_to_skip = super::painted_width(value).saturating_sub(width);
-    let mut start = 0;
-    let span = Span::raw(value);
-    for grapheme in span.styled_graphemes(Style::default()) {
-        if cells_to_skip == 0 {
-            break;
+mod name_field;
+
+fn name_input_label(prompt: &NamePrompt) -> &'static str {
+    match prompt.purpose {
+        NamePurpose::SaveQuery { .. } | NamePurpose::ExportRows | NamePurpose::RenameBuffer => {
+            "Name: "
         }
-        cells_to_skip = cells_to_skip.saturating_sub(usize::from(grapheme.symbol.cell_width()));
-        start += grapheme.symbol.len();
+        NamePurpose::JumpToLine => "Line: ",
+        NamePurpose::SetSearchPath => "Schemas: ",
+        NamePurpose::EditPsqlArguments {
+            replace_on_input: true,
+            ..
+        } => "Replace: ",
+        NamePurpose::EditPsqlArguments { .. } => "Value: ",
     }
-    &value[start..]
+}
+
+fn name_field_area(modal: Rect, label: &str) -> Rect {
+    let inset = 1 + label.len() as u16;
+    Rect::new(
+        modal.x + inset,
+        modal.y + 2,
+        modal.width.saturating_sub(inset + 1),
+        1,
+    )
+}
+
+/// Map a painted field cell back to a raw editing boundary.
+pub(crate) fn name_prompt_caret_at(
+    prompt: &NamePrompt,
+    presentation: &Presentation,
+    area: Rect,
+    mouse_enabled: bool,
+    position: ratatui::layout::Position,
+) -> Option<usize> {
+    if !mouse_enabled
+        || !prompt.requires_usable_geometry()
+        || prompt.save_request().is_some()
+        || !crate::ui::layout::usable_terminal_size(area.width, area.height)
+    {
+        return None;
+    }
+    let modal = prompt_box(area, presentation, NAME_PROMPT_SIZE);
+    let field = name_field_area(modal, name_input_label(prompt));
+    if !field.contains(position) {
+        return None;
+    }
+    let view = name_field::FieldView::new(prompt, presentation, field.width);
+    Some(view.caret_at(usize::from(position.x - field.x)))
 }
 
 /// Shows the value being entered and the keys that act on this prompt.
@@ -104,38 +137,26 @@ pub(crate) fn render_name_prompt(
     }
     let theme = &presentation.theme;
     let box_area = prompt_box(area, presentation, NAME_PROMPT_SIZE);
-    let clear_area = if prompt.saves_query() && layout_mode(area) == LayoutMode::Compact {
-        // Keep the workbench rails above and below the active prompt readable.
-        Rect::new(area.x, box_area.y, area.width, box_area.height)
-    } else {
-        box_area
-    };
+    let clear_area =
+        if prompt.requires_usable_geometry() && layout_mode(area) == LayoutMode::Compact {
+            // Keep the workbench rails above and below the active prompt readable.
+            Rect::new(area.x, box_area.y, area.width, box_area.height)
+        } else {
+            box_area
+        };
     ratatui::widgets::Clear.render(clear_area, buf);
     let width = box_area.width.saturating_sub(2);
     let height = box_area.height.saturating_sub(2);
-    let (title, input_label, accept_label) = match prompt.purpose {
-        NamePurpose::SaveQuery { .. } | NamePurpose::ExportRows => ("Save", "Name: ", "Save"),
-        NamePurpose::RenameBuffer => ("Rename buffer", "Name: ", "Apply"),
-        NamePurpose::JumpToLine => ("Jump to line", "Line: ", "Jump"),
-        NamePurpose::SetSearchPath => ("Set search_path", "Schemas: ", "Apply"),
-        NamePurpose::EditPsqlArguments {
-            replace_on_input, ..
-        } => {
-            let (title, accept) = if prompt.stages_psql_argument() {
-                ("Prepare arguments", "Stage")
-            } else {
-                ("Edit arguments", "Apply")
-            };
-            (
-                title,
-                if replace_on_input {
-                    "Replace: "
-                } else {
-                    "Value: "
-                },
-                accept,
-            )
+    let input_label = name_input_label(prompt);
+    let (title, accept_label) = match prompt.purpose {
+        NamePurpose::SaveQuery { .. } | NamePurpose::ExportRows => ("Save", "Save"),
+        NamePurpose::RenameBuffer => ("Rename buffer", "Apply"),
+        NamePurpose::JumpToLine => ("Jump to line", "Jump"),
+        NamePurpose::SetSearchPath => ("Set search_path", "Apply"),
+        NamePurpose::EditPsqlArguments { .. } if prompt.stages_psql_argument() => {
+            ("Prepare arguments", "Stage")
         }
+        NamePurpose::EditPsqlArguments { .. } => ("Edit arguments", "Apply"),
     };
 
     let mut title = Line::from(Span::styled(
@@ -160,31 +181,9 @@ pub(crate) fn render_name_prompt(
             }
             _ => None,
         };
-        let cursor = input_cursor(presentation);
-        let budget =
-            usize::from(width).saturating_sub(input_label.len() + super::painted_width(cursor));
-        let value = sanitize_for_display(&crate::diagnostics::redact_text(&prompt.typed));
-        // Spell out standalone invisible graphemes so a literal pattern can
-        // be distinguished from an empty field on the same input line.
-        let value = if value.is_ascii() {
-            value
-        } else {
-            wrap_review_text(&value, usize::MAX)
-                .pop()
-                .unwrap_or_default()
-        };
-        let input = Line::from(vec![
-            Span::styled(input_label, theme.style(Token::Header)),
-            Span::styled(name_field_tail(&value, budget), theme.style(Token::Focus)),
-            Span::styled(
-                if prompt.save_request().is_some() {
-                    ""
-                } else {
-                    cursor
-                },
-                theme.style(Token::Focus),
-            ),
-        ]);
+        let field = name_field_area(box_area, input_label);
+        let view = name_field::FieldView::new(prompt, presentation, field.width);
+        let input = Line::from(Span::styled(input_label, theme.style(Token::Header)));
         let hint = match error {
             Some(message) => Span::styled(message, theme.style(Token::Warning)),
             None => Span::styled(prompt.note.as_str(), theme.style(Token::Muted)),
@@ -193,6 +192,7 @@ pub(crate) fn render_name_prompt(
         Paragraph::new(vec![subject, input, Line::from(hint)])
             .block(block)
             .render(box_area, buf);
+        view.render(field, theme.style(Token::Focus), buf);
         if let Some((apply, cancel)) =
             name_prompt_buttons(prompt, presentation, area, mouse_enabled)
         {

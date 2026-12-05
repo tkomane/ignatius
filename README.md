@@ -174,8 +174,9 @@ when you want to supply a pattern, display setting or watch interval before
 staging. **Stage** writes the command and argument in one undoable edit.
 **Cancel** returns to the same selection and filter.
 Choose **Edit psql arguments** to change a pattern, display setting or watch
-interval in the current draft. Type the new value or clear the field to use
-the command's default. A single invalid argument opens with guidance for
+interval in the current draft. Type to replace the selected value, or use
+the arrow keys or click in the field to edit at the caret. Clear the field to
+use the command's default. A single invalid argument opens with guidance for
 correction. **Apply** makes one undoable edit.
 Choose **Run the whole buffer** to open staged help or change display settings
 even before connecting. SQL, catalogue reads and starting a watch use a
@@ -676,7 +677,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - At 40x8, **Open a saved query** keeps two choices in view when available. Long names show both ends, and search uses the whole name.
 - If a saved SQL file changes after the list loads, reopen the list and select the current version.
 - The idle editor border shows the active tab's **Save default** for the saved-query library. The Save prompt shows the active confirm and Cancel keys. If a pending Open changes the active editor while Save is open, reopen Save from the intended tab.
-- When a name is invalid, Save keeps the field open and shows how to correct it. Remove the trailing slash from a name such as `ops/audit/` and confirm again.
+- When a name is invalid, Save keeps the field open and shows how to correct it. Move the caret with the arrow keys or click in the field, then correct the name and confirm again.
 - Save creates an unused name or updates the version already associated with the tab. An occupied or changed destination opens a filename review. **Edit name** returns to the field with the name intact. Select **Replace file** and use the displayed **Replace** control to confirm.
 - Query plans, estimated (`Ctrl+K l`) or measured (`Ctrl+K a`) with KPI strip and exclusive self-time bottleneck micro-bars, plus extended `EXPLAIN (BUFFERS, WAL)` A/B plan comparison (`Ctrl+K /`, `ignatius plan-diff`).
 
