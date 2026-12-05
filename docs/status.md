@@ -22,6 +22,13 @@ before trusting anything else.
 - The full locked verifier passed 2,897 tests with PostgreSQL 18.7 over
   plain TCP, verified TLS and a native Unix socket. The delivery PR records
   hosted CI and CodeQL evidence.
+- The first hosted Linux run passed both new snippet journeys. An existing
+  keyboard-only guided-command fixture timed out on Ctrl+Q after its final
+  resize. The fixture now waits for the painted wide sidebar and compact
+  editor geometry before sending the next key. Eight consecutive macOS PTY
+  replays restored terminal modes. The final frame from the Linux failure
+  is unavailable, so the cause remains open.
+  [First Linux job](https://github.com/tkomane/ignatius/actions/runs/47516756640/job/145663907184)
 
 ## Edit Save names and psql arguments at the caret (`076` T049) - 5 December 2026
 

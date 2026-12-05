@@ -1125,7 +1125,10 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
     pty.resize("40", "8");
     // The workbench is ready for the first compact key after the editor has
     // been repainted at the left edge of the narrow frame.
-    pty.expect_screen_at(SIZE, &["Connection failed", "| 1 |SELECT 1;"], &[]);
+    pty.expect_screen_matching_at(SIZE, "the compact editor at the left edge", |screen| {
+        screen.contains("Connection failed")
+            && screen.lines().any(|row| row.starts_with("| 1 |SELECT 1;"))
+    });
     pty.choose_action_at(SIZE, "Prepare psql command");
     pty.expect_screen_at(
         SIZE,
@@ -1187,13 +1190,21 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
     // The short editor can show only the caret line. Verify the surrounding
     // SQL and undo once the editor has room for both lines.
     pty.resize("120", "32");
-    pty.expect_screen(&["psql command removed"], &[EDITOR_WATCH]);
+    pty.expect_screen(
+        &["psql command removed", "Object tree unavailable until"],
+        &[EDITOR_WATCH],
+    );
     pty.send(b"\x1b[1;5H");
     pty.expect_screen(&[r" 1 |SELECT 1; "], &[EDITOR_WATCH]);
     pty.send(b"\x1a");
     pty.expect_screen(&["SELECT 1;", EDITOR_WATCH], &[REMOVE_PREVIEW]);
     pty.resize("40", "8");
-    pty.expect_screen_at(SIZE, &[EDITOR_WATCH], &[REMOVE_PREVIEW]);
+    // The restored command is already visible in the wide frame. Wait for
+    // it at the compact editor's left border before sending Ctrl+Q.
+    pty.expect_screen_matching_at(SIZE, "the restored watch in the compact editor", |screen| {
+        screen.lines().any(|row| row.starts_with(r"| 2 |\watch "))
+            && !screen.contains(REMOVE_PREVIEW)
+    });
     pty.quit_with_mouse(false);
 }
 
