@@ -73,7 +73,7 @@ impl Session {
         }
         if self.bytes.len() > before {
             let text = String::from_utf8_lossy(&self.bytes);
-            self.screen = pty_screen::rendered_screen(&text, 120, 32).join("\n");
+            self.screen = pty_screen::rendered_screen(&text, 120, 32, true).join("\n");
             if !self.ran_help && self.has_help_grid() {
                 return Err("help result appeared before the explicit Run key".into());
             }
@@ -221,6 +221,26 @@ impl Session {
     }
 }
 
+fn print_failure_trace(bytes: &[u8]) {
+    const EDGE: usize = 4096;
+    const ROW: usize = 32;
+    let prefix_end = EDGE.min(bytes.len());
+    let tail_start = bytes.len().saturating_sub(EDGE).max(prefix_end);
+    eprintln!(
+        "Translated VT: {} bytes total, {} omitted; hex rows start at original byte offsets",
+        bytes.len(),
+        tail_start - prefix_end,
+    );
+    for (start, segment) in [
+        (0, &bytes[..prefix_end]),
+        (tail_start, &bytes[tail_start..]),
+    ] {
+        for (index, row) in segment.chunks(ROW).enumerate() {
+            eprintln!("{:08x}: {row:02x?}", start + index * ROW);
+        }
+    }
+}
+
 fn run() -> Result<()> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [bridge, client, root] = args.as_slice() else {
@@ -247,6 +267,7 @@ fn run() -> Result<()> {
             "{} failed: {error}\nLast 120x32 frame:\n{}",
             session.phase, session.screen
         );
+        print_failure_trace(&session.bytes);
         session.reap_after_failure()?;
         return Err(error);
     }

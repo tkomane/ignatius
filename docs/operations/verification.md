@@ -20,6 +20,11 @@ streams used by the test driver.
 [Microsoft pseudoconsole session guide](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session)
 [Microsoft standard handle reference](https://learn.microsoft.com/en-us/windows/console/getstdhandle#attachdetach-behavior)
 
+The fixed-size replay handles delayed wrapping, cursor positioning and
+erasure. A failed journey prints its final frame and a bounded hex sample of
+the fixture transcript for diagnosis.
+[Microsoft virtual terminal sequences](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences)
+
 Run the same check on Windows with
 `./tests/support/windows_guided/Run.ps1 -IgnatiusExe target/debug/ignatius.exe`
 after building the application. Use PowerShell, the pinned Rust toolchain

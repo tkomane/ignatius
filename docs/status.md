@@ -20,6 +20,11 @@ before trusting anything else.
   refused the worker's redirected stdout. The bridge now requests the
   pseudoconsole's standard handles at launch.
   [First Windows job](https://github.com/tkomane/ignatius/actions/runs/47452751482/job/145458446982)
+- The second hosted job reached the interactive workbench and painted the
+  connection-failure panel. The screen replay timed out before finding the
+  draft row. The replay now handles default erasure, cursor positioning and
+  fixed-size wrapping. A failure prints a bounded hex capture of the fixture.
+  [Second Windows job](https://github.com/tkomane/ignatius/actions/runs/47454467107/job/145464294478)
 - The full locked verifier passed 2,794 tests with PostgreSQL 18.7 over
   plain TCP, verified TLS and Unix socket. All eight locked security gates
   passed.
