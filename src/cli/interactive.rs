@@ -2010,7 +2010,13 @@ fn reduce_input_with_size(
             synchronize_model_size(model, size.width, size.height);
             Ok(Vec::new())
         }
-        Message::Pasted(_) if model.palette.is_some() => {
+        Message::Pasted(_)
+            if model.palette.is_some()
+                || model
+                    .name_prompt
+                    .as_ref()
+                    .is_some_and(crate::app::model::NamePrompt::edits_psql_argument) =>
+        {
             let size = read_size()?;
             synchronize_model_size(model, size.width, size.height);
             Ok(update(model, message))
@@ -2028,12 +2034,19 @@ fn reduce_input_with_size(
                         | MouseKind::ScrollUp
                         | MouseKind::ScrollDown
                 );
+            let argument_buttons_moved = resized
+                && kind == MouseKind::Down(MouseButton::Left)
+                && model
+                    .name_prompt
+                    .as_ref()
+                    .is_some_and(crate::app::model::NamePrompt::edits_psql_argument);
             let previously_hit_completion =
                 resized && completion_menu_at_pointer(model, &message).is_some();
             let previously_hit_palette_control =
                 resized && palette_open_at_pointer(model, &message);
             synchronize_model_size(model, size.width, size.height);
             if palette_position_changed
+                || argument_buttons_moved
                 || resized
                     && (previously_hit_palette_control
                         || palette_open_at_pointer(model, &message)

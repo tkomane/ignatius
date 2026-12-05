@@ -4,6 +4,33 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided psql argument editing (`076` T036) - 5 December 2026
+
+- **Edit psql arguments** opens a selected catalogue pattern, display setting
+  or watch interval in the current draft. Apply validates the proposed token
+  using the execution parser and updates one undoable range. Blank uses the
+  command default. Run is a separate action.
+- Fourteen focused parser, reducer and widget checks passed. They cover UTF-8,
+  CRLF, an asynchronous tab switch with the same revision, the existing paste
+  byte limit and complete compact controls in TrueColor, 256, Basic16 and
+  no-colour modes.
+- Three macOS 27.2.1 arm64 PTY journeys passed. They cover bracketed paste,
+  keyboard and mouse, resize below 40x8, Cancel, Apply, Undo and Redo. The
+  resize warning now replaces the hidden prompt. The local display grid
+  changes only after a separate Run.
+- On the private PostgreSQL 18.7 Unix socket, a macOS PTY created two
+  temporary tables. Prepare selected the table-list command by intent.
+  Apply kept the existing result visible. Run returned just the table
+  matching the edited pattern, and Ctrl+Q restored the terminal.
+- The Windows guide's Rust driver passed through a macOS POSIX adapter. The
+  replay opened and changed a display setting, undid the draft edit, and
+  verified a tabular help result, clean Ctrl+Q and exact source file bytes.
+- The 38 keymap checks, 26 documentation contracts and four resource
+  contracts passed. At p95, the standard input, palette and completion
+  loop measured 6.49 ms and the 1,000-row grid measured 7.48 ms.
+- The full locked verifier passed 2,826 tests with PostgreSQL 18.7 over plain
+  TCP, verified TLS and Unix socket.
+
 ## Offline Run discovery for local psql commands (`076` T035) - 5 December 2026
 
 - On `f725de5` at 40x8, selecting Prepare and staging `\?` left

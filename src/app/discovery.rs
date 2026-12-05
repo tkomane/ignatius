@@ -482,6 +482,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ExportRows,
         Action::OpenQuery,
         Action::PreparePsqlCommand,
+        Action::EditPsqlArguments,
         Action::RemovePsqlCommand,
         Action::RemoveSavedQuery,
         Action::OpenHistory,
@@ -719,6 +720,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.displayed_rows().is_empty()
         }
         Action::OpenQuery | Action::RemoveSavedQuery | Action::PreparePsqlCommand => true,
+        Action::EditPsqlArguments => {
+            crate::metacommand::editable_argument(model.editor.text()).is_some()
+        }
         Action::RemovePsqlCommand => {
             crate::metacommand::command_span(model.editor.text()).is_some()
         }
@@ -944,6 +948,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::OpenQuery => "a saved query to open".to_owned(),
         Action::RemoveSavedQuery => "a saved query to remove".to_owned(),
         Action::PreparePsqlCommand => "an available command picker".to_owned(),
+        Action::EditPsqlArguments => "a psql directive with an editable argument".to_owned(),
         Action::RemovePsqlCommand => crate::app::palette::PSQL_REMOVAL_UNAVAILABLE.to_owned(),
         Action::ShowDefinition | Action::ShowDependencies => {
             "a selected object in the tree".to_owned()
@@ -1099,6 +1104,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::Complete
         | Action::SaveQuery
         | Action::PreparePsqlCommand
+        | Action::EditPsqlArguments
         | Action::RemovePsqlCommand
         | Action::NewEditorBuffer
         | Action::CloseEditorBuffer

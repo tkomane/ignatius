@@ -644,6 +644,167 @@ fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
 }
 
 #[test]
+fn compact_watch_interval_survives_validation_and_suspended_input() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT 19 + 23 AS total;\r\n\\watch   3;\r\n";
+    const ORIGINAL: &str = r" 2 |\watch   3;";
+    const CHANGED: &str = r" 2 |\watch   17;";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        SQL,
+        "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n",
+    );
+    pty.expect_screen(
+        &["Connection failed", "SELECT 19 + 23 AS total;", ORIGINAL],
+        &[],
+    );
+    pty.choose_action("Edit psql arguments");
+    pty.expect_screen(&["Edit arguments", r"\watch interval", "Replace: 3|"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        SIZE,
+        &["Replace: 3|", "[Enter] Apply", "[Ctrl+E] Cancel"],
+        &[],
+    );
+    pty.send(b"\x1b[200~bad\nline\x1b[201~");
+    pty.expect_screen_at(
+        SIZE,
+        &["Replace: 3|", "Use one line without controls"],
+        &["bad", "Value: "],
+    );
+    pty.send(b"0\r");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "Edit arguments",
+            "Value: 0|",
+            "Enter 1-3600 seconds or clear",
+        ],
+        &[],
+    );
+    pty.send(b"\x7f17");
+    pty.expect_screen_at(SIZE, &["Value: 17|"], &["Enter 1-3600 seconds or clear"]);
+
+    pty.resize("36", "7");
+    pty.expect_screen_at((36, 7), &["Now 36x7, need 40x8"], &["Edit arguments"]);
+    pty.send(b"9\r");
+    // Wait for another painted, still unsupported geometry before resuming.
+    pty.resize("37", "7");
+    pty.expect_screen_at((37, 7), &["Now 37x7, need 40x8"], &["Edit arguments"]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        SIZE,
+        &["Edit arguments", "Value: 17|", "[Enter] Apply"],
+        &["Value: 179"],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &["Argument updated"], &["Edit arguments"]);
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &[
+            "SELECT 19 + 23 AS total;",
+            CHANGED,
+            "could not reach 127.0.0.1",
+        ],
+        &[ORIGINAL],
+    );
+    pty.send(b"\x1a");
+    pty.expect_screen(&[ORIGINAL, "SELECT 19 + 23 AS total;"], &[CHANGED]);
+    pty.send(b"\x19");
+    pty.expect_screen(&[CHANGED, "SELECT 19 + 23 AS total;"], &[ORIGINAL]);
+    pty.quit_with_mouse(false);
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
+fn compact_mouse_can_cancel_and_apply_a_quoted_catalogue_pattern() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = r#"\dt   "qa"."old item";"#;
+    const ORIGINAL: &str = r#" 1 |\dt   "qa"."old item";"#;
+    const CHANGED: &str = r#" 1 |\dt   "qa"."new item";"#;
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), SQL);
+    pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+    pty.choose_action("Edit psql arguments");
+    pty.expect_screen(&[r"\dt pattern", r#"Replace: "qa"."old item"|"#], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["Edit arguments", "[Apply]", "[Cancel]"], &[]);
+    pty.send(b"\x1b[200~\xe2\x80\x8b\x1b[201~");
+    let frame = pty.expect_screen_at(SIZE, &[r"Value: \u{200b}|", "[Cancel]", "[Apply]"], &[]);
+    assert_eq!(
+        cell_for(&frame, "[Apply]").1,
+        cell_for(&frame, "[Cancel]").1
+    );
+    mouse_click(&mut pty, &frame, "[Cancel]");
+    pty.expect_screen_at(
+        SIZE,
+        &[ORIGINAL],
+        &["Edit arguments", r"\u{200b}", "[modified]"],
+    );
+
+    pty.choose_action_at(SIZE, "Edit psql arguments");
+    pty.expect_screen_at(SIZE, &[r#"Replace: "qa"."old item"|"#, r"\dt pattern"], &[]);
+    pty.send(br#""qa"."new item""#);
+    let frame = pty.expect_screen_at(SIZE, &[r#"Value: "qa"."new item"|"#, "[Apply]"], &[]);
+    mouse_click(&mut pty, &frame, "[Apply]");
+    pty.expect_screen_at(
+        SIZE,
+        &[CHANGED, "Argument updated"],
+        &["Edit arguments", ORIGINAL],
+    );
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &[CHANGED, "[modified]", "could not reach 127.0.0.1"],
+        &[ORIGINAL],
+    );
+    pty.send(b"\x1a");
+    pty.expect_screen(&[ORIGINAL], &[CHANGED]);
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
+fn applying_a_local_display_argument_changes_the_grid_only_after_run() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), r"\?");
+    pty.expect_screen(&[r" 1 |\? ", "Connection failed"], &[]);
+    pty.send(b"\x12"); // Use local help as the retained grid on this offline connection.
+    pty.expect_screen(
+        &["Results  Completed", "types: available", r"\d [pattern]"],
+        &["Row 1 of "],
+    );
+    pty.send(b"\x0b="); // New scratch tab; the retained result stays on screen.
+    pty.expect_screen(&["buffer-2.sql", "types: available"], &[r" 1 |\? "]);
+    pty.send(br"\x off");
+    pty.expect_screen(&[r" 1 |\x off "], &[]);
+    pty.choose_action("Edit psql arguments");
+    pty.expect_screen(&[r"\x setting", "Replace: off|"], &[]);
+    pty.send(b"on\r");
+    pty.expect_screen(
+        &[r" 1 |\x on ", "types: available", r"\d [pattern]"],
+        &["Edit arguments", "Row 1 of "],
+    );
+    pty.send(b"\x12"); // Only explicit Run changes the presentation of the same result.
+    pty.expect_screen_matching_at((120, 32), "the expanded help record after Run", |frame| {
+        frame.contains("Row 1 of ")
+            && frame.contains(r"\d [pattern]")
+            && frame
+                .lines()
+                .any(|line| line.contains("Command") && line.contains(r"> \d"))
+            && !frame.contains("types: available")
+    });
+    pty.quit();
+    assert_eq!(fs::read(root.path().join("fixture.sql")).unwrap(), br"\?");
+}
+
+#[test]
 fn remove_watch_keeps_caret_and_undoes_the_splice_before_typing() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::with_sql(root.path(), "SELECT (1 + 2) AS total;\n\\watch 3");

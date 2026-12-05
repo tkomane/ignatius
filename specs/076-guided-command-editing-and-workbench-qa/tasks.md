@@ -86,6 +86,10 @@
 - [x] T035 Discover and run local staged commands while disconnected.
   Verify the compact palette and remapped Run key, preserve the prior draft,
   and keep server-dependent commands and busy execution correctly gated.
+- [x] T036 Edit a psql directive's argument in a guided, validated prompt.
+  Exercise catalogue patterns, toggles, watch intervals, cancellation, undo,
+  redo, stale source refusal, compact terminal input and the Windows ConPTY
+  Apply and Undo journey.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -114,3 +118,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Exact Prepare matching verification](../../docs/status.md#exact-psql-command-matches-in-prepare-076-t033---5-december-2026)
 [Compact connection loss verification](../../docs/status.md#compact-terminal-recovery-after-connection-loss-076-t034---5-december-2026)
 [Offline Run discovery verification](../../docs/status.md#offline-run-discovery-for-local-psql-commands-076-t035---5-december-2026)
+[Guided argument editing verification](../../docs/status.md#guided-psql-argument-editing-076-t036---5-december-2026)

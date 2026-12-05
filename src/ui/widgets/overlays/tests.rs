@@ -242,7 +242,14 @@ fn plan_summary_and_detail_render_multi_span_semantic_tokens_preserving_words() 
     let prompt = NamePrompt::for_query("saved_query_1");
     let prompt_area = Rect::new(0, 0, 80, 10);
     let mut prompt_buf = Buffer::empty(prompt_area);
-    render_name_prompt(&prompt, &Keymap::new(), &pres, prompt_area, &mut prompt_buf);
+    render_name_prompt(
+        &prompt,
+        &Keymap::new(),
+        &pres,
+        prompt_area,
+        false,
+        &mut prompt_buf,
+    );
     let name_y = (0..10)
         .find(|&row| {
             (0..80)
@@ -3024,7 +3031,7 @@ fn compact_name_prompt_uses_complete_configured_keys_and_keeps_the_field() {
     ] {
         let keymap = Keymap::from_config(&BTreeMap::from([("dismiss".into(), spec)])).unwrap();
         let mut buf = Buffer::empty(area);
-        render_name_prompt(&prompt, &keymap, &pres, area, &mut buf);
+        render_name_prompt(&prompt, &keymap, &pres, area, false, &mut buf);
         let text = buffer_to_string(&buf);
         for expected in [
             "Rename buffer",
@@ -3056,7 +3063,7 @@ fn compact_name_prompt_uses_cancel_alias_only_when_the_route_is_bound() {
     let area = Rect::new(0, 0, 40, 8);
     let mut bound = Buffer::empty(area);
     let keymap = Keymap::from_config(&settings).unwrap();
-    render_name_prompt(&prompt, &keymap, &pres, area, &mut bound);
+    render_name_prompt(&prompt, &keymap, &pres, area, false, &mut bound);
     let frame = buffer_to_string(&bound);
     assert!(frame.contains("[Ctrl+C] Cancel"), "{frame}");
     assert!(!frame.contains("Esc"), "{frame}");
@@ -3064,7 +3071,7 @@ fn compact_name_prompt_uses_cancel_alias_only_when_the_route_is_bound() {
     settings.insert("cancel".into(), KeySpec::Many(Vec::new()));
     let mut unbound = Buffer::empty(area);
     let keymap = Keymap::from_config(&settings).unwrap();
-    render_name_prompt(&prompt, &keymap, &pres, area, &mut unbound);
+    render_name_prompt(&prompt, &keymap, &pres, area, false, &mut unbound);
     let frame = buffer_to_string(&unbound);
     assert!(frame.contains("Line: |"), "{frame}");
     assert!(frame.contains("[Enter] Jump"), "{frame}");
@@ -3078,9 +3085,154 @@ fn jump_to_line_prompt_renders_line_label_and_title() {
     let pres = presentation(ColorDepth::TrueColor);
     let area = Rect::new(0, 0, 80, 10);
     let mut buf = Buffer::empty(area);
-    render_name_prompt(&prompt, &Keymap::new(), &pres, area, &mut buf);
+    render_name_prompt(&prompt, &Keymap::new(), &pres, area, false, &mut buf);
     let text = buffer_to_string(&buf);
     assert!(text.contains("Jump to line"), "{text}");
     assert!(text.contains("Line:"), "{text}");
     assert!(text.contains("1-12, currently 2"), "{text}");
+}
+
+#[test]
+fn compact_psql_argument_prompt_shows_selection_and_configured_keys_without_mouse() {
+    use crate::config::schema::KeySpec;
+    use std::collections::BTreeMap;
+
+    let area = Rect::new(0, 0, 40, 8);
+    let keymap = Keymap::from_config(&BTreeMap::from([(
+        "dismiss".into(),
+        KeySpec::Many(vec!["ctrl+alt+shift+backspace".into(), "ctrl+e".into()]),
+    )]))
+    .unwrap();
+    let argument = crate::metacommand::editable_argument(r"\watch 15").unwrap();
+    let prompt = NamePrompt::for_psql_argument(&argument, Model::new(10).editor_submission(None));
+    for (depth, glyphs) in [
+        (ColorDepth::TrueColor, GlyphTier::Unicode),
+        (ColorDepth::Indexed256, GlyphTier::Unicode),
+        (ColorDepth::Basic16, GlyphTier::Ascii),
+        (ColorDepth::None, GlyphTier::Ascii),
+    ] {
+        let pres = Presentation::new(
+            Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth),
+            Glyphs::new(glyphs),
+            false,
+        );
+        let mut buf = Buffer::empty(area);
+        render_name_prompt(&prompt, &keymap, &pres, area, false, &mut buf);
+        let frame = buffer_to_string(&buf);
+        let cursor = input_cursor(&pres);
+        let field = format!("Replace: 15{cursor}");
+        for expected in [
+            "Edit arguments",
+            r"\watch interval",
+            &field,
+            prompt.note.as_str(),
+            "[Enter] Apply",
+            "[Ctrl+E] Cancel",
+        ] {
+            assert!(
+                frame.contains(expected),
+                "{depth:?} missing {expected}: {frame}"
+            );
+        }
+        assert!(!frame.contains("[Apply]"), "{depth:?}: {frame}");
+        assert!(!frame.contains("[Cancel]"), "{depth:?}: {frame}");
+        assert!(psql_argument_prompt_buttons(&prompt, &pres, area, false).is_none());
+        if depth == ColorDepth::None {
+            assert!(frame.is_ascii(), "{frame}");
+            assert!(
+                buf.content()
+                    .iter()
+                    .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
+            );
+        }
+    }
+    let pres = presentation(ColorDepth::None);
+    assert!(psql_argument_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 39, 8), true).is_none());
+    assert!(psql_argument_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 40, 7), true).is_none());
+    assert!(psql_argument_prompt_buttons(&NamePrompt::for_query(""), &pres, area, true).is_none());
+}
+
+#[test]
+fn compact_psql_argument_prompt_spells_out_an_invisible_literal() {
+    let area = Rect::new(0, 0, 40, 8);
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let text = "\\dt \u{200b}";
+    let argument = crate::metacommand::editable_argument(text).unwrap();
+    let prompt = NamePrompt::for_psql_argument(&argument, Model::new(10).editor_submission(None));
+    let mut buf = Buffer::empty(area);
+    render_name_prompt(&prompt, &Keymap::new(), &pres, area, false, &mut buf);
+    let frame = buffer_to_string(&buf);
+    assert!(frame.contains(r"Replace: \u{200b}|"), "{frame}");
+    assert_eq!(prompt.typed, "\u{200b}");
+}
+
+#[test]
+fn compact_psql_argument_error_keeps_the_field_tail_cursor_and_painted_buttons() {
+    let area = Rect::new(0, 0, 40, 8);
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let argument = crate::metacommand::editable_argument(r"\watch 15").unwrap();
+    let mut prompt =
+        NamePrompt::for_psql_argument(&argument, Model::new(10).editor_submission(None));
+    let modal = prompt_box(area, &pres, NAME_PROMPT_SIZE);
+    let mut initial = Buffer::empty(area);
+    render_name_prompt(&prompt, &Keymap::new(), &pres, area, true, &mut initial);
+    let initial_frame = buffer_to_string(&initial);
+    let field_row = initial_frame
+        .lines()
+        .position(|line| line.contains("Replace: 15|"))
+        .unwrap();
+    let (apply, cancel) = psql_argument_prompt_buttons(&prompt, &pres, area, true).unwrap();
+    assert_eq!(apply.y, modal.bottom() - 2);
+    assert_eq!(apply.y, cancel.y);
+    assert_eq!((apply.height, cancel.height), (1, 1));
+    assert_eq!(apply.right() + 1, cancel.x);
+    for value in [
+        format!("{}_west", "ｶﾞ".repeat(45)),
+        "password=demo_fixture \u{1b}end".to_owned(),
+    ] {
+        let message = argument.replacement(&value).unwrap_err();
+        prompt.typed = value;
+        let NamePurpose::EditPsqlArguments {
+            replace_on_input,
+            error,
+            ..
+        } = &mut prompt.purpose
+        else {
+            unreachable!();
+        };
+        *replace_on_input = false;
+        *error = Some(message);
+        let mut buf = Buffer::empty(area);
+        render_name_prompt(&prompt, &Keymap::new(), &pres, area, true, &mut buf);
+        let frame = buffer_to_string(&buf);
+        let lines: Vec<_> = frame.lines().collect();
+        let field = lines[field_row];
+        assert!(field.contains("Value: "), "{frame}");
+        if prompt.typed.ends_with("_west") {
+            assert!(field.contains("ｶﾞ") && field.contains("_west|"), "{frame}");
+        } else {
+            assert!(field.contains(r"[redacted] \x1Bend|"), "{frame}");
+            assert!(!frame.contains("demo_fixture"), "{frame}");
+        }
+        assert!(lines[field_row + 1].contains(message), "{frame}");
+        assert!(!frame.contains(&prompt.note), "{frame}");
+        for (rect, label) in [(apply, "[Apply]"), (cancel, "[Cancel]")] {
+            let painted: String = (rect.x..rect.right())
+                .map(|x| buf[(x, rect.y)].symbol())
+                .collect();
+            assert_eq!(painted, label, "{frame}");
+        }
+        assert!(
+            lines[usize::from(modal.bottom() - 1)].contains("[Enter] Apply"),
+            "{frame}"
+        );
+    }
 }

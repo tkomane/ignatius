@@ -5746,6 +5746,211 @@ fn preparing_psql_prioritizes_the_exact_directive_and_keeps_append_first() {
 }
 
 #[test]
+fn guided_argument_edit_preserves_the_watch_and_exact_draft_history() {
+    let original = "SELECT 'literal \\watch';\r\n\\watch\t2;\r\n";
+    let edited = "SELECT 'literal \\watch';\r\n\\watch\t15;\r\n";
+    let argument = original.find("2;").unwrap();
+    for (caret, updated_caret) in [
+        (3, 3),
+        (argument, argument + 2),
+        (original.len(), edited.len()),
+    ] {
+        let mut model = connected();
+        model.editor.set_text(original);
+        model.editor.set_cursor(caret);
+        model.sync_active_buffer_from_editor();
+        model.watch = Some(crate::app::model::WatchState {
+            sql: "SELECT 'already watching';".to_owned(),
+            interval_secs: 7,
+            iteration: 3,
+        });
+
+        assert!(update(&mut model, Message::Action(Action::EditPsqlArguments)).is_empty());
+        assert_eq!(model.name_prompt.as_ref().unwrap().typed, "2");
+        assert!(update(&mut model, Message::Pasted("15".to_owned())).is_empty());
+        assert_eq!(model.name_prompt.as_ref().unwrap().typed, "15");
+        assert_eq!(model.editor.text(), original);
+        assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+        assert!(model.name_prompt.is_none());
+        assert_eq!(model.editor.text(), edited);
+        assert_eq!(model.editor.cursor(), updated_caret);
+        assert!(model.last_execution.is_none());
+        let watch = model.watch.as_ref().unwrap();
+        assert_eq!(watch.sql, "SELECT 'already watching';");
+        assert_eq!(watch.interval_secs, 7);
+        assert_eq!(watch.iteration, 3);
+
+        update(&mut model, Message::Action(Action::Undo));
+        assert_eq!(model.editor.text(), original);
+        assert_eq!(model.editor.cursor(), caret);
+        update(&mut model, Message::Action(Action::Redo));
+        assert_eq!(model.editor.text(), edited);
+        assert_eq!(model.editor.cursor(), updated_caret);
+    }
+}
+
+#[test]
+fn guided_arguments_require_a_visible_current_review_and_keep_invalid_input() {
+    use crate::app::model::NamePurpose;
+
+    let mut model = connected();
+    model.editor.set_text(r"\watch 2;");
+    update(&mut model, Message::Action(Action::EditPsqlArguments));
+    update(&mut model, Message::Pasted("8\nSELECT 1".to_owned()));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "2");
+    assert!(matches!(
+        model.name_prompt.as_ref().unwrap().purpose,
+        NamePurpose::EditPsqlArguments {
+            replace_on_input: true,
+            error: Some("Use one line without controls"),
+            ..
+        }
+    ));
+    update(&mut model, Message::Action(Action::Insert('0')));
+    update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "0");
+    assert!(matches!(
+        model.name_prompt.as_ref().unwrap().purpose,
+        NamePurpose::EditPsqlArguments {
+            error: Some("Enter 1-3600 seconds or clear"),
+            ..
+        }
+    ));
+    assert_eq!(model.editor.text(), r"\watch 2;");
+    update(&mut model, Message::Action(Action::Backspace));
+    update(&mut model, Message::Action(Action::Insert('8')));
+    let oversized = "1".repeat(crate::app::editor::PASTE_LIMIT_BYTES + 1);
+    update(&mut model, Message::Pasted(oversized.clone()));
+    let prompt = model.name_prompt.as_ref().unwrap();
+    assert_eq!(prompt.typed, "8");
+    assert!(matches!(
+        prompt.purpose,
+        NamePurpose::EditPsqlArguments {
+            error: Some("Paste is too large"),
+            ..
+        }
+    ));
+    update(&mut model, Message::Action(Action::Insert('9')));
+    update(&mut model, Message::Action(Action::Backspace));
+    update(&mut model, Message::Resized(36, 7));
+    update(&mut model, Message::Action(Action::Backspace));
+    update(&mut model, Message::Pasted("2".to_owned()));
+    update(&mut model, Message::Pasted(oversized));
+    assert!(model.paste_notice.is_none());
+    assert!(matches!(
+        model.name_prompt.as_ref().unwrap().purpose,
+        NamePurpose::EditPsqlArguments { error: None, .. }
+    ));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "8");
+    assert_eq!(model.editor.text(), r"\watch 2;");
+
+    let apply = Message::InputAtSize {
+        action: Action::Activate,
+        columns: 40,
+        rows: 8,
+    };
+    assert!(update(&mut model, apply.clone()).is_empty());
+    assert_eq!(model.size, (40, 8));
+    assert_eq!(model.editor.text(), r"\watch 2;");
+    assert!(update(&mut model, apply).is_empty());
+    assert_eq!(model.editor.text(), r"\watch 8;");
+    assert!(model.last_execution.is_none());
+}
+
+#[test]
+fn guided_argument_noop_cancel_and_stale_apply_preserve_the_editor() {
+    let mut model = connected();
+    model.editor.set_text(r#"\dt "public"."Quarterly Sales";"#);
+    model.editor.set_cursor(5);
+    let original = model.editor.clone();
+    update(&mut model, Message::Action(Action::EditPsqlArguments));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor, original);
+    assert!(model.name_prompt.is_none());
+
+    update(&mut model, Message::Action(Action::EditPsqlArguments));
+    update(&mut model, Message::Pasted("public.customers".to_owned()));
+    update(&mut model, Message::Action(Action::Cancel));
+    assert_eq!(model.editor, original);
+
+    update(&mut model, Message::Action(Action::EditPsqlArguments));
+    update(&mut model, Message::Pasted("public.customers".to_owned()));
+    model.editor.set_text(r"\dt public.orders");
+    let newer = model.editor.clone();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor, newer);
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Editor changed. Reopen Edit psql arguments.")
+    );
+}
+
+#[test]
+fn guided_argument_rejects_a_late_saved_query_tab_with_the_same_revision() {
+    let mut model = connected();
+    model.editor.set_text(r"\dt public.original");
+    model.editor.restore_modified(true);
+    let original = model.editor.clone();
+    let source = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::EditPsqlArguments));
+    update(&mut model, Message::Pasted("public.replacement".to_owned()));
+    update(
+        &mut model,
+        Message::QueryLoaded {
+            name: "loaded".into(),
+            source,
+            result: Box::new(Ok(r"\dt public.loaded".into())),
+        },
+    );
+    let loaded = model.editor.clone();
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(loaded.revision(), original.revision());
+    assert_ne!(model.editor_submission(None), source);
+    assert!(model.name_prompt.is_some());
+
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor, loaded);
+    assert_eq!(model.buffers.buffers[0].editor, original);
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Editor changed. Reopen Edit psql arguments.")
+    );
+}
+
+#[test]
+fn guided_argument_palette_follows_the_current_directive() {
+    use crate::app::palette::PaletteCommand;
+
+    let mut model = connected();
+    for (draft, editable) in [
+        (r"\dt", true),
+        (r"\timing off", true),
+        ("SELECT 1;\n\\watch", true),
+        (r"\watch stop", false),
+        (r"\conninfo", false),
+        (r"\?", false),
+        (r"SELECT '\watch'", false),
+    ] {
+        model.editor.set_text(draft);
+        update(&mut model, Message::Action(Action::OpenPalette));
+        let palette = model.palette.as_mut().unwrap();
+        palette.query = "Edit psql arguments".to_owned();
+        assert_eq!(
+            palette
+                .matches()
+                .iter()
+                .any(|entry| { entry.command == PaletteCommand::Run(Action::EditPsqlArguments) }),
+            editable,
+            "{draft}"
+        );
+        update(&mut model, Message::Action(Action::Dismiss));
+    }
+}
+
+#[test]
 fn preparing_psql_keeps_the_destinations_searchable() {
     use crate::app::palette::{PaletteCommand, PsqlEdit};
 

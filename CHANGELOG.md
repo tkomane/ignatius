@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Add guided editing for catalogue patterns, display toggles and watch
+  intervals. Apply makes one undoable draft edit.
 - Keep Run available in the command palette for local psql commands while
   disconnected. Report the staged draft when the selected command needs a
   connection.
