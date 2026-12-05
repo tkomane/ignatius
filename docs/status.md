@@ -4,6 +4,23 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Saved-query Open checks the reviewed version (`076` T042) - 5 December 2026
+
+- On `a37c84d`, a macOS PTY opened replacement bytes written after the
+  original preview had already been painted.
+- The Open picker now carries the resolved path and raw file version from
+  its listing. A changed or missing file leaves the draft and caret in
+  place and asks the user to reopen the picker. An unreadable listing
+  cannot issue a load.
+- Focused checks covered uppercase extensions, CRLF bytes, same-length
+  changes, wrong paths and unreadable listings. A macOS 27.2.1 arm64 PTY
+  replayed a same-length edit with the original modification time at
+  40x8, then reopened the new version in a separate tab and restored
+  the terminal on quit.
+- The full locked verifier passed 2,850 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security
+  gates passed.
+
 ## Crash recovery after a confirmed checkpoint (`043` T015) - 5 December 2026
 
 - A busy macOS run of the previous contract found the untouched starter

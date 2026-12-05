@@ -9739,6 +9739,12 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             let reviewed_psql_target = palette.psql_scratch_target;
+            let reviewed_open = match chosen.as_ref().map(|entry| &entry.command) {
+                Some(PaletteCommand::Open(name)) => palette
+                    .listed_saved_query(name)
+                    .and_then(|query| query.version.map(|version| (query.path.clone(), version))),
+                _ => None,
+            };
             model.palette = None;
             let had_help = model.help_open;
             let had_notice_details = model.notice_details.is_some();
@@ -9783,11 +9789,26 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     begin_export_format(model, format)
                 }
                 Some(crate::app::palette::PaletteCommand::Open(name)) => {
+                    let Some((path, version)) = reviewed_open else {
+                        model.error = Some(
+                            crate::diagnostics::Diagnostic::new(
+                                crate::diagnostics::DiagnosticKind::Usage,
+                                "Could not verify the saved query.",
+                                "opening a saved query",
+                            )
+                            .next_action(
+                                "check that the file can be read, then reopen Saved Queries",
+                            ),
+                        );
+                        return Vec::new();
+                    };
                     if had_help || had_notice_details {
                         reveal_palette_editor(model);
                     }
                     vec![Effect::LoadQuery {
                         name,
+                        path,
+                        version,
                         source: model.editor_submission(None),
                     }]
                 }

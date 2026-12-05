@@ -5030,16 +5030,29 @@ fn a_late_open_cannot_save_a_different_tab_under_the_old_name() {
             tags: Vec::new(),
             description: None,
             path: "/tmp/audit/monthly.sql".into(),
-            version: None,
+            version: Some(crate::platform::FileVersion::from_bytes(b"SELECT 2;")),
             summary: "SELECT 2;".into(),
             preview: "SELECT 2;".into(),
         }],
     );
     let open_effects = update(&mut model, Message::Action(Action::Activate));
-    let [Effect::LoadQuery { name, source }] = open_effects.as_slice() else {
+    let [
+        Effect::LoadQuery {
+            name,
+            path,
+            version,
+            source,
+        },
+    ] = open_effects.as_slice()
+    else {
         panic!("expected one saved query load, got {open_effects:?}");
     };
     assert_eq!(name, "audit/monthly");
+    assert_eq!(path, std::path::Path::new("/tmp/audit/monthly.sql"));
+    assert_eq!(
+        *version,
+        crate::platform::FileVersion::from_bytes(b"SELECT 2;")
+    );
 
     update(&mut model, Message::Action(Action::SaveQuery));
     assert_eq!(model.name_prompt.as_ref().unwrap().typed, "billing/monthly");
@@ -5048,7 +5061,7 @@ fn a_late_open_cannot_save_a_different_tab_under_the_old_name() {
         Message::QueryLoaded {
             name: name.clone(),
             source: *source,
-            result: Box::new(Ok("SELECT 2;".into())),
+            result: Box::new(Ok(Some("SELECT 2;".into()))),
         },
     );
     assert_ne!(model.buffers.active_buffer().id, billing_id);
@@ -5112,7 +5125,7 @@ fn a_late_open_cannot_save_a_replaced_revision_of_the_same_tab() {
         Message::QueryLoaded {
             name: "audit/monthly".into(),
             source,
-            result: Box::new(Ok("SELECT 2;".into())),
+            result: Box::new(Ok(Some("SELECT 2;".into()))),
         },
     );
     assert_eq!(model.buffers.active_buffer().id, buffer_id);
@@ -5139,7 +5152,9 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
                 tags: Vec::new(),
                 description: None,
                 path: "/tmp/monthly-revenue.sql".into(),
-                version: None,
+                version: Some(crate::platform::FileVersion::from_bytes(
+                    b"SELECT sum(total) FROM orders;",
+                )),
                 summary: "SELECT sum(total) FROM orders;".into(),
                 preview: "SELECT sum(total) FROM orders;".into(),
             },
@@ -5174,7 +5189,7 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
         Message::QueryLoaded {
             name: "monthly-revenue".into(),
             source,
-            result: Box::new(Ok("SELECT sum(total) FROM orders;\n".to_owned())),
+            result: Box::new(Ok(Some("SELECT sum(total) FROM orders;\n".to_owned()))),
         },
     );
     assert_eq!(
@@ -5206,7 +5221,9 @@ fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
                 tags: vec!["finance".into(), "monthly".into()],
                 description: Some("Monthly gross revenue".into()),
                 path: "/tmp/billing/monthly-revenue.sql".into(),
-                version: None,
+                version: Some(crate::platform::FileVersion::from_bytes(
+                    b"SELECT sum(total) FROM orders;",
+                )),
                 summary: "SELECT sum(total)".into(),
                 preview: "SELECT sum(total)\nFROM orders;".into(),
             },
@@ -5244,6 +5261,35 @@ fn saved_query_collections_and_tags_filter_and_preview_in_palette() {
         effects.as_slice(),
         [Effect::LoadQuery { name, .. }] if name == "billing/monthly-revenue"
     ));
+}
+
+#[test]
+fn saved_query_open_refuses_a_listing_without_readable_file_bytes() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    model.editor.set_cursor(4);
+    let draft = model.editor.clone();
+    update(&mut model, Message::Action(Action::OpenQuery));
+    complete_saved_query_listing(
+        &mut model,
+        vec![crate::queries::SavedQuery {
+            name: "unreadable".into(),
+            collection: None,
+            tags: Vec::new(),
+            description: None,
+            path: "/tmp/unreadable.sql".into(),
+            version: None,
+            summary: "could not be read".into(),
+            preview: String::new(),
+        }],
+    );
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor, draft);
+    assert_eq!(model.buffers.count(), 1);
+    assert_eq!(
+        model.error.as_ref().unwrap().headline,
+        "Could not verify the saved query."
+    );
 }
 
 #[test]
@@ -5348,7 +5394,7 @@ fn saved_query_load_keeps_dirty_tabs_and_ignores_a_stale_revision() {
         Message::QueryLoaded {
             name: "loaded".into(),
             source,
-            result: Box::new(Ok("SELECT 2;".into())),
+            result: Box::new(Ok(Some("SELECT 2;".into()))),
         },
     );
     assert_eq!(model.buffers.count(), 2);
@@ -5367,7 +5413,7 @@ fn saved_query_load_keeps_dirty_tabs_and_ignores_a_stale_revision() {
         Message::QueryLoaded {
             name: "stale".into(),
             source,
-            result: Box::new(Ok("SELECT 3;".into())),
+            result: Box::new(Ok(Some("SELECT 3;".into()))),
         },
     );
     assert_eq!(model.buffers.count(), 2);
@@ -5754,7 +5800,7 @@ fn preparing_psql_requires_a_new_preview_when_an_empty_saved_query_loads() {
         Message::QueryLoaded {
             name: "empty query".to_owned(),
             source,
-            result: Box::new(Ok(String::new())),
+            result: Box::new(Ok(Some(String::new()))),
         },
     );
     assert_eq!(model.editor_submission(None), source);
@@ -5912,7 +5958,7 @@ fn prepare_arguments_rechecks_the_source_and_scratch_destination_on_stage() {
             Message::QueryLoaded {
                 name: "late saved query".to_owned(),
                 source,
-                result: Box::new(Ok(loaded.to_owned())),
+                result: Box::new(Ok(Some(loaded.to_owned()))),
             },
         );
         assert_eq!(model.editor_submission(None) == source, same_source);
@@ -6246,7 +6292,7 @@ fn guided_argument_rejects_a_late_saved_query_tab_with_the_same_revision() {
         Message::QueryLoaded {
             name: "loaded".into(),
             source,
-            result: Box::new(Ok(r"\dt public.loaded".into())),
+            result: Box::new(Ok(Some(r"\dt public.loaded".into()))),
         },
     );
     let loaded = model.editor.clone();
@@ -6668,7 +6714,7 @@ fn a_changed_editor_withholds_the_guided_removal_key_and_refuses_removal() {
         Message::QueryLoaded {
             name: "replacement".to_owned(),
             source,
-            result: Box::new(Ok("SELECT 7;".to_owned())),
+            result: Box::new(Ok(Some("SELECT 7;".to_owned()))),
         },
     );
     let stale = guided_psql_frame(&model);
@@ -10298,7 +10344,7 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
                 tags: Vec::new(),
                 description: None,
                 path: "/unused/synthetic.sql".into(),
-                version: None,
+                version: Some(crate::platform::FileVersion::from_bytes(b"SELECT 77")),
                 summary: "SELECT 77".into(),
                 preview: "SELECT 77".into(),
             }],
@@ -10323,7 +10369,7 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
             Message::QueryLoaded {
                 name: "synthetic-saved".into(),
                 source,
-                result: Box::new(Ok("SELECT 77".into())),
+                result: Box::new(Ok(Some("SELECT 77".into()))),
             },
         );
         assert_eq!(model.editor.text(), "SELECT 77");
@@ -10365,7 +10411,7 @@ fn notice_reader_empty_or_cancelled_palette_preserves_snapshot_and_baseline_open
             tags: Vec::new(),
             description: None,
             path: "/unused/synthetic.sql".into(),
-            version: None,
+            version: Some(crate::platform::FileVersion::from_bytes(b"SELECT 77")),
             summary: "SELECT 77".into(),
             preview: "SELECT 77".into(),
         }],

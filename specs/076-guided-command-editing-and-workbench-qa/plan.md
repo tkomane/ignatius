@@ -163,6 +163,14 @@
    transient notice, leaving query results and diagnostics available. Keep the
    notice visible at the minimum usable viewport. Failures that require
    recovery inspection carry both paths in the diagnostic details.
+   Pass the selected saved query's listed path and content version through
+   the Open effect. Read the exact bounded bytes once and verify them before
+   handing their decoded SQL to the existing editor identity check. Show a
+   transient notice for a stale Open so the connection and results remain in
+   view. Preserve
+   exact case, doubled extensions, the offline inspection command and the
+   existing removal path. Exercise update and deletion after listing, a
+   same-length external edit, and a successful fresh Open through a real PTY.
    Preserve the query size limit, readable non-UTF-8 entries and the existing
    snippet format.
    Wrap the exact filename in each removal review. A viewport without room

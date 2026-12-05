@@ -189,6 +189,49 @@ fn a_query_is_saved_as_an_ordinary_sql_file_and_read_back() {
 }
 
 #[test]
+fn reviewed_load_keeps_the_listed_bytes_and_supports_exact_names() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let path = library
+        .save("billing/report.SQL", "SELECT 1;\r\n")
+        .expect("save");
+    let listed = library.list().expect("list");
+    let reviewed = listed.first().expect("listed query");
+    let version = reviewed.version.expect("listed version");
+    assert_eq!(reviewed.path, path);
+    assert_eq!(
+        library
+            .load_reviewed(&reviewed.name, &reviewed.path, version)
+            .expect("reviewed load")
+            .as_deref(),
+        Some("SELECT 1;\r\n")
+    );
+}
+
+#[test]
+fn reviewed_load_rejects_same_length_replacements_and_wrong_paths() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let path = library.save("report", "SELECT 1;\n").expect("save");
+    let reviewed = library.list().expect("list").pop().expect("entry");
+    let version = reviewed.version.expect("listed version");
+    std::fs::write(&path, "SELECT 2;\n").expect("replace with same length");
+    let changed = library
+        .load_reviewed(&reviewed.name, &reviewed.path, version)
+        .expect("compare replacement");
+    assert_eq!(changed, None);
+    std::fs::remove_file(&path).expect("remove reviewed file");
+    let absent = library
+        .load_reviewed(&reviewed.name, &reviewed.path, version)
+        .expect("inspect missing file");
+    assert_eq!(absent, None);
+    let wrong = library
+        .load_reviewed(&reviewed.name, &path.with_file_name("other.sql"), version)
+        .expect("compare path");
+    assert_eq!(wrong, None);
+}
+
+#[test]
 fn single_level_collection_queries_save_load_and_list_cleanly() {
     let dir = tempfile::tempdir().expect("temp dir");
     let library = library(&dir);

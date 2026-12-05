@@ -177,6 +177,31 @@ impl Library {
         read_bounded_query_file(&path)
     }
 
+    /// Reads the exact regular file that supplied a saved-query review.
+    /// Returns `None` when the reviewed path or bytes have changed.
+    pub(crate) fn load_reviewed(
+        &self,
+        name: &str,
+        reviewed_path: &Path,
+        version: FileVersion,
+    ) -> Result<Option<String>, Diagnostic> {
+        let (collection, path) = self.resolve_target(name)?;
+        if path.as_os_str() != reviewed_path.as_os_str() {
+            return Ok(None);
+        }
+        if let Some(col) = collection {
+            self.check_collection_dir(&self.directory.join(col))?;
+        }
+        if !self.check_entry(&path)? {
+            return Ok(None);
+        }
+        let bytes = read_bounded_query_file_bytes(&path)?;
+        if FileVersion::from_bytes(&bytes) != version {
+            return Ok(None);
+        }
+        decode_query_bytes(bytes, &path).map(Some)
+    }
+
     /// Moves the exact reviewed regular file to its `.removed` sibling.
     ///
     /// The source must still match the reviewed version. The sibling keeps the
@@ -510,6 +535,12 @@ fn refuse_name<T>(name: &str, reason: &str) -> Result<T, Diagnostic> {
 }
 
 fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
+    let bytes = read_bounded_query_file_bytes(path)?;
+    decode_query_bytes(bytes, path)
+}
+
+fn read_bounded_query_file_bytes(path: &Path) -> Result<Vec<u8>, Diagnostic> {
+    const ATTEMPTED: &str = "opening a saved query";
     let metadata = std::fs::symlink_metadata(path).map_err(|err| read_failure(path, &err))?;
     if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
         return Err(Diagnostic::new(
@@ -521,11 +552,7 @@ fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
         .technical("Path", path.display().to_string()));
     }
     if metadata.len() > MAX_QUERY_FILE_BYTES {
-        return Err(oversized_query_diagnostic(
-            path,
-            metadata.len(),
-            "opening a saved query",
-        ));
+        return Err(oversized_query_diagnostic(path, metadata.len(), ATTEMPTED));
     }
 
     let file = crate::platform::open_regular_file(path).map_err(|err| read_failure(path, &err))?;
@@ -539,10 +566,14 @@ fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {
         return Err(oversized_query_diagnostic(
             path,
             bytes.len() as u64,
-            "opening a saved query",
+            ATTEMPTED,
         ));
     }
 
+    Ok(bytes)
+}
+
+fn decode_query_bytes(bytes: Vec<u8>, path: &Path) -> Result<String, Diagnostic> {
     String::from_utf8(bytes).map_err(|err| {
         Diagnostic::new(
             DiagnosticKind::Usage,

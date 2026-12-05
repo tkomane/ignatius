@@ -1786,6 +1786,91 @@ fn compact_saved_query_picker_distinguishes_names_before_opening() {
 }
 
 #[test]
+fn saved_query_open_refuses_changed_preview_and_loads_a_fresh_listing() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\nreduced-motion = true\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const ORIGINAL: &str = "SELECT 1 AS draft;";
+    const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
+    const DRAFT_ROW: &str = "| 1 |/* draft */ SELECT 1 AS draft;";
+    const CARET: &str = "line 1, column 13";
+    const OLD_SQL: &str = "SELECT 7 AS old_review;";
+    const NEW_SQL: &str = "SELECT 8 AS new_review;";
+    const NAME: &str = "ops/reviewed";
+    const PREVIEW: &str = "Query: ops/reviewed";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), ORIGINAL, CONFIG);
+    let collection = root.path().join("config/queries/ops");
+    fs::create_dir_all(&collection).unwrap();
+    let saved = collection.join("reviewed.sql");
+    fs::write(&saved, format!("{OLD_SQL}\r\n")).unwrap();
+
+    pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+    pty.send(b"\x1b[1;5H/* draft */ "); // Ctrl+Home, then edit the original file-backed draft.
+    pty.expect_screen(&[DRAFT, CARET, "[modified]"], &[]);
+    pty.send(b"\x0bo"); // Ctrl+K then o, open the saved-query list.
+    pty.expect_screen(&["Saved queries", NAME], &[]);
+    pty.send(NAME.as_bytes());
+    pty.expect_screen(
+        &["Saved queries", "> ops/reviewed|", PREVIEW, OLD_SQL],
+        &[NEW_SQL],
+    );
+
+    let replacement = format!("{NEW_SQL}\r\n");
+    replace_fixture_preserving_metadata(&saved, replacement.as_bytes());
+    pty.resize("40", "8");
+    // The complete compact frame still offers the same name, now without SQL
+    // preview. A previous wide frame cannot satisfy the compact title and row.
+    pty.expect_screen_at(
+        COMPACT,
+        &[
+            "Saved queries  Enter opens it",
+            "> ops/reviewed|",
+            "1 match",
+            "Esc Close",
+        ],
+        &[PREVIEW, NEW_SQL],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        COMPACT,
+        &["File changed. Reopen.", DRAFT_ROW, CARET],
+        &["Saved queries", OLD_SQL, NEW_SQL],
+    );
+    assert_eq!(fs::read(&saved).unwrap(), replacement.as_bytes());
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
+
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &["could not reach 127.0.0.1", DRAFT, CARET, "[modified]"],
+        &["buffer-2.sql"],
+    );
+    pty.send(b"\x0bo");
+    pty.expect_screen(&["Saved queries", NAME], &[]);
+    pty.send(NAME.as_bytes());
+    pty.expect_screen(
+        &["Saved queries", "> ops/reviewed|", PREVIEW, NEW_SQL],
+        &[OLD_SQL],
+    );
+    pty.send(b"\r");
+    pty.expect_screen(
+        &["buffer-2.sql", &format!(" 1 |{NEW_SQL}")],
+        &["Saved queries", "File changed.", OLD_SQL, DRAFT],
+    );
+    pty.send(b"\x0b{"); // Ctrl+K then { returns to the original file-backed draft.
+    pty.expect_screen(&["fixture.sql", DRAFT, CARET, "[modified]"], &[NEW_SQL]);
+    pty.quit_with_mouse(false);
+    assert_eq!(fs::read(&saved).unwrap(), replacement.as_bytes());
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
+}
+
+#[test]
 fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
     const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
     const COMPACT: (usize, usize) = (40, 8);
