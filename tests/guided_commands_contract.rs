@@ -1871,6 +1871,137 @@ fn saved_query_open_refuses_changed_preview_and_loads_a_fresh_listing() {
 }
 
 #[test]
+fn compact_save_can_edit_a_colliding_name_then_explicitly_replace() {
+    const COMPACT: (usize, usize) = (40, 8);
+    const ORIGINAL: &str = "SELECT 1 AS draft;";
+    const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
+    const DRAFT_ROW: &str = "| 1 |/* draft */ SELECT 1 AS draft;";
+    const CARET: &str = "line 1, column 13";
+    const PREVIOUS: &[u8] = b"SELECT 2 AS existing_monthly;\r\n";
+    const CHANGED: &[u8] = b"SELECT 3 AS external_monthly;\r\n";
+    const SAVE: &str = "Save the buffer as";
+    const REVIEW: &str = "Replace saved query";
+    const FILE: &str = "Selected file  ops/monthly.sql";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        ORIGINAL,
+        "[ui]\ncompletion = false\nreduced-motion = true\n",
+    );
+    let collection = root.path().join("config/queries/ops");
+    fs::create_dir_all(&collection).unwrap();
+    let saved = collection.join("monthly.sql");
+    let alternate = collection.join("monthly2.sql");
+    let written = format!("{DRAFT}\n");
+    fs::write(&saved, PREVIOUS).unwrap();
+
+    pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+    pty.send(b"\x1b[1;5H/* draft */ "); // Ctrl+Home, then edit the original file-backed draft.
+    pty.expect_screen(&[DRAFT, CARET, "[modified]"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(COMPACT, &["[Menu]", DRAFT_ROW, CARET], &[]);
+
+    pty.send(b"\x0bw"); // Ctrl+K then w, Save the active buffer.
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: |", "[Save]"], &[]);
+    pty.send(b"ops/monthly");
+    let prompt = pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/monthly|", "[Save]"], &[]);
+    assert_eq!(fs::read(&saved).unwrap(), PREVIOUS);
+    mouse_click(&mut pty, &prompt, "[Save]");
+    pty.expect_screen_at(
+        COMPACT,
+        &[
+            REVIEW,
+            "This file already exists.",
+            FILE,
+            "[Enter] Edit name",
+        ],
+        &[SAVE, "[Enter] Replace"],
+    );
+    assert_eq!(fs::read(&saved).unwrap(), PREVIOUS);
+    assert!(!alternate.exists());
+
+    pty.send(b"\r"); // The default choice returns to the occupied name unchanged.
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/monthly|", "[Save]"], &[REVIEW]);
+    assert_eq!(fs::read(&saved).unwrap(), PREVIOUS);
+    pty.send(b"2");
+    let prompt = pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/monthly2|", "[Save]"], &[REVIEW]);
+    mouse_click(&mut pty, &prompt, "[Save]");
+    pty.expect_screen_matching_at(COMPACT, "the alternate save and original draft", |frame| {
+        frame.contains(DRAFT_ROW)
+            && frame.contains(CARET)
+            && !frame.contains(SAVE)
+            && !frame.contains(REVIEW)
+            && fs::read(&alternate).is_ok_and(|bytes| bytes == written.as_bytes())
+    });
+    assert_eq!(fs::read(&saved).unwrap(), PREVIOUS);
+
+    pty.send(b"\x0bw");
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/monthly2|"], &[]);
+    pty.send(b"\x7f");
+    let prompt = pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/monthly|", "[Save]"], &[]);
+    mouse_click(&mut pty, &prompt, "[Save]");
+    pty.expect_screen_at(COMPACT, &[REVIEW, FILE, "[Enter] Edit name"], &[SAVE]);
+    pty.send(b"\x1b[B"); // Down selects Replace without confirming it.
+    pty.expect_screen_at(COMPACT, &[REVIEW, FILE, "[Enter] Replace"], &[]);
+    assert_eq!(fs::read(&saved).unwrap(), PREVIOUS);
+    assert_eq!(PREVIOUS.len(), CHANGED.len());
+    let mtime = fs::metadata(&saved).unwrap().modified().unwrap();
+    let mut writer = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&saved)
+        .unwrap();
+    writer.write_all(CHANGED).unwrap();
+    writer.set_modified(mtime).unwrap();
+    drop(writer);
+    assert_eq!(fs::metadata(&saved).unwrap().modified().unwrap(), mtime);
+
+    pty.send(b"\r");
+    let retry = pty.expect_screen_at(
+        COMPACT,
+        &[
+            SAVE,
+            "Name: ops/monthly|",
+            "File changed. Review save again.",
+            "[Save]",
+        ],
+        &[REVIEW],
+    );
+    assert_eq!(fs::read(&saved).unwrap(), CHANGED);
+    mouse_click(&mut pty, &retry, "[Save]");
+    pty.expect_screen_at(COMPACT, &[REVIEW, FILE, "[Enter] Edit name"], &[SAVE]);
+    pty.send(b"\x1b[B");
+    let replace = pty.expect_screen_at(COMPACT, &[REVIEW, FILE, "[Enter] Replace"], &[]);
+    assert_eq!(fs::read(&saved).unwrap(), CHANGED);
+    mouse_accept(&mut pty, &replace, "[Enter] Replace");
+    pty.expect_screen_matching_at(
+        COMPACT,
+        "the confirmed replacement and original draft",
+        |frame| {
+            frame.contains(DRAFT_ROW)
+                && frame.contains(CARET)
+                && !frame.contains(SAVE)
+                && !frame.contains(REVIEW)
+                && fs::read(&saved).is_ok_and(|bytes| bytes == written.as_bytes())
+        },
+    );
+
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &["Save default ops/monthly", DRAFT, CARET],
+        &["buffer-2.sql", "[modified]"],
+    );
+    pty.quit();
+    assert_eq!(fs::read(&saved).unwrap(), written.as_bytes());
+    assert_eq!(fs::read(&alternate).unwrap(), written.as_bytes());
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
+}
+
+#[test]
 fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
     const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
     const COMPACT: (usize, usize) = (40, 8);

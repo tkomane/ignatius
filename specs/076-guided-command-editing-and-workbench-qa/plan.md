@@ -171,6 +171,23 @@
    exact case, doubled extensions, the offline inspection command and the
    existing removal path. Exercise update and deletion after listing, a
    same-length external edit, and a successful fresh Open through a real PTY.
+   Save new names exclusively. Keep the resolved path and raw-byte version
+   on the originating tab after a checked load or acknowledged Save, and
+   attach the actual version including the normalized final newline. A Save
+   collision returns a review only to the input owner that requested it.
+   The review shares saved-file filename layout and uses Edit name, Replace
+   and Close. Bind Replace to current editor source and reviewed target.
+   Stage and sync replacement bytes before holding the prior name. Verify
+   the held bytes, publish without replacement, and restore without clobber
+   if publication fails. Report the recovery path if restoration or cleanup
+   fails. The target can be vacant between the two moves, and a process
+   interruption can leave a same-directory hold. Test
+   same-name and different-name paths, changed and competing destinations,
+   interrupted review input, long names, and 40x8 keyboard and pointer Save.
+   Ignore clipboard paste in the confirmation. Offer Edit name and Close
+   when redaction hides the filename. Preserve Win32 attributes
+   during no-replace moves and refuse reviewed writes to read-only targets
+   on Windows. Replay Edit name and Replace in the existing ConPTY driver.
    Preserve the query size limit, readable non-UTF-8 entries and the existing
    snippet format.
    Wrap the exact filename in each removal review. A viewport without room

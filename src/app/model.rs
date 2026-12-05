@@ -2885,6 +2885,8 @@ pub enum NamePurpose {
     SaveQuery {
         /// Editor tab and revision reviewed when the name prompt opened.
         source: SubmissionSource,
+        /// Identifies a write or destination check still in progress.
+        request: Option<u64>,
     },
     /// Writing the rows on screen to a file.
     ExportRows,
@@ -3026,14 +3028,32 @@ impl NamePrompt {
         matches!(self.purpose, NamePurpose::EditPsqlArguments { .. })
     }
 
+    pub(crate) fn saves_query(&self) -> bool {
+        matches!(self.purpose, NamePurpose::SaveQuery { .. })
+    }
+
+    pub(crate) fn save_request(&self) -> Option<u64> {
+        match self.purpose {
+            NamePurpose::SaveQuery { request, .. } => request,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn requires_usable_geometry(&self) -> bool {
+        self.edits_psql_argument() || self.saves_query()
+    }
+
     /// Opens a prompt for the name of a saved query.
     #[must_use]
     pub fn for_query(suggestion: impl Into<String>, source: SubmissionSource) -> Self {
         Self {
             typed: suggestion.into(),
             subject: "Save the buffer as".to_owned(),
-            purpose: NamePurpose::SaveQuery { source },
-            note: "It is saved as an ordinary .sql file you can open in anything.".to_owned(),
+            purpose: NamePurpose::SaveQuery {
+                source,
+                request: None,
+            },
+            note: "name or collection/name (.sql)".to_owned(),
             export_format: None,
             prepare_picker: None,
         }
@@ -4306,6 +4326,8 @@ pub struct Model {
     pub name_prompt: Option<NamePrompt>,
     /// Most recent saved-query listing request, used to discard stale replies.
     pub saved_queries_request: u64,
+    /// Most recent Save request, bound to the prompt that submitted it.
+    pub(crate) saved_query_write_request: u64,
     /// The dependency lookup in flight, so a late answer can be discarded.
     pub pending_dependencies: Option<crate::app::tree::RequestId>,
     /// The object definition being shown, when one is open.

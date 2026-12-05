@@ -4,6 +4,32 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Review occupied saved-query destinations (`076` T043) - 5 December 2026
+
+- On `a37c84d`, one Save at 40x8 immediately replaced an existing synthetic
+  query. Save now creates unused names exclusively and updates the unchanged
+  version associated with a tab. For an occupied or changed destination, the
+  filename review defaults to **Edit name**. Explicit **Replace** checks the
+  reviewed file version and editor source. Redacted filenames offer Edit name
+  and Close.
+- A macOS 27.2.1 arm64 PTY verified mouse Save, keyboard Edit name, saving
+  under a new name, and double-click Replace. An external same-length rewrite
+  with the previous modification time survived stale confirmation. The new
+  review replaced it, leaving the editor text, caret and original draft file
+  intact. Ctrl+Q restored the terminal. The same binary saved an unchanged
+  associated file directly and reviewed it again after an external edit.
+- Focused checks covered a competing publish, an occupied hold, failed
+  restoration, hidden paste and the first pointer event after a missed resize.
+  The portable ConPTY driver replay passed through a macOS PTY.
+- The full locked verifier passed 2,866 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  passed. Four isolated resource checks passed. The local debug build
+  measured 5.55 ms p95 for input, palette and completion and 5.99 ms p95
+  for interaction with the 1,000-row grid.
+- Reviewed replacement can briefly leave the original name vacant. A failed
+  restore or interrupted save can retain the old file in a `.previous`
+  sibling. The client reports recovery paths that need inspection.
+
 ## Saved-query Open checks the reviewed version (`076` T042) - 5 December 2026
 
 - On `a37c84d`, a macOS PTY opened replacement bytes written after the

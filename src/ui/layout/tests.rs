@@ -1864,7 +1864,7 @@ fn the_save_prompt_shows_the_name_and_says_what_the_file_will_be() {
     assert!(text.contains("[Enter] Save"), "{text}");
     assert!(text.contains("[Esc] Cancel"), "{text}");
     assert!(
-        text.contains(".sql file you can open in anything"),
+        text.contains("name or collection/name (.sql)"),
         "what it becomes is stated: {text}"
     );
 }

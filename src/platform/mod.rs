@@ -13,8 +13,8 @@ pub(crate) use atomic::{
 };
 pub mod font;
 mod reviewed;
-pub(crate) use reviewed::move_reviewed_file;
 pub use reviewed::{FileVersion, ReviewedRemoval};
+pub(crate) use reviewed::{ReviewedWrite, move_reviewed_file, write_reviewed};
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod azure_cli;

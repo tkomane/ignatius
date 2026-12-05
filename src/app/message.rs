@@ -740,8 +740,10 @@ pub enum Message {
         name: String,
         /// Editor revision represented by the saved SQL.
         source: crate::app::model::SubmissionSource,
-        /// Saved path or a diagnostic.
-        result: Box<Result<std::path::PathBuf, Diagnostic>>,
+        /// Write request that owns any resulting confirmation prompt.
+        request: u64,
+        /// Outcome of creating, reviewing, or updating the named file.
+        result: Box<Result<crate::queries::SavedQueryWrite, Diagnostic>>,
     },
     /// A saved query was read, or could not be.
     QueryLoaded {
@@ -749,6 +751,8 @@ pub enum Message {
         name: String,
         /// The editor that was current when the open was requested.
         source: crate::app::model::SubmissionSource,
+        /// The path and raw bytes reviewed by the Open request.
+        revision: crate::queries::SavedQueryRevision,
         /// Loaded SQL, a changed review (`None`), or a diagnostic.
         result: Box<Result<Option<String>, Diagnostic>>,
     },
@@ -1147,6 +1151,10 @@ pub enum Effect {
         sql: String,
         /// Editor revision represented by this SQL.
         source: crate::app::model::SubmissionSource,
+        /// Request that owns the Save prompt and any collision review.
+        request: u64,
+        /// Expected association or explicit replacement review.
+        intent: crate::queries::SavedQueryWriteIntent,
     },
     /// Write the rows on screen to a file.
     ///

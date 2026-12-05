@@ -665,6 +665,67 @@ fn runtime_geometry_keeps_guided_arguments_until_the_restored_frame_is_painted()
 }
 
 #[test]
+fn runtime_geometry_save_requires_a_painted_field_before_pointer_confirmation() {
+    use crate::app::Action;
+    use crate::app::message::{MouseButton, MouseKind, MouseModifiers};
+    use ratatui::layout::Rect;
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8))
+        .expect("owned in-memory terminal");
+    let mut model = Model::new(100);
+    model.mouse_enabled = true;
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::Action(Action::SaveQuery));
+    reduce_terminal_input(&terminal, &mut model, Message::Pasted("ops/monthly".into())).unwrap();
+    let keymap = Keymap::new();
+    draw(&mut terminal, &mut model, &keymap).unwrap();
+    let (save, _) = crate::ui::widgets::overlays::name_prompt_buttons(
+        model.name_prompt.as_ref().unwrap(),
+        &model.presentation,
+        Rect::new(0, 0, 40, 8),
+        model.mouse_enabled,
+    )
+    .unwrap();
+    let click = Message::Mouse {
+        kind: MouseKind::Down(MouseButton::Left),
+        column: save.x,
+        row: save.y,
+        modifiers: MouseModifiers::default(),
+        observed_at: None,
+    };
+
+    terminal.backend_mut().resize(24, 2);
+    assert!(
+        reduce_terminal_input(&terminal, &mut model, Message::Pasted("hidden".into()))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(model.size, (24, 2));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "ops/monthly");
+    draw(&mut terminal, &mut model, &keymap).unwrap();
+    let frame = layout::buffer_to_string(terminal.backend().buffer());
+    assert!(!frame.contains("[Save]"), "{frame}");
+
+    terminal.backend_mut().resize(40, 8);
+    assert!(
+        reduce_terminal_input(&terminal, &mut model, click.clone())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(model.size, (40, 8));
+    draw(&mut terminal, &mut model, &keymap).unwrap();
+    let frame = layout::buffer_to_string(terminal.backend().buffer());
+    assert!(
+        frame.contains("[Save]") && frame.contains("ops/monthly"),
+        "{frame}"
+    );
+    assert!(matches!(
+        reduce_terminal_input(&terminal, &mut model, click).unwrap().as_slice(),
+        [Effect::SaveQuery { name, sql, .. }] if name == "ops/monthly" && sql == "SELECT 1;"
+    ));
+}
+
+#[test]
 fn runtime_geometry_input_observes_backend_changes_without_a_resize_message() {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8))
         .expect("owned in-memory terminal");

@@ -77,6 +77,20 @@ pub(super) fn write_atomic_with(
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
     publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
+    let temporary = stage_file(path, write)?;
+    let result = publish(&temporary, path);
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+/// Writes and syncs a private sibling before handing its closed path to the
+/// caller. The caller owns publication or cleanup of that sibling.
+pub(super) fn stage_file(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<std::path::PathBuf> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -107,11 +121,11 @@ pub(super) fn write_atomic_with(
             file.sync_all()
         })();
         drop(file);
-        let result = result.and_then(|()| publish(&temporary, path));
-        if result.is_err() {
+        if let Err(error) = result {
             let _ = fs::remove_file(&temporary);
+            return Err(error);
         }
-        return result;
+        return Ok(temporary);
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
@@ -151,6 +165,18 @@ pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<
 
 #[cfg(windows)]
 pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if [source, destination]
+        .iter()
+        .any(|path| path.as_os_str().encode_wide().any(|unit| unit == 0))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the source and destination must not contain NUL characters",
+        ));
+    }
+
     // Preserve Win32 name normalization before joining to a verbatim parent.
     let source = std::path::absolute(source)?;
     let destination = std::path::absolute(destination)?;
@@ -170,14 +196,26 @@ pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<
         return Err(invalid_path());
     }
 
-    // TempPath passes raw UTF-16 to MoveFileExW. Windows canonicalize gives
-    // both siblings the same extended-length parent without opening the final name.
+    // Canonicalize gives both siblings the same extended-length parent
+    // without opening either final name.
     let parent = parent.canonicalize()?;
-    let mut partial = tempfile::TempPath::try_from_path(parent.join(source_name))?;
-    // Keep recovery data when dropping the TempPath returned by a failed move.
+    rename_windows_siblings(&parent.join(source_name), &parent.join(destination_name))
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn rename_windows_siblings(source: &Path, destination: &Path) -> io::Result<()> {
+    // MoveFileExW with no flags preserves the source attributes.
+    renamore::rename_exclusive(source, destination)
+}
+
+#[cfg(all(windows, target_pointer_width = "32"))]
+fn rename_windows_siblings(source: &Path, destination: &Path) -> io::Result<()> {
+    // Keep the existing backend on 32-bit Windows, where the Win32 calling
+    // convention differs from the C convention used by renamore.
+    let mut partial = tempfile::TempPath::try_from_path(source.to_path_buf())?;
     partial.disable_cleanup(true);
     partial
-        .persist_noclobber(parent.join(destination_name))
+        .persist_noclobber(destination)
         .map_err(|err| err.error)
 }
 

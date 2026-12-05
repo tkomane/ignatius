@@ -222,6 +222,7 @@ through the terminal display sanitiser to strip escape sequences before renderin
 | Migration backups | Beside the configuration, timestamped | Same | Until deleted |
 | Logs | `~/.local/share/ignatius/logs/ignatius.log` | `0600` on Unix | Rotated at 5 MB, one previous file kept |
 | Saved queries | `queries/` under the resolved configuration directory, including named collections | `0600` for newly saved/replaced files on Unix; profile ACL on Windows | Written explicitly and kept until removed from disk |
+| Saved-query replacement holds | Beside the original file, with a `.previous` suffix on the private staging name | Inherited from the original file | Removed after an ordinary replacement or restored on failure. An interrupted or conflicted replace can retain the file |
 | User snippets | `snippets/` under the resolved configuration directory | `0600` for new captures from the full-screen editor on Unix; profile ACL on Windows | Written explicitly and kept until removed from disk |
 | Removed saved queries and user snippets | Beside the original file, with `.removed` appended | Inherited from the original file | Kept until recovered or removed from disk |
 | Statement history | `~/.local/share/ignatius/history.jsonl` | `0600` on Unix, set at creation and kept when the file is trimmed | Last 1000 entries by default; `ignatius history clear` removes it |
@@ -246,10 +247,10 @@ Configuration writes, saved-query replacements, full-screen snippet captures,
 history trimming and session recovery checkpoints reserve new sibling temporary
 files exclusively, with Unix mode `0600` from creation.
 Their contents are flushed and synced before rename; an existing temporary is
-never reopened, followed or removed. A failed replacement preserves the prior
-destination and removes only this attempt's temporary. Stale files from an
-interrupted earlier attempt are left for the owner to inspect. This does not
-claim directory-entry durability across power loss or multi-process locking.
+never reopened, followed or removed. Failed-write cleanup attempts remove
+only this attempt's staging file. Stale files from an interrupted attempt are
+left for the owner to inspect. This does not claim directory-entry durability
+across power loss or multi-process locking.
 
 Migration backups reserve their timestamped name with exclusive creation,
 including Unix `0600` before the first byte. Up to 128 existing-entry collisions
@@ -264,6 +265,12 @@ Saved-query load/save refuses symbolic links and non-regular leaf entries;
 listings omit them. A regular file replaced through a hard link is replaced as
 a directory entry, leaving its other names unchanged. The configured library
 root is trusted; same-user path replacement races are outside this boundary.
+
+Reviewed Save moves the old file to a `.previous` sibling and verifies it
+before publishing the staged draft at the now vacant name. A conflicting
+destination keeps its bytes. If the old file needs attention, the application
+reports the recovery path. An interrupted replace can leave a `.previous`
+sibling in the query library. Inspect it before recovering or removing it.
 
 Reviewed removal leaves the saved SQL or snippet contents in the `.removed`
 file. The file remains readable with its existing permissions. To recover it,

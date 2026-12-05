@@ -680,3 +680,149 @@ fn saving_under_a_name_that_exists_replaces_it() {
     assert_eq!(library.load("q").expect("load"), "SELECT 2;\n");
     assert_eq!(library.list().expect("list").len(), 1);
 }
+
+#[test]
+fn intent_save_creates_new_files_and_reviews_existing_targets() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+
+    let created = library
+        .save_with_intent(
+            "new-report",
+            "SELECT 1;",
+            &SavedQueryWriteIntent::Save(None),
+        )
+        .expect("create");
+    let SavedQueryWrite::Saved { revision, recovery } = created else {
+        panic!("new target should be published");
+    };
+    assert!(recovery.is_none());
+    assert_eq!(library.load("new-report").unwrap(), "SELECT 1;\n");
+    assert_eq!(revision.version, FileVersion::from_bytes(b"SELECT 1;\n"));
+
+    let reviewed = library
+        .save_with_intent(
+            "new-report",
+            "SELECT 2;",
+            &SavedQueryWriteIntent::Save(None),
+        )
+        .expect("review collision");
+    assert!(matches!(reviewed, SavedQueryWrite::Review(_)));
+}
+
+#[test]
+fn intent_replace_requires_the_reviewed_revision_and_rejects_stale_bytes() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let path = library.save("report", "SELECT 1;").expect("seed");
+    let listed = library.list().unwrap().pop().unwrap();
+    let expected = SavedQueryRevision {
+        path: listed.path,
+        version: listed.version.unwrap(),
+    };
+
+    let replaced = library
+        .save_with_intent(
+            "report",
+            "SELECT 2;",
+            &SavedQueryWriteIntent::Replace(expected.clone()),
+        )
+        .expect("replace reviewed target");
+    assert!(matches!(replaced, SavedQueryWrite::Saved { .. }));
+    assert_eq!(library.load("report").unwrap(), "SELECT 2;\n");
+
+    let stale = library
+        .save_with_intent(
+            "report",
+            "SELECT 3;",
+            &SavedQueryWriteIntent::Replace(expected.clone()),
+        )
+        .expect("stale replacement is a result");
+    assert_eq!(stale, SavedQueryWrite::Changed);
+    assert_eq!(library.load("report").unwrap(), "SELECT 2;\n");
+    assert_eq!(path, library.path_for("report").unwrap());
+    assert_eq!(
+        library
+            .save_with_intent(
+                "absent/report",
+                "SELECT 4;",
+                &SavedQueryWriteIntent::Replace(expected.clone()),
+            )
+            .unwrap(),
+        SavedQueryWrite::Changed
+    );
+    assert!(!library.directory().join("absent").exists());
+    let wrong_path = SavedQueryRevision {
+        path: path.with_file_name("other.sql"),
+        version: FileVersion::from_bytes(b"SELECT 2;\n"),
+    };
+    assert_eq!(
+        library
+            .save_with_intent(
+                "report",
+                "SELECT 4;",
+                &SavedQueryWriteIntent::Replace(wrong_path),
+            )
+            .unwrap(),
+        SavedQueryWrite::Changed
+    );
+    std::fs::remove_file(&path).expect("remove target");
+    assert_eq!(
+        library
+            .save_with_intent(
+                "report",
+                "SELECT 4;",
+                &SavedQueryWriteIntent::Replace(expected),
+            )
+            .unwrap(),
+        SavedQueryWrite::Changed
+    );
+}
+
+#[test]
+fn associated_save_reviews_a_changed_target_and_can_create_an_absent_name() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    let path = library.save("report", "SELECT 1;").expect("seed");
+    let listed = library.list().unwrap().pop().unwrap();
+    let associated = SavedQueryRevision {
+        path: listed.path,
+        version: listed.version.unwrap(),
+    };
+
+    std::fs::write(&path, "SELECT 9;\n").expect("external equal-length change");
+    let result = library
+        .save_with_intent(
+            "report",
+            "SELECT 2;",
+            &SavedQueryWriteIntent::Save(Some(associated.clone())),
+        )
+        .expect("changed association is reviewable");
+    assert!(matches!(result, SavedQueryWrite::Review(_)));
+    assert_eq!(library.load("report").unwrap(), "SELECT 9;\n");
+    let saved_as = library
+        .save_with_intent(
+            "ops/new-report",
+            "SELECT 2;",
+            &SavedQueryWriteIntent::Save(Some(associated.clone())),
+        )
+        .expect("an association permits saving under a new name");
+    assert!(matches!(
+        saved_as,
+        SavedQueryWrite::Saved { recovery: None, .. }
+    ));
+    assert_eq!(library.load("ops/new-report").unwrap(), "SELECT 2;\n");
+    std::fs::remove_file(&path).expect("remove target");
+    let reused_name = library
+        .save_with_intent(
+            "report",
+            "SELECT 3;",
+            &SavedQueryWriteIntent::Save(Some(associated)),
+        )
+        .expect("an absent destination is created exclusively");
+    assert!(matches!(
+        reused_name,
+        SavedQueryWrite::Saved { recovery: None, .. }
+    ));
+    assert_eq!(library.load("report").unwrap(), "SELECT 3;\n");
+}

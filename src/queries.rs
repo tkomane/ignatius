@@ -16,7 +16,7 @@
 //! That check is a security boundary and is tested as one.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind, redact_text};
-use crate::platform::{FileVersion, ReviewedRemoval};
+use crate::platform::{FileVersion, ReviewedRemoval, ReviewedWrite};
 use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,40 @@ pub struct SavedQuery {
     pub summary: String,
     /// Bounded, display-safe multi-line SQL preview.
     pub preview: String,
+}
+
+/// The exact saved-query file associated with an editor buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedQueryRevision {
+    /// The path observed when the file was listed or saved.
+    pub path: PathBuf,
+    /// The raw-byte identity observed at that path.
+    pub version: FileVersion,
+}
+
+/// The caller's intent when saving a named query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedQueryWriteIntent {
+    /// Create a new file, or continue an existing association when supplied.
+    Save(Option<SavedQueryRevision>),
+    /// Replace only the exact file that the user explicitly reviewed.
+    Replace(SavedQueryRevision),
+}
+
+/// Result of an intent-aware saved-query write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedQueryWrite {
+    /// The bytes were published, optionally retaining the previous bytes.
+    Saved {
+        /// Identity of the bytes now stored at the target.
+        revision: SavedQueryRevision,
+        /// Recovery copy of replaced bytes, when one was retained.
+        recovery: Option<PathBuf>,
+    },
+    /// An occupied target needs explicit review before replacement.
+    Review(SavedQueryRevision),
+    /// The reviewed association disappeared or changed.
+    Changed,
 }
 
 /// The directory saved queries live in.
@@ -140,14 +174,78 @@ impl Library {
     /// the editor is where the previous text was, and it is still there.
     pub fn save(&self, name: &str, sql: &str) -> Result<PathBuf, Diagnostic> {
         let (collection, path) = self.resolve_target(name)?;
-        let needs_newline = !sql.ends_with('\n');
-        let bytes = sql.len() as u64 + u64::from(needs_newline);
-        if bytes > MAX_QUERY_FILE_BYTES {
-            return Err(
-                oversized_query_diagnostic(&path, bytes, "saving a named query")
-                    .next_action("trim the SQL to fit in 1 MiB including its final newline"),
-            );
+        let text = saved_query_text(&path, sql)?;
+        self.prepare_write_target(collection.as_deref())?;
+        self.check_entry(&path)?;
+        crate::platform::write_atomic(&path, text.as_bytes())
+            .map_err(|err| self.failure("writing to", &err))?;
+        Ok(path)
+    }
+
+    /// Saves according to an editor-owned identity and never silently replaces
+    /// an occupied target that was not reviewed.
+    pub(crate) fn save_with_intent(
+        &self,
+        name: &str,
+        sql: &str,
+        intent: &SavedQueryWriteIntent,
+    ) -> Result<SavedQueryWrite, Diagnostic> {
+        let (collection, path) = self.resolve_target(name)?;
+        let text = saved_query_text(&path, sql)?;
+        let bytes = text.as_bytes();
+        let associated = match intent {
+            SavedQueryWriteIntent::Replace(target) => {
+                if path.as_os_str() != target.path.as_os_str() {
+                    return Ok(SavedQueryWrite::Changed);
+                }
+                if let Some(col) = collection {
+                    self.check_collection_dir(&self.directory.join(col))?;
+                }
+                if self.check_entry(&path)? {
+                    return self.write_reviewed_bytes(&path, bytes, target.version);
+                }
+                return Ok(SavedQueryWrite::Changed);
+            }
+            SavedQueryWriteIntent::Save(associated) => associated.as_ref(),
+        };
+        self.prepare_write_target(collection.as_deref())?;
+        if self.check_entry(&path)? {
+            let target = self.current_query_revision(&path)?;
+            if associated.is_some_and(|known| {
+                known.path.as_os_str() == path.as_os_str() && known.version == target.version
+            }) {
+                return self.write_reviewed_bytes(&path, bytes, target.version);
+            }
+            return Ok(SavedQueryWrite::Review(target));
         }
+
+        match crate::platform::write_new_atomic(&path, bytes) {
+            Ok(()) => Ok(SavedQueryWrite::Saved {
+                revision: SavedQueryRevision {
+                    path,
+                    version: FileVersion::from_bytes(bytes),
+                },
+                recovery: None,
+            }),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    || (cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied) =>
+            {
+                if self.check_entry(&path)? {
+                    return self
+                        .current_query_revision(&path)
+                        .map(SavedQueryWrite::Review);
+                }
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    return Ok(SavedQueryWrite::Changed);
+                }
+                Err(self.failure("writing to", &error))
+            }
+            Err(error) => Err(self.failure("writing to", &error)),
+        }
+    }
+
+    fn prepare_write_target(&self, collection: Option<&str>) -> Result<(), Diagnostic> {
         std::fs::create_dir_all(&self.directory).map_err(|err| self.failure("creating", &err))?;
         if let Some(col) = collection {
             let col_dir = self.directory.join(col);
@@ -155,15 +253,33 @@ impl Library {
             std::fs::create_dir_all(&col_dir).map_err(|err| self.failure("creating", &err))?;
             self.check_collection_dir(&col_dir)?;
         }
-        self.check_entry(&path)?;
-        let text = if needs_newline {
-            Cow::Owned(format!("{sql}\n"))
-        } else {
-            Cow::Borrowed(sql)
-        };
-        crate::platform::write_atomic(&path, text.as_bytes())
-            .map_err(|err| self.failure("writing to", &err))?;
-        Ok(path)
+        Ok(())
+    }
+
+    fn current_query_revision(&self, path: &Path) -> Result<SavedQueryRevision, Diagnostic> {
+        let bytes = read_bounded_query_file_bytes(path)?;
+        Ok(SavedQueryRevision {
+            path: path.to_path_buf(),
+            version: FileVersion::from_bytes(&bytes),
+        })
+    }
+
+    fn write_reviewed_bytes(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expected: FileVersion,
+    ) -> Result<SavedQueryWrite, Diagnostic> {
+        match crate::platform::write_reviewed(path, bytes, expected)? {
+            ReviewedWrite::Changed => Ok(SavedQueryWrite::Changed),
+            ReviewedWrite::Written { recovery } => Ok(SavedQueryWrite::Saved {
+                revision: SavedQueryRevision {
+                    path: path.to_path_buf(),
+                    version: FileVersion::from_bytes(bytes),
+                },
+                recovery,
+            }),
+        }
     }
 
     /// Reads a saved query, refusing symlinks, non-regular entries, and files over 1 MiB.
@@ -532,6 +648,22 @@ fn refuse_name<T>(name: &str, reason: &str) -> Result<T, Diagnostic> {
     )
     .likely_cause(reason.to_owned())
     .next_action("use a plain name or collection/name, for example billing/monthly-revenue"))
+}
+
+fn saved_query_text<'a>(path: &Path, sql: &'a str) -> Result<Cow<'a, str>, Diagnostic> {
+    let needs_newline = !sql.ends_with('\n');
+    let bytes = sql.len() as u64 + u64::from(needs_newline);
+    if bytes > MAX_QUERY_FILE_BYTES {
+        return Err(
+            oversized_query_diagnostic(path, bytes, "saving a named query")
+                .next_action("trim the SQL to fit in 1 MiB including its final newline"),
+        );
+    }
+    if needs_newline {
+        Ok(Cow::Owned(format!("{sql}\n")))
+    } else {
+        Ok(Cow::Borrowed(sql))
+    }
 }
 
 fn read_bounded_query_file(path: &Path) -> Result<String, Diagnostic> {

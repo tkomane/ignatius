@@ -1585,7 +1585,7 @@ fn saved_query_close_strip_uses_the_active_key_and_pointer_geometry() {
             true,
         );
         let frame = super::palette_box(&review, &presentation, area);
-        let strip = super::saved_removal_close_strip(review.purpose, frame, area).unwrap();
+        let strip = super::saved_file_close_strip(review.purpose, frame, area).unwrap();
         for (keymap, mouse, caption) in [
             (&remapped, false, Some("[Ctrl+E] Close")),
             (&unbound, false, None),
@@ -1629,6 +1629,108 @@ fn saved_query_close_strip_uses_the_active_key_and_pointer_geometry() {
                 super::hit_region(&review, &model, &presentation, area, strip.x + 1, strip.y),
                 mouse.then_some(Region::PaletteDismiss),
             );
+        }
+    }
+}
+
+#[test]
+fn replacement_review_shares_visible_actions_with_pointer_hits() {
+    use crate::app::model::Model;
+    use crate::app::palette::Purpose;
+    use crate::platform::FileVersion;
+    use crate::queries::SavedQueryRevision;
+    use crate::ui::widgets::Region;
+
+    let area = Rect::new(0, 0, 40, 8);
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let mut model = Model::new(10);
+    model.mouse_enabled = true;
+    let source = model.editor_submission(None);
+    let mut review = Palette::new(vec![
+        PaletteEntry {
+            label: "Edit name".into(),
+            detail: String::new(),
+            group: "Save",
+            command: PaletteCommand::EditSavedQueryName {
+                name: "report".into(),
+                source,
+            },
+        },
+        PaletteEntry {
+            label: "Replace file".into(),
+            detail: String::new(),
+            group: "Save",
+            command: PaletteCommand::ReplaceSavedQuery {
+                name: "report".into(),
+                source,
+                target: SavedQueryRevision {
+                    path: "report.sql".into(),
+                    version: FileVersion::from_bytes(b"before"),
+                },
+            },
+        },
+    ]);
+    review.purpose = Purpose::ConfirmSavedReplacement;
+    let target = "Selected file  ops/report.SQL";
+    for (selected, filename, stale, caption, clickable) in [
+        (0, target.to_owned(), false, "[Enter] Edit name", true),
+        (1, target.to_owned(), false, "[Enter] Replace", true),
+        (1, "x".repeat(200), false, "Resize to enable Replace", false),
+        (
+            1,
+            target.to_owned(),
+            true,
+            "Editor changed. Reopen Save.",
+            false,
+        ),
+    ] {
+        if stale {
+            model.editor.set_text("new draft");
+        }
+        review.selected = selected;
+        review.context_note = Some(filename);
+        let mut buf = Buffer::empty(area);
+        super::render_palette(
+            &review,
+            &model,
+            &Keymap::new(),
+            &presentation,
+            area,
+            Default::default(),
+            &mut buf,
+        );
+        let text = buffer_to_string(&buf);
+        assert!(
+            text.contains("This file already exists.") && text.contains("[Esc] Close"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("matches") && !text.contains("filter"),
+            "{text}"
+        );
+        let row = text
+            .lines()
+            .position(|line| line.contains(caption))
+            .unwrap_or_else(|| panic!("missing {caption}: {text}"));
+        let hit = super::hit_region(
+            &review,
+            &model,
+            &presentation,
+            area,
+            4,
+            u16::try_from(row).unwrap(),
+        );
+        assert_eq!(
+            hit,
+            clickable.then_some(Region::OverlayItem { index: selected }),
+            "{text}"
+        );
+        if !clickable {
+            assert!(!text.contains("[Enter] Replace"), "{text}");
         }
     }
 }

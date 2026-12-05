@@ -31,6 +31,7 @@ const EDIT_ARGUMENTS: &str = "Edit psql arguments";
 const PROMPT: &str = "Edit arguments";
 const OFF_ROW: &str = r" 1 |\x off ";
 const ON_ROW: &str = r" 1 |\x on ";
+const PREVIOUS_SQL: &[u8] = b"SELECT 2 AS previous;\r\n";
 
 struct Session {
     child: Child,
@@ -153,6 +154,41 @@ impl Session {
         )
     }
 
+    fn review_saved_destination(&mut self, destination: &Path) -> Result<()> {
+        const SAVE: &str = "Save the buffer as";
+        const REVIEW: &str = "Replace saved query";
+        const FILE: &str = "Selected file  ops/monthly.sql";
+        const FIELD: &str = "Name: ops/monthly|";
+        const EDIT: &str = "[Enter] Edit name";
+        const REPLACE: &str = "[Enter] Replace";
+
+        self.send("open Save on the file-backed draft", b"\x0bw")?;
+        self.expect(&[SAVE, "Name: |", "[Enter] Save", "[Ctrl+E] Cancel"], &[])?;
+        self.send("enter the occupied collection name", b"ops/monthly")?;
+        self.expect(&[SAVE, FIELD], &[REVIEW])?;
+        self.send("review the occupied file with Edit name selected", b"\r")?;
+        self.expect(&[REVIEW, FILE, EDIT], &[SAVE, REPLACE])?;
+        if fs::read(destination)? != PREVIOUS_SQL {
+            return Err("opening Save review changed the occupied file".into());
+        }
+
+        self.send("accept the default Edit name action", b"\r")?;
+        self.expect(&[SAVE, FIELD], &[REVIEW])?;
+        self.send("review the same saved file again", b"\r")?;
+        self.expect(&[REVIEW, FILE, EDIT], &[SAVE, REPLACE])?;
+        self.send("select Replace without writing", b"\x1b[B")?;
+        self.expect(&[REVIEW, FILE, REPLACE], &[EDIT])?;
+        if fs::read(destination)? != PREVIOUS_SQL {
+            return Err("selecting Replace changed the file before confirmation".into());
+        }
+        self.send("confirm replacement of the reviewed file", b"\r")?;
+        self.expect(&[SOURCE_ROW, "Save default ops/monthly"], &[SAVE, REVIEW])?;
+        if fs::read(destination)? != b"\\h\n" {
+            return Err("confirmed saved query differs from the original draft plus LF".into());
+        }
+        Ok(())
+    }
+
     fn edit_display_argument(&mut self) -> Result<()> {
         const ARGUMENT_TAB: &str = "buffer-3.sql";
         const DESTINATION: &str = r"Current scratch tab: \x";
@@ -258,8 +294,9 @@ impl Session {
         self.expect(&[REPAIR_TAB, INVALID_ROW, REFUSAL], &[PROMPT, ON_ROW])
     }
 
-    fn journey(&mut self) -> Result<()> {
+    fn journey(&mut self, destination: &Path) -> Result<()> {
         self.expect(&["Connection failed", REFUSAL, SOURCE_ROW], &[TAB])?;
+        self.review_saved_destination(destination)?;
         self.command(PREPARE)?;
         self.phase = "enter Prepare picker";
         self.expect(&[PREPARE, "Choose a command to edit"], &[COMMANDS])?;
@@ -371,8 +408,12 @@ fn run() -> Result<()> {
     )?;
     let draft = root.join("draft.sql");
     File::create_new(&draft)?.write_all(br"\h")?;
+    let collection = config.join("queries").join("ops");
+    fs::create_dir_all(&collection)?;
+    let destination = collection.join("monthly.sql");
+    File::create_new(&destination)?.write_all(PREVIOUS_SQL)?;
     let mut session = Session::start(bridge, client, root)?;
-    if let Err(error) = session.journey() {
+    if let Err(error) = session.journey(&destination) {
         eprintln!(
             "{} failed: {error}\nLast 120x32 frame:\n{}",
             session.phase, session.screen

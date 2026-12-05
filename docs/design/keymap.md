@@ -473,6 +473,13 @@ Dismiss key takes priority, with the bound Cancel key available as a
 fallback. Long keys can use separate borders. If a pending Open changes
 the active editor while Save is open, reopen Save from the intended tab.
 
+Save can create an unused name or update the exact file version associated
+with the tab. An occupied or changed name opens a review with its complete
+filename. Enter on **Edit name** returns to the field. To overwrite, select
+**Replace file** and use the displayed **Replace** control. Resize if the
+filename needs more room. With mouse capture on, click **Save** or **Cancel**
+in the field, or **Close** in the review.
+
 Choose **Remove saved query** to search saved files. The review shows the
 filename within the library, including its collection. Use the displayed
 **Keep** key or the active **Close** key to dismiss. The compact review shows

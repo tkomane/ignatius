@@ -7,7 +7,7 @@ use crate::app::model::{Focus, Model, NamePrompt, NamePurpose};
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
-use crate::ui::layout::{OverlayAnchor, overlay_box, prompt_box};
+use crate::ui::layout::{LayoutMode, OverlayAnchor, layout_mode, overlay_box, prompt_box};
 use crate::ui::layout::{Presentation, definition_box, definition_viewport};
 use crate::ui::theme::{Theme, Token};
 use ratatui::buffer::{Buffer, CellWidth};
@@ -17,25 +17,33 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 const NAME_PROMPT_SIZE: (u16, u16) = (70, 7);
-const ARGUMENT_CANCEL: &str = "[Cancel]";
+fn name_dismiss_button(prompt: &NamePrompt) -> &'static str {
+    if prompt.save_request().is_some() {
+        "[Close]"
+    } else {
+        "[Cancel]"
+    }
+}
 
-fn argument_accept_button(prompt: &NamePrompt) -> &'static str {
-    if prompt.stages_psql_argument() {
+fn name_accept_button(prompt: &NamePrompt) -> &'static str {
+    if prompt.saves_query() {
+        "[Save]"
+    } else if prompt.stages_psql_argument() {
         "[Stage]"
     } else {
         "[Apply]"
     }
 }
 
-/// The two painted pointer targets in the argument prompt, in action order.
-pub(crate) fn psql_argument_prompt_buttons(
+/// Painted confirm and dismiss targets. Pending writes have an empty confirm target.
+pub(crate) fn name_prompt_buttons(
     prompt: &NamePrompt,
     presentation: &Presentation,
     area: Rect,
     mouse_enabled: bool,
 ) -> Option<(Rect, Rect)> {
     if !mouse_enabled
-        || !prompt.edits_psql_argument()
+        || !prompt.requires_usable_geometry()
         || !crate::ui::layout::usable_terminal_size(area.width, area.height)
     {
         return None;
@@ -44,20 +52,25 @@ pub(crate) fn psql_argument_prompt_buttons(
     let apply = Rect::new(
         modal.x + 1,
         modal.bottom() - 2,
-        u16::try_from(argument_accept_button(prompt).len()).ok()?,
+        u16::try_from(name_accept_button(prompt).len()).ok()?,
         1,
     );
     let cancel = Rect::new(
         apply.right() + 1,
         apply.y,
-        u16::try_from(ARGUMENT_CANCEL.len()).ok()?,
+        u16::try_from(name_dismiss_button(prompt).len()).ok()?,
         1,
     );
+    let apply = if prompt.save_request().is_some() {
+        Rect::default()
+    } else {
+        apply
+    };
     Some((apply, cancel))
 }
 
 /// Return a suffix that fits beside the cursor, without splitting painted graphemes.
-fn argument_field_tail(value: &str, width: usize) -> &str {
+fn name_field_tail(value: &str, width: usize) -> &str {
     if value.is_ascii() {
         return &value[value.len().saturating_sub(width)..];
     }
@@ -83,14 +96,20 @@ pub(crate) fn render_name_prompt(
     mouse_enabled: bool,
     buf: &mut Buffer,
 ) {
-    if prompt.edits_psql_argument()
+    if prompt.requires_usable_geometry()
         && !crate::ui::layout::usable_terminal_size(area.width, area.height)
     {
         return;
     }
     let theme = &presentation.theme;
     let box_area = prompt_box(area, presentation, NAME_PROMPT_SIZE);
-    ratatui::widgets::Clear.render(box_area, buf);
+    let clear_area = if prompt.saves_query() && layout_mode(area) == LayoutMode::Compact {
+        // Keep the workbench rails above and below the active prompt readable.
+        Rect::new(area.x, box_area.y, area.width, box_area.height)
+    } else {
+        box_area
+    };
+    ratatui::widgets::Clear.render(clear_area, buf);
     let width = box_area.width.saturating_sub(2);
     let height = box_area.height.saturating_sub(2);
     let (title, input_label, accept_label) = match prompt.purpose {
@@ -126,14 +145,18 @@ pub(crate) fn render_name_prompt(
         &mut title,
         keymap,
         presentation,
-        accept_label,
+        prompt.save_request().is_none().then_some(accept_label),
         usize::from(width),
     );
     let mut block = overlay_block_line(title, presentation);
     if let Some(hints) = hints {
         block = block.title_bottom(hints);
     }
-    if let NamePurpose::EditPsqlArguments { error, .. } = prompt.purpose {
+    if prompt.requires_usable_geometry() {
+        let error = match prompt.purpose {
+            NamePurpose::EditPsqlArguments { error, .. } => error,
+            _ => None,
+        };
         let cursor = input_cursor(presentation);
         let budget =
             usize::from(width).saturating_sub(input_label.len() + super::painted_width(cursor));
@@ -149,11 +172,15 @@ pub(crate) fn render_name_prompt(
         };
         let input = Line::from(vec![
             Span::styled(input_label, theme.style(Token::Header)),
+            Span::styled(name_field_tail(&value, budget), theme.style(Token::Focus)),
             Span::styled(
-                argument_field_tail(&value, budget),
+                if prompt.save_request().is_some() {
+                    ""
+                } else {
+                    cursor
+                },
                 theme.style(Token::Focus),
             ),
-            Span::styled(cursor, theme.style(Token::Focus)),
         ]);
         let hint = match error {
             Some(message) => Span::styled(message, theme.style(Token::Warning)),
@@ -164,10 +191,12 @@ pub(crate) fn render_name_prompt(
             .block(block)
             .render(box_area, buf);
         if let Some((apply, cancel)) =
-            psql_argument_prompt_buttons(prompt, presentation, area, mouse_enabled)
+            name_prompt_buttons(prompt, presentation, area, mouse_enabled)
         {
-            super::render_pointer_button(argument_accept_button(prompt), presentation, apply, buf);
-            super::render_pointer_button(ARGUMENT_CANCEL, presentation, cancel, buf);
+            if !apply.is_empty() {
+                super::render_pointer_button(name_accept_button(prompt), presentation, apply, buf);
+            }
+            super::render_pointer_button(name_dismiss_button(prompt), presentation, cancel, buf);
         }
         return;
     }
@@ -219,7 +248,7 @@ fn name_prompt_hints(
     title: &mut Line<'static>,
     keymap: &Keymap,
     presentation: &Presentation,
-    accept_label: &str,
+    accept_label: Option<&str>,
     width: usize,
 ) -> Option<Line<'static>> {
     let theme = &presentation.theme;
@@ -256,6 +285,9 @@ fn name_prompt_hints(
         ]))
     };
 
+    let Some(accept_label) = accept_label else {
+        return hint(&cancel_action, "Close", width);
+    };
     let accept = hint(&accept_action, accept_label, width);
     let spare = width.saturating_sub(accept.as_ref().map_or(0, Line::width));
     let cancel =

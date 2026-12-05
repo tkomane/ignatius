@@ -54,6 +54,22 @@ pub enum PaletteCommand {
     },
     /// Close this picker without applying a change.
     KeepSavedQuery,
+    /// Return to the original Save prompt without writing.
+    EditSavedQueryName {
+        /// Name supplied before the review.
+        name: String,
+        /// Editor source that supplied the draft.
+        source: SubmissionSource,
+    },
+    /// Save the reviewed draft over the reviewed version of a saved query.
+    ReplaceSavedQuery {
+        /// Name supplied before the review.
+        name: String,
+        /// Editor source that supplied the draft.
+        source: SubmissionSource,
+        /// Exact file version shown for replacement.
+        target: crate::queries::SavedQueryRevision,
+    },
     /// Apply a guided edit to the editor that was reviewed.
     EditPsql {
         /// Buffer and revision shown in the review.
@@ -235,6 +251,8 @@ pub enum Purpose {
     RemoveSavedQueries,
     /// Confirm moving one exact saved file out of the library.
     ConfirmSavedRemoval,
+    /// Choose whether to replace one exact saved file or change the name.
+    ConfirmSavedReplacement,
     /// Commands that can be prepared in the editor.
     PreparePsql,
     /// Preview removing an existing psql directive.
@@ -263,6 +281,7 @@ impl Purpose {
             Self::SavedQueries => " Saved queries  Enter opens it, Esc to cancel ",
             Self::RemoveSavedQueries => " Remove saved query  Choose a file to review ",
             Self::ConfirmSavedRemoval => " Review saved query removal ",
+            Self::ConfirmSavedReplacement => " Replace saved query ",
             Self::PreparePsql => " Prepare psql command  Choose a command to edit ",
             Self::RemovePsql => " Remove psql command ",
             Self::ResultControls => " Result grid  Enter applies, Esc to cancel ",
@@ -281,7 +300,7 @@ impl Purpose {
             Self::History => " No statement matches that.",
             Self::Dependencies => " Nothing here depends on it, and it depends on nothing here.",
             Self::SavedQueries | Self::RemoveSavedQueries => " Use Save query to keep SQL here. ",
-            Self::ConfirmSavedRemoval => {
+            Self::ConfirmSavedRemoval | Self::ConfirmSavedReplacement => {
                 " No action matches. Clear the search or close the review. "
             }
             Self::PreparePsql => " No psql command matches that. ",
@@ -312,7 +331,10 @@ impl Purpose {
             Self::Dependencies => Some(
                 " Views and foreign keys only. What a function body reads is not recorded by PostgreSQL.",
             ),
-            Self::SavedQueries | Self::PreparePsql | Self::RemovePsql => None,
+            Self::SavedQueries
+            | Self::ConfirmSavedReplacement
+            | Self::PreparePsql
+            | Self::RemovePsql => None,
             Self::RemoveSavedQueries => Some("Review the file before moving it."),
             Self::ConfirmSavedRemoval => Some("Moves to a .removed sibling."),
             Self::ResultControls => Some(
@@ -336,8 +358,20 @@ impl Purpose {
         matches!(self, Self::SavedQueries | Self::RemoveSavedQueries)
     }
 
+    pub(crate) const fn is_saved_file_review(self) -> bool {
+        matches!(
+            self,
+            Self::ConfirmSavedRemoval | Self::ConfirmSavedReplacement
+        )
+    }
+
+    pub(crate) const fn has_search_field(self) -> bool {
+        !matches!(self, Self::RemovePsql | Self::ConfirmSavedReplacement)
+    }
+
     pub(crate) const fn requires_match_to_accept(self) -> bool {
-        matches!(self, Self::PreparePsql) || self.lists_saved_queries()
+        matches!(self, Self::PreparePsql | Self::ConfirmSavedReplacement)
+            || self.lists_saved_queries()
     }
 }
 
@@ -813,6 +847,7 @@ impl Palette {
             Purpose::SavedQueries
             | Purpose::RemoveSavedQueries
             | Purpose::ConfirmSavedRemoval
+            | Purpose::ConfirmSavedReplacement
             | Purpose::PreparePsql
             | Purpose::Connections
             | Purpose::Dependencies => true,
@@ -1085,7 +1120,7 @@ impl PaletteEntry {
                 sanitize_for_display(self.visible_detail(purpose)),
                 sanitize_for_display(&self.label),
             ],
-            Purpose::ConfirmSavedRemoval => vec![
+            Purpose::ConfirmSavedRemoval | Purpose::ConfirmSavedReplacement => vec![
                 sanitize_for_display(&self.label),
                 sanitize_for_display(&self.detail),
             ],

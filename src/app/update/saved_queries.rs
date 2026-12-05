@@ -2,14 +2,14 @@
 
 use super::{FILE_CHANGED_REVIEW_NOTE, clear_find_replace, edit_editor, guided_commands};
 use crate::app::message::Effect;
-use crate::app::model::{Focus, Model, SubmissionSource};
+use crate::app::model::{Focus, Model, NamePrompt, NamePurpose, SubmissionSource};
 use crate::app::palette::{Palette, PaletteCommand, PaletteEntry, Purpose};
 use crate::diagnostics::{Diagnostic, DiagnosticKind, redact_text};
 use crate::platform::{FileVersion, ReviewedRemoval};
-use crate::queries::SavedQuery;
+use crate::queries::{SavedQuery, SavedQueryRevision, SavedQueryWrite, SavedQueryWriteIntent};
 use crate::query::result::Notice;
 use crate::query::value::sanitize_for_display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) fn open_picker(model: &mut Model, purpose: Purpose) -> Vec<Effect> {
     clear_find_replace(model);
@@ -50,55 +50,203 @@ pub(super) fn finish_listing(
     }
 }
 
+pub(super) fn submit_save(
+    model: &mut Model,
+    name: String,
+    source: SubmissionSource,
+) -> Vec<Effect> {
+    let known = model.buffers.active_buffer().saved_query_revision.clone();
+    request_save(model, name, source, SavedQueryWriteIntent::Save(known))
+}
+
+pub(super) fn replace(
+    model: &mut Model,
+    name: String,
+    source: SubmissionSource,
+    target: SavedQueryRevision,
+) -> Vec<Effect> {
+    request_save(model, name, source, SavedQueryWriteIntent::Replace(target))
+}
+
+fn request_save(
+    model: &mut Model,
+    name: String,
+    source: SubmissionSource,
+    intent: SavedQueryWriteIntent,
+) -> Vec<Effect> {
+    if !current_save_source(model, source) {
+        return Vec::new();
+    }
+    model.saved_query_write_request = model.saved_query_write_request.wrapping_add(1);
+    let request = model.saved_query_write_request;
+    let mut prompt = NamePrompt::for_query(name.clone(), source);
+    prompt.purpose = NamePurpose::SaveQuery {
+        source,
+        request: Some(request),
+    };
+    prompt.note = "Saving query...".to_owned();
+    model.name_prompt = Some(prompt);
+    vec![Effect::SaveQuery {
+        name,
+        sql: model.editor.text().to_owned(),
+        source,
+        request,
+        intent,
+    }]
+}
+
+fn current_save_source(model: &mut Model, source: SubmissionSource) -> bool {
+    if model.editor_submission(None) == source {
+        true
+    } else {
+        model.buffer_notice = Some("Reopen Save query. Editor changed.".to_owned());
+        false
+    }
+}
+
+pub(super) fn edit_name(model: &mut Model, name: String, source: SubmissionSource) {
+    if current_save_source(model, source) {
+        model.name_prompt = Some(NamePrompt::for_query(name, source));
+    }
+}
+
 pub(super) fn finish_save(
     model: &mut Model,
     name: String,
     source: SubmissionSource,
-    result: Result<PathBuf, Diagnostic>,
+    request: u64,
+    result: Result<SavedQueryWrite, Diagnostic>,
 ) {
-    let path = match result {
-        Ok(path) => path,
-        Err(error) => {
-            model.error = Some(error);
-            return;
+    let awaiting = model
+        .name_prompt
+        .as_ref()
+        .and_then(NamePrompt::save_request)
+        == Some(request);
+    if awaiting {
+        model.name_prompt = None;
+    }
+    match result {
+        Ok(SavedQueryWrite::Saved { revision, recovery }) => {
+            let path = saved_path(&revision.path);
+            let current = acknowledge_save(model, name, source, revision);
+            let message = if let Some(previous) = recovery {
+                format!("{path}. Previous file kept at {}.", saved_path(&previous))
+            } else {
+                path
+            };
+            model.notices.push(Notice {
+                severity: if current {
+                    "SAVED"
+                } else {
+                    "SAVED EARLIER DRAFT"
+                }
+                .to_owned(),
+                message,
+                code: None,
+            });
+            if model.allows_motion() {
+                model.motion.begin_notice_settle();
+            }
         }
-    };
-    if let SubmissionSource::Editor {
+        Ok(SavedQueryWrite::Review(target)) if awaiting && current_save_source(model, source) => {
+            review_replacement(model, name, source, target);
+        }
+        Ok(SavedQueryWrite::Changed) if awaiting && current_save_source(model, source) => {
+            let mut prompt = NamePrompt::for_query(name, source);
+            prompt.note = "File changed. Review save again.".to_owned();
+            model.name_prompt = Some(prompt);
+        }
+        Ok(SavedQueryWrite::Review(_) | SavedQueryWrite::Changed) => {}
+        Err(error) => model.error = Some(error),
+    }
+}
+
+fn acknowledge_save(
+    model: &mut Model,
+    name: String,
+    source: SubmissionSource,
+    saved: SavedQueryRevision,
+) -> bool {
+    let SubmissionSource::Editor {
         buffer_id,
         revision,
         ..
     } = source
-    {
-        if model.buffers.active_buffer().id == buffer_id {
-            if model.editor.revision() == revision {
-                model.editor.mark_saved();
-                model.sync_active_buffer_from_editor();
-                model.buffers.active_buffer_mut().saved_query_name = Some(name);
-            }
-        } else if let Some(buffer) = model
-            .buffers
-            .buffers
-            .iter_mut()
-            .find(|buffer| buffer.id == buffer_id && buffer.editor.revision() == revision)
-        {
-            buffer.editor.mark_saved();
-            buffer.saved_query_name = Some(name);
+    else {
+        return false;
+    };
+    if model.buffers.active_buffer().id == buffer_id {
+        if model.editor.revision() != revision {
+            return false;
         }
+        model.editor.mark_saved();
+        model.sync_active_buffer_from_editor();
+        let buffer = model.buffers.active_buffer_mut();
+        buffer.saved_query_name = Some(name);
+        buffer.saved_query_revision = Some(saved);
+        true
+    } else if let Some(buffer) = model
+        .buffers
+        .buffers
+        .iter_mut()
+        .find(|buffer| buffer.id == buffer_id && buffer.editor.revision() == revision)
+    {
+        buffer.editor.mark_saved();
+        buffer.saved_query_name = Some(name);
+        buffer.saved_query_revision = Some(saved);
+        true
+    } else {
+        false
     }
-    model.notices.push(Notice {
-        severity: "SAVED".to_owned(),
-        message: path.display().to_string(),
-        code: None,
-    });
-    if model.allows_motion() {
-        model.motion.begin_notice_settle();
-    }
+}
+
+fn saved_path(path: &Path) -> String {
+    sanitize_for_display(&redact_text(&path.display().to_string()))
+}
+
+fn review_replacement(
+    model: &mut Model,
+    name: String,
+    source: SubmissionSource,
+    target: SavedQueryRevision,
+) {
+    let file = relative_file(&name, &target.path);
+    let redacted = redact_text(&file);
+    let mut choices = vec![PaletteEntry {
+        label: "Edit name".to_owned(),
+        detail: String::new(),
+        group: "Save",
+        command: PaletteCommand::EditSavedQueryName {
+            name: name.clone(),
+            source,
+        },
+    }];
+    let note = if redacted == file {
+        choices.push(PaletteEntry {
+            label: "Replace file".to_owned(),
+            detail: String::new(),
+            group: "Save",
+            command: PaletteCommand::ReplaceSavedQuery {
+                name,
+                source,
+                target,
+            },
+        });
+        format!("Selected file  {}", sanitize_for_display(&redacted))
+    } else {
+        "Filename hidden by redaction.".to_owned()
+    };
+    let mut palette = Palette::new(choices);
+    palette.purpose = Purpose::ConfirmSavedReplacement;
+    palette.context_note = Some(note);
+    model.palette = Some(palette);
 }
 
 pub(super) fn finish_open(
     model: &mut Model,
     name: String,
     source: SubmissionSource,
+    revision: SavedQueryRevision,
     result: Result<Option<String>, Diagnostic>,
 ) {
     if model.editor_submission(None) != source {
@@ -117,7 +265,9 @@ pub(super) fn finish_open(
             }
             clear_find_replace(model);
             edit_editor(model, |editor| editor.set_text(text));
-            model.buffers.active_buffer_mut().saved_query_name = Some(name);
+            let buffer = model.buffers.active_buffer_mut();
+            buffer.saved_query_name = Some(name);
+            buffer.saved_query_revision = Some(revision);
             model.focus = Focus::Editor;
         }
         Ok(None) => model.buffer_notice = Some("File changed. Reopen.".to_owned()),
@@ -143,15 +293,7 @@ pub(super) fn review_removal(
         return;
     };
     let safe_name = sanitize_for_display(&redact_text(&name));
-    let leaf = path
-        .file_name()
-        .and_then(|leaf| leaf.to_str())
-        .unwrap_or(&name);
-    let relative = name.split_once('/').map_or_else(
-        || leaf.to_owned(),
-        |(collection, _)| format!("{collection}/{leaf}"),
-    );
-    let file = sanitize_for_display(&redact_text(&relative));
+    let file = sanitize_for_display(&redact_text(&relative_file(&name, &path)));
     let mut palette = Palette::new(vec![
         PaletteEntry {
             label: format!("Keep {safe_name}"),
@@ -173,6 +315,17 @@ pub(super) fn review_removal(
     palette.purpose = Purpose::ConfirmSavedRemoval;
     palette.context_note = Some(format!("Selected file  {file}"));
     model.palette = Some(palette);
+}
+
+fn relative_file(name: &str, path: &Path) -> String {
+    let leaf = path
+        .file_name()
+        .and_then(|leaf| leaf.to_str())
+        .unwrap_or(name);
+    name.split_once('/').map_or_else(
+        || leaf.to_owned(),
+        |(collection, _)| format!("{collection}/{leaf}"),
+    )
 }
 
 pub(super) fn finish_removal(model: &mut Model, result: Result<ReviewedRemoval, Diagnostic>) {

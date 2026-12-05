@@ -3139,7 +3139,7 @@ fn compact_psql_argument_prompt_shows_selection_and_configured_keys_without_mous
         }
         assert!(!frame.contains("[Apply]"), "{depth:?}: {frame}");
         assert!(!frame.contains("[Cancel]"), "{depth:?}: {frame}");
-        assert!(psql_argument_prompt_buttons(&prompt, &pres, area, false).is_none());
+        assert!(name_prompt_buttons(&prompt, &pres, area, false).is_none());
         if depth == ColorDepth::None {
             assert!(frame.is_ascii(), "{frame}");
             assert!(
@@ -3150,17 +3150,9 @@ fn compact_psql_argument_prompt_shows_selection_and_configured_keys_without_mous
         }
     }
     let pres = presentation(ColorDepth::None);
-    assert!(psql_argument_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 39, 8), true).is_none());
-    assert!(psql_argument_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 40, 7), true).is_none());
-    assert!(
-        psql_argument_prompt_buttons(
-            &NamePrompt::for_query("", crate::app::model::SubmissionSource::WatchedQuery),
-            &pres,
-            area,
-            true
-        )
-        .is_none()
-    );
+    assert!(name_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 39, 8), true).is_none());
+    assert!(name_prompt_buttons(&prompt, &pres, Rect::new(0, 0, 40, 7), true).is_none());
+    assert!(name_prompt_buttons(&NamePrompt::for_jump_to_line(1, 2), &pres, area, true).is_none());
 }
 
 #[test]
@@ -3200,7 +3192,7 @@ fn compact_psql_argument_error_keeps_the_field_tail_cursor_and_painted_buttons()
         .lines()
         .position(|line| line.contains("Replace: 15|"))
         .unwrap();
-    let (apply, cancel) = psql_argument_prompt_buttons(&prompt, &pres, area, true).unwrap();
+    let (apply, cancel) = name_prompt_buttons(&prompt, &pres, area, true).unwrap();
     assert_eq!(apply.y, modal.bottom() - 2);
     assert_eq!(apply.y, cancel.y);
     assert_eq!((apply.height, cancel.height), (1, 1));
@@ -3245,5 +3237,61 @@ fn compact_psql_argument_error_keeps_the_field_tail_cursor_and_painted_buttons()
             lines[usize::from(modal.bottom() - 1)].contains("[Enter] Apply"),
             "{frame}"
         );
+    }
+}
+
+#[test]
+fn saved_query_buttons_match_the_painted_state_when_ready_or_pending() {
+    let area = Rect::new(0, 0, 40, 8);
+    let pres = presentation(ColorDepth::None);
+    let source = Model::new(10).editor_submission(None);
+    let mut prompt = NamePrompt::for_query(format!("{}monthly.SQL", "a".repeat(80)), source);
+    for pending in [false, true] {
+        if pending {
+            prompt.purpose = NamePurpose::SaveQuery {
+                source,
+                request: Some(1),
+            };
+            prompt.note = "Saving query...".into();
+        }
+        let mut buf = Buffer::empty(area);
+        let panel = super::prompt_box(area, &pres, super::NAME_PROMPT_SIZE);
+        buf[(0, panel.y)].set_symbol("x");
+        buf[(0, area.y)].set_symbol("H");
+        render_name_prompt(&prompt, &Keymap::new(), &pres, area, true, &mut buf);
+        assert_eq!(buf[(0, panel.y)].symbol(), " ");
+        assert_eq!(buf[(0, area.y)].symbol(), "H");
+        let frame = buffer_to_string(&buf);
+        let (save, dismiss) = name_prompt_buttons(&prompt, &pres, area, true).unwrap();
+        let painted = |rect: Rect| {
+            (rect.x..rect.right())
+                .map(|x| buf[(x, rect.y)].symbol())
+                .collect::<String>()
+        };
+        assert!(
+            frame.contains("monthly.SQL") && frame.contains(&prompt.note),
+            "{frame}"
+        );
+        if pending {
+            assert!(save.is_empty());
+            assert_eq!(painted(dismiss), "[Close]");
+            assert!(
+                frame.contains("[Esc] Close") && !frame.contains("[Enter] Save"),
+                "{frame}"
+            );
+        } else {
+            assert_eq!(painted(save), "[Save]");
+            assert_eq!(painted(dismiss), "[Cancel]");
+            assert!(
+                frame.contains("[Enter] Save") && frame.contains("[Esc] Cancel"),
+                "{frame}"
+            );
+        }
+        assert!(name_prompt_buttons(&prompt, &pres, area, false).is_none());
+        let small = Rect::new(0, 0, 39, 8);
+        let mut hidden = Buffer::empty(small);
+        render_name_prompt(&prompt, &Keymap::new(), &pres, small, true, &mut hidden);
+        assert!(buffer_to_string(&hidden).trim().is_empty());
+        assert!(name_prompt_buttons(&prompt, &pres, small, true).is_none());
     }
 }
