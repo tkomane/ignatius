@@ -100,11 +100,21 @@ impl PsqlEditBlock {
 
 impl PsqlEdit {
     fn prepared_literal(&self) -> Option<&'static str> {
+        self.prepared_text()
+            .map(|text| text.trim_start_matches(['\r', '\n']))
+    }
+
+    pub(crate) fn prepared_text(&self) -> Option<&'static str> {
         match self {
-            Self::Prepare(literal) => Some(*literal),
-            Self::AppendWatch(suffix) => Some(suffix.trim_start_matches(['\r', '\n'])),
+            Self::Prepare(text) | Self::AppendWatch(text) => Some(text),
             Self::Remove(_) => None,
         }
+    }
+
+    pub(crate) fn prepared_argument(
+        &self,
+    ) -> Option<crate::metacommand::EditableArgument<'static>> {
+        crate::metacommand::editable_argument(self.prepared_text()?)
     }
 
     pub(crate) fn check(
@@ -721,6 +731,13 @@ impl Palette {
             PsqlScratchTarget::AtLimit => format!("Close a tab to stage {literal}"),
             target => format!("{}: {literal}", target.tab_label()),
         })
+    }
+
+    pub(crate) fn prepare_arguments_available(&self, model: &Model, entry: &PaletteEntry) -> bool {
+        self.purpose == Purpose::PreparePsql
+            && self.psql_edit_check(model, entry) == Some(Ok(()))
+            && matches!(&entry.command, PaletteCommand::EditPsql { edit, .. }
+                if edit.prepared_argument().is_some())
     }
 
     pub(crate) fn psql_edit_check(

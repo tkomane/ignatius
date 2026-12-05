@@ -600,6 +600,147 @@ fn preparing_psql_stages_the_exact_watch_directive_in_a_compact_pty() {
 }
 
 #[test]
+fn compact_prepare_arguments_cancel_and_stage_a_quoted_pattern_by_keyboard() {
+    const SIZE: (usize, usize) = (40, 8);
+    const FILTER: &str = "> List user tables|";
+    const DESTINATION: &str = r"New scratch tab: \dt";
+    const STAGED: &str = r#"| 1 |\dt "qa"."new item""#;
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        r"\d",
+        "[ui]\ncompletion = false\nmouse = false\nreduced-motion = true\n",
+    );
+    pty.expect_screen(&["Connection failed", r" 1 |\d "], &[]);
+    pty.send(b"\x1b[1;5F+"); // Ctrl+End and edit the original file-backed draft.
+    pty.expect_screen(&[r" 1 |\d+ ", "line 1, column 4", "[modified]"], &[]);
+
+    pty.resize("40", "8");
+    pty.expect_screen_matching_at(SIZE, "the compact original draft", |screen| {
+        screen.lines().any(|line| line.starts_with(r"| 1 |\d+"))
+    });
+    pty.choose_action_at(SIZE, "Prepare psql command");
+    pty.expect_screen_at(SIZE, &["Prepare psql command"], &[]);
+    pty.send(b"List user tables");
+    pty.expect_screen_at(
+        SIZE,
+        &[FILTER, DESTINATION, "[Enter] Stage", "[Tab] Arguments"],
+        &["Prepare arguments"],
+    );
+
+    pty.send(b"\t");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "Prepare arguments",
+            "New scratch tab",
+            r"\dt",
+            "Value: |",
+            "[Enter] Stage",
+            "[Esc] Cancel",
+        ],
+        &[FILTER, STAGED],
+    );
+    pty.send(b"cancelled");
+    pty.expect_screen_at(SIZE, &["Prepare arguments", "Value: cancelled|"], &[STAGED]);
+    assert_eq!(fs::read(root.path().join("fixture.sql")).unwrap(), br"\d");
+    pty.send(b"\x1b"); // Esc returns to the selected catalogue command.
+    pty.expect_screen_at(
+        SIZE,
+        &[FILTER, DESTINATION, "[Tab] Arguments"],
+        &["Prepare arguments", "cancelled", STAGED],
+    );
+
+    pty.send(b"\t");
+    pty.expect_screen_at(SIZE, &["Prepare arguments", "Value: |"], &["cancelled"]);
+    pty.send(b"\x1b[200~\"qa\".\"new item\"\x1b[201~");
+    pty.expect_screen_at(
+        SIZE,
+        &[r#"Value: "qa"."new item"|"#, "[Enter] Stage"],
+        &[STAGED],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        SIZE,
+        &[STAGED, "Connection failed"],
+        &["Prepare arguments", "Prepare psql command"],
+    );
+    pty.send(b"\x1a"); // One Undo removes the whole prepared command.
+    pty.expect_screen_at(SIZE, &["line 1, column 1"], &[r"| 1 |\dt"]);
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &["buffer-2.sql", "line 1, column 1"],
+        &[r" 1 |\dt", "buffer-3.sql"],
+    );
+
+    pty.send(b"\x0b{"); // Ctrl+K then { returns to the original draft.
+    pty.expect_screen(&[r" 1 |\d+ ", "line 1, column 4", "[modified]"], &[STAGED]);
+    pty.quit_with_mouse(false);
+    assert_eq!(fs::read(root.path().join("fixture.sql")).unwrap(), br"\d");
+}
+
+#[test]
+fn compact_prepare_arguments_right_edge_click_stages_a_watch() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT 19;";
+    const STAGED: &str = r"| 2 |\watch 17";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), SQL);
+    pty.expect_screen(&["Connection failed", SQL, "[Palette]"], &[]);
+
+    pty.resize("40", "8");
+    let workbench = pty.expect_screen_at(SIZE, &["[Menu]", "| 1 |SELECT 19;"], &[]);
+    mouse_click(&mut pty, &workbench, "[Menu]");
+    pty.expect_screen_at(SIZE, &["Command palette", "[Close]"], &[]);
+    pty.send(b"Prepare psql command");
+    pty.expect_screen_at(SIZE, &["> Prepare psql command|"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &["Prepare psql command", "Append"], &[]);
+    pty.send(br"\watch");
+    let prepare = pty.expect_screen_at(
+        SIZE,
+        &[r"> \watch|", r"Append \watch to current tab", "[Arguments]"],
+        &["Prepare arguments"],
+    );
+    let (left, row) = cell_for(&prepare, "[Arguments]");
+    let right = left + "[Arguments]".len() - 1;
+    assert!(right > SIZE.0 / 2, "{prepare}");
+    pty.send(sgr_click(right, row).as_bytes());
+
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "Prepare arguments",
+            r"Append \watch",
+            "Value: |",
+            "[Stage]",
+            "[Cancel]",
+        ],
+        &[STAGED],
+    );
+    pty.send(b"17");
+    let arguments = pty.expect_screen_at(
+        SIZE,
+        &["Prepare arguments", "Value: 17|", "[Stage]"],
+        &[STAGED],
+    );
+    mouse_click(&mut pty, &arguments, "[Stage]");
+    pty.expect_screen_at(
+        SIZE,
+        &[STAGED, "Watch added"],
+        &["Prepare arguments", "Prepare psql command"],
+    );
+
+    pty.resize("120", "32");
+    pty.expect_screen(&[SQL, STAGED, "Connection failed"], &["buffer-2.sql"]);
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
 fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::with_sql(root.path(), "SELECT 1;");

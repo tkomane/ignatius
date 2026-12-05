@@ -2982,6 +2982,8 @@ pub struct NamePrompt {
     pub note: String,
     /// The selected shape when this is an export path prompt.
     pub export_format: Option<ExportFormat>,
+    /// Original Prepare selection, held while the optional argument is entered.
+    pub(crate) prepare_picker: Option<Box<crate::app::palette::Palette>>,
 }
 
 impl NamePrompt {
@@ -3012,7 +3014,12 @@ impl NamePrompt {
             },
             note,
             export_format: None,
+            prepare_picker: None,
         }
+    }
+
+    pub(crate) fn stages_psql_argument(&self) -> bool {
+        self.prepare_picker.is_some()
     }
 
     pub(crate) fn edits_psql_argument(&self) -> bool {
@@ -3028,6 +3035,7 @@ impl NamePrompt {
             purpose: NamePurpose::SaveQuery { source },
             note: "It is saved as an ordinary .sql file you can open in anything.".to_owned(),
             export_format: None,
+            prepare_picker: None,
         }
     }
 
@@ -3043,6 +3051,7 @@ impl NamePrompt {
             purpose: NamePurpose::ExportRows,
             note: note.into(),
             export_format: Some(format),
+            prepare_picker: None,
         }
     }
 
@@ -3061,6 +3070,7 @@ impl NamePrompt {
                 crate::buffer::MAX_BUFFER_TITLE_CHARS
             ),
             export_format: None,
+            prepare_picker: None,
         }
     }
 
@@ -3074,6 +3084,7 @@ impl NamePrompt {
             note: "Enter a 1-based line number; lines past the end clamp to the last line."
                 .to_owned(),
             export_format: None,
+            prepare_picker: None,
         }
     }
 
@@ -3090,6 +3101,7 @@ impl NamePrompt {
             note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; reverts on ROLLBACK if inside a transaction."
                 .to_owned(),
             export_format: None,
+            prepare_picker: None,
         }
     }
 }

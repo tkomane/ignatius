@@ -125,6 +125,13 @@ fn dismiss_control(purpose: Purpose, frame: Rect) -> Option<(Rect, &'static str)
     })
 }
 
+const PREPARE_ARGUMENTS_BUTTON: &str = "[Arguments]";
+
+fn prepare_arguments_button(frame: Rect) -> Rect {
+    let width = PREPARE_ARGUMENTS_BUTTON.len() as u16;
+    Rect::new(frame.right() - 1 - width, frame.bottom() - 2, width, 1)
+}
+
 fn saved_removal_close_strip(purpose: Purpose, frame: Rect, area: Rect) -> Option<Rect> {
     (purpose == Purpose::ConfirmSavedRemoval
         && frame.bottom() == area.bottom()
@@ -324,9 +331,20 @@ pub(crate) fn hit_region(
             && palette.psql_edit_check(model, palette.entries.first()?) == Some(Ok(())))
         .then_some(Region::OverlayItem { index: 0 });
     }
-    let (palette_area, note_lines, _, visible) = palette_row_layout(palette, presentation, area);
+    let (palette_area, note_lines, standing, visible) =
+        palette_row_layout(palette, presentation, area);
     if hits_dismiss(palette_area) {
         return Some(Region::PaletteDismiss);
+    }
+    if palette.purpose == Purpose::PreparePsql
+        && standing > 0
+        && model.mouse_enabled
+        && super::in_rect(prepare_arguments_button(palette_area), column, row)
+        && palette
+            .selected_entry()
+            .is_some_and(|entry| palette.prepare_arguments_available(model, &entry))
+    {
+        return Some(Region::PaletteArguments);
     }
     let inner = Rect {
         x: palette_area.x.saturating_add(1),
@@ -1015,7 +1033,7 @@ pub(crate) fn render_palette(
         render_saved_removal_close(strip, model.mouse_enabled, keymap, theme, buf);
     }
 
-    let inner = Rect {
+    let mut inner = Rect {
         x: palette_area.x.saturating_add(1),
         y: palette_area.y.saturating_add(1),
         width: palette_area.width.saturating_sub(2),
@@ -1090,11 +1108,27 @@ pub(crate) fn render_palette(
             )
         })
         .flatten();
+    let prepare_match_key = if preparing_psql && effective_standing > 0 {
+        // Reserve the same full-width rail with a single filtered match or a split preview.
+        inner.height -= 1;
+        render_prepare_actions(
+            palette,
+            model,
+            selected.copied(),
+            keymap,
+            presentation,
+            palette_area,
+            buf,
+        )
+    } else {
+        None
+    };
+    let match_key = saved_action_key.or(prepare_match_key);
     let highlight_query = palette.highlight_query();
     let match_line = |index: usize, entry: &PaletteEntry, detail: &str, width: usize| {
         let selected = index == palette.selected;
         if selected
-            && let Some(key_line) = &saved_action_key
+            && let Some(key_line) = &match_key
             && key_line.width() <= width
         {
             return pad_line_to_width(key_line.spans.clone(), width, theme.style(Token::Selection));
@@ -1110,18 +1144,7 @@ pub(crate) fn render_palette(
             theme,
         )
     };
-    let standing_lines = if preparing_psql && effective_standing > 0 {
-        let stage = match selected.and_then(|entry| palette.psql_edit_check(model, entry)) {
-            Some(Ok(())) => guided_key_line(keymap, &Action::Activate, "Stage", theme)
-                .unwrap_or_default()
-                .style(theme.style(Token::Text)),
-            Some(Err(PsqlEditBlock::EditorChanged | PsqlEditBlock::TargetChanged)) => {
-                stale_guided_review(theme)
-            }
-            Some(Err(PsqlEditBlock::AtLimit)) | None => Line::default(),
-        };
-        vec![stage]
-    } else if let Some(keys) = command_keys {
+    let standing_lines = if let Some(keys) = command_keys {
         vec![keys]
     } else {
         palette
@@ -1339,6 +1362,72 @@ pub(crate) fn render_palette(
             .wrap(Wrap { trim: false })
             .render(preview_area, buf);
     }
+}
+
+fn render_prepare_actions(
+    palette: &Palette,
+    model: &Model,
+    selected: Option<&PaletteEntry>,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    frame: Rect,
+    buf: &mut Buffer,
+) -> Option<Line<'static>> {
+    let theme = &presentation.theme;
+    let row = Rect::new(frame.x + 1, frame.bottom() - 2, frame.width - 2, 1);
+    let stage = match selected.and_then(|entry| palette.psql_edit_check(model, entry)) {
+        Some(Ok(())) => guided_key_line(keymap, &Action::Activate, "Stage", theme)
+            .unwrap_or_default()
+            .style(theme.style(Token::Text)),
+        Some(Err(PsqlEditBlock::EditorChanged | PsqlEditBlock::TargetChanged)) => {
+            stale_guided_review(theme)
+        }
+        Some(Err(PsqlEditBlock::AtLimit)) | None => return None,
+    };
+    let stage_width: usize = stage
+        .spans
+        .iter()
+        .map(|span| painted_width(&span.content))
+        .sum();
+    Paragraph::new(stage).render(row, buf);
+    if !selected.is_some_and(|entry| palette.prepare_arguments_available(model, entry)) {
+        return None;
+    }
+    let right = if model.mouse_enabled {
+        let button = prepare_arguments_button(frame);
+        super::render_pointer_button(PREPARE_ARGUMENTS_BUTTON, presentation, button, buf);
+        button.x - 1
+    } else {
+        row.right()
+    };
+    let key = keymap
+        .bindings()
+        .iter()
+        .filter(|binding| binding.action == Action::FocusNext)
+        .map(|binding| binding.key_label())
+        .min_by_key(|key| painted_width(key))?;
+    let available = usize::from(right - row.x).saturating_sub(stage_width + 1);
+    let key_width = painted_width(&key) + 2;
+    let label = if model.mouse_enabled {
+        ""
+    } else if key_width + " Arguments".len() <= available {
+        " Arguments"
+    } else {
+        " Args"
+    };
+    let width = key_width + label.len();
+    if width > available {
+        // Keep both keyboard shortcuts when a long remap needs its own row.
+        // The exact selected command and destination remain in the summary.
+        return (!model.mouse_enabled).then(|| guided_key_caption(&key, "Args", theme));
+    }
+    let hint = Line::from(vec![
+        Span::styled(format!("[{key}]"), theme.keycap(Token::Focus)),
+        Span::styled(label, theme.style(Token::Text)),
+    ]);
+    let width = u16::try_from(width).ok()?;
+    Paragraph::new(hint).render(Rect::new(right - width, row.y, width, 1), buf);
+    None
 }
 
 fn command_palette_keys(

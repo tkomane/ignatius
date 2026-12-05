@@ -22,6 +22,21 @@
    Replay the POSIX PTY through the last completed Ratatui frame before
    matching rows or calculating pointer targets. The client hides the
    hardware cursor after each draw's terminal cells.
+   Put Arguments beside Stage in a fixed Prepare action row. Use the current
+   FocusNext binding and a pointer target shared by rendering and hit testing.
+   Keep a long keyboard-only remap with the selected row when both captions
+   cannot share the action row. Keep the exact destination and Close visible
+   at 40x8, with the default
+   Stage path on Enter and row double-click. The argument prompt owns the
+   original picker while it is open. Reuse the field validation and Stage and
+   Cancel bindings, restore the picker on Cancel, and recheck the selected
+   edit's source, scratch target and tab capacity before staging. Build the
+   entire directive or CRLF-preserving watch suffix before any editor change
+   or tab allocation. Use the normal draft edit and Undo path. Exercise
+   compact keyboard and mouse, rejected input and stale sources, no available
+   scratch tab, and explicit Run separately. In the existing Windows ConPTY
+   journey prepare the initial display directive with its argument, then use
+   the existing Apply, Undo, repair and explicit help Run steps.
    Reuse the execution command span and argument lexer to locate the
    editable token of a recognized directive. Derive the field kind from
    the parsed intent. For an invalid directive, use the existing

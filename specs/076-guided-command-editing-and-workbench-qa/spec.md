@@ -13,6 +13,16 @@
   `\watch` selects Append when the draft can be watched and selects the
   standalone `\watch` otherwise. Typing `\watch stop` selects the stop
   command. Fuzzy search still finds commands by purpose or syntax.
+- When the selected command accepts an optional argument and its destination
+  is available, Prepare offers **Arguments**. Use the displayed focus key or
+  click the control to open the field. The field shows the same command and
+  destination, accepts typed or pasted input, and keeps validation feedback
+  visible until corrected. Stage applies the command and argument together as
+  one undoable draft edit. An empty field stages the default. Cancel returns
+  to the previous filter and selection. Direct Stage, including double-click,
+  still stages the selected default. A changed source or scratch destination
+  needs a new review. A resize that first arrives with an action draws the
+  new frame before opening the field or staging its value.
 - After Stage returns to the editor, the notice confirms the draft edit.
   While disconnected, **Run the whole buffer** stays available for recognized
   standalone help and display commands, and for a stop directive when a
