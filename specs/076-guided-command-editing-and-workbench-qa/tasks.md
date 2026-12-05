@@ -69,6 +69,9 @@
   and preserve the existing resize checks for queued events.
 - [x] T029 Require the painted compact Editor header before activating the
   two Prepare destinations at 80x8 in the guided PTY contract.
+- [ ] T030 Exercise guided Prepare, Keep, Remove, Undo, explicit Run and
+  clean quit on the Windows CI build through an owned ConPTY. Verify the
+  painted destination, isolated fixture bytes and owned process cleanup.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)

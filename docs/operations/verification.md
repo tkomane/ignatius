@@ -8,6 +8,22 @@ Linux job executes a query over a real PostgreSQL 18 Unix socket. The
 cross-platform Linux job runs on `ubuntu-24.04` to exercise the same glibc
 baseline as the GNU release target.
 
+On pull requests and main pushes, the Windows matrix also drives the built
+executable through a 120x32 ConPTY. It verifies guided staging, a configured
+Keep key, removal, Undo, explicit Run and normal quit using an isolated
+synthetic SQL fixture. The driver waits for painted console state after each
+action. The bridge drains output independently of input and uses a private
+Windows Job and an overall deadline to contain failures. The bridge follows
+Microsoft's pipe and teardown rules.
+[Microsoft pseudoconsole session guide](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session).
+
+Run the same check on Windows with
+`./tests/support/windows_guided/Run.ps1 -IgnatiusExe target/debug/ignatius.exe`
+after building the application. Use PowerShell, the pinned Rust toolchain
+and the installed x64 MSVC tools. The result records headless Windows input,
+painted text and process evidence. W08 records Windows Terminal and
+assistive-technology hand observations separately.
+
 The weekly CI run compares each upstream `postgres:<major>-alpine` manifest
 index with the reviewed digest in [the fixture map](../../docker/postgres-images.env).
 An authorized maintainer can repeat the comparison through the CI workflow's

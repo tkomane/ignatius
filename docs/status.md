@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided commands through Windows ConPTY (`076` T030) - 5 December 2026
+
+- Ordinary Windows pull request and main CI now include a 120x32 ConPTY
+  journey using the executable built in that job. The test selects Prepare
+  by intent, stages `\?` in a new scratch tab, then exercises the configured
+  Keep shortcut, Remove, Undo and explicit Run. A private Windows Job owns
+  the bridge worker and product processes.
+- A macOS 27.2.1 arm64 PTY run of the same Rust driver confirmed the local
+  help result after Run, normal exit with the input stream still open and
+  the original `\h` draft preserved byte-for-byte. It rejected an injected
+  early Run. The PowerShell launcher parsed successfully. Native Windows CI
+  execution is pending.
+- The full locked verifier passed 2,794 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security gates
+  passed.
+- W08 Windows Terminal and assistive-technology hand observations remain
+  open.
+
 ## Prepare PTY waits for compact layout (`076` T029) - 5 December 2026
 
 - The two 80x8 Prepare waits now require the compact Editor header before
