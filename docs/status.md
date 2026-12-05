@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided removal of invalid psql arguments (`076` T040) - 5 December 2026
+
+- At 40x8 on `48c76de`, a trailing `\watch 3601` with one recoverable
+  invalid interval showed **No psql command to remove**.
+- Guided Remove now reviews a standalone directive or a trailing watch
+  with one recoverable invalid argument. Recovery of a trailing watch
+  requires a single live watch candidate. Quoted and commented lookalikes
+  stay in the SQL. Run retains strict validation.
+- Focused tests cover invalid catalogue patterns, toggles and watch
+  intervals, ambiguous candidates, exact UTF-8 and CRLF splices and
+  preservation of the active watch. A macOS 27.2.1 arm64 PTY verified
+  Keep, Remove, Undo, the original file bytes and terminal restoration.
+- The first full run exposed the crash-recovery contract's fixed-delay
+  race. Delaying the test client's startup reproduced the same untouched
+  starter journal. The serial locked verifier passed 2,840 tests with
+  PostgreSQL 18.7 over plain TCP, verified TLS and Unix socket. All eight
+  locked security gates passed.
+
 ## Compact argument resize verification (`076` T039) - 5 December 2026
 
 - The Linux CI run on `e257b34` showed an extra editor line after the

@@ -57,6 +57,13 @@
    tab for an invalid display setting. Exercise the initial error, Apply and
    Undo before returning through both scratch tabs to the staged help.
    Preserve the existing fixture and teardown checks.
+   Give removal its own eligibility function. Take the strict execution span
+   for supported directives and reuse the argument editor's recovery boundary
+   for a single invalid token. Check the SQL-aware scanner for any earlier
+   live watch before offering recovered trailing removal. Share this function
+   between palette discovery and review and reuse the existing byte splice,
+   source check and complete-review gate. Cover quote and comment decoys,
+   ambiguous watch candidates, UTF-8, CRLF, Keep, Undo and offline Run gating.
    Derive wrapping, scroll bounds, action visibility and mouse hit testing from
    the same palette geometry. Accept only once the end of the review and its
    action are visible. If activation first observes a resize, draw the new

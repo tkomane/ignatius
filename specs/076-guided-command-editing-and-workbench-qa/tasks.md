@@ -102,6 +102,10 @@
   backend size fixed when verifying suppressed input at the runtime boundary.
   Confirm the restored wide frame before quitting the live backend-loss
   journey and include restoration markers in timeout diagnostics.
+- [x] T040 Review and remove a directive with one recoverable invalid argument.
+  Verify eligibility, exact removal and Undo at 40x8. Preserve surrounding SQL,
+  whitespace, caret and watch state. Keep ambiguous drafts ineligible for
+  recovered removal and preserve strict Run validation.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -134,3 +138,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Reviewed Save source verification](../../docs/status.md#save-confirmation-for-the-reviewed-editor-076-t037---5-december-2026)
 [Guided psql argument repair verification](../../docs/status.md#guided-repair-of-invalid-psql-arguments-076-t038---5-december-2026)
 [Argument resize verification](../../docs/status.md#compact-argument-resize-verification-076-t039---5-december-2026)
+[Invalid directive removal verification](../../docs/status.md#guided-removal-of-invalid-psql-arguments-076-t040---5-december-2026)

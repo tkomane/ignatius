@@ -6248,6 +6248,54 @@ fn preparing_and_removing_a_watch_are_each_one_undoable_local_edit() {
 }
 
 #[test]
+fn guided_removal_preserves_companion_bytes_and_watch_state_after_invalid_arguments() {
+    const DRAFT: &str = "SELECT 'é \\watch 0';\r\n\t\\watch  3601;  \r\n";
+    const REMAINING: &str = "SELECT 'é \\watch 0';\r\n\t  \r\n";
+    let mut model = Model::new(100);
+    model.editor.set_text(DRAFT);
+    let caret = DRAFT.find("3601").unwrap();
+    let splice = DRAFT.rfind(r"\watch").unwrap();
+    model.editor.set_cursor(caret);
+    model.sync_active_buffer_from_editor();
+    let watch = crate::app::model::WatchState {
+        sql: "SELECT 2;".to_owned(),
+        interval_secs: 2,
+        iteration: 1,
+    };
+    model.watch = Some(watch.clone());
+
+    let send = |model: &mut Model, action| {
+        assert!(update(model, Message::Action(action)).is_empty());
+    };
+    assert!(!crate::app::discovery::action_is_available(
+        &model,
+        &Action::RunBuffer
+    ));
+    send(&mut model, Action::RemovePsqlCommand);
+    assert_eq!(
+        model.palette.as_ref().unwrap().context_note.as_deref(),
+        Some(r"\watch  3601;")
+    );
+    send(&mut model, Action::Dismiss);
+    assert_eq!((model.editor.text(), model.editor.cursor()), (DRAFT, caret));
+    send(&mut model, Action::RemovePsqlCommand);
+    send(&mut model, Action::Activate);
+    assert_eq!(
+        (model.editor.text(), model.editor.cursor()),
+        (REMAINING, splice)
+    );
+    send(&mut model, Action::Undo);
+    assert_eq!((model.editor.text(), model.editor.cursor()), (DRAFT, caret));
+    send(&mut model, Action::Redo);
+    assert_eq!(
+        (model.editor.text(), model.editor.cursor()),
+        (REMAINING, splice)
+    );
+    assert_eq!(model.watch, Some(watch));
+    assert!(model.last_execution.is_none());
+}
+
+#[test]
 fn guided_removal_requires_the_painted_katakana_command_before_accepting() {
     use crate::ui::{keymap::Keymap, layout, widgets::palette::palette_box};
     use ratatui::{buffer::Buffer, layout::Rect};

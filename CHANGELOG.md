@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Allow guided removal of a psql directive with one recoverable invalid
+  argument. Review the exact directive and undo the removal from the editor.
 - Bind Save to the reviewed tab and revision. A late Open that changes the
   editor asks for a fresh Save confirmation.
 - Add guided editing for catalogue patterns, display toggles and watch

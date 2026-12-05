@@ -437,6 +437,7 @@ guidance. Use the displayed **Apply** and **Cancel** keys or click the
 corresponding buttons. Apply updates the draft as one undoable edit. Run
 uses the ordinary editor action.
 **Remove psql command** previews a standalone directive or trailing `\watch`.
+A directive with one recoverable invalid argument can also be reviewed.
 When the row shows **No psql command to remove**, Enter and double-click keep
 the search open and **Close** remains available. Use the arrow keys, page keys
 or mouse wheel to reach the end of a long review. Press the displayed

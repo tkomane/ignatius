@@ -724,7 +724,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             crate::metacommand::editable_argument(model.editor.text()).is_some()
         }
         Action::RemovePsqlCommand => {
-            crate::metacommand::command_span(model.editor.text()).is_some()
+            crate::metacommand::removable_command_span(model.editor.text()).is_some()
         }
         Action::ShowDefinition | Action::ShowDependencies => {
             ctx.focus == Focus::Objects && ctx.has_selected_object

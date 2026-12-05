@@ -21,6 +21,7 @@ use crate::query::statements::{
     skip_single_quoted, strip_comments,
 };
 use crate::query::value::Cell;
+use std::ops::Range;
 
 /// Maximum permitted `\watch` interval in seconds (1 hour).
 pub const MAX_WATCH_INTERVAL_SECS: u64 = 3600;
@@ -91,10 +92,10 @@ pub fn parse_input(input: &str) -> Option<Result<MetaCommand, Diagnostic>> {
     if trimmed.starts_with('\\') {
         return Some(parse_standalone(trimmed));
     }
-    if let Some((pos, watch_line)) = find_trailing_watch(input) {
-        let prefix = input[..pos].trim();
+    if let Some(watch) = find_trailing_watch(input) {
+        let prefix = input[..watch.start].trim();
         let companion_sql = (!strip_comments(prefix).trim().is_empty()).then(|| prefix.to_owned());
-        return Some(parse_watch_line(watch_line, companion_sql));
+        return Some(parse_watch_line(watch.line, companion_sql));
     }
     None
 }
@@ -257,19 +258,44 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
 /// Whitespace outside the directive, including line endings, is left to the
 /// editor. The execution lexer decides whether a backslash belongs to SQL.
 #[must_use]
-pub fn command_span(input: &str) -> Option<std::ops::Range<usize>> {
+pub fn command_span(input: &str) -> Option<Range<usize>> {
     parse_input(input)?.ok()?;
     directive_span(input)
 }
 
+/// The exact directive bytes eligible for guided removal, including recovery
+/// of an unambiguous directive with one invalid argument.
+pub(crate) fn removable_command_span(input: &str) -> Option<Range<usize>> {
+    if !input.contains('\\') {
+        return None;
+    }
+    let parsed = parse_input(input)?;
+    let (span, has_earlier_watch) = directive_location(input)?;
+    if parsed.is_ok() {
+        return Some(span);
+    }
+    if has_earlier_watch {
+        return None;
+    }
+    editable_argument(input)?.validation_error()?;
+    Some(span)
+}
+
 /// Locates the standalone command or SQL-aware trailing watch before validation.
-fn directive_span(input: &str) -> Option<std::ops::Range<usize>> {
+fn directive_span(input: &str) -> Option<Range<usize>> {
+    directive_location(input).map(|(span, _)| span)
+}
+
+fn directive_location(input: &str) -> Option<(Range<usize>, bool)> {
     let trimmed = input.trim_start();
     if trimmed.starts_with('\\') {
-        return Some(input.len() - trimmed.len()..input.trim_end().len());
+        return Some((input.len() - trimmed.len()..input.trim_end().len(), false));
     }
-    let (start, command) = find_trailing_watch(input)?;
-    Some(start..start + command.len())
+    let watch = find_trailing_watch(input)?;
+    Some((
+        watch.start..watch.start + watch.line.len(),
+        watch.has_earlier_watch,
+    ))
 }
 
 /// Suffix that appends a watch to a single read-classified editor statement.
@@ -755,10 +781,17 @@ fn parse_toggle_arg(cmd: &str, args: &[PatternArg]) -> Result<Option<bool>, Diag
     }
 }
 
-fn find_trailing_watch(input: &str) -> Option<(usize, &str)> {
+struct TrailingWatch<'a> {
+    start: usize,
+    line: &'a str,
+    has_earlier_watch: bool,
+}
+
+fn find_trailing_watch(input: &str) -> Option<TrailingWatch<'_>> {
     let bytes = input.as_bytes();
     let mut i = 0usize;
-    let mut last_watch_candidate: Option<usize> = None;
+    let mut last_watch_candidate = None;
+    let mut has_earlier_watch = false;
 
     while i < bytes.len() {
         match bytes[i] {
@@ -774,7 +807,7 @@ fn find_trailing_watch(input: &str) -> Option<(usize, &str)> {
                 let at_boundary =
                     i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r' | b';');
                 if at_boundary && is_watch_prefix(&input[i..]) {
-                    last_watch_candidate = Some(i);
+                    has_earlier_watch = last_watch_candidate.replace(i).is_some();
                 }
                 i += 1;
             }
@@ -792,7 +825,11 @@ fn find_trailing_watch(input: &str) -> Option<(usize, &str)> {
     if !after_line.is_empty() {
         return None;
     }
-    Some((pos, first_line))
+    Some(TrailingWatch {
+        start: pos,
+        line: first_line,
+        has_earlier_watch,
+    })
 }
 
 fn is_watch_prefix(slice: &str) -> bool {
