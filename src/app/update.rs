@@ -155,13 +155,16 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.mouse.drag = None;
             model.mouse.last_click = None;
             let changed = model.size != (columns, rows);
-            let accepting_palette = action == Action::Activate
-                && model.palette.as_ref().is_some_and(|palette| {
+            let accepting_palette = model.palette.as_ref().is_some_and(|palette| match action {
+                Action::Activate => {
                     matches!(
                         palette.purpose,
                         Purpose::ConfirmSavedRemoval | Purpose::PreparePsql | Purpose::RemovePsql
                     ) || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
-                });
+                }
+                Action::FocusNext => palette.purpose == Purpose::PreparePsql,
+                _ => false,
+            });
             let accepting_review = (matches!(action, Action::Activate | Action::RunBuffer)
                 && (crate::ui::review::active_kind(model).is_some()
                     || model
@@ -7177,6 +7180,7 @@ fn handle_mouse(
         Some(Region::Header | Region::Footer | Region::CompletionChrome { .. }) => Vec::new(),
         Some(Region::PaletteOpen) => apply_action(model, Action::OpenPalette),
         Some(Region::PaletteDismiss) => apply_action(model, Action::Dismiss),
+        Some(Region::PaletteArguments) => apply_action(model, Action::FocusNext),
         Some(Region::EditorGutter { .. } | Region::ResultsScrollbar) | None => {
             if let Some(pane) = pane_at(model, area, column, row) {
                 model.prefix_pending = false;
@@ -9666,6 +9670,10 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
         return Vec::new();
     }
     match action {
+        Action::FocusNext if palette.purpose == Purpose::PreparePsql => {
+            guided_commands::open_prepare_arguments(model);
+            Vec::new()
+        }
         Action::Insert(_) | Action::Backspace if reviewing_command => Vec::new(),
         Action::Insert(ch) => {
             palette.push(ch);

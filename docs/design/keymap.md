@@ -429,6 +429,10 @@ active. Use the active **Run** key or choose the command from the palette.
 If Enter first detects a resize, review the new frame and press Enter again.
 At 40x8, find the configured **Close** key in the footer or picker border.
 With no matches, Enter keeps the filter open and Close stays available.
+Choose **Arguments** in Prepare to supply an optional value before staging.
+Use the key configured for `focus-next` (Tab by default) or click **Arguments**.
+Use **Stage** to write the complete directive or **Cancel** to return to the
+same filter and selection. An empty field uses the command's default.
 Choose **Edit psql arguments** to change the pattern, display setting or
 watch interval in an existing directive. The prompt selects the current
 value. Type or paste one line to replace it, or clear the field to omit the

@@ -479,6 +479,8 @@ pub enum Region {
     PaletteOpen,
     /// The Close or Keep control in an open palette.
     PaletteDismiss,
+    /// The optional argument control in Prepare psql command.
+    PaletteArguments,
     /// One row of the object tree.
     SidebarRow {
         /// Zero-based index within the tree's visible rows.

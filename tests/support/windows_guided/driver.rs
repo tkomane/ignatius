@@ -155,11 +155,40 @@ impl Session {
 
     fn edit_display_argument(&mut self) -> Result<()> {
         const ARGUMENT_TAB: &str = "buffer-3.sql";
+        const DESTINATION: &str = r"Current scratch tab: \x";
+        const PREPARE_ARGUMENTS: &str = "Prepare arguments";
 
         self.send("new scratch tab for the display setting", b"\x0b=")?;
         self.expect(&[ARGUMENT_TAB, REFUSAL], &[STAGED_ROW])?;
-        self.send("enter a local display directive", br"\x off")?;
-        self.expect(&[ARGUMENT_TAB, OFF_ROW, REFUSAL], &[ON_ROW])?;
+        self.command(PREPARE)?;
+        self.phase = "open Prepare in the empty scratch tab";
+        self.expect(&[PREPARE, "Choose a command to edit"], &[COMMANDS])?;
+        self.send("review the display directive and its Arguments key", br"\x")?;
+        self.expect(
+            &[PREPARE, r"> \x|", DESTINATION, "[Tab] Arguments"],
+            &[OFF_ROW],
+        )?;
+        self.send("open the empty display argument before staging", b"\t")?;
+        self.expect(
+            &[
+                PREPARE_ARGUMENTS,
+                DESTINATION,
+                "Value: |",
+                "[Enter] Stage",
+                "[Ctrl+E] Cancel",
+            ],
+            &[PREPARE, OFF_ROW],
+        )?;
+        self.send("enter the display argument before staging", b"off")?;
+        self.expect(&[PREPARE_ARGUMENTS, DESTINATION, "Value: off|"], &[OFF_ROW])?;
+        self.send(
+            "stage the complete display directive without running it",
+            b"\r",
+        )?;
+        self.expect(
+            &[ARGUMENT_TAB, OFF_ROW, REFUSAL],
+            &[PREPARE_ARGUMENTS, PREPARE, ON_ROW],
+        )?;
 
         self.command(EDIT_ARGUMENTS)?;
         self.phase = "review the selected display argument";

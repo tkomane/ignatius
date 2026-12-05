@@ -85,6 +85,31 @@ pub(super) fn open_arguments(model: &mut Model) {
     model.focus = Focus::Editor;
 }
 
+pub(super) fn open_prepare_arguments(model: &mut Model) {
+    let Some(palette) = model.palette.as_ref() else {
+        return;
+    };
+    let Some(entry) = palette.selected_entry() else {
+        return;
+    };
+    if !palette.prepare_arguments_available(model, &entry) {
+        return;
+    }
+    let Some(summary) = palette.psql_prepare_summary(&entry) else {
+        return;
+    };
+    let PaletteCommand::EditPsql { source, edit } = entry.command else {
+        return;
+    };
+    let Some(argument) = edit.prepared_argument() else {
+        return;
+    };
+    let mut prompt = NamePrompt::for_psql_argument(&argument, source);
+    prompt.subject = summary;
+    prompt.prepare_picker = model.palette.take().map(Box::new);
+    model.name_prompt = Some(prompt);
+}
+
 pub(super) fn input_argument(prompt: &mut NamePrompt, text: &str) {
     let NamePurpose::EditPsqlArguments {
         replace_on_input,
@@ -110,7 +135,13 @@ pub(super) fn input_argument(prompt: &mut NamePrompt, text: &str) {
 
 pub(super) fn argument_action(model: &mut Model, action: Action) -> Vec<Effect> {
     if matches!(action, Action::Dismiss | Action::Cancel) {
-        model.name_prompt = None;
+        if let Some(picker) = model
+            .name_prompt
+            .take()
+            .and_then(|prompt| prompt.prepare_picker)
+        {
+            model.palette = Some(*picker);
+        }
         return Vec::new();
     }
     if action == Action::Quit {
@@ -152,6 +183,14 @@ fn apply_argument(model: &mut Model) {
     let NamePurpose::EditPsqlArguments { source, .. } = prompt.purpose else {
         return;
     };
+    if let Some(palette) = &prompt.prepare_picker {
+        if let Some(PaletteCommand::EditPsql { edit, .. }) =
+            palette.selected_entry().map(|entry| entry.command)
+        {
+            stage_prepared_argument(model, source, edit, palette.psql_scratch_target);
+        }
+        return;
+    }
     let argument = (source == model.editor_submission(None))
         .then(|| editable_argument(model.editor.text()))
         .flatten();
@@ -163,11 +202,7 @@ fn apply_argument(model: &mut Model) {
     let replacement = match argument.replacement(&prompt.typed) {
         Ok(replacement) => replacement,
         Err(message) => {
-            if let Some(prompt) = &mut model.name_prompt
-                && let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose
-            {
-                *error = Some(message);
-            }
+            show_argument_error(model, message);
             return;
         }
     };
@@ -177,6 +212,44 @@ fn apply_argument(model: &mut Model) {
     if changed {
         replace_directive_range(model, range, &replacement);
         model.buffer_notice = Some("Argument updated.".to_owned());
+    }
+}
+
+fn stage_prepared_argument(
+    model: &mut Model,
+    source: SubmissionSource,
+    edit: PsqlEdit,
+    reviewed_target: Option<PsqlScratchTarget>,
+) {
+    if let Err(block) = edit.check(model, source, reviewed_target) {
+        model.name_prompt = None;
+        model.buffer_notice = Some(block.notice());
+        return;
+    }
+    let (Some(prompt), Some(text)) = (model.name_prompt.as_ref(), edit.prepared_text()) else {
+        return;
+    };
+    let Some(argument) = editable_argument(text) else {
+        return;
+    };
+    let replacement = match argument.replacement(&prompt.typed) {
+        Ok(replacement) => replacement,
+        Err(message) => {
+            show_argument_error(model, message);
+            return;
+        }
+    };
+    let mut staged = text.to_owned();
+    staged.replace_range(argument.range, &replacement);
+    model.name_prompt = None;
+    apply_reviewed(model, edit, reviewed_target, Some(&staged));
+}
+
+fn show_argument_error(model: &mut Model, message: &'static str) {
+    if let Some(prompt) = &mut model.name_prompt
+        && let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose
+    {
+        *error = Some(message);
     }
 }
 
@@ -206,12 +279,22 @@ pub(super) fn apply(
         model.buffer_notice = Some(block.notice());
         return;
     }
+    apply_reviewed(model, edit, reviewed_target, None);
+}
+
+fn apply_reviewed(
+    model: &mut Model,
+    edit: PsqlEdit,
+    reviewed_target: Option<PsqlScratchTarget>,
+    staged_text: Option<&str>,
+) {
     let notice = match edit {
         PsqlEdit::Prepare(literal) => {
             if reviewed_target == Some(PsqlScratchTarget::New) && !new_scratch_tab(model) {
                 return;
             }
-            edit_editor(model, |editor| editor.replace_range(0..0, literal));
+            let text = staged_text.unwrap_or(literal);
+            edit_editor(model, |editor| editor.replace_range(0..0, text));
             if model.connection.is_usable() {
                 format!("Prepared {literal}. Edit it or run the buffer.")
             } else {
@@ -220,7 +303,8 @@ pub(super) fn apply(
         }
         PsqlEdit::AppendWatch(suffix) => {
             let end = model.editor.text().len();
-            edit_editor(model, |editor| editor.replace_range(end..end, suffix));
+            let text = staged_text.unwrap_or(suffix);
+            edit_editor(model, |editor| editor.replace_range(end..end, text));
             if model.connection.is_usable() {
                 "Watch added. Run the buffer to start it.".to_owned()
             } else {

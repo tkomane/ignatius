@@ -4,6 +4,29 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Arguments directly in Prepare (`076` T041) - 5 December 2026
+
+- At 40x8 on `48c76de`, adding a table pattern required staging the bare
+  command and reopening the command palette to edit its arguments.
+- Prepare now shows **Arguments** for catalogue patterns, display settings
+  and watch intervals. The field keeps the exact command and destination
+  visible. **Stage** writes the full directive in one edit. **Cancel**
+  restores the filtered picker and **Run** retains its separate action.
+- Focused reducer and rendering checks covered stale source and target,
+  confirmed resize, a CRLF watch append at the tab limit, defaults and
+  validation. The same pointer region passed at 40x8, 80x8 and 120x32
+  across the four colour depths. A long focus-key remap stays visible on
+  the selected row when it needs its own space.
+- A macOS 27.2.1 arm64 PTY verified the keyboard quoted-pattern and mouse
+  watch paths at 40x8, including Cancel, file bytes and terminal
+  restoration. The portable driver staged `\x off` through Prepare and
+  reached the explicit Help Run and clean Quit through a macOS PTY.
+- The full locked verifier passed 2,846 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. The separate debug-build resource
+  replay measured 6.63 ms p95 for input and palette and 16.58 ms p95 for
+  the 1,000-row grid. Both met the synthetic test's 100 ms ceiling.
+  All eight locked security gates passed.
+
 ## Guided removal of invalid psql arguments (`076` T040) - 5 December 2026
 
 - At 40x8 on `48c76de`, a trailing `\watch 3601` with one recoverable

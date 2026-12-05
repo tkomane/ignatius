@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Enter a pattern, display setting or watch interval directly in Prepare.
+  Stage writes the complete directive in one undoable editor change.
 - Allow guided removal of a psql directive with one recoverable invalid
   argument. Review the exact directive and undo the removal from the editor.
 - Bind Save to the reviewed tab and revision. A late Open that changes the

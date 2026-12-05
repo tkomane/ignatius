@@ -163,6 +163,10 @@ selected command, its destination, and the **Stage** key when the edit is
 available. An exact command such as `\dt` ranks ahead of similar commands.
 Press the displayed key or double-click a row to stage it. Choose **Append to
 editor SQL** to add `\watch` to the current statement.
+Use the displayed **Arguments** key (Tab by default) or click **Arguments**
+when you want to supply a pattern, display setting or watch interval before
+staging. **Stage** writes the command and argument in one undoable edit.
+**Cancel** returns to the same selection and filter.
 Choose **Edit psql arguments** to change a pattern, display setting or watch
 interval in the current draft. Type the new value or clear the field to use
 the command's default. A single invalid argument opens with guidance for

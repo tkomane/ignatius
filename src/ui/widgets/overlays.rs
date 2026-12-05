@@ -17,8 +17,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 const NAME_PROMPT_SIZE: (u16, u16) = (70, 7);
-const ARGUMENT_APPLY: &str = "[Apply]";
 const ARGUMENT_CANCEL: &str = "[Cancel]";
+
+fn argument_accept_button(prompt: &NamePrompt) -> &'static str {
+    if prompt.stages_psql_argument() {
+        "[Stage]"
+    } else {
+        "[Apply]"
+    }
+}
 
 /// The two painted pointer targets in the argument prompt, in action order.
 pub(crate) fn psql_argument_prompt_buttons(
@@ -37,7 +44,7 @@ pub(crate) fn psql_argument_prompt_buttons(
     let apply = Rect::new(
         modal.x + 1,
         modal.bottom() - 2,
-        u16::try_from(ARGUMENT_APPLY.len()).ok()?,
+        u16::try_from(argument_accept_button(prompt).len()).ok()?,
         1,
     );
     let cancel = Rect::new(
@@ -93,15 +100,22 @@ pub(crate) fn render_name_prompt(
         NamePurpose::SetSearchPath => ("Set search_path", "Schemas: ", "Apply"),
         NamePurpose::EditPsqlArguments {
             replace_on_input, ..
-        } => (
-            "Edit arguments",
-            if replace_on_input {
-                "Replace: "
+        } => {
+            let (title, accept) = if prompt.stages_psql_argument() {
+                ("Prepare arguments", "Stage")
             } else {
-                "Value: "
-            },
-            "Apply",
-        ),
+                ("Edit arguments", "Apply")
+            };
+            (
+                title,
+                if replace_on_input {
+                    "Replace: "
+                } else {
+                    "Value: "
+                },
+                accept,
+            )
+        }
     };
 
     let mut title = Line::from(Span::styled(
@@ -152,7 +166,7 @@ pub(crate) fn render_name_prompt(
         if let Some((apply, cancel)) =
             psql_argument_prompt_buttons(prompt, presentation, area, mouse_enabled)
         {
-            super::render_pointer_button(ARGUMENT_APPLY, presentation, apply, buf);
+            super::render_pointer_button(argument_accept_button(prompt), presentation, apply, buf);
             super::render_pointer_button(ARGUMENT_CANCEL, presentation, cancel, buf);
         }
         return;

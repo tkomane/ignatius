@@ -106,6 +106,11 @@
   Verify eligibility, exact removal and Undo at 40x8. Preserve surrounding SQL,
   whitespace, caret and watch state. Keep ambiguous drafts ineligible for
   recovered removal and preserve strict Run validation.
+- [x] T041 Stage a psql command with its argument directly from Prepare.
+  Verify the exact destination, default Stage, validation, Cancel back to the
+  same filter, one Undo, stale and full tab handling, and compact keyboard and
+  pointer controls. Execute only through the separate Run action. Replay
+  preparation and staging in the existing native Windows ConPTY journey.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -139,3 +144,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided psql argument repair verification](../../docs/status.md#guided-repair-of-invalid-psql-arguments-076-t038---5-december-2026)
 [Argument resize verification](../../docs/status.md#compact-argument-resize-verification-076-t039---5-december-2026)
 [Invalid directive removal verification](../../docs/status.md#guided-removal-of-invalid-psql-arguments-076-t040---5-december-2026)
+[Prepare argument verification](../../docs/status.md#arguments-directly-in-prepare-076-t041---5-december-2026)

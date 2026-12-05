@@ -5705,6 +5705,9 @@ fn preparing_psql_uses_empty_scratch_or_preserves_the_draft_at_the_tab_limit() {
     let screen = guided_psql_frame(&model);
     assert!(screen.contains(r"Close a tab to stage \d"), "{screen}");
     assert!(!screen.contains("[Enter] Stage"), "{screen}");
+    assert!(!screen.contains("Arguments]"), "{screen}");
+    assert!(update(&mut model, Message::Action(Action::FocusNext)).is_empty());
+    assert!(model.name_prompt.is_none());
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.editor_submission(None), current);
     assert_eq!(model.editor.text(), "local draft");
@@ -5802,8 +5805,235 @@ fn preparing_psql_waits_for_a_new_frame_when_enter_first_observes_resize() {
 }
 
 #[test]
+fn prepare_arguments_uses_the_current_frame_and_stages_one_crlf_watch_edit_at_capacity() {
+    const ORIGINAL: &str = "SELECT\r\n 42;";
+    const STAGED: &str = "SELECT\r\n 42;\r\n\\watch 17";
+    let mut model = connected();
+    model.mouse_enabled = false;
+    let send = |model: &mut Model, action| {
+        assert!(update(model, Message::Action(action)).is_empty());
+    };
+    for _ in 1..crate::buffer::MAX_EDITOR_BUFFERS {
+        send(&mut model, Action::NewEditorBuffer);
+    }
+    model.editor.set_text(ORIGINAL);
+    model.editor.set_cursor(4);
+    model.sync_active_buffer_from_editor();
+    assert!(update(&mut model, Message::Resized(120, 32)).is_empty());
+    send(&mut model, Action::PreparePsqlCommand);
+    let choose_arguments = Message::InputAtSize {
+        action: Action::FocusNext,
+        columns: 80,
+        rows: 8,
+    };
+    assert!(update(&mut model, choose_arguments.clone()).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert!(guided_psql_frame(&model).contains("[Tab] Arguments"));
+    assert!(update(&mut model, choose_arguments).is_empty());
+    assert!(model.name_prompt.as_ref().unwrap().stages_psql_argument());
+
+    for value in ["stop", "0"] {
+        update(&mut model, Message::Pasted(value.to_owned()));
+        send(&mut model, Action::Activate);
+        let screen = guided_psql_frame(&model);
+        assert!(screen.contains("Enter 1-3600 seconds or clear"), "{screen}");
+        assert_eq!(model.name_prompt.as_ref().unwrap().typed, value);
+        assert_eq!(model.editor.text(), ORIGINAL);
+        for _ in value.chars() {
+            send(&mut model, Action::Backspace);
+        }
+    }
+    update(&mut model, Message::Pasted("17".to_owned()));
+    let stage = Message::InputAtSize {
+        action: Action::Activate,
+        columns: 40,
+        rows: 8,
+    };
+    assert!(update(&mut model, stage.clone()).is_empty());
+    assert!(model.name_prompt.is_some());
+    assert_eq!(model.editor.text(), ORIGINAL);
+    assert!(update(&mut model, stage).is_empty());
+    assert_eq!(model.editor.text(), STAGED);
+    assert_eq!(model.buffers.count(), crate::buffer::MAX_EDITOR_BUFFERS);
+    assert!(model.watch.is_none());
+    assert!(model.last_execution.is_none());
+    send(&mut model, Action::Undo);
+    assert_eq!((model.editor.text(), model.editor.cursor()), (ORIGINAL, 4));
+    send(&mut model, Action::Redo);
+    assert_eq!(model.editor.text(), STAGED);
+}
+
+#[test]
+fn prepare_arguments_stages_display_changes_once_and_runs_them_only_on_request() {
+    for argument in ["", "on"] {
+        let mut model = Model::new(100);
+        update(&mut model, Message::Action(Action::PreparePsqlCommand));
+        model.palette.as_mut().unwrap().query = r"\x".into();
+        let picker = model.palette.clone();
+        update(&mut model, Message::Action(Action::FocusNext));
+        update(&mut model, Message::Pasted("off".to_owned()));
+        assert!(model.editor.text().is_empty());
+        update(&mut model, Message::Action(Action::Cancel));
+        assert_eq!(model.palette, picker);
+        update(&mut model, Message::Action(Action::FocusNext));
+        update(&mut model, Message::Pasted(argument.to_owned()));
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let staged = if argument.is_empty() { r"\x" } else { r"\x on" };
+        assert_eq!(model.editor.text(), staged);
+        assert!(model.name_prompt.is_none());
+        assert!(!model.expanded_row);
+        assert!(model.last_execution.is_none());
+        update(&mut model, Message::Action(Action::Undo));
+        assert!(model.editor.text().is_empty());
+        update(&mut model, Message::Action(Action::Redo));
+        assert_eq!(model.editor.text(), staged);
+        assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+        assert!(model.expanded_row);
+    }
+}
+
+#[test]
+fn prepare_arguments_rechecks_the_source_and_scratch_destination_on_stage() {
+    for (loaded, same_source, expected_notice) in [
+        ("", true, "Tab target changed. Reopen the picker."),
+        (
+            "SELECT 2;",
+            false,
+            "The editor changed. Open the command picker again.",
+        ),
+    ] {
+        let mut model = connected();
+        let source = model.editor_submission(None);
+        update(&mut model, Message::Action(Action::PreparePsqlCommand));
+        update(&mut model, Message::Action(Action::FocusNext));
+        update(&mut model, Message::Pasted("public.orders".to_owned()));
+        update(
+            &mut model,
+            Message::QueryLoaded {
+                name: "late saved query".to_owned(),
+                source,
+                result: Box::new(Ok(loaded.to_owned())),
+            },
+        );
+        assert_eq!(model.editor_submission(None) == source, same_source);
+        assert!(model.name_prompt.is_some());
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert_eq!(model.buffers.count(), 1);
+        assert_eq!(model.editor.text(), loaded);
+        assert_eq!(model.buffer_notice.as_deref(), Some(expected_notice));
+        assert!(model.name_prompt.is_none());
+    }
+}
+
+#[test]
+fn prepare_arguments_paints_the_active_key_and_uses_the_same_pointer_button() {
+    use crate::config::ThemeChoice;
+    use crate::config::schema::KeySpec;
+    use crate::ui::{
+        keymap::Keymap,
+        layout,
+        theme::{ColorDepth, Theme},
+    };
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    for ((columns, rows), mouse, binding, depth) in [
+        ((40, 8), false, Some("alt+f12"), ColorDepth::None),
+        (
+            (40, 8),
+            false,
+            Some("ctrl+alt+shift+backspace"),
+            ColorDepth::Basic16,
+        ),
+        ((40, 8), true, Some("f8"), ColorDepth::Basic16),
+        ((80, 8), true, None, ColorDepth::Indexed256),
+        ((120, 32), true, Some("f8"), ColorDepth::TrueColor),
+    ] {
+        let keymap = Keymap::from_config(&BTreeMap::from([(
+            "focus-next".to_owned(),
+            binding.map_or(KeySpec::Many(Vec::new()), |key| KeySpec::One(key.into())),
+        )]))
+        .unwrap();
+        let mut model = Model::new(100);
+        model.keymap_snapshot = keymap.snapshot();
+        model.mouse_enabled = mouse;
+        model.presentation.theme =
+            Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth);
+        update(&mut model, Message::Resized(columns, rows));
+        update(&mut model, Message::Action(Action::PreparePsqlCommand));
+        let area = Rect::new(0, 0, columns, rows);
+        let frame = |model: &Model| {
+            let mut rendered = Buffer::empty(area);
+            layout::render(model, &keymap, area, &mut rendered);
+            layout::buffer_to_string(&rendered)
+        };
+        let screen = frame(&model);
+        assert!(screen.contains("[Enter] Stage"), "{screen}");
+        assert!(!screen.contains("[Tab]"), "{screen}");
+        if mouse {
+            let (line, text) = screen
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains("[Arguments]"))
+                .unwrap();
+            let text_start = text.find("[Arguments]").unwrap();
+            let button_column = text[..text_start].chars().count() + "[Arguments]".len() - 1;
+            let column = u16::try_from(button_column).unwrap();
+            let row = u16::try_from(line).unwrap();
+            assert_eq!(
+                crate::ui::widgets::region_at(&model, area, column, row),
+                Some(Region::PaletteArguments),
+                "{screen}"
+            );
+            let click = Message::Mouse {
+                kind: MouseKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: MouseModifiers::default(),
+                observed_at: None,
+            };
+            assert!(update(&mut model, click.clone()).is_empty());
+            assert!(frame(&model).contains("[Stage]"));
+            assert!(update(&mut model, click).is_empty());
+            assert!(model.editor.text().is_empty());
+            assert!(model.name_prompt.as_ref().unwrap().stages_psql_argument());
+        } else {
+            let (hint, key) = if binding == Some("alt+f12") {
+                (
+                    "[Alt+F12] Arguments",
+                    KeyEvent::new(KeyCode::F(12), KeyModifiers::ALT),
+                )
+            } else {
+                (
+                    "[Ctrl+Alt+Shift+Backspace] Args",
+                    KeyEvent::new(
+                        KeyCode::Backspace,
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
+                    ),
+                )
+            };
+            assert!(screen.contains(hint), "{screen}");
+            assert!(!screen.contains("[Arguments]"), "{screen}");
+            assert!(screen.contains(r"Current scratch tab: \d"), "{screen}");
+            let action = keymap.resolve(&key).unwrap();
+            assert!(update(&mut model, Message::Action(action)).is_empty());
+            assert!(frame(&model).contains("Prepare arguments"));
+        }
+    }
+}
+
+#[test]
 fn preparing_psql_prioritizes_the_exact_directive_and_keeps_append_first() {
     use crate::app::palette::{PaletteCommand, PsqlEdit};
+
+    for literal in [r"\watch stop", r"\conninfo", r"\?"] {
+        let mut model = connected();
+        update(&mut model, Message::Action(Action::PreparePsqlCommand));
+        model.palette.as_mut().unwrap().query = literal.into();
+        assert!(update(&mut model, Message::Action(Action::FocusNext)).is_empty());
+        assert!(model.name_prompt.is_none());
+        assert!(model.palette.is_some());
+    }
 
     for (query, expected) in [
         (r"\d", r"\d"),
