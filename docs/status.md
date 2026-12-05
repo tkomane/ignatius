@@ -4,6 +4,22 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Exact psql command matches in Prepare (`076` T033) - 5 December 2026
+
+- An exact catalogue literal ranks ahead of fuzzy matches. On compatible SQL,
+  `\watch` selects Append first and keeps standalone preparation available.
+  The chosen edit uses the existing preview, destination and undo checks.
+- On `50bf15b`, the reducer selected `\dv` for `\d`. An 80x8 macOS
+  27.2.1 arm64 PTY also selected `\watch stop` for `\watch`. Both checks
+  passed after the ranking fix. The PTY staged `\watch`, returned to the
+  original dirty draft and caret, checked the file bytes and restored the
+  terminal on Ctrl+Q.
+- The five focused Prepare reducer checks and 22 guided PTY contracts passed.
+- The full locked verifier passed 2,806 tests with PostgreSQL 18.7 over plain
+  TCP, verified TLS and Unix socket. The standalone retry cleared two
+  release-contract subprocess failures from the first run. All eight locked
+  security gates passed.
+
 ## Large-draft editor rendering (`076` T032) - 5 December 2026
 
 - Focused editor frames reuse their syntax tokens for matching delimiters.

@@ -463,6 +463,45 @@ fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
 }
 
 #[test]
+fn preparing_psql_stages_the_exact_watch_directive_in_a_compact_pty() {
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), r"\d");
+    pty.expect_screen(&["Connection failed", r" 1 |\d "], &[]);
+    pty.send(b"\x1b[1;5F+"); // Ctrl+End, then edit the directive in the original tab.
+    pty.expect_screen(&[r" 1 |\d+ ", "line 1, column 4", "[modified]"], &[]);
+
+    pty.choose_action("Prepare psql command");
+    pty.expect_screen(&["Choose a command to edit"], &[]);
+    pty.resize("80", "8");
+    pty.expect_screen_at((80, 8), &["[Editor]", "Prepare psql command"], &[]);
+    pty.send(br"\watch");
+    pty.expect_screen_at(
+        (80, 8),
+        &[r"> \watch|", r"New scratch tab: \watch  ", "[Enter] Stage"],
+        &[r"New scratch tab: \watch stop"],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        (80, 8),
+        &[r"Prepared \watch.", r" 1 |\watch  "],
+        &["Prepare psql command", r"\watch stop"],
+    );
+
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &["buffer-2.sql", r" 1 |\watch  ", "Connection failed"],
+        &[r"\watch stop", "buffer-3.sql"],
+    );
+    pty.send(b"\x0b{"); // Ctrl+K, then { to return to the original draft.
+    pty.expect_screen(
+        &[r" 1 |\d+ ", "line 1, column 4", "[modified]"],
+        &[r" 1 |\watch "],
+    );
+    assert_eq!(fs::read(root.path().join("fixture.sql")).unwrap(), br"\d");
+    pty.quit();
+}
+
+#[test]
 fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::with_sql(root.path(), "SELECT 1;");

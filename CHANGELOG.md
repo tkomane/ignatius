@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed exact catalogue commands ranking below similar commands in Prepare.
+  Typing `\watch` selects the watch command or the compatible editor append.
 - Recover the idle workbench layout when a terminal resize notification is
   missed.
 - Keep the filter active when Enter has no match in Prepare, Saved Queries

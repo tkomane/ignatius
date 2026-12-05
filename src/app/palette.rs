@@ -99,6 +99,14 @@ impl PsqlEditBlock {
 }
 
 impl PsqlEdit {
+    fn prepared_literal(&self) -> Option<&'static str> {
+        match self {
+            Self::Prepare(literal) => Some(*literal),
+            Self::AppendWatch(suffix) => Some(suffix.trim_start_matches(['\r', '\n'])),
+            Self::Remove(_) => None,
+        }
+    }
+
     pub(crate) fn check(
         &self,
         model: &Model,
@@ -705,17 +713,14 @@ impl Palette {
         let PaletteCommand::EditPsql { edit, .. } = &entry.command else {
             return None;
         };
-        match edit {
-            PsqlEdit::Prepare(literal) => Some(match self.psql_scratch_target? {
-                PsqlScratchTarget::AtLimit => format!("Close a tab to stage {literal}"),
-                target => format!("{}: {literal}", target.tab_label()),
-            }),
-            PsqlEdit::AppendWatch(suffix) => {
-                let literal = suffix.trim_start_matches(['\r', '\n']);
-                Some(format!("Append {literal} to current tab"))
-            }
-            PsqlEdit::Remove(_) => None,
+        let literal = edit.prepared_literal()?;
+        if matches!(edit, PsqlEdit::AppendWatch(_)) {
+            return Some(format!("Append {literal} to current tab"));
         }
+        Some(match self.psql_scratch_target? {
+            PsqlScratchTarget::AtLimit => format!("Close a tab to stage {literal}"),
+            target => format!("{}: {literal}", target.tab_label()),
+        })
     }
 
     pub(crate) fn psql_edit_check(
@@ -957,6 +962,12 @@ fn history_entry_preview_lines(entry: &crate::history::Entry) -> Vec<String> {
 
 impl PaletteEntry {
     fn search_score(&self, query: &str) -> Option<i32> {
+        if let PaletteCommand::EditPsql { edit, .. } = &self.command
+            && edit.prepared_literal() == Some(query.trim())
+        {
+            // Equal exact matches keep the order of the two watch destinations.
+            return Some(i32::MAX);
+        }
         fuzzy_score(query, &self.label)
             .or_else(|| fuzzy_score(query, &self.detail).map(|score| score - 40))
     }
