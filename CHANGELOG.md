@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Complete standalone psql command names in the current editor tab with the
+  existing completion shortcut. Keep the argument and undo with one step.
+- Offer Keep only when a saved-query or snippet removal review cannot show
+  the full filename because of redaction.
 - Review the filename before Save replaces a different or externally changed
   query. Edit the name, close the review or explicitly confirm replacement.
 - Ask for a fresh list when a saved query changes between preview and Open.

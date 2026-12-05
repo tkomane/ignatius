@@ -7,6 +7,7 @@ use super::{
 use crate::app::completion::CompletionMenu;
 use crate::app::model::{Focus, Model};
 use crate::diagnostics::redact_text;
+use crate::query::completion::CompletionScope;
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
@@ -111,14 +112,16 @@ fn completion_layout(
         .saturating_add(u16::try_from(gutter + 2 + view.caret_cell).unwrap_or(u16::MAX))
         .min(inner.x.saturating_add(inner.width.saturating_sub(1)));
 
+    let psql = menu.result.scope == CompletionScope::PsqlCommands;
+    let min_name_width = if psql { 1 } else { 12 };
     let name_width = menu
         .result
         .candidates
         .iter()
         .map(|candidate| display_width(&sanitize_for_display(candidate.display_label())))
         .max()
-        .unwrap_or(12)
-        .clamp(12, 28);
+        .unwrap_or(min_name_width)
+        .clamp(min_name_width, 28);
     let bounds = overlay_box(
         area,
         presentation,
@@ -126,16 +129,23 @@ fn completion_layout(
         5,
         OverlayAnchor::Center,
     );
-    let max_width = bounds.width;
-    let desired_width = u16::try_from(name_width + 46).unwrap_or(max_width);
-    let width = desired_width.clamp(28, 78).min(max_width);
+    let (x, width) = if psql && area.width < crate::ui::MIN_COLUMNS {
+        // Give the short command names room for their descriptions and cover
+        // the clipped pane borders along the sides of the popup.
+        (area.x, area.width)
+    } else {
+        let desired_width = u16::try_from(name_width.max(12) + 46).unwrap_or(bounds.width);
+        let width = desired_width.clamp(28, 78).min(bounds.width);
+        let left_limit = bounds.right().saturating_sub(width).max(bounds.x);
+        (
+            cursor_x.saturating_sub(1).clamp(bounds.x, left_limit),
+            width,
+        )
+    };
     let max_height = bounds.height;
     let desired_height = u16::try_from(menu.result.candidates.len() + 7).unwrap_or(22);
     let height_cap = desired_height.clamp(5, 22).min(max_height);
 
-    let right = bounds.right();
-    let left_limit = right.saturating_sub(width).max(bounds.x);
-    let x = cursor_x.saturating_sub(1).clamp(bounds.x, left_limit);
     let below = cursor_y.saturating_add(1);
     let bottom = bounds.bottom();
     let space_below = bottom.saturating_sub(below);
@@ -237,7 +247,12 @@ pub(crate) fn render_completion(
     ratatui::widgets::Clear.render(popup, buf);
 
     let content_width = usize::from(popup.width.saturating_sub(2));
-    let deferred = model.completion.catalog.deferral();
+    let psql = menu.result.scope == CompletionScope::PsqlCommands;
+    let deferred = if psql {
+        None
+    } else {
+        model.completion.catalog.deferral()
+    };
     let scope = deferred.map_or_else(
         || menu.result.scope.label(),
         |reason| reason.hint().to_owned(),
@@ -268,8 +283,13 @@ pub(crate) fn render_completion(
             unicode,
         );
         let name = pad_to_width(&name, label_width);
+        let description = if psql {
+            candidate.detail.clone().unwrap_or_default()
+        } else {
+            candidate.plain_detail()
+        };
         let detail = truncate_to_width(
-            &sanitize_for_display(&candidate.plain_detail()),
+            &sanitize_for_display(&description),
             content_width.saturating_sub(label_width + 5 + icon_w),
             unicode,
         );
@@ -304,7 +324,11 @@ pub(crate) fn render_completion(
     }
     if menu.result.candidates.is_empty() {
         lines.push(Line::from(Span::styled(
-            "No candidates for this position.",
+            if psql {
+                "No matching psql commands."
+            } else {
+                "No candidates for this position."
+            },
             presentation.theme.style(Token::Warning),
         )));
     }
@@ -315,23 +339,33 @@ pub(crate) fn render_completion(
         )));
     }
     let summary_sep = if unicode { " \u{00b7} " } else { " | " };
-    // Counts read in the order they narrow: what is listed, of what matches,
-    // and how many candidates the scope holds at all.
-    let mut catalog_summary = format!(
-        "{} of {} shown, {} in scope",
-        menu.result.candidates.len(),
-        menu.result.matching_count,
-        menu.result.total_count,
-    );
-    if deferred.is_none() {
-        catalog_summary.push_str(summary_sep);
-        catalog_summary.push_str(&sanitize_for_display(&model.completion.catalog.message()));
+    // The psql menu keeps the active keys when the counts do not fit beside
+    // the scope and selected command.
+    if !psql || lines.len() + 2 <= usize::from(popup.height.saturating_sub(2)) {
+        let shown = if psql {
+            layout.candidates.len()
+        } else {
+            menu.result.candidates.len()
+        };
+        let mut summary = format!(
+            "{shown} of {} shown, {} in scope",
+            menu.result.matching_count, menu.result.total_count,
+        );
+        if !psql && deferred.is_none() {
+            summary.push_str(summary_sep);
+            summary.push_str(&sanitize_for_display(&model.completion.catalog.message()));
+        }
+        lines.push(Line::from(Span::styled(
+            truncate_to_width(&summary, content_width, unicode),
+            presentation.theme.style(Token::Muted),
+        )));
     }
-    lines.push(Line::from(Span::styled(
-        truncate_to_width(&catalog_summary, content_width, unicode),
-        presentation.theme.style(Token::Muted),
-    )));
-    lines.push(completion_key_row(model, presentation, content_width));
+    lines.push(completion_key_row(
+        model,
+        presentation,
+        content_width,
+        !psql || !menu.result.candidates.is_empty(),
+    ));
 
     let mut title = format!("{}Complete", presentation.icon(Icon::Editor));
     if deferred.is_some() {
@@ -360,7 +394,12 @@ pub(crate) fn render_completion(
 /// The popup's keys as keycaps, the way the footer draws them, recessed onto
 /// the popup's own surface. Each key comes from the active keymap, and a pair
 /// that does not fit is left out whole rather than cut.
-fn completion_key_row(model: &Model, presentation: &Presentation, width: usize) -> Line<'static> {
+fn completion_key_row(
+    model: &Model,
+    presentation: &Presentation,
+    width: usize,
+    show_accept: bool,
+) -> Line<'static> {
     use crate::app::message::{Action, Direction};
     let theme = &presentation.theme;
     let vertical = match (
@@ -371,7 +410,12 @@ fn completion_key_row(model: &Model, presentation: &Presentation, width: usize) 
         (one, other) => one.or(other),
     };
     let pairs = [
-        (bound_key(model, &Action::Activate), "accepts"),
+        (
+            show_accept
+                .then(|| bound_key(model, &Action::Activate))
+                .flatten(),
+            "accepts",
+        ),
         (bound_key(model, &Action::Dismiss), "cancels"),
         (vertical, "moves"),
     ];
@@ -399,6 +443,7 @@ const fn candidate_kind_icon(kind: crate::query::completion::CandidateKind) -> I
     use crate::query::completion::{CandidateKind, CatalogObjectKind};
     match kind {
         CandidateKind::Keyword => Icon::Keyword,
+        CandidateKind::PsqlCommand => Icon::Editor,
         CandidateKind::Cte => Icon::SearchPath,
         CandidateKind::Column => Icon::Column,
         CandidateKind::Object(
@@ -417,6 +462,7 @@ fn candidate_kind_token(kind: crate::query::completion::CandidateKind) -> Token 
     use crate::query::completion::{CandidateKind, CatalogObjectKind};
     match kind {
         CandidateKind::Keyword => Token::SyntaxKeyword,
+        CandidateKind::PsqlCommand => Token::Info,
         CandidateKind::Cte => Token::Focus,
         CandidateKind::Column => Token::Text,
         CandidateKind::Object(CatalogObjectKind::Function) => Token::SyntaxNumber,

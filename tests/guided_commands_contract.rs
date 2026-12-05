@@ -1493,6 +1493,184 @@ fn keyboard_only_compact_commands_preserve_the_rails_and_remapped_close() {
 }
 
 #[test]
+fn explicit_completion_replaces_only_the_psql_head_and_undo_restores_it() {
+    const ORIGINAL: &str = r"\dta public.*;";
+    const EDITOR_ORIGINAL: &str = r" 1 |\dta public.*;";
+    const EDITOR_COMPLETED: &str = r" 1 |\dt public.*;";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), ORIGINAL);
+    pty.expect_screen(&["Connection failed", EDITOR_ORIGINAL], &[]);
+
+    // Place the caret after the command prefix, then use the documented
+    // Ctrl+K release and Space chord. The explicit request works while the
+    // automatic schema completion preference remains disabled.
+    pty.send(b"\x1b[1;5H\x1b[C\x1b[C\x1b[C");
+    pty.expect_screen(&[EDITOR_ORIGINAL, "line 1, column 4"], &[]);
+    pty.send(b"\x0b");
+    pty.expect_screen(&["Ctrl+K then"], &[]);
+    pty.send(b" ");
+    let popup = pty.expect_screen(&["Complete", "psql commands", r"\dt", "accepts"], &["ADD"]);
+    assert!(
+        popup.contains(r"\dta"),
+        "original command remains visible: {popup}"
+    );
+
+    // The command candidate replaces the whole head, preserving its pattern
+    // and semicolon. A single editor Undo restores the complete draft.
+    pty.send(b"\r");
+    pty.expect_screen(&[EDITOR_COMPLETED, "line 1, column 4"], &[]);
+    pty.send(b"\x1a");
+    pty.expect_screen(&[EDITOR_ORIGINAL, "line 1, column 4"], &[]);
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
+
+    // At a compact terminal, a lone backslash still opens the psql command
+    // list through the same explicit editor chord. The gutter and pane cue
+    // prove the 40x8 frame has painted before the keyboard input.
+    let root = TempDir::new().unwrap();
+    let config = "[ui]\ncompletion = false\nmouse = false\n";
+    let mut pty = Workbench::with_sql_and_config(root.path(), "\\", config);
+    pty.expect_screen(&["Connection failed", r" 1 |\"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at((40, 8), &[r"| 1 |\", "Ctrl+P Palette"], &[]);
+    pty.send(b"\x0b");
+    pty.expect_screen_at((40, 8), &["Ctrl+K then"], &[]);
+    pty.send(b" ");
+    pty.expect_screen_at(
+        (40, 8),
+        &["Complete", "psql commands", r"\d", "accepts"],
+        &["ADD"],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at((40, 8), &[r"| 1 |\d"], &["Complete", r"\ADD"]);
+    pty.send(b"\x1a");
+    pty.expect_screen_at((40, 8), &[r"| 1 |\"], &[r"\d"]);
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &[
+            r" 1 |\",
+            "Object tree unavailable until",
+            "line 1, column 2",
+        ],
+        &["Complete", r"\d"],
+    );
+    pty.quit_with_mouse(false);
+    assert_eq!(fs::read(root.path().join("fixture.sql")).unwrap(), b"\\");
+}
+
+#[test]
+fn redacted_saved_query_and_snippet_reviews_cannot_move_files() {
+    const NAME: &str = "password=redaction-fixture";
+    const STORED: &[u8] = b"SELECT 7 AS private_fixture;\r\n";
+    const SIZE: (usize, usize) = (40, 8);
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), "SELECT 1;", CONFIG);
+    let queries = root.path().join("config/queries");
+    let snippets = root.path().join("config/snippets");
+    fs::create_dir_all(&queries).unwrap();
+    fs::create_dir_all(&snippets).unwrap();
+    let saved = queries.join(format!("{NAME}.sql"));
+    let saved_recovery = queries.join(format!("{NAME}.sql.removed"));
+    let snippet = snippets.join(format!("{NAME}.sql"));
+    let snippet_recovery = snippets.join(format!("{NAME}.sql.removed"));
+    fs::write(&saved, STORED).unwrap();
+    fs::write(&snippet, STORED).unwrap();
+
+    pty.expect_screen(&["Connection failed", "| 1 |SELECT 1;"], &[]);
+    pty.choose_action("Remove saved query");
+    pty.expect_screen(
+        &["Choose a file to review", "SELECT 7 AS private_fixture"],
+        &[NAME],
+    );
+    pty.send(b"\r");
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "Review saved query removal",
+            "Filename hidden by redaction.",
+            "[Enter] Keep",
+            "[Esc] Close",
+        ],
+        &[NAME, "Move ", ".removed", "Rename it back"],
+    );
+    pty.send(b"\x1b[B\r");
+    pty.expect_screen_at(
+        SIZE,
+        &["SELECT 1;"],
+        &["Filename hidden by redaction.", NAME, "Move ", ".removed"],
+    );
+    assert_eq!(fs::read(&saved).unwrap(), STORED);
+    assert!(!saved_recovery.exists());
+
+    pty.resize("120", "32");
+    pty.expect_screen(&["SELECT 1;", "Object tree unavailable until"], &[]);
+    pty.choose_action("Snippet library");
+    pty.expect_screen(&["SQL SNIPPET & SCRATCHPAD LIBRARY"], &[]);
+    pty.send(b"\t\t\t\t");
+    pty.expect_screen(&["private_fixture"], &[NAME]);
+    pty.send(b"d");
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "+ Review snippet removal ==============+",
+            "Filename hidden by redaction.",
+            "[Esc] Keep",
+        ],
+        &[NAME, "Move ", ".removed", "Rename it back"],
+    );
+    pty.send(b"\r");
+    pty.resize("120", "32");
+    pty.expect_screen_matching_at(
+        (120, 32),
+        "wide snippet review still offers Keep after Enter",
+        |screen| {
+            screen
+                .lines()
+                .any(|row| row.contains("Review snippet removal") && row.matches('=').count() > 24)
+                && screen.contains("Filename hidden by redaction.")
+                && screen.contains("[Esc] Keep")
+                && !screen.contains("[Enter] Move")
+                && !screen.contains(".removed")
+                && !screen.contains(NAME)
+        },
+    );
+    assert_eq!(fs::read(&saved).unwrap(), STORED);
+    assert_eq!(fs::read(&snippet).unwrap(), STORED);
+    assert!(!saved_recovery.exists());
+    assert!(!snippet_recovery.exists());
+
+    pty.send(b"\x1b");
+    pty.expect_screen(
+        &["SQL SNIPPET & SCRATCHPAD LIBRARY", "Snippet kept"],
+        &["Review snippet removal"],
+    );
+    pty.send(b"n");
+    pty.expect_screen(
+        &[
+            "SELECT 7 AS private_fixture",
+            "password=[redacted]",
+            "Object tree unavailable until",
+        ],
+        &["SQL SNIPPET & SCRATCHPAD LIBRARY", NAME],
+    );
+    pty.quit_with_mouse(false);
+    assert_eq!(fs::read(&saved).unwrap(), STORED);
+    assert_eq!(fs::read(&snippet).unwrap(), STORED);
+}
+
+#[test]
 fn compact_saved_query_review_shows_its_remapped_dismissal_and_actions() {
     const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
     const COMPACT: (usize, usize) = (40, 8);

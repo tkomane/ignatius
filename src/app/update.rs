@@ -22,6 +22,7 @@ use crate::app::model::{
     UpdateLookup, UpdatePrompt,
 };
 use crate::platform::ReviewedRemoval;
+use crate::query::completion::CompletionScope;
 use crate::query::error_location::{self, StatementSource};
 use crate::query::result::ExecutionStatus;
 use crate::query::statements;
@@ -698,12 +699,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Vec::new()
                 }
             };
-            refresh_completion_menu(model);
+            refresh_sql_completion_menu(model);
             effects
         }
         Message::UserSqlEpoch(epoch) => {
             if model.completion.invalidate_namespace(epoch) {
-                refresh_completion_menu(model);
+                refresh_sql_completion_menu(model);
             }
             Vec::new()
         }
@@ -720,7 +721,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 if let ConnectionState::Connected(info) = &mut model.connection {
                     info.search_path = declared_path;
                 }
-                refresh_completion_menu(model);
+                refresh_sql_completion_menu(model);
             }
             Vec::new()
         }
@@ -3175,7 +3176,18 @@ fn open_completion(model: &mut Model, explicit: bool) {
     ));
 }
 
-/// Recomputes a menu after a local edit or a catalogue response.
+fn refresh_sql_completion_menu(model: &mut Model) {
+    if model
+        .completion
+        .menu
+        .as_ref()
+        .is_some_and(|menu| menu.result.scope != CompletionScope::PsqlCommands)
+    {
+        refresh_completion_menu(model);
+    }
+}
+
+/// Recomputes a menu after a relevant change.
 fn refresh_completion_menu(model: &mut Model) {
     let Some(menu) = model.completion.menu.take() else {
         return;
@@ -3184,6 +3196,11 @@ fn refresh_completion_menu(model: &mut Model) {
     let result = model
         .completion
         .candidates_at(model.editor.text(), model.editor.cursor());
+    if menu.result.scope == CompletionScope::PsqlCommands
+        && (result.scope != CompletionScope::PsqlCommands || result.prefix.is_empty())
+    {
+        return;
+    }
     if !menu.explicit && !automatic_completion_should_open(&result) {
         return;
     }
@@ -3204,7 +3221,10 @@ fn cancel_completion_click(model: &mut Model) {
 /// Automatic completion must not steal Enter after the user has already typed
 /// one complete, unambiguous candidate. Explicit completion still shows it.
 fn automatic_completion_should_open(result: &crate::query::completion::CompletionResult) -> bool {
-    if result.prefix.trim().chars().count() < 2 || result.candidates.is_empty() {
+    if result.scope == CompletionScope::PsqlCommands
+        || result.prefix.trim().chars().count() < 2
+        || result.candidates.is_empty()
+    {
         return false;
     }
     !(result.matching_count == 1
@@ -6604,7 +6624,7 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('n' | 'N') => {
             if let Some(snippet) = state.library.selected_snippet() {
                 let sql = snippet.sql.clone();
-                let title = format!("{}.sql", snippet.name);
+                let title = crate::diagnostics::redact_text(&format!("{}.sql", snippet.name));
                 let previous_count = model.buffers.count();
                 let previous_focus = model.focus;
                 let previous_buffer_id = model.buffers.active_buffer().id;

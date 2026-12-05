@@ -5837,6 +5837,57 @@ fn an_unreadable_saved_query_never_offers_a_removal_action() {
 }
 
 #[test]
+fn saved_query_removal_keeps_a_file_whose_extension_makes_its_name_redactable() {
+    use crate::app::palette::PaletteCommand;
+
+    let mut model = connected();
+    model.mouse_enabled = false;
+    let version = crate::platform::FileVersion::from_bytes(b"SELECT 1;");
+
+    for (columns, rows) in [(40, 8), (120, 32)] {
+        update(&mut model, Message::Resized(columns, rows));
+        saved_queries::review_removal(
+            &mut model,
+            "password=".into(),
+            "/local/config/queries/password=.sql".into(),
+            Some(version),
+        );
+        let review = model.palette.as_ref().unwrap();
+        assert_eq!(review.purpose, Purpose::ConfirmSavedRemoval);
+        assert_eq!(review.entries.len(), 1);
+        assert_eq!(review.entries[0].command, PaletteCommand::KeepSavedQuery);
+
+        let frame = guided_psql_frame(&model);
+        assert!(frame.contains("Filename hidden by redaction."), "{frame}");
+        assert!(frame.contains("Keep"), "{frame}");
+        assert!(!frame.contains("password="), "{frame}");
+        assert!(!frame.contains("Move"), "{frame}");
+
+        let mut pointer = model.clone();
+        pointer.mouse_enabled = true;
+        let (column, row) = find_region(&pointer, |region| {
+            region == Region::OverlayItem { index: 0 }
+        });
+        assert!(update(&mut pointer, mouse_down(column, row)).is_empty());
+        pointer.advance_mouse_clock(Duration::from_millis(150));
+        assert!(update(&mut pointer, mouse_down(column, row)).is_empty());
+        assert!(pointer.palette.is_none());
+
+        for ch in "remove".chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.palette.is_some());
+        for _ in "remove".chars() {
+            update(&mut model, Message::Action(Action::Backspace));
+        }
+        update(&mut model, Message::Action(Action::Move(Direction::Down)));
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.palette.is_none());
+    }
+}
+
+#[test]
 fn saved_query_removal_waits_until_the_full_relative_filename_fits() {
     use crate::ui::{keymap::Keymap, layout};
     use ratatui::{buffer::Buffer, layout::Rect};
@@ -9068,6 +9119,35 @@ fn snippet_removal_requires_room_for_the_painted_katakana_filename() {
 }
 
 #[test]
+fn snippet_removal_keeps_a_file_whose_extension_makes_its_name_redactable() {
+    use crate::app::model::{PendingSnippetRemoval, SnippetLibraryState};
+
+    let review = PendingSnippetRemoval {
+        id: "password=".into(),
+        path: "/local/config/snippets/password=.sql".into(),
+        version: crate::platform::FileVersion::from_bytes(b"SELECT 1;"),
+    };
+    let mut model = connected();
+    model.snippet_library = Some(SnippetLibraryState {
+        pending_remove: Some(review.clone()),
+        ..SnippetLibraryState::new()
+    });
+
+    for (columns, rows) in [(40, 8), (120, 32)] {
+        update(&mut model, Message::Resized(columns, rows));
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let state = model.snippet_library.as_ref().unwrap();
+        assert_eq!(state.pending_remove.as_ref(), Some(&review));
+        assert!(state.pending_io.is_none());
+    }
+
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    let state = model.snippet_library.as_ref().unwrap();
+    assert!(state.pending_remove.is_none());
+    assert_eq!(state.status_message.as_deref(), Some("Snippet kept"));
+}
+
+#[test]
 fn creating_a_snippet_tab_retires_a_mapped_marker() {
     let mut model = connected();
     let diagnostic = complete_mapped_editor_error(&mut model);
@@ -11572,6 +11652,57 @@ fn compact_completion() -> Model {
     model.editor.set_text("SELECT ");
     assert!(update(&mut model, Message::Action(Action::Complete)).is_empty());
     model
+}
+
+#[test]
+fn psql_completion_mouse_acceptance_survives_a_catalogue_response() {
+    let mut model = connected();
+    model.size = (40, 8);
+    model.focus = Focus::Editor;
+    model.editor.set_text(r"\d public.*;");
+    model.editor.set_cursor(2);
+    let request = model.completion.begin_loading();
+    assert!(update(&mut model, Message::Action(Action::Complete)).is_empty());
+
+    let (column, row) = find_region(&model, |region| {
+        matches!(region, Region::CompletionCandidate { index: 0, .. })
+    });
+    update(
+        &mut model,
+        mouse_wheel(MouseKind::ScrollDown, column, row, false),
+    );
+    let selected = model.completion.menu.as_ref().unwrap().selected;
+    let (column, row) = find_region(
+        &model,
+        |region| matches!(region, Region::CompletionCandidate { index, .. } if index == selected),
+    );
+    let candidate = model
+        .completion
+        .menu
+        .as_ref()
+        .unwrap()
+        .selected_candidate()
+        .unwrap()
+        .insert_text
+        .clone();
+    assert_ne!(candidate, r"\d");
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert_eq!(model.editor.text(), r"\d public.*;");
+
+    update(
+        &mut model,
+        Message::CatalogueReloaded {
+            request,
+            result: Box::new(Err(crate::postgres::session::CatalogueDeferral::Busy)),
+        },
+    );
+    model.advance_mouse_clock(Duration::from_millis(150));
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert!(model.completion.menu.is_none());
+    assert_eq!(model.editor.text(), format!("{candidate} public.*;"));
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), r"\d public.*;");
+    assert_eq!(model.editor.cursor(), 2);
 }
 
 #[test]

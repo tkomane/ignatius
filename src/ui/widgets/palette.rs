@@ -34,12 +34,15 @@ fn split_note_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn standing_rows(purpose: Purpose) -> usize {
-    if purpose == Purpose::PreparePsql {
+fn standing_rows(palette: &Palette) -> usize {
+    if palette.purpose == Purpose::PreparePsql {
         // Reserve the action row even when Stage is unavailable.
         1
+    } else if palette.only_keeps_saved_query() {
+        0
     } else {
-        purpose
+        palette
+            .purpose
             .standing_note()
             .map_or(0, |note| split_note_lines(note).len())
     }
@@ -66,7 +69,7 @@ fn palette_row_layout(
             .map(split_note_lines)
             .unwrap_or_default(),
     };
-    let standing = standing_rows(palette.purpose);
+    let standing = standing_rows(palette);
     // The confirmation reserves one input row and both action rows.
     let avail_for_notes = inner_h.saturating_sub(if saved_review { 3 } else { 2 });
     if palette.purpose == Purpose::Commands {
@@ -159,7 +162,7 @@ fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) ->
                 .as_deref()
                 .map_or(0, |note| split_note_lines(note).len())
         };
-        let standing = standing_rows(palette.purpose);
+        let standing = standing_rows(palette);
         // Keep two filenames available for comparison at the smallest size.
         let frame_and_matches = if palette.purpose == Purpose::SavedQueries {
             5
@@ -932,7 +935,8 @@ fn fitting_name_part(
     reason = "match line rendering needs entry, query, selection, layout, glyph tier and theme"
 )]
 fn build_palette_match_line(
-    entry: &PaletteEntry,
+    group: &str,
+    label: &str,
     query: &str,
     selected: bool,
     detail: &str,
@@ -950,7 +954,7 @@ fn build_palette_match_line(
     let group_str = if compact_open {
         " ".to_owned()
     } else {
-        truncate_to_width(&format!(" {:<8}", entry.group), text_budget, unicode)
+        truncate_to_width(&format!(" {group:<8}"), text_budget, unicode)
     };
     let mut used = display_width(&group_str);
     let mut spans = vec![Span::styled(
@@ -960,7 +964,7 @@ fn build_palette_match_line(
 
     let label_budget = text_budget.saturating_sub(used);
     if label_budget > 0 {
-        let clean_label = sanitize_for_display(&entry.label);
+        let clean_label = sanitize_for_display(label);
         let (clean_label, label_width) = if compact_open {
             compact_saved_query_name(clean_label, label_budget, unicode)
         } else {
@@ -1168,9 +1172,20 @@ pub(crate) fn render_palette(
         {
             return pad_line_to_width(key_line.spans.clone(), width, theme.style(Token::Selection));
         }
+        let redacted_label = palette
+            .purpose
+            .lists_saved_queries()
+            .then(|| crate::diagnostics::redact_text(&entry.label));
+        let label = redacted_label.as_deref().unwrap_or(&entry.label);
+        let query = if label == entry.label.as_str() {
+            highlight_query.as_str()
+        } else {
+            ""
+        };
         build_palette_match_line(
-            entry,
-            &highlight_query,
+            entry.group,
+            label,
+            query,
             selected,
             detail,
             width,

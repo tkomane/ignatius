@@ -4,6 +4,28 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Complete psql commands and review file removals (`076` T045-T046) - 5 December 2026
+
+- On `afe26aa`, editor completion could insert `ADD` after a lone backslash.
+  Explicit completion now offers supported standalone psql command names
+  offline. Enter or double-click replaces the name in the current tab,
+  preserving the argument and terminator. One Undo restores the original
+  text and caret. Run remains separate.
+- A synthetic saved query and snippet previously offered Move after
+  redaction hid part of the filename. Both reviews now show the reason and
+  offer Keep only. Listed names and the snippet tab title use the same
+  redactor while file operations retain the reviewed identity and version.
+- On macOS 27.2.1 arm64, the owned PTY completed commands at 120x32 and
+  40x8, restored the drafts with Undo and verified Ctrl+Q and terminal modes.
+  The compact review rejected moves of both synthetic files. Its keyboard
+  journey and the saved-query mouse replay checked the original bytes and
+  the absence of recovery siblings. Renderer and reducer tests exercised
+  colour and glyph modes, exact matches and a catalogue response between
+  completion clicks.
+- The full locked verifier passed 2,878 tests. Live PostgreSQL 18.7 tests
+  exercised plain TCP, verified TLS and a native Unix socket. Hosted CI
+  and CodeQL evidence is on the delivery pull request.
+
 ## Wait for the wide Save frame before quitting (`076` T044) - 5 December 2026
 
 - The first Linux run on `28eeecc` passed the saved-file and editor checks,
