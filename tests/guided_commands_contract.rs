@@ -671,6 +671,76 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
 }
 
 #[test]
+fn compact_remove_explains_a_plain_draft_and_reviews_a_real_watch() {
+    const CONFIG: &str =
+        "[ui]\ncompletion = false\nreduced-motion = true\n[keys]\ndismiss = \"ctrl+e\"\n";
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = r"SELECT '\watch' AS label;";
+    const BLOCKED: &str = "No psql command to remove";
+    const SEARCH: &str = "delete a command";
+    const SEARCH_ROW: &str = "> delete a command|";
+    const SHORTENED: &str = "> delete a comman|";
+    const WATCH_ROW: &str = r" 2 |\watch ";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(root.path(), SQL, CONFIG);
+    pty.expect_screen(&["Connection failed", SQL], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["Connection failed", "| 1 |SELECT"], &[]);
+    pty.send(b"\x10");
+    pty.expect_screen_at(SIZE, &["Command palette"], &[]);
+    pty.send(SEARCH.as_bytes());
+    pty.expect_screen_at(SIZE, &[SEARCH_ROW, BLOCKED, REMOVE_PREVIEW], &["Choose"]);
+
+    // A following edit to the filter proves Enter was handled inside the
+    // palette. An unchanged screen alone could be from before the key reached it.
+    pty.send(b"\r\x7f");
+    pty.expect_screen_at(SIZE, &[SHORTENED, BLOCKED, REMOVE_PREVIEW], &["Choose"]);
+    pty.send(b"d");
+    let selected = pty.expect_screen_at(SIZE, &[SEARCH_ROW, BLOCKED, REMOVE_PREVIEW], &["Choose"]);
+    assert!(
+        selected.contains("Ctrl+E Close") || selected.contains("[Ctrl+E] Close"),
+        "{selected}"
+    );
+    mouse_accept(&mut pty, &selected, REMOVE_PREVIEW);
+    pty.send(b"\x7f");
+    pty.expect_screen_at(SIZE, &[SHORTENED, BLOCKED, REMOVE_PREVIEW], &["Choose"]);
+    pty.send(b"\x05");
+    pty.expect_screen_at(SIZE, &[SQL], &["Command palette", BLOCKED]);
+
+    pty.choose_action_at(SIZE, "Prepare psql command");
+    pty.expect_screen_at(
+        SIZE,
+        &[r"Append \watch to current tab", "[Enter] Stage"],
+        &[],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &["Watch added", WATCH_ROW], &[BLOCKED]);
+
+    pty.send(b"\x10");
+    pty.expect_screen_at(SIZE, &["Command palette"], &[]);
+    pty.send(SEARCH.as_bytes());
+    let ready = pty.expect_screen_at(SIZE, &[SEARCH_ROW, REMOVE_PREVIEW, "Choose"], &[BLOCKED]);
+    mouse_accept(&mut pty, &ready, REMOVE_PREVIEW);
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            r"Command  \watch",
+            "[Enter] Remove command",
+            "[Ctrl+E] Keep",
+        ],
+        &[],
+    );
+    pty.send(b"\x05");
+    pty.expect_screen_at(SIZE, &[WATCH_ROW], &[REMOVE_PREVIEW]);
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
 fn keyboard_only_compact_prepare_keeps_its_configured_close_available() {
     const SIZE: (usize, usize) = (40, 8);
     const ORIGINAL: &str = "SELECT 1;";

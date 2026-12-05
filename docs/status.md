@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Remove command eligibility in the palette (`076` T031) - 5 December 2026
+
+- **Remove psql command** stays searchable and shows **No psql command to
+  remove** when the execution lexer finds no recognized directive. The
+  complete reason fits at 40x8. Enter and double-click keep the filter and
+  draft in view. The configured Close key restores the underlying surface.
+- Four focused regressions cover recognized directives, quoted or malformed
+  candidates, configured bindings and compact rendering. The activation
+  reachability fixtures now supply a directive when exercising Remove.
+- A macOS 27.2.1 arm64 PTY reproduced the original dismissal and verified
+  the new 40x8 keyboard and mouse route. A real trailing watch entered the
+  review. The original file bytes survived, and Ctrl+Q restored the terminal.
+- The isolated candidate passed 2,221 unit tests, 21 guided PTY tests and
+  four resource checks. Input, palette and completion measured 5.09 ms p95.
+  The 1,000-row grid measured 5.22 ms p95.
+- The full locked verifier passed 2,802 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket.
+
 ## Guided commands through Windows ConPTY (`076` T030) - 5 December 2026
 
 - Ordinary Windows pull request and main CI now include a 120x32 ConPTY
@@ -14,8 +32,7 @@ before trusting anything else.
 - A macOS 27.2.1 arm64 PTY run of the same Rust driver confirmed the local
   help result after Run, normal exit with the input stream still open and
   the original `\h` draft preserved byte-for-byte. It rejected an injected
-  early Run. The PowerShell launcher parsed successfully. Native Windows CI
-  acceptance is pending.
+  early Run. The PowerShell launcher parsed successfully.
 - The first hosted Windows job compiled the bridge and driver. Ignatius
   refused the worker's redirected stdout. The bridge now requests the
   pseudoconsole's standard handles at launch.
@@ -25,9 +42,15 @@ before trusting anything else.
   draft row. The replay now handles default erasure, cursor positioning and
   fixed-size wrapping. A failure prints a bounded hex capture of the fixture.
   [Second Windows job](https://github.com/tkomane/ignatius/actions/runs/47454467107/job/145464294478)
-- The full locked verifier passed 2,794 tests with PostgreSQL 18.7 over
-  plain TCP, verified TLS and Unix socket. All eight locked security gates
-  passed.
+- Hosted Windows Server 2025 x64 passed the 120x32 ConPTY journey on the
+  final pull-request head and main commit `d450ee2`. The help result
+  followed explicit Run. Ignatius exited with code 0 before ConPTY teardown,
+  the private job was empty, and the original fixture bytes survived.
+  [Pull-request Windows job](https://github.com/tkomane/ignatius/actions/runs/47456662849/job/145471715856)
+  [Main Windows job](https://github.com/tkomane/ignatius/actions/runs/47457694262/job/145475205810)
+- The final local pre-push verifier passed 2,797 tests with PostgreSQL
+  18.7 over plain TCP, verified TLS and Unix socket. All eight locked
+  security gates passed.
 - W08 Windows Terminal and assistive-technology hand observations remain
   open.
 

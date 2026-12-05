@@ -347,6 +347,10 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
                 (Action::Move(Direction::Down), "Scroll"),
                 (Action::Dismiss, "Keep"),
             ],
+            Purpose::Commands if palette.selected_psql_removal_is_unavailable() => vec![
+                (Action::Move(Direction::Down), "Move"),
+                (Action::Dismiss, "Close"),
+            ],
             purpose if purpose.lists_saved_queries() && !palette.has_saved_query_match() => close,
             _ => vec![
                 (Action::Activate, "Choose"),
@@ -710,7 +714,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.displayed_rows().is_empty()
         }
         Action::OpenQuery | Action::RemoveSavedQuery | Action::PreparePsqlCommand => true,
-        Action::RemovePsqlCommand => ctx.editor_has_text,
+        Action::RemovePsqlCommand => {
+            crate::metacommand::command_span(model.editor.text()).is_some()
+        }
         Action::ShowDefinition | Action::ShowDependencies => {
             ctx.focus == Focus::Objects && ctx.has_selected_object
         }
@@ -933,7 +939,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::OpenQuery => "a saved query to open".to_owned(),
         Action::RemoveSavedQuery => "a saved query to remove".to_owned(),
         Action::PreparePsqlCommand => "an available command picker".to_owned(),
-        Action::RemovePsqlCommand => "a psql command in the editor".to_owned(),
+        Action::RemovePsqlCommand => crate::app::palette::PSQL_REMOVAL_UNAVAILABLE.to_owned(),
         Action::ShowDefinition | Action::ShowDependencies => {
             "a selected object in the tree".to_owned()
         }

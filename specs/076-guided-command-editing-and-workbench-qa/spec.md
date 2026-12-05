@@ -59,6 +59,11 @@
   source range as one undoable edit and preserves surrounding SQL and line
   endings. Backslashes inside SQL literals, comments, and quoted identifiers
   stay part of the SQL.
+- Keep **Remove psql command** searchable when the editor has no directive
+  to review. Show **No psql command to remove** in full at 40x8, retain the
+  filter and **Close**, and withhold **Choose** for that row. Enter and
+  double-click keep the palette open. The existing removal review opens for
+  a recognized directive.
 - The review wraps the display-safe directive using the renderer's grapheme
   cell widths and lets the user scroll to the end when it exceeds the
   viewport. It spells out a standalone invisible or too-wide grapheme with

@@ -425,8 +425,10 @@ the current tab.
 If Enter first detects a resize, review the new frame and press Enter again.
 At 40x8, find the configured **Close** key in the footer or picker border.
 With no matches, Enter keeps the filter open and Close stays available.
-**Remove psql command** previews an existing directive. Use the arrow keys,
-page keys or mouse wheel to reach the end of a long review. Press the displayed
+**Remove psql command** previews a standalone directive or trailing `\watch`.
+When the row shows **No psql command to remove**, Enter and double-click keep
+the search open and **Close** remains available. Use the arrow keys, page keys
+or mouse wheel to reach the end of a long review. Press the displayed
 **Remove command** key or double-click the row. Use the displayed **Keep** key
 or click **Keep** to close the review with the directive in place.
 The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's

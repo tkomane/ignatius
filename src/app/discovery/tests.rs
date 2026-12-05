@@ -86,6 +86,36 @@ fn context_names_an_unusable_fresh_session() {
 }
 
 #[test]
+fn psql_removal_discovery_requires_a_recognized_command() {
+    let mut model = Model::new(100);
+    let action = Action::RemovePsqlCommand;
+    for (sql, available) in [
+        ("", false),
+        (r"SELECT '\watch' AS label;", false),
+        (r#"SELECT "\watch" FROM t;"#, false),
+        (r"SELECT $$\watch 2$$;", false),
+        (r"SELECT 1; /* \watch 2 */", false),
+        (r"SELECT 1; -- \watch 2", false),
+        (r"\unknown", false),
+        ("SELECT 1;\n\\watch 0", false),
+        (r"\?", true),
+        ("SELECT 1;\r\n\\watch 2\r\n", true),
+    ] {
+        model.editor.set_text(sql);
+        assert_eq!(action_is_available(&model, &action), available, "{sql:?}");
+        assert_eq!(
+            palette_actions(&model).contains(&action),
+            available,
+            "{sql:?}"
+        );
+        assert_eq!(
+            action_prerequisite(&model, &action).as_deref(),
+            (!available).then_some(crate::app::palette::PSQL_REMOVAL_UNAVAILABLE)
+        );
+    }
+}
+
+#[test]
 fn local_formatting_is_discoverable_without_a_connection() {
     let mut model = Model::new(100);
     model.editor.set_text("SELECT 1;");
