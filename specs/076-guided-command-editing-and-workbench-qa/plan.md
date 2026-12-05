@@ -7,6 +7,15 @@
    existing lexer for command spans and validate the watch companion before
    offering it. Palette acceptance carries editor identity and revision,
    rechecks the destination, and uses the editor's existing undo transaction.
+   Supply the same insertable names and the help alias to explicit editor
+   completion. The standalone lexer locates the full first token and
+   shares the execution grammar for letter-based command names. Match the
+   prefix through the caret and preserve all bytes outside the name. Keep
+   the exact match first and retain the other catalogue choices. Reuse the
+   completion menu and its keyboard and pointer acceptance. Give the local
+   menu space for its keys at 40x8 and leave it intact after a catalogue
+   response. Exercise initial, mid-name, invalid, and argument positions,
+   plus undo and compact PTY restoration.
    Give exact prepared directives precedence in the shared palette ranking.
    Read the literal from the edit and retain the catalogue order when both
    watch destinations match. Keep fuzzy scores for all other queries. Use the
@@ -92,6 +101,12 @@
    recoverable file moves. Wrap printable ASCII in byte slices, where each
    byte occupies one cell. Replay long ASCII command reviews to compare
    navigation responsiveness with the previous main.
+   Compare the full stored filename with its redacted form before enabling
+   Move. Build a Keep-only saved-query review when a name is hidden, and
+   share the snippet review's blocked outcome between painting and
+   activation. Redact picker labels while retaining the raw search and
+   file identity, including the reviewed version. Replay Keep on both
+   hidden-name reviews and check the original files and sibling paths.
    Use the same match window for drawing and hit testing regular palettes.
    Retain the window when a visible match receives a click. Move up to three
    matches per wheel notch, limited by the drawn list height. Preserve the

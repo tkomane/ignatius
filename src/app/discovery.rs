@@ -348,6 +348,13 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
                 (Action::Move(Direction::Down), "Scroll"),
                 (Action::Dismiss, "Keep"),
             ],
+            Purpose::ConfirmSavedRemoval if palette.only_keeps_saved_query() => {
+                if palette.selected_entry().is_some() {
+                    vec![(Action::Activate, "Keep"), (Action::Dismiss, "Close")]
+                } else {
+                    close
+                }
+            }
             Purpose::Commands if palette.selected_psql_removal_is_unavailable() => vec![
                 (Action::Move(Direction::Down), "Move"),
                 (Action::Dismiss, "Close"),
@@ -374,7 +381,12 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
     if model.notice_details.is_some() || model.help_open {
         return Some(close);
     }
-    if model.completion.menu.is_some() {
+    if let Some(menu) = &model.completion.menu {
+        if menu.result.scope == crate::query::completion::CompletionScope::PsqlCommands
+            && menu.result.candidates.is_empty()
+        {
+            return Some(cancel);
+        }
         return Some(vec![
             (Action::Activate, "Accept"),
             (Action::Move(Direction::Down), "Move"),

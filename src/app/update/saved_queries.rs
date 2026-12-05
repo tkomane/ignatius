@@ -210,8 +210,6 @@ fn review_replacement(
     source: SubmissionSource,
     target: SavedQueryRevision,
 ) {
-    let file = relative_file(&name, &target.path);
-    let redacted = redact_text(&file);
     let mut choices = vec![PaletteEntry {
         label: "Edit name".to_owned(),
         detail: String::new(),
@@ -221,7 +219,7 @@ fn review_replacement(
             source,
         },
     }];
-    let note = if redacted == file {
+    let note = if let Some(file) = reviewable_filename(&name, &target.path) {
         choices.push(PaletteEntry {
             label: "Replace file".to_owned(),
             detail: String::new(),
@@ -232,7 +230,7 @@ fn review_replacement(
                 target,
             },
         });
-        format!("Selected file  {}", sanitize_for_display(&redacted))
+        format!("Selected file  {file}")
     } else {
         "Filename hidden by redaction.".to_owned()
     };
@@ -292,16 +290,16 @@ pub(super) fn review_removal(
         );
         return;
     };
-    let safe_name = sanitize_for_display(&redact_text(&name));
-    let file = sanitize_for_display(&redact_text(&relative_file(&name, &path)));
-    let mut palette = Palette::new(vec![
-        PaletteEntry {
+    let mut choices = Vec::new();
+    let note = if let Some(file) = reviewable_filename(&name, &path) {
+        let safe_name = sanitize_for_display(&redact_text(&name));
+        choices.push(PaletteEntry {
             label: format!("Keep {safe_name}"),
             detail: file.clone(),
             group: "Keep",
             command: PaletteCommand::KeepSavedQuery,
-        },
-        PaletteEntry {
+        });
+        choices.push(PaletteEntry {
             label: format!("Remove {safe_name}"),
             detail: format!("Move {file} to its .removed sibling"),
             group: "Remove",
@@ -310,22 +308,33 @@ pub(super) fn review_removal(
                 path,
                 version,
             },
-        },
-    ]);
+        });
+        format!("Selected file  {file}")
+    } else {
+        choices.push(PaletteEntry {
+            label: "Keep".to_owned(),
+            detail: String::new(),
+            group: "",
+            command: PaletteCommand::KeepSavedQuery,
+        });
+        "Filename hidden by redaction.".to_owned()
+    };
+    let mut palette = Palette::new(choices);
     palette.purpose = Purpose::ConfirmSavedRemoval;
-    palette.context_note = Some(format!("Selected file  {file}"));
+    palette.context_note = Some(note);
     model.palette = Some(palette);
 }
 
-fn relative_file(name: &str, path: &Path) -> String {
+fn reviewable_filename(name: &str, path: &Path) -> Option<String> {
     let leaf = path
         .file_name()
         .and_then(|leaf| leaf.to_str())
         .unwrap_or(name);
-    name.split_once('/').map_or_else(
+    let file = name.split_once('/').map_or_else(
         || leaf.to_owned(),
         |(collection, _)| format!("{collection}/{leaf}"),
-    )
+    );
+    (redact_text(&file) == file).then(|| sanitize_for_display(&file))
 }
 
 pub(super) fn finish_removal(model: &mut Model, result: Result<ReviewedRemoval, Diagnostic>) {

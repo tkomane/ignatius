@@ -35,6 +35,8 @@ pub const MAX_WATCH_ITERATIONS: u64 = 1000;
 /// Maximum number of catalog rows requested by any synthesized backslash query.
 pub const CATALOG_ROW_LIMIT: usize = 500;
 
+const COMMAND_SEPARATORS: [char; 3] = [' ', '\t', ';'];
+
 /// Parsed interactive `psql`-style meta-command or bounded watch directive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetaCommand {
@@ -110,7 +112,7 @@ pub(crate) fn can_run_offline(input: &str, watching: bool) -> bool {
     // before lexing a batch or constructing a catalogue query. The ordinary
     // standalone parser decides whether the arguments and terminator are valid.
     let command = input.trim_end();
-    let head = command.split([' ', '\t', ';']).next();
+    let head = command.split(COMMAND_SEPARATORS).next();
     if !matches!(head, Some(r"\?" | r"\h" | r"\x" | r"\timing" | r"\watch")) {
         return false;
     }
@@ -252,6 +254,44 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
     ),
     CommandTemplate::new(r"\?", r"\? | \h", r"Show the psql command help table"),
 ];
+
+/// Insertable command names, including the help alias. Argument variants
+/// share a head and remain available in Prepare.
+pub(crate) fn completion_heads() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMMAND_TEMPLATES
+        .iter()
+        .filter(|template| !template.literal.contains(' '))
+        .flat_map(|template| {
+            let alias = (template.literal == r"\?").then_some(r"\h");
+            std::iter::once(template.literal)
+                .chain(alias)
+                .map(|head| (head, template.description))
+        })
+}
+
+/// Locates the first token of a standalone directive, including an unfinished
+/// one. Only a caret within a valid head shape supplies a completion prefix.
+pub(crate) fn standalone_completion_head(
+    input: &str,
+    cursor: usize,
+) -> Option<(Range<usize>, Option<&str>)> {
+    let command = input.trim_start().strip_prefix('\\')?;
+    let start = input.len() - command.len() - 1;
+    let command = command.trim_end();
+    if command.contains('\n') {
+        return None;
+    }
+    let head_len = command.find(COMMAND_SEPARATORS).unwrap_or(command.len());
+    let head = &command[..head_len];
+    let end = start + head_len + 1;
+    let valid = head == "?" || letter_command_len(head) == head.len();
+    let prefix = if valid && cursor > start && cursor <= end {
+        input.get(start..cursor)
+    } else {
+        None
+    };
+    Some((start..end, prefix))
+}
 
 /// The exact byte span of a supported directive in the submitted text.
 ///
@@ -587,20 +627,13 @@ fn split_command_head(trimmed: &str) -> Result<(String, &str), Diagnostic> {
     }
 
     if let Some(rest) = after_slash.strip_prefix('?') {
-        if rest.is_empty() || rest.starts_with([' ', '\t', ';']) {
+        if rest.is_empty() || rest.starts_with(COMMAND_SEPARATORS) {
             return Ok(("\\?".to_owned(), rest));
         }
         return Err(unsupported_command_diagnostic(trimmed));
     }
 
-    let mut end = 0usize;
-    for (idx, ch) in after_slash.char_indices() {
-        if ch.is_ascii_alphabetic() {
-            end = idx + ch.len_utf8();
-        } else {
-            break;
-        }
-    }
+    let end = letter_command_len(after_slash);
     if end == 0 {
         return Err(usage_diagnostic(
             format!("Invalid meta-command '{trimmed}'"),
@@ -608,12 +641,8 @@ fn split_command_head(trimmed: &str) -> Result<(String, &str), Diagnostic> {
             "Type \\? to list supported meta-commands.",
         ));
     }
-    if after_slash[end..].starts_with('+') {
-        end += 1;
-    }
-
     let rest = &after_slash[end..];
-    if !rest.is_empty() && !rest.starts_with([' ', '\t', ';']) {
+    if !rest.is_empty() && !rest.starts_with(COMMAND_SEPARATORS) {
         return Err(usage_diagnostic(
             format!(
                 "Missing whitespace after meta-command '\\{}'",
@@ -625,6 +654,11 @@ fn split_command_head(trimmed: &str) -> Result<(String, &str), Diagnostic> {
     }
 
     Ok((format!("\\{}", &after_slash[..end]), rest))
+}
+
+fn letter_command_len(name: &str) -> usize {
+    let letters = name.bytes().take_while(u8::is_ascii_alphabetic).count();
+    letters + usize::from(letters > 0 && name[letters..].starts_with('+'))
 }
 
 fn parse_args(mut rest: &str) -> Result<Vec<PatternArg>, Diagnostic> {

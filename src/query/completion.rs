@@ -188,6 +188,8 @@ pub enum CompletionScope {
     AmbiguousRelation(String),
     /// Both useful SQL words and context objects are relevant.
     Mixed,
+    /// Local psql backslash command names.
+    PsqlCommands,
 }
 
 impl CompletionScope {
@@ -203,6 +205,7 @@ impl CompletionScope {
             Self::JoinUsing => "shared columns for USING".to_owned(),
             Self::AmbiguousRelation(name) => format!("qualify {name} with its schema"),
             Self::Mixed => "SQL keywords and objects".to_owned(),
+            Self::PsqlCommands => "psql commands".to_owned(),
         }
     }
 }
@@ -218,6 +221,8 @@ pub enum CandidateKind {
     Column,
     /// A catalogue object kind.
     Object(CatalogObjectKind),
+    /// A local psql backslash command.
+    PsqlCommand,
 }
 
 impl CandidateKind {
@@ -229,6 +234,7 @@ impl CandidateKind {
             Self::Cte => "CTE",
             Self::Column => "column",
             Self::Object(kind) => kind.label(),
+            Self::PsqlCommand => "psql command",
         }
     }
 
@@ -238,6 +244,7 @@ impl CandidateKind {
             Self::Column => 1,
             Self::Object(kind) => 2 + kind.rank(),
             Self::Keyword => 20,
+            Self::PsqlCommand => 21,
         }
     }
 }
@@ -245,7 +252,7 @@ impl CandidateKind {
 /// One insertion candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
-    /// Exact stored name or uppercase keyword shown to the user.
+    /// The name or keyword shown to the user.
     pub label: String,
     /// Text inserted on acceptance.
     pub insert_text: String,
@@ -304,7 +311,7 @@ pub struct CompletionResult {
     pub prefix: String,
     /// The semantic context of the list.
     pub scope: CompletionScope,
-    /// Visible candidates, bounded by [`MAX_VISIBLE_CANDIDATES`].
+    /// Selectable candidates. SQL matches are capped at [`MAX_VISIBLE_CANDIDATES`].
     pub candidates: Vec<Candidate>,
     /// Candidates matching the prefix before the visible bound.
     pub matching_count: usize,

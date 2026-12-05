@@ -964,8 +964,12 @@ fn the_completion_keys_are_keycaps_from_the_keymap() {
 #[test]
 fn a_narrow_completion_key_row_drops_whole_pairs() {
     for width in 28..=45usize {
-        let line =
-            super::completion_key_row(&Model::new(10), &presentation(ColorDepth::None), width);
+        let line = super::completion_key_row(
+            &Model::new(10),
+            &presentation(ColorDepth::None),
+            width,
+            true,
+        );
         let text: String = line
             .spans
             .iter()
@@ -975,6 +979,58 @@ fn a_narrow_completion_key_row_drops_whole_pairs() {
         for pair in [" Enter accepts", " Esc cancels", " Up/Down moves"] {
             let key = pair.split_whitespace().next().expect("key");
             assert_eq!(text.contains(key), text.contains(pair), "{width}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn compact_psql_completion_keeps_its_candidate_and_matching_keys_visible() {
+    let area = Rect::new(0, 0, 40, 8);
+    for depth in [
+        ColorDepth::TrueColor,
+        ColorDepth::Indexed256,
+        ColorDepth::Basic16,
+        ColorDepth::None,
+    ] {
+        for tier in [GlyphTier::Unicode, GlyphTier::Ascii] {
+            let presentation = Presentation::new(
+                Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth),
+                Glyphs::new(tier),
+                false,
+            );
+            let mut model = Model::new(100);
+            model.size = (40, 8);
+            model.focus = crate::app::Focus::Editor;
+            model
+                .completion
+                .defer(crate::postgres::session::CatalogueDeferral::Busy);
+            for (input, expected, key) in [
+                (r"\dt", r"\dt", "Enter accepts"),
+                (r"\invalid", "No matching psql commands.", "Esc cancels"),
+            ] {
+                model.editor.set_text(input);
+                let result = model.completion.candidates_at(input, model.editor.cursor());
+                model.completion.menu = Some(CompletionMenu::new(result, true));
+                let popup = super::completion_layout(
+                    &model,
+                    model.completion.menu.as_ref().unwrap(),
+                    &presentation,
+                    area,
+                )
+                .unwrap()
+                .popup;
+                assert_eq!((popup.x, popup.width), (area.x, area.width));
+                let mut frame = Buffer::empty(area);
+                render_completion(&model, &presentation, area, &mut frame);
+                let text = buffer_to_string(&frame);
+                for needle in ["Complete", "psql commands", expected, key] {
+                    assert!(text.contains(needle), "missing {needle:?}: {text}");
+                }
+                assert!(!text.contains("Catalogue deferred"), "{text}");
+                if input == r"\invalid" {
+                    assert!(!text.contains("Enter accepts"), "{text}");
+                }
+            }
         }
     }
 }

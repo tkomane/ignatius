@@ -154,6 +154,12 @@ In plain mode, repeat a deferred `\complete` after the transaction ends.
   <img src="docs/assets/screenshots/guided-psql-command.png" alt="The editor with a Palette control in the header, \d staged in a scratch tab, and a footer inviting the user to edit or run it." width="92%" />
 </p>
 
+To complete a psql command in the current tab, type a backslash or put the
+caret in the command name, then press and release `Ctrl+K` and press `Space`.
+**Complete** shows supported command names even while disconnected. Type
+more letters to narrow the list. Accepting a suggestion changes only the
+name and keeps existing arguments. Use Run when the draft is ready.
+
 Click **Palette** in the workbench header (**Menu** in a narrow window), or
 press `Ctrl+P`. The command palette keeps the workbench header and status in
 view. Use the displayed **Choose** and **Close** keys. Choose **Prepare psql
@@ -661,7 +667,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - Result grid with inline sort chevrons, toolbar coordinate readout (`row/total · column`), hairline scrollbars, live column quick-stats (`toggle-column-stats`), query-ready SQL/JSON builders (`insert-where-clause`, `insert-in-list`, opt-in OSC 52 `copy-row-json`), structured column filtering (`/` predicates, `!negation`, `col:null`, numeric ops, `filter-by-cell`), frozen and hidden columns (`Ctrl+K g`), expanded row inspection (`Ctrl+K x`), structured tree inspection of JSONB, arrays, ranges, PostGIS geometry/geography, and pgvector types (`Ctrl+K i`), optimistic cell-update conflict guards (`Ctrl+K u`), and pinned in-memory result-set A/B diffing (`pin-result`, `compare-result`, `ignatius result-diff`).
 - Use the **Palette** key in the idle footer when mouse capture is off, or click **Palette** or **Menu** in the header when it is on. Choose **Prepare psql command**, search by intent, preview the exact command and its destination, and use the displayed **Stage** key. **Remove psql command** reviews and removes a standalone command or trailing watch in one undoable edit. Scroll to the end of a long review to reach the **Remove command** key. **Remove saved query** shows the active Close and selected Keep or Move key in the compact review. Move takes the reviewed file to its recoverable `.removed` sibling.
 - In the snippet library (`Ctrl+K ;`), press `a` to save the current editor as a new snippet or `d` to review moving a user snippet to its `.removed` sibling. If a saved query or snippet changes after the preview loads, reopen its library to review the updated file before removing it.
-- Removal reviews wrap command text and filenames using terminal cell widths. Resize when prompted so the full filename fits before moving a saved query or snippet.
+- Removal reviews wrap command text and filenames using terminal cell widths. Resize when prompted so the full filename fits before moving a saved query or snippet. If redaction hides part of the filename, the review offers Keep only.
 - At 40x8, **Prepare psql command** shows its active **Close** key even when the filter has no matches.
 - Enter with no match keeps the search active in **Prepare psql command**, **Saved queries** and **Remove saved query**.
 - An interrupted PostgreSQL batch keeps its completed results. The workbench shows the unknown statement and transaction outcomes at compact sizes. The diagnostic details retain any SQLSTATE delivered by PostgreSQL.

@@ -2,6 +2,15 @@
 
 ## Prepare and edit psql commands
 
+- The editor's explicit completion shortcut offers supported psql command
+  names when the caret is in the first token of a standalone directive,
+  including a lone backslash. The current literal prefix filters the list
+  and an exact name ranks first. Suggestions are available offline. Accept
+  from the visible popup by keyboard or pointer to replace the command name
+  in the current tab. Preserve the argument, terminator, and line endings.
+  A changed name is one undoable edit. Execution remains a separate action.
+  Unsupported names with no match, ambiguous tokens and argument positions
+  offer no command edit. SQL completion still applies to ordinary SQL.
 - **Prepare psql command** in the command palette lists supported commands by
   plain-language intent and syntax. Selection shows the exact command and the
   editor destination together, including at 40x8 and in a wide terminal with
@@ -201,6 +210,10 @@
   reopen the library. A readable saved query with invalid UTF-8 remains
   recoverable. If the file cannot be verified after the move, restore it
   when the original path is vacant and otherwise show both paths.
+- When redaction hides part of a saved-query or snippet filename, the
+  picker can still select its entry. The removal review explains that the
+  name is hidden and offers Keep only. No input can move that file from the
+  review.
 
 ## QA acceptance
 

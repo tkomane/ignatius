@@ -4,6 +4,7 @@ use super::{
 };
 use crate::app::Action;
 use crate::app::model::{Focus, Model, NamePrompt, NamePurpose};
+use crate::diagnostics::redact_text;
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
@@ -7624,20 +7625,27 @@ fn snippet_library_box(area: Rect) -> Rect {
     Rect::new(modal_x, modal_y, modal_width, modal_height)
 }
 
-fn snippet_removal_lines(area: Rect, id: &str) -> Option<Vec<String>> {
+fn snippet_removal_lines(area: Rect, id: &str) -> Result<Vec<String>, &'static str> {
+    const NEEDS_SPACE: &str = "Resize to see the full filename";
+
     if crate::ui::layout::layout_mode(area) == crate::ui::layout::LayoutMode::TooSmall {
-        return None;
+        return Err(NEEDS_SPACE);
     }
     let modal = snippet_library_box(area);
-    let file = crate::diagnostics::redaction::redact_text(&format!("{id}.sql"));
+    let file = format!("{id}.sql");
+    if redact_text(&file) != file {
+        return Err("Filename hidden by redaction.");
+    }
     let detail = format!("File  {}", sanitize_for_display(&file));
     let lines = wrap_review_text(&detail, usize::from(modal.width.saturating_sub(4)));
     // Leave room inside the borders for the recovery note and key hints.
-    (lines.len() <= usize::from(modal.height.saturating_sub(4))).then_some(lines)
+    (lines.len() <= usize::from(modal.height.saturating_sub(4)))
+        .then_some(lines)
+        .ok_or(NEEDS_SPACE)
 }
 
 pub(crate) fn snippet_removal_visible(area: Rect, id: &str) -> bool {
-    snippet_removal_lines(area, id).is_some()
+    snippet_removal_lines(area, id).is_ok()
 }
 
 pub(crate) fn render_snippet_library(
@@ -7680,29 +7688,27 @@ pub(crate) fn render_snippet_library(
 
     if let Some(review) = &state.pending_remove {
         let keep = action_key_label(keymap, &Action::Dismiss);
-        let lines = if let Some(target) = snippet_removal_lines(area, &review.id) {
-            let move_key = action_key_label(keymap, &Action::Activate);
-            let mut lines = target
-                .into_iter()
-                .map(|line| Line::from(format!(" {line}")))
-                .collect::<Vec<_>>();
-            lines.push(Line::styled(
-                " Moves to a .removed sibling.",
-                theme.style(Token::Muted),
-            ));
-            lines.push(Line::styled(
-                format!(" [{keep}] Keep  [{move_key}] Move"),
-                theme.style(Token::Focus),
-            ));
-            lines
-        } else {
-            vec![
-                Line::styled(
-                    " Resize to see the full filename",
-                    theme.style(Token::Warning),
-                ),
+        let lines = match snippet_removal_lines(area, &review.id) {
+            Ok(target) => {
+                let move_key = action_key_label(keymap, &Action::Activate);
+                let mut lines = target
+                    .into_iter()
+                    .map(|line| Line::from(format!(" {line}")))
+                    .collect::<Vec<_>>();
+                lines.push(Line::styled(
+                    " Moves to a .removed sibling.",
+                    theme.style(Token::Muted),
+                ));
+                lines.push(Line::styled(
+                    format!(" [{keep}] Keep  [{move_key}] Move"),
+                    theme.style(Token::Focus),
+                ));
+                lines
+            }
+            Err(message) => vec![
+                Line::styled(format!(" {message}"), theme.style(Token::Warning)),
                 Line::styled(format!(" [{keep}] Keep"), theme.style(Token::Focus)),
-            ]
+            ],
         };
         Paragraph::new(lines)
             .style(theme.style(Token::Text))
@@ -7820,7 +7826,7 @@ pub(crate) fn render_snippet_library(
                 crate::snippet::SnippetCategory::All => ("[ALL] ", Token::Muted),
             };
 
-            let name = sanitize_for_display(&snippet.name);
+            let name = sanitize_for_display(&redact_text(&snippet.name));
             let row = if is_sel {
                 bounded_row(
                     vec![
@@ -7860,7 +7866,7 @@ pub(crate) fn render_snippet_library(
         preview_lines.push(Line::from(vec![
             Span::styled("TITLE: ", theme.style(Token::Muted)),
             Span::styled(
-                &snippet.title,
+                sanitize_for_display(&redact_text(&snippet.title)),
                 theme.style(Token::Header).add_modifier(Modifier::BOLD),
             ),
         ]));
@@ -7913,7 +7919,7 @@ pub(crate) fn render_snippet_library(
     // Status message
     if let Some(msg) = &state.status_message {
         Paragraph::new(Line::from(Span::styled(
-            format!(" * {}", sanitize_for_display(msg)),
+            format!(" * {}", sanitize_for_display(&redact_text(msg))),
             theme.style(Token::Warning),
         )))
         .render(status_area, buf);

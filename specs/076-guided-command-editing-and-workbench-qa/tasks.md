@@ -124,6 +124,12 @@
   Reproduce the stale-frame match and verify the new predicate, Ctrl+Q,
   terminal restoration and exact saved and original bytes. Require the common
   offline diagnostic before ConPTY editing for either refusal or timeout.
+- [x] T045 Complete standalone psql command names in place. Verify exact
+  name ranking, offline suggestions, untouched arguments, one Undo, keyboard
+  and pointer acceptance and the compact terminal journey.
+- [x] T046 Keep saved queries and snippets in place when redaction hides
+  the filename. Verify safe picker labels, the visible Keep action, no Move
+  after keyboard or pointer input and unchanged files through a compact PTY.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -161,3 +167,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Reviewed Open verification](../../docs/status.md#saved-query-open-checks-the-reviewed-version-076-t042---5-december-2026)
 [Reviewed Save verification](../../docs/status.md#review-occupied-saved-query-destinations-076-t043---5-december-2026)
 [Save PTY restoration verification](../../docs/status.md#wait-for-the-wide-save-frame-before-quitting-076-t044---5-december-2026)
+[Completion and file review verification](../../docs/status.md#complete-psql-commands-and-review-file-removals-076-t045-t046---5-december-2026)

@@ -370,7 +370,8 @@ impl Purpose {
     }
 
     pub(crate) const fn requires_match_to_accept(self) -> bool {
-        matches!(self, Self::PreparePsql | Self::ConfirmSavedReplacement)
+        matches!(self, Self::PreparePsql)
+            || self.is_saved_file_review()
             || self.lists_saved_queries()
     }
 }
@@ -828,6 +829,17 @@ impl Palette {
         self.pointer_window_start = None;
     }
 
+    pub(crate) fn only_keeps_saved_query(&self) -> bool {
+        self.purpose == Purpose::ConfirmSavedRemoval
+            && matches!(
+                self.entries.as_slice(),
+                [PaletteEntry {
+                    command: PaletteCommand::KeepSavedQuery,
+                    ..
+                }]
+            )
+    }
+
     /// Moves the selection, clamped to the matches.
     pub fn move_selection(&mut self, delta: isize) {
         let count = self.matches().len();
@@ -846,11 +858,11 @@ impl Palette {
         match self.purpose {
             Purpose::SavedQueries
             | Purpose::RemoveSavedQueries
-            | Purpose::ConfirmSavedRemoval
             | Purpose::ConfirmSavedReplacement
             | Purpose::PreparePsql
             | Purpose::Connections
             | Purpose::Dependencies => true,
+            Purpose::ConfirmSavedRemoval => !self.only_keeps_saved_query(),
             Purpose::History => !self.history_entries.is_empty(),
             Purpose::GoTo => self
                 .entries
@@ -929,10 +941,18 @@ fn score_saved_query_entry(
 
 fn saved_query_preview_lines(query: &crate::queries::SavedQuery) -> Vec<String> {
     let mut lines = Vec::new();
-    lines.push(format!("Query: {}", sanitize_for_display(&query.name)));
+    lines.push(format!(
+        "Query: {}",
+        sanitize_for_display(&crate::diagnostics::redact_text(&query.name))
+    ));
     let origin = query.collection.as_deref().map_or_else(
         || "Saved".to_owned(),
-        |col| format!("Saved / {}", sanitize_for_display(col)),
+        |col| {
+            format!(
+                "Saved / {}",
+                sanitize_for_display(&crate::diagnostics::redact_text(col))
+            )
+        },
     );
     lines.push(format!("Origin: {origin}"));
     if !query.tags.is_empty() {
@@ -1084,7 +1104,10 @@ impl PaletteEntry {
             }
             Purpose::SavedQueries | Purpose::RemoveSavedQueries => {
                 let mut lines = Vec::new();
-                lines.push(format!("Query: {}", sanitize_for_display(&self.label)));
+                lines.push(format!(
+                    "Query: {}",
+                    sanitize_for_display(&crate::diagnostics::redact_text(&self.label))
+                ));
                 lines.push(format!("Origin: {}", sanitize_for_display(self.group)));
                 if !self.detail.is_empty() {
                     if self.detail.contains('\n') {

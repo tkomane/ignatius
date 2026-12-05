@@ -1,10 +1,48 @@
 //! Completion state owned by the pure application model.
 
+use crate::metacommand::{completion_heads, standalone_completion_head};
 use crate::postgres::session::CatalogueDeferral;
 use crate::query::completion::{
-    self, Candidate, CatalogObjectKind, CompletionCatalog, CompletionResult, EffectiveNamespace,
+    self, Candidate, CandidateKind, CatalogObjectKind, CompletionCatalog, CompletionResult,
+    CompletionScope, EffectiveNamespace,
 };
 use std::ops::Range;
+
+fn psql_completion(text: &str, cursor: usize) -> Option<CompletionResult> {
+    let (replacement, prefix) = standalone_completion_head(text, cursor)?;
+    let filter = prefix.map(str::to_ascii_lowercase);
+    let total_count = completion_heads().count();
+    let mut candidates: Vec<_> = completion_heads()
+        .filter(|(head, _)| {
+            filter
+                .as_ref()
+                .is_some_and(|filter| head.starts_with(filter))
+        })
+        .map(|(head, description)| Candidate {
+            label: head.to_owned(),
+            insert_text: head.to_owned(),
+            qualified: false,
+            kind: CandidateKind::PsqlCommand,
+            schema: None,
+            source: None,
+            detail: Some(description.to_owned()),
+        })
+        .collect();
+    // Keep the catalogue order within a group, but let an exact name win.
+    if let Some(index) = candidates.iter().position(|candidate| {
+        prefix.is_some_and(|prefix| candidate.label.eq_ignore_ascii_case(prefix))
+    }) {
+        candidates[..=index].rotate_right(1);
+    }
+    Some(CompletionResult {
+        replacement,
+        prefix: prefix.unwrap_or_default().to_owned(),
+        scope: CompletionScope::PsqlCommands,
+        matching_count: candidates.len(),
+        candidates,
+        total_count,
+    })
+}
 
 pub(crate) fn namespace_names(catalog: &CompletionCatalog) -> Vec<String> {
     catalog
@@ -296,6 +334,9 @@ impl CompletionState {
     }
 
     pub(crate) fn candidates_at(&self, sql: &str, cursor: usize) -> CompletionResult {
+        if let Some(commands) = psql_completion(sql, cursor) {
+            return commands;
+        }
         if self.namespace_request.is_some() {
             completion::complete_with_namespace(
                 sql,

@@ -396,8 +396,9 @@ scratchpad and snippet library:
 - `a` captures the current editor buffer under an unused name in the configured snippet library.
 - `d` reviews removal of the selected user snippet. `Enter` moves it to its
   `.removed` sibling once the full filename fits and the file still matches
-  the preview. If it changed, reopen the library to review it again. `Esc`
-  keeps it. Rename the moved file back to recover it.
+  the preview. If it changed, reopen the library to review it again. A
+  filename hidden by redaction offers Keep only. `Esc` keeps the file.
+  Rename the moved file back to recover it.
 - `j`, `k`, `Up`, `Down` navigate the snippet list.
 - `Esc` closes the overlay without side effects.
 
@@ -488,7 +489,8 @@ is on. Select **Remove** and use the displayed **Move** key once the full
 filename fits. It moves the reviewed version beside the original location with
 `.removed` appended. If the file changed since the preview loaded, reopen the library to
 review it again. Rename the file back to recover it. Saved query names for the
-Save prompt belong to their editor tabs.
+Save prompt belong to their editor tabs. A filename hidden by redaction
+offers Keep only.
 
 Executing a `psql`-style backslash command in the SQL editor (`Ctrl+R` / `F5`) dispatches cleanly without spawning external shells (`\!` is refused explicitly):
 - `\d`, `\d+`, `\dt`, `\dt+`, `\dv`, `\dm`, `\di`, `\ds`, `\dn`, `\du`, `\dg`, `\df`, `\dx`, `\l`, `\l+`, `\conninfo` run bounded `pg_catalog` queries into the Results grid.
@@ -656,6 +658,10 @@ backend change that moves the suggestions, use the updated popup before
 accepting. Esc dismisses the popup and Ctrl+Z undoes an accepted replacement
 in one step. If the terminal shrinks until the popup is hidden, expand it to
 see and accept the selection. Tab moves focus between panes.
+Use the same shortcut after a lone backslash or with the caret in the name
+of a standalone psql command. The popup offers supported command names
+offline. An exact name ranks first. Accepting replaces the full command name
+as one edit, preserves its argument and terminator, and leaves execution to Run.
 Bare relation names follow the query backend's effective schema order.
 When completion asks you to qualify a relation, use its schema in the source
 clause, such as `FROM public.orders`, to see that table's columns.

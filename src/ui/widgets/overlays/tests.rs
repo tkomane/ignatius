@@ -521,6 +521,40 @@ fn snippet_library_renders_ascii_and_unicode_dividers_and_full_width_selection()
 }
 
 #[test]
+fn snippet_picker_redacts_the_filename_in_the_list_preview_title_and_status() {
+    const STEM: &str = "password=redaction-fixture";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(format!("{STEM}.sql"));
+    std::fs::write(&path, b"SELECT 73;").unwrap();
+    let mut state = crate::app::model::SnippetLibraryState::new();
+    state.library.load_user_directory(directory.path());
+    state.library.filter_query = "redaction-fixture".to_owned();
+    state.status_message = Some(format!("Moved '{STEM}' to recovery."));
+
+    let snippet = state.library.selected_snippet().unwrap();
+    assert_eq!(snippet.name, STEM);
+    assert_eq!(snippet.title, STEM);
+    assert_eq!(snippet.id, STEM);
+    assert_eq!(snippet.path.as_deref(), Some(path.as_path()));
+
+    let area = Rect::new(0, 0, 120, 32);
+    let mut buf = Buffer::empty(area);
+    render_snippet_library(
+        &state,
+        &Keymap::new(),
+        &presentation(ColorDepth::TrueColor),
+        area,
+        &mut buf,
+    );
+    let frame = buffer_to_string(&buf);
+    assert!(frame.contains("[USR] password=[redacted]"), "{frame}");
+    assert!(frame.contains("TITLE: password=[redacted]"), "{frame}");
+    assert!(frame.contains("Moved 'password=[redacted]"), "{frame}");
+    assert!(frame.contains("SELECT 73;"), "{frame}");
+    assert!(!frame.contains("redaction-fixture"), "{frame}");
+}
+
+#[test]
 fn snippet_removal_shows_the_full_filename_and_active_keep_key() {
     use crate::config::schema::KeySpec;
 
@@ -555,6 +589,37 @@ fn snippet_removal_shows_the_full_filename_and_active_keep_key() {
     let full = buffer_to_string(&buf);
     assert!(full.contains("north.sql"), "{full}");
     assert!(full.contains("[Enter] Move"), "{full}");
+}
+
+#[test]
+fn snippet_removal_shows_only_keep_for_a_redacted_filename() {
+    use crate::config::schema::KeySpec;
+
+    let state = crate::app::model::SnippetLibraryState {
+        pending_remove: Some(crate::app::model::PendingSnippetRemoval {
+            id: "password=redaction-fixture".into(),
+            path: "/local/config/snippets/password=redaction-fixture.sql".into(),
+            version: crate::platform::FileVersion::from_bytes(b"SELECT 1;"),
+        }),
+        ..crate::app::model::SnippetLibraryState::new()
+    };
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "dismiss".to_owned(),
+        KeySpec::Many(vec!["alt+f12".to_owned()]),
+    )]))
+    .unwrap();
+    let presentation = presentation(ColorDepth::TrueColor);
+
+    for area in [Rect::new(0, 0, 40, 8), Rect::new(0, 0, 120, 32)] {
+        let mut buf = Buffer::empty(area);
+        render_snippet_library(&state, &keymap, &presentation, area, &mut buf);
+        let frame = buffer_to_string(&buf);
+        assert!(frame.contains("Filename hidden by redaction."), "{frame}");
+        assert!(frame.contains("[Alt+F12] Keep"), "{frame}");
+        assert!(!frame.contains("Move"), "{frame}");
+        assert!(!frame.contains("password="), "{frame}");
+        assert!(!frame.contains("redaction-fixture"), "{frame}");
+    }
 }
 
 #[test]
