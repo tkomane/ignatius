@@ -162,6 +162,59 @@ fn watch_preparation_preserves_line_endings_and_rejects_other_input() {
 }
 
 #[test]
+fn watch_start_uses_the_full_submission_before_validating_arguments() {
+    for (prefix, directive) in [
+        ("  \r\n\t", r"\watch"),
+        ("\u{2003}", "\\watch\u{2003}"),
+        (" \t", "\\watch 1;\nSELECT 2;"),
+        ("", r"\watch 1; extra"),
+        ("SELECT 'é' ", r"\watch 1"),
+        ("SELECT 2;", r"\watch"),
+        ("SELECT 2;\r\n\t", "\\watch 0;  \r\n"),
+        ("SELECT 2; -- comment\r\n", r"\watch stop"),
+        ("SELECT 2;\n\\watch 1;\nSELECT 3;\n", r"\watch 4"),
+    ] {
+        let input = format!("{prefix}{directive}");
+        assert_eq!(watch_start(&input), Some(prefix.len()), "{input:?}");
+        assert!(contains_watch_directive(&input), "{input:?}");
+    }
+}
+
+#[test]
+fn watch_detection_distinguishes_non_trailing_tokens_from_watch_submissions() {
+    for input in [
+        "SELECT 2;\n\\watch 1;\nSELECT 3;",
+        "SELECT 2 \\watch 1\nSELECT 3;",
+        "\\dt\n\\watch 1",
+        "\\watching;\n\\watch 1",
+    ] {
+        assert_eq!(watch_start(input), None, "{input:?}");
+        assert!(contains_watch_directive(input), "{input:?}");
+    }
+}
+
+#[test]
+fn watch_detection_requires_the_exact_token_outside_protected_sql() {
+    for input in [
+        "",
+        "SELECT 1;",
+        r"\watching",
+        r"\WATCH",
+        r"SELECT 1\watch 2",
+        r"SELECT 2; \watchdog",
+        r"SELECT 'quote '' \watch 2';",
+        r"SELECT E'quote \' \watch 2';",
+        r#"SELECT "quoted "" \watch 2";"#,
+        r"SELECT $café$body; \watch 2$café$;",
+        r"SELECT 1; -- \watch 2",
+        r"SELECT 1; /* outer /* nested */ \watch 2 */",
+    ] {
+        assert_eq!(watch_start(input), None, "{input:?}");
+        assert!(!contains_watch_directive(input), "{input:?}");
+    }
+}
+
+#[test]
 fn contains_metacommand_detects_standalone_and_companion_watch_only_outside_quotes() {
     assert!(contains_metacommand("\\dt"));
     assert!(contains_metacommand("  \\d+ orders;  "));

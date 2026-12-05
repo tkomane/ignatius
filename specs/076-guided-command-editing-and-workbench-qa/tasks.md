@@ -156,6 +156,9 @@
 - [x] T054 Refuse a companion or standalone watch when its SQL requires
   production confirmation. Verify that pending review belongs to
   ordinary Run, a read watch can poll, and an earlier watch resumes.
+- [x] T055 Resolve a statement-run watch in the full draft. Verify the
+  preceding SQL target, ordinary SQL caret, batch scope, malformed
+  directives, first-iteration editor position and an owned socket PTY.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -202,3 +205,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Named parameter watch verification](../../docs/status.md#keep-named-parameters-out-of-watch-scheduling-076-t052---5-december-2026)
 [CRLF editing verification](../../docs/status.md#treat-crlf-as-one-editing-boundary-076-t053---5-december-2026)
 [Production watch review verification](../../docs/status.md#keep-a-watch-separate-from-one-time-production-review-076-t054---5-december-2026)
+[Statement watch verification](../../docs/status.md#run-the-watch-selected-in-the-editor-076-t055---5-december-2026)

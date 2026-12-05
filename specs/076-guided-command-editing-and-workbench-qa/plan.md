@@ -322,3 +322,8 @@
     confirmation and arm only after an immediate execution is accepted.
     Verify ordinary review and a permitted watch in a PROD-labelled
     disposable fixture.
+14. Use the watch lexer before dispatching a statement at the caret.
+    Validate a selected watch in the complete draft, then retain the
+    preceding statement's original source span for the initial execution.
+    Reject a misplaced directive before it can reach retained SQL. Prove
+    the selection and the second iteration through the socket PTY.

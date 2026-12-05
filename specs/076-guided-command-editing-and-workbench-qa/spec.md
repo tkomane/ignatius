@@ -230,6 +230,10 @@
 
 ## QA acceptance
 
+- Run Statement on a trailing watch directive watches the preceding SQL
+  statement with its original source position. Verify inline and newline
+  directives, an earlier query in results, a batch, malformed directives,
+  and the second watch iteration.
 - A PROD watch whose SQL needs production confirmation reports the reason
   before prompting or sending SQL. Exercise companion and standalone
   syntax, mixed batches, the existing timer and ordinary one-time Run.

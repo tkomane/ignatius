@@ -80,6 +80,20 @@ pub fn contains_metacommand(input: &str) -> bool {
     find_trailing_watch(input).is_some()
 }
 
+/// Byte offset of a standalone or trailing watch before argument validation.
+pub(crate) fn watch_start(input: &str) -> Option<usize> {
+    let trimmed = input.trim_start();
+    if trimmed.starts_with('\\') {
+        return is_watch_prefix(trimmed.trim_end()).then_some(input.len() - trimmed.len());
+    }
+    find_trailing_watch(input).map(|watch| watch.start)
+}
+
+/// Whether an isolated SQL fragment contains a watch token, even before more SQL.
+pub(crate) fn contains_watch_directive(input: &str) -> bool {
+    last_watch_candidate(input.trim()).is_some()
+}
+
 /// Parses an interactive editor submission for a standalone backslash
 /// meta-command or trailing companion `\watch` directive.
 ///
@@ -841,7 +855,11 @@ struct TrailingWatch<'a> {
     has_earlier_watch: bool,
 }
 
-fn find_trailing_watch(input: &str) -> Option<TrailingWatch<'_>> {
+/// Last unprotected watch token and whether another watch token preceded it.
+fn last_watch_candidate(input: &str) -> Option<(usize, bool)> {
+    if !input.contains('\\') {
+        return None;
+    }
     let bytes = input.as_bytes();
     let mut i = 0usize;
     let mut last_watch_candidate = None;
@@ -870,7 +888,11 @@ fn find_trailing_watch(input: &str) -> Option<TrailingWatch<'_>> {
         }
     }
 
-    let pos = last_watch_candidate?;
+    last_watch_candidate.map(|start| (start, has_earlier_watch))
+}
+
+fn find_trailing_watch(input: &str) -> Option<TrailingWatch<'_>> {
+    let (pos, has_earlier_watch) = last_watch_candidate(input)?;
     let tail = &input[pos..];
     let (first_line, after_line) = match tail.split_once('\n') {
         Some((line, rest)) => (line.trim_end_matches('\r').trim_end(), rest.trim()),

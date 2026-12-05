@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Run Statement on a trailing `\watch` polls the SQL immediately before it.
+  Run Buffer watches the full SQL prefix.
 - Explain when a PROD watch needs a read query before opening a review
   or sending SQL. Ordinary Run offers the one-time production review.
 - Treat CRLF as one line break during caret movement, deletion and commenting.

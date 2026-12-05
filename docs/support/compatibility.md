@@ -345,6 +345,9 @@ Deliberate differences:
   the editor caret and focus. The first execution of literal companion SQL
   can point into its original editor draft. Scheduled runs wait while a
   named-parameter prompt or run confirmation is open.
+  Run Statement on a trailing directive watches only the preceding statement.
+  Run Buffer uses the full SQL prefix. On SQL, Run Statement executes the
+  selected statement once. The full directive is validated before scheduling.
   Starting either form of watch requires SQL without named parameters.
   Starting a watch on PROD also requires every statement to be classified
   as a read by the same advisory rule used for production confirmation.
