@@ -122,7 +122,8 @@
   source and destination, and suspended Save at undersized geometry.
 - [x] T044 Require a painted wide frame before quitting the compact Save PTY.
   Reproduce the stale-frame match and verify the new predicate, Ctrl+Q,
-  terminal restoration and exact saved and original bytes.
+  terminal restoration and exact saved and original bytes. Require the common
+  offline diagnostic before ConPTY editing for either refusal or timeout.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)

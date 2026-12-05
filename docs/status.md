@@ -15,6 +15,12 @@ before trusting anything else.
   frame when asked for 120x32. The fixture now requires the full-width Palette
   button on the same completed frame as the Save default, draft and caret
   before sending Ctrl+Q. It still checks the exact files and terminal modes.
+- The first Windows check on PR #267 reached the offline workbench with a
+  loopback timeout. ConPTY now matches the connection detail shared by timeout
+  and refusal, then requires it to clear when local Help renders. The detail
+  matched both captured Windows frames, and the portable driver completed the
+  journey through a macOS PTY.
+  [Windows startup trace](https://github.com/tkomane/ignatius/actions/runs/47499304683/job/145609486019)
 - The focused contract passed in a macOS 27.2.1 arm64 PTY. The full locked
   verifier passed 2,866 tests with PostgreSQL 18.7 over plain TCP, verified
   TLS and Unix socket. All eight locked security gates passed.

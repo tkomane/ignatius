@@ -191,6 +191,8 @@
    After the compact PTY restores its wide size, wait for the full-width
    Palette button, saved default, draft and caret in the same completed
    frame before sending Ctrl+Q. Keep all file and terminal restoration checks.
+   Match the ConPTY diagnostic's connection-detail row for either refusal
+   or timeout. Retain the Help grid check and require the row to disappear.
    Preserve the query size limit, readable non-UTF-8 entries and the existing
    snippet format.
    Wrap the exact filename in each removal review. A viewport without room

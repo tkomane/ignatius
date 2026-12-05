@@ -19,7 +19,9 @@ const STEP: Duration = Duration::from_secs(12);
 const TOTAL: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(25);
 const MAX_TRANSCRIPT: usize = 4 * 1024 * 1024;
-const REFUSAL: &str = "could not reach 127.0.0.1";
+// Refusal and timeout share the Results detail. The header can still show
+// the failed connection after local Help replaces that detail.
+const CONNECT_ATTEMPT: &str = "While: connecting to someone@127.0.0.1:1/nothing";
 const SOURCE_ROW: &str = r" 1 |\h ";
 const STAGED_ROW: &str = r" 1 |\? ";
 const COMMANDS: &str = "Command palette";
@@ -195,7 +197,7 @@ impl Session {
         const PREPARE_ARGUMENTS: &str = "Prepare arguments";
 
         self.send("new scratch tab for the display setting", b"\x0b=")?;
-        self.expect(&[ARGUMENT_TAB, REFUSAL], &[STAGED_ROW])?;
+        self.expect(&[ARGUMENT_TAB, CONNECT_ATTEMPT], &[STAGED_ROW])?;
         self.command(PREPARE)?;
         self.phase = "open Prepare in the empty scratch tab";
         self.expect(&[PREPARE, "Choose a command to edit"], &[COMMANDS])?;
@@ -222,7 +224,7 @@ impl Session {
             b"\r",
         )?;
         self.expect(
-            &[ARGUMENT_TAB, OFF_ROW, REFUSAL],
+            &[ARGUMENT_TAB, OFF_ROW, CONNECT_ATTEMPT],
             &[PREPARE_ARGUMENTS, PREPARE, ON_ROW],
         )?;
 
@@ -242,23 +244,26 @@ impl Session {
         self.expect(&[PROMPT, r"\x setting", "Value: on|"], &["Replace: off|"])?;
         self.send("apply the argument without running it", b"\r")?;
         self.expect(
-            &[ARGUMENT_TAB, ON_ROW, "Argument updated.", REFUSAL],
+            &[ARGUMENT_TAB, ON_ROW, "Argument updated.", CONNECT_ATTEMPT],
             &[PROMPT, OFF_ROW],
         )?;
         self.send("undo the argument edit", b"\x1a")?;
-        self.expect(&[ARGUMENT_TAB, OFF_ROW, REFUSAL], &[PROMPT, ON_ROW])?;
+        self.expect(&[ARGUMENT_TAB, OFF_ROW, CONNECT_ATTEMPT], &[PROMPT, ON_ROW])?;
 
         self.repair_invalid_display_argument()?;
         self.send("return to the unchanged display draft", b"\x0b{")?;
         self.expect(
-            &[ARGUMENT_TAB, OFF_ROW, REFUSAL],
+            &[ARGUMENT_TAB, OFF_ROW, CONNECT_ATTEMPT],
             &[PROMPT, ON_ROW, STAGED_ROW],
         )?;
 
         // Ctrl+K then { returns to the restored help directive. Its later Run
         // must still produce a grid: undoing text cannot reverse an executed \x on.
         self.send("return to the staged help directive", b"\x0b{")?;
-        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[PROMPT, OFF_ROW, SOURCE_ROW])
+        self.expect(
+            &[TAB, STAGED_ROW, CONNECT_ATTEMPT],
+            &[PROMPT, OFF_ROW, SOURCE_ROW],
+        )
     }
 
     fn repair_invalid_display_argument(&mut self) -> Result<()> {
@@ -267,9 +272,9 @@ impl Session {
         const GUIDANCE: &str = "Enter on, off, or leave empty";
 
         self.send("new scratch tab for the invalid setting", b"\x0b=")?;
-        self.expect(&[REPAIR_TAB, REFUSAL], &[OFF_ROW])?;
+        self.expect(&[REPAIR_TAB, CONNECT_ATTEMPT], &[OFF_ROW])?;
         self.send("enter an invalid display argument", br"\x maybe")?;
-        self.expect(&[REPAIR_TAB, INVALID_ROW, REFUSAL], &[PROMPT])?;
+        self.expect(&[REPAIR_TAB, INVALID_ROW, CONNECT_ATTEMPT], &[PROMPT])?;
         self.command(EDIT_ARGUMENTS)?;
         self.phase = "review the invalid argument and its correction guidance";
         self.expect(
@@ -287,15 +292,18 @@ impl Session {
         self.expect(&[PROMPT, "Value: on|"], &["Replace: maybe|", GUIDANCE])?;
         self.send("apply the repaired argument without running it", b"\r")?;
         self.expect(
-            &[REPAIR_TAB, ON_ROW, "Argument updated.", REFUSAL],
+            &[REPAIR_TAB, ON_ROW, "Argument updated.", CONNECT_ATTEMPT],
             &[PROMPT, INVALID_ROW, GUIDANCE],
         )?;
         self.send("undo restores the invalid argument", b"\x1a")?;
-        self.expect(&[REPAIR_TAB, INVALID_ROW, REFUSAL], &[PROMPT, ON_ROW])
+        self.expect(
+            &[REPAIR_TAB, INVALID_ROW, CONNECT_ATTEMPT],
+            &[PROMPT, ON_ROW],
+        )
     }
 
     fn journey(&mut self, destination: &Path) -> Result<()> {
-        self.expect(&["Connection failed", REFUSAL, SOURCE_ROW], &[TAB])?;
+        self.expect(&["Connection failed", CONNECT_ATTEMPT, SOURCE_ROW], &[TAB])?;
         self.review_saved_destination(destination)?;
         self.command(PREPARE)?;
         self.phase = "enter Prepare picker";
@@ -311,23 +319,23 @@ impl Session {
             &[],
         )?;
         self.send("stage help without executing it", b"\r")?;
-        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[PREPARE, SOURCE_ROW])?;
+        self.expect(&[TAB, STAGED_ROW, CONNECT_ATTEMPT], &[PREPARE, SOURCE_ROW])?;
         self.removal_review()?;
         self.send("keep the staged directive with Ctrl+E", b"\x05")?;
-        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[REMOVE])?;
+        self.expect(&[TAB, STAGED_ROW, CONNECT_ATTEMPT], &[REMOVE])?;
         self.removal_review()?;
         self.send("remove only the reviewed directive", b"\r")?;
         self.expect(
-            &[TAB, "psql command removed", REFUSAL],
+            &[TAB, "psql command removed", CONNECT_ATTEMPT],
             &[REMOVE, STAGED_ROW],
         )?;
         self.send("undo restores the directive", b"\x1a")?;
-        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[REMOVE])?;
+        self.expect(&[TAB, STAGED_ROW, CONNECT_ATTEMPT], &[REMOVE])?;
 
         self.edit_display_argument()?;
         self.ran_help = true;
         self.send("run the restored local help command with Ctrl+R", b"\x12")?;
-        self.expect(&[TAB, STAGED_ROW], &[REFUSAL, REMOVE])?;
+        self.expect(&[TAB, STAGED_ROW], &[CONNECT_ATTEMPT, REMOVE])?;
         self.send("quit with Ctrl+Q", b"\x11")?;
         // Leave stdin open until exit. An EOF-triggered exit cannot satisfy this phase.
         let until = self.deadline.min(Instant::now() + STEP);
