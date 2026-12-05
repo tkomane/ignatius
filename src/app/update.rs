@@ -9073,7 +9073,7 @@ fn run(model: &mut Model, sql: String, statement: Option<StatementSource>) -> Ve
             }
         }
     }
-    run_sql_statement(model, sql, source)
+    run_sql_statement(model, sql, source, None)
 }
 
 /// Applies or dispatches a parsed `psql`-style meta-command.
@@ -9139,7 +9139,7 @@ fn run_metacommand(
             Vec::new()
         }
         crate::metacommand::MetaCommand::CatalogQuery { sql, .. } => {
-            run_sql_statement(model, sql, source)
+            run_sql_statement(model, sql, source, None)
         }
         crate::metacommand::MetaCommand::StartWatch {
             interval_secs,
@@ -9197,23 +9197,17 @@ fn run_metacommand(
                 clear_error_location(model);
                 return Vec::new();
             }
-            let effects = run_sql_statement(model, target_sql.clone(), source);
-            if matches!(effects.as_slice(), [Effect::Execute { .. }]) {
-                model.watch = Some(crate::app::model::WatchState {
-                    sql: target_sql,
-                    interval_secs,
-                    iteration: 1,
-                });
-            }
-            effects
+            run_sql_statement(model, target_sql, source, Some(interval_secs))
         }
     }
 }
 
+/// Starts an ordinary run or the first iteration of a watch.
 fn run_sql_statement(
     model: &mut Model,
     sql: String,
     source: Option<SubmissionSource>,
+    watch_interval_secs: Option<u64>,
 ) -> Vec<Effect> {
     if !model.connection.is_usable() || model.phase.is_busy() || sql.trim().is_empty() {
         return Vec::new();
@@ -9223,10 +9217,22 @@ fn run_sql_statement(
         return Vec::new();
     }
 
-    // The classification is advisory and the interface says so. What it buys is
-    // that nobody writes to production without a deliberate second action.
+    // The advisory classification decides which PROD submissions need
+    // a review. That review authorizes one execution.
     let impact = crate::query::classify_all(&parsed);
     if model.environment().is_production() && impact.needs_confirmation() {
+        if watch_interval_secs.is_some() {
+            model.error = Some(
+                crate::diagnostics::Diagnostic::new(
+                    crate::diagnostics::DiagnosticKind::Usage,
+                    "PROD watch needs a read query",
+                    r"starting \watch",
+                )
+                .next_action("Run the SQL by itself for a single reviewed execution."),
+            );
+            clear_error_location(model);
+            return Vec::new();
+        }
         let required = model
             .connection
             .info()
@@ -9242,7 +9248,17 @@ fn run_sql_statement(
         return Vec::new();
     }
 
-    start(model, sql, source)
+    let effects = start(model, sql, source);
+    if let (Some(interval_secs), [Effect::Execute { sql, .. }]) =
+        (watch_interval_secs, effects.as_slice())
+    {
+        model.watch = Some(crate::app::model::WatchState {
+            sql: sql.clone(),
+            interval_secs,
+            iteration: 1,
+        });
+    }
+    effects
 }
 
 /// Begins an execution that has already been allowed.

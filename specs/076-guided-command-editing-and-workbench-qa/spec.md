@@ -230,6 +230,9 @@
 
 ## QA acceptance
 
+- A PROD watch whose SQL needs production confirmation reports the reason
+  before prompting or sending SQL. Exercise companion and standalone
+  syntax, mixed batches, the existing timer and ordinary one-time Run.
 - In a CRLF draft, End stops at the visible line end. Left and Right cross
   the pair in one keypress. Backspace and Delete join lines by removing the
   whole pair. Line comments preserve it. The editor displays the line body,

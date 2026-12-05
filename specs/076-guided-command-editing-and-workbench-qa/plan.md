@@ -317,3 +317,8 @@
     CR to an LF-only separator. Insert catalogue names as one splice.
     Capture exact edited and undone bytes through a PTY and resize after
     a compact editor input.
+13. Apply the same advisory impact classification to ordinary Run and
+    the first watch execution. Refuse a watch that would need production
+    confirmation and arm only after an immediate execution is accepted.
+    Verify ordinary review and a permitted watch in a PROD-labelled
+    disposable fixture.

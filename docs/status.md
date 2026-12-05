@@ -4,6 +4,26 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keep a watch separate from one-time production review (`076` T054) - 5 December 2026
+
+- A watch previously opened the ordinary production review when its SQL
+  needed confirmation. Accepting it ran the query once without starting a
+  timer. The workbench now explains the read requirement before a prompt
+  or execution.
+- Both watch forms share the ordinary advisory impact check, including the
+  strongest statement in a batch. The refusal preserves any active timer.
+  Ordinary Run retains the one-time review. A read-classified PROD watch
+  starts on its first execution and resumes on the timer.
+- 29 focused watch checks passed, including companion and standalone
+  refusal, typed review after ordinary Run, preservation of an existing
+  read watch, and the non-production manual watch control.
+- Owned macOS 27.2.1 arm64 PTYs against a PROD-labelled private PostgreSQL
+  18.7 socket verified the refusal, guided removal followed by a reviewed
+  run, and an eligible read watch through its second iteration.
+- The full locked verifier passed 2,920 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence.
+
 ## Treat CRLF as one editing boundary (`076` T053) - 5 December 2026
 
 - An owned PTY captured four editing errors in a mixed LF and CRLF script.
