@@ -91,6 +91,148 @@ fn the_detail_field_is_searched_but_ranks_below_the_label() {
 }
 
 #[test]
+fn main_palette_offers_prepare_for_command_intent_after_exact_action_labels() {
+    let prepare = "Prepare psql command";
+    let mut palette = Palette::over_commands(
+        vec![
+            PaletteEntry {
+                label: prepare.into(),
+                detail: "Generate or insert commands | Command palette".into(),
+                group: "Editor",
+                command: PaletteCommand::Run(Action::PreparePsqlCommand),
+            },
+            PaletteEntry {
+                label: "List tables".into(),
+                detail: String::new(),
+                group: "Objects",
+                command: PaletteCommand::Run(Action::ToggleHelp),
+            },
+        ],
+        "Review an action",
+    );
+    for query in [
+        "list tables",
+        "LIST  SCH",
+        "list views",
+        "repeat query",
+        "connection info",
+        "watch",
+        r"\dV",
+        r"\wa",
+        r"\",
+        "inspect table col",
+    ] {
+        assert!(is_prepare_intent(query), "{query}");
+        palette.query = query.into();
+        assert!(
+            palette.matches().iter().any(|entry| entry.label == prepare),
+            "{query}"
+        );
+    }
+    palette.query = "list tables".into();
+    assert_eq!(palette.matches()[0].label, "List tables");
+
+    for query in [
+        "",
+        "Prepare psql command",
+        "find",
+        "table",
+        "show profile",
+        "list server port",
+        "repeat unrelated query",
+        r"\unsupported",
+    ] {
+        assert!(!is_prepare_intent(query), "{query}");
+    }
+}
+
+fn prepare_picker(draft: &str) -> Palette {
+    let mut model = Model::new(100);
+    model.editor.set_text(draft);
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(Action::PreparePsqlCommand),
+    );
+    model.palette.expect("Prepare opens the picker")
+}
+
+fn prepared_edits(palette: &Palette) -> Vec<PsqlEdit> {
+    palette
+        .matches()
+        .iter()
+        .filter_map(|entry| match &entry.command {
+            PaletteCommand::EditPsql { edit, .. } => Some(edit.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn prepare_search_prioritizes_the_intended_command_without_destination_noise() {
+    let mut palette = prepare_picker("SELECT 1;");
+    for query in ["watch", r"\WaTcH"] {
+        palette.query = query.into();
+        assert_eq!(
+            prepared_edits(&palette),
+            [
+                PsqlEdit::AppendWatch("\n\\watch"),
+                PsqlEdit::Prepare(r"\watch"),
+                PsqlEdit::Prepare(r"\watch stop"),
+            ],
+            "{query}"
+        );
+    }
+
+    for (query, command) in [
+        ("repeat query", r"\watch"),
+        ("stop watch", r"\watch stop"),
+        ("WATCH OFF", r"\watch stop"),
+        (r"\WATCH STOP", r"\watch stop"),
+        ("show tables", r"\dt"),
+        ("list tables", r"\dt"),
+        ("list schemas", r"\dn"),
+        ("list views", r"\dv"),
+        ("describe table", r"\d"),
+        ("connection info", r"\conninfo"),
+        ("dt+", r"\dt+"),
+        (r"\H", r"\?"),
+        ("parttbls", r"\dt"),
+        ("1..3600", r"\watch"),
+    ] {
+        palette.query = query.into();
+        assert_eq!(
+            prepared_edits(&palette).first(),
+            Some(&PsqlEdit::Prepare(command)),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn prepare_search_restricts_explicit_destination_qualifiers_case_insensitively() {
+    let mut palette = prepare_picker("SELECT 1;");
+    palette.query = "CURRENT TAB".into();
+    assert_eq!(
+        prepared_edits(&palette),
+        [PsqlEdit::AppendWatch("\n\\watch")]
+    );
+    palette.query = r"NeW ScRaTcH TaB \WaTcH StOp".into();
+    assert_eq!(
+        prepared_edits(&palette),
+        [PsqlEdit::Prepare(r"\watch stop")]
+    );
+
+    let mut palette = prepare_picker("");
+    palette.query = "CURRENT SCRATCH TAB list views".into();
+    assert_eq!(
+        prepared_edits(&palette).first(),
+        Some(&PsqlEdit::Prepare(r"\dv"))
+    );
+    palette.query = "NEW SCRATCH TAB".into();
+    assert!(palette.matches().is_empty());
+}
+
+#[test]
 fn typing_resets_the_selection_so_enter_never_picks_a_stale_row() {
     let mut palette = Palette::new(vec![entry("alpha"), entry("beta"), entry("gamma")]);
     palette.move_selection(2);

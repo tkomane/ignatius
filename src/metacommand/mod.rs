@@ -148,6 +148,8 @@ pub struct CommandTemplate {
     pub syntax: &'static str,
     /// Searchable description of the command's purpose.
     pub description: &'static str,
+    /// Additional spellings and terms for the guided picker.
+    pub search_aliases: &'static [&'static str],
 }
 
 impl CommandTemplate {
@@ -156,7 +158,13 @@ impl CommandTemplate {
             literal,
             syntax,
             description,
+            search_aliases: &[],
         }
+    }
+
+    const fn with_search_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.search_aliases = aliases;
+        self
     }
 }
 
@@ -166,7 +174,8 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
         r"\d",
         r"\d [pattern]",
         r"List tables, views, sequences, or inspect table columns",
-    ),
+    )
+    .with_search_aliases(&["describe table", "show table columns"]),
     CommandTemplate::new(
         r"\d+",
         r"\d+ [pattern]",
@@ -176,7 +185,8 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
         r"\dt",
         r"\dt [pattern]",
         r"List user tables (including partitioned tables)",
-    ),
+    )
+    .with_search_aliases(&["list tables", "show tables"]),
     CommandTemplate::new(
         r"\dt+",
         r"\dt+ [pattern]",
@@ -245,28 +255,34 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
         r"\conninfo",
         r"\conninfo",
         r"Show current database, user, server address, port, and version",
-    ),
+    )
+    .with_search_aliases(&["connection info", "connection details"]),
     CommandTemplate::new(
         r"\x",
         r"\x [on|off]",
         r"Toggle or set expanded vertical display",
-    ),
+    )
+    .with_search_aliases(&["expanded display", "vertical output"]),
     CommandTemplate::new(
         r"\timing",
         r"\timing [on|off]",
         r"Toggle or set per-statement timing display",
-    ),
+    )
+    .with_search_aliases(&["show query timing", "time queries"]),
     CommandTemplate::new(
         r"\watch",
         r"\watch [1..3600]",
         r"Last query, re-run every N seconds (default 2s, max 1000 iterations)",
-    ),
+    )
+    .with_search_aliases(&["repeat query", "repeat last query", "rerun last query"]),
     CommandTemplate::new(
         r"\watch stop",
         r"\watch stop | off",
         r"Stop an active \watch loop",
-    ),
-    CommandTemplate::new(r"\?", r"\? | \h", r"Show the psql command help table"),
+    )
+    .with_search_aliases(&[r"\watch off", "stop watch", "stop repeating query"]),
+    CommandTemplate::new(r"\?", r"\? | \h", r"Show the psql command help table")
+        .with_search_aliases(&[r"\h", "psql help"]),
 ];
 
 /// Insertable command names, including the help alias. Argument variants

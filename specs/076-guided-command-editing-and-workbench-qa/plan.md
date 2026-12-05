@@ -352,3 +352,11 @@
     In the wide INSERT PTY, wait for the painted compact Objects header, body
     and footer before pressing F2 once. Replay a wide transcript at 40x8 to
     prove that it cannot satisfy the compact frame check.
+20. Find Prepare from the main palette by recognized command or intent.
+    Carry that search into the picker, score command vocabulary and retain
+    explicit destination qualifiers. Use the existing argument error to gate
+    Stage and Apply until an accepted edit. Make the final Remove row a
+    single-click action while retaining its source and viewport checks.
+    Keep repeated clicks on the completed row within the existing gesture.
+    Exercise discovery, refusal, correction, single- and double-click
+    removal, and Undo in owned compact terminals.

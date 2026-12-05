@@ -174,8 +174,13 @@
 - [x] T060 Keep caret and unsaved status readable at 40x8. Balance the full
   title, compact coordinates and recovery warning. Confirm a genuine compact
   frame before sending the wide INSERT fixture's direct key binding.
+- [x] T061 Find guided psql actions by intent from the main palette. Retain
+  the reviewed destination and distinguish the watch variants. Refuse
+  confirmation after a rejected argument paste, then verify correction,
+  single-click Remove and Undo at 40x8.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
+[Guided command discovery and confirmation verification](../../docs/status.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026)
 [Compact editor status verification](../../docs/status.md#keep-editor-status-visible-at-40x8-076-t060---5-december-2026)
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
 [Saved SQL removal verification](../../docs/status.md#saved-sql-removal-checks-the-reviewed-version-076---4-december-2026)

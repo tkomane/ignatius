@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Find guided psql commands from the main palette with searches such as
+  `list views` and `repeat query`. A rejected argument paste keeps the prompt
+  open for correction, and the reviewed Remove action takes one click.
 - Keep the caret position and unsaved status readable in the compact editor
   title.
 - Protect crash recovery when workbenches share a data directory. The first

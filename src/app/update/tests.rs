@@ -6580,6 +6580,127 @@ fn preparing_psql_prioritizes_the_exact_directive_and_keeps_append_first() {
 }
 
 #[test]
+fn command_palette_carries_psql_intent_into_the_reviewed_picker() {
+    use crate::app::palette::{PaletteCommand, PsqlEdit};
+
+    for (filter, expected) in [
+        ("list tables", PsqlEdit::Prepare(r"\dt")),
+        ("list views", PsqlEdit::Prepare(r"\dv")),
+        ("list schemas", PsqlEdit::Prepare(r"\dn")),
+        ("connection info", PsqlEdit::Prepare(r"\conninfo")),
+        ("repeat query", PsqlEdit::Prepare(r"\watch")),
+        ("watch", PsqlEdit::AppendWatch("\n\\watch")),
+        ("Prepare psql command", PsqlEdit::AppendWatch("\n\\watch")),
+    ] {
+        let mut model = connected();
+        model.editor.set_text("SELECT 19;");
+        model.editor.set_cursor(3);
+        model.sync_active_buffer_from_editor();
+        let original = model.editor.clone();
+
+        assert!(update(&mut model, Message::Action(Action::OpenPalette)).is_empty());
+        assert!(update(&mut model, Message::Pasted(filter.to_owned())).is_empty());
+        let entry = model.palette.as_ref().unwrap().selected_entry().unwrap();
+        assert_eq!(
+            entry.command,
+            PaletteCommand::Run(Action::PreparePsqlCommand),
+            "{filter}"
+        );
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+        let picker = model.palette.as_ref().unwrap();
+        assert_eq!(picker.purpose, Purpose::PreparePsql, "{filter}");
+        assert_eq!(
+            picker.query,
+            if filter == "Prepare psql command" {
+                ""
+            } else {
+                filter
+            }
+        );
+        let PaletteCommand::EditPsql { edit, .. } = picker.selected_entry().unwrap().command else {
+            panic!("the selected command should be ready for review: {filter}");
+        };
+        assert_eq!(edit, expected, "{filter}");
+        assert_eq!(model.editor, original);
+        assert!(model.watch.is_none() && model.last_execution.is_none());
+    }
+}
+
+#[test]
+fn rejected_guided_argument_paste_blocks_both_confirmation_paths_until_corrected() {
+    use crate::ui::widgets::overlays::name_prompt_buttons;
+    use ratatui::layout::Rect;
+
+    for (prepare, original, edited, old_value) in [
+        (true, "SELECT 42;", "SELECT 42;\n\\watch 7", ""),
+        (false, r"\watch 2;", r"\watch 27;", "2"),
+    ] {
+        let mut model = connected();
+        update(&mut model, Message::Resized(40, 8));
+        model.mouse_enabled = true;
+        model.editor.set_text(original);
+        model.editor.set_cursor(2);
+        model.sync_active_buffer_from_editor();
+        let unchanged = model.editor.clone();
+        if prepare {
+            update(&mut model, Message::Action(Action::PreparePsqlCommand));
+            model.palette.as_mut().unwrap().query = r"\watch".to_owned();
+            update(&mut model, Message::Action(Action::FocusNext));
+        } else {
+            update(&mut model, Message::Action(Action::EditPsqlArguments));
+        }
+        let area = Rect::new(0, 0, 40, 8);
+        let buttons = |model: &Model| {
+            name_prompt_buttons(
+                model.name_prompt.as_ref().unwrap(),
+                &model.presentation,
+                area,
+                true,
+            )
+            .unwrap()
+        };
+        let (confirm, cancel) = buttons(&model);
+        assert!(!confirm.is_empty());
+        let oversized = "7".repeat(crate::app::editor::PASTE_LIMIT_BYTES + 1);
+        for (payload, warning) in [
+            ("15\n".to_owned(), "Use one line without controls"),
+            (oversized, "Paste is too large"),
+        ] {
+            assert!(update(&mut model, Message::Pasted(payload)).is_empty());
+            assert_eq!(buttons(&model), (Rect::default(), cancel));
+            update(&mut model, Message::Action(Action::MoveLineEnd));
+            update(&mut model, Message::Action(Action::DeleteForward));
+            update(&mut model, Message::Pasted(String::new()));
+            assert!(update(&mut model, mouse_down(confirm.x, confirm.y)).is_empty());
+            for action in [Action::Activate, Action::RunBuffer] {
+                assert!(update(&mut model, Message::Action(action)).is_empty());
+            }
+            let prompt = model
+                .name_prompt
+                .as_ref()
+                .expect("invalid paste stays in review");
+            assert_eq!(prompt.typed, old_value);
+            let frame = guided_psql_frame(&model);
+            assert!(
+                frame.contains(warning) && frame.contains("[Esc] Cancel"),
+                "{frame}"
+            );
+            assert_eq!(model.editor, unchanged);
+        }
+
+        assert!(update(&mut model, Message::Action(Action::Insert('7'))).is_empty());
+        assert_eq!(buttons(&model), (confirm, cancel));
+        assert!(update(&mut model, mouse_down(confirm.x, confirm.y)).is_empty());
+        assert!(model.name_prompt.is_none());
+        assert_eq!(model.editor.text(), edited);
+        assert!(model.watch.is_none() && model.last_execution.is_none());
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert_eq!((model.editor.text(), model.editor.cursor()), (original, 2));
+    }
+}
+
+#[test]
 fn guided_argument_edit_preserves_the_watch_and_exact_draft_history() {
     let original = "SELECT 'literal \\watch';\r\n\\watch\t2;\r\n";
     let edited = "SELECT 'literal \\watch';\r\n\\watch\t15;\r\n";
@@ -6744,6 +6865,11 @@ fn guided_argument_noop_cancel_and_stale_apply_preserve_the_editor() {
     model.editor.set_cursor(5);
     let original = model.editor.clone();
     update(&mut model, Message::Action(Action::EditPsqlArguments));
+    let valid = model.name_prompt.as_ref().unwrap().typed.clone();
+    update(&mut model, Message::Pasted(format!("{valid}\n")));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.name_prompt.is_some());
+    update(&mut model, Message::Pasted(valid));
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.editor, original);
     assert!(model.name_prompt.is_none());
@@ -7207,6 +7333,9 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
         &model.presentation,
         Rect::new(0, 0, 40, 8),
     );
+    assert!(update(&mut model, mouse_down(review.x + 2, review.bottom() - 3)).is_empty());
+    assert!(model.palette.is_some());
+    assert_eq!(model.editor.text(), command);
     assert!(
         update(
             &mut model,
@@ -7242,7 +7371,7 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
     assert!(model.palette.is_some());
     assert_eq!(model.editor.text(), command);
     let (column, row) = find_region(&model, |region| {
-        region == (Region::OverlayItem { index: 0 })
+        matches!(region, Region::ConfirmPsqlRemoval { .. })
     });
     let click = Message::Mouse {
         kind: MouseKind::Down(MouseButton::Left),
@@ -7251,13 +7380,61 @@ fn guided_removal_requires_the_review_end_and_a_frame_at_the_new_size() {
         modifiers: MouseModifiers::default(),
         observed_at: None,
     };
-    assert!(update(&mut model, click.clone()).is_empty());
-    assert_eq!(model.editor.text(), command);
     assert!(update(&mut model, click).is_empty());
     assert!(model.palette.is_none());
     assert!(model.editor.text().is_empty());
     update(&mut model, Message::Action(Action::Undo));
     assert_eq!(model.editor.text(), command);
+}
+
+#[test]
+fn guided_removal_keeps_a_repeat_click_off_the_revealed_pane() {
+    const COMMAND: &str = r"\dv";
+    let area = ratatui::layout::Rect::new(0, 0, 40, 8);
+    let mut confirmed = connected();
+    confirmed.error = Some(Diagnostic::new(
+        DiagnosticKind::Query,
+        "Visible error",
+        "a synthetic operation",
+    ));
+    confirmed.editor.set_text(COMMAND);
+    update(&mut confirmed, Message::Resized(area.width, area.height));
+    update(&mut confirmed, Message::Action(Action::RemovePsqlCommand));
+    let (column, row) = find_region(&confirmed, |region| {
+        matches!(region, Region::ConfirmPsqlRemoval { .. })
+    });
+
+    update(
+        &mut confirmed,
+        mouse_down_at(column, row, Some(Duration::ZERO)),
+    );
+    update(&mut confirmed, mouse_up(MouseButton::Left, column, row));
+    assert!(confirmed.palette.is_none());
+    assert!(confirmed.editor.text().is_empty());
+    assert_eq!(confirmed.focus, Focus::Editor);
+
+    for (next_column, elapsed, expected_focus) in [
+        (column + 1, DOUBLE_CLICK_WINDOW, Focus::Editor),
+        (
+            column + 1,
+            DOUBLE_CLICK_WINDOW + Duration::from_millis(1),
+            Focus::Results,
+        ),
+        (column - 1, DOUBLE_CLICK_WINDOW, Focus::Results),
+    ] {
+        let mut model = confirmed.clone();
+        assert_eq!(
+            pane_at(&model, area, next_column, row),
+            Some(Focus::Results)
+        );
+        update(&mut model, mouse_down_at(next_column, row, Some(elapsed)));
+        assert_eq!(model.focus, expected_focus);
+        assert!(model.editor.text().is_empty());
+        if expected_focus == Focus::Editor {
+            update(&mut model, Message::Action(Action::Undo));
+            assert_eq!((model.editor.text(), model.editor.cursor()), (COMMAND, 3));
+        }
+    }
 }
 
 #[test]
@@ -7270,7 +7447,7 @@ fn a_changed_editor_withholds_the_guided_removal_key_and_refuses_removal() {
     let current = guided_psql_frame(&model);
     assert!(current.contains("[Enter] Remove command"), "{current}");
     let (column, row) = find_region(&model, |region| {
-        region == (Region::OverlayItem { index: 0 })
+        matches!(region, Region::ConfirmPsqlRemoval { .. })
     });
 
     update(
@@ -7291,6 +7468,8 @@ fn a_changed_editor_withholds_the_guided_removal_key_and_refuses_removal() {
         crate::ui::widgets::region_at(&model, area, column, row),
         None
     );
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 7;");
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert_eq!(model.editor.text(), "SELECT 7;");
 }

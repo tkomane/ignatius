@@ -13,6 +13,7 @@ use crate::app::message::Action;
 use crate::app::model::{ExportFormat, Model, SubmissionSource};
 use crate::buffer::MAX_EDITOR_BUFFERS;
 use crate::config::ThemeChoice;
+use crate::metacommand::COMMAND_TEMPLATES;
 use crate::platform::FileVersion;
 use crate::query::value::sanitize_for_display;
 use std::path::PathBuf;
@@ -673,14 +674,18 @@ impl Palette {
         let use_saved_metadata = self.purpose.lists_saved_queries()
             && !self.saved_queries.is_empty()
             && self.saved_queries.len() == self.entries.len();
+        let prepare_search =
+            (self.purpose == Purpose::PreparePsql).then(|| PrepareSearch::new(&self.query));
         self.entries
             .iter()
             .enumerate()
             .filter_map(move |(index, entry)| {
                 let score = if use_saved_metadata {
                     score_saved_query_entry(&self.query, entry, &self.saved_queries[index])
+                } else if let Some(search) = &prepare_search {
+                    search.score(entry, self.psql_scratch_target)
                 } else {
-                    entry.search_score(&self.query)
+                    entry.search_score(&self.query, self.purpose)
                 };
                 score.map(|score| (score, index))
             })
@@ -760,11 +765,9 @@ impl Palette {
                 .get(self.selected.min(self.entries.len().saturating_sub(1)))
                 .is_some_and(unavailable);
         }
-        if !self
-            .entries
-            .iter()
-            .any(|entry| unavailable(entry) && entry.search_score(&self.query).is_some())
-        {
+        if !self.entries.iter().any(|entry| {
+            unavailable(entry) && entry.search_score(&self.query, self.purpose).is_some()
+        }) {
             return false;
         }
         let matches = self.matched_indices();
@@ -1059,13 +1062,190 @@ fn history_entry_preview_lines(entry: &crate::history::Entry) -> Vec<String> {
     lines
 }
 
-impl PaletteEntry {
-    fn search_score(&self, query: &str) -> Option<i32> {
-        if let PaletteCommand::EditPsql { edit, .. } = &self.command
-            && edit.prepared_literal() == Some(query.trim())
+/// Whether the main palette should offer Prepare and carry the query into it.
+pub(crate) fn is_prepare_intent(query: &str) -> bool {
+    let query = query.trim();
+    // Command vocabulary is ASCII and no command description is this long.
+    if query.len() > 128 || !query.is_ascii() {
+        return false;
+    }
+    let query = normalize_psql_query(query);
+    if query.is_empty() {
+        return false;
+    }
+    let terms = psql_intent_terms(&query);
+    known_psql_spelling(&query, query.starts_with('\\'))
+        || COMMAND_TEMPLATES.iter().any(|template| {
+            psql_phrase_matches(&terms, template.description)
+                || template
+                    .search_aliases
+                    .iter()
+                    .any(|alias| psql_phrase_matches(&terms, alias))
+        })
+}
+
+fn normalize_psql_query(query: &str) -> String {
+    query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn command_spellings(
+    literal: &'static str,
+    aliases: &'static [&'static str],
+) -> impl Iterator<Item = &'static str> {
+    std::iter::once(literal)
+        .chain(
+            aliases
+                .iter()
+                .copied()
+                .filter(|alias| alias.starts_with('\\')),
+        )
+        .map(|literal| literal.trim_start_matches('\\'))
+}
+
+fn known_psql_spelling(query: &str, allow_prefix: bool) -> bool {
+    let query = query.strip_prefix('\\').unwrap_or(query);
+    COMMAND_TEMPLATES.iter().any(|template| {
+        command_spellings(template.literal, template.search_aliases)
+            .any(|spelling| spelling == query || (allow_prefix && spelling.starts_with(query)))
+    })
+}
+
+fn psql_intent_terms(query: &str) -> Option<std::str::SplitWhitespace<'_>> {
+    let terms = query.split_whitespace();
+    // Nearby words supply intent. A single vocabulary word or a scattered
+    // fuzzy subsequence would make Prepare appear in unrelated main searches.
+    (terms.clone().count() >= 2
+        && terms
+            .clone()
+            .all(|term| term.bytes().all(|b| b.is_ascii_alphanumeric())))
+    .then_some(terms)
+}
+
+fn psql_phrase_matches(terms: &Option<std::str::SplitWhitespace<'_>>, phrase: &str) -> bool {
+    let Some(terms) = terms else {
+        return false;
+    };
+    if phrase.starts_with('\\') {
+        return false;
+    }
+    let phrase = phrase.to_ascii_lowercase();
+    let mut words = phrase
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty());
+    while let Some(first) = words.next() {
+        let mut candidate = std::iter::once(first).chain(words.clone());
+        if terms
+            .clone()
+            .all(|term| candidate.next().is_some_and(|word| word.starts_with(term)))
         {
-            // Equal exact matches keep the order of the two watch destinations.
+            return true;
+        }
+    }
+    false
+}
+
+struct PrepareSearch {
+    query: String,
+    qualifier: Option<&'static str>,
+    command_spelling: bool,
+}
+
+impl PrepareSearch {
+    fn new(query: &str) -> Self {
+        let query = normalize_psql_query(query);
+        let qualifier = ["current scratch tab", "new scratch tab", "current tab"]
+            .into_iter()
+            .find(|prefix| {
+                query
+                    .strip_prefix(*prefix)
+                    .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(' '))
+            });
+        let query = qualifier.map_or(query.as_str(), |prefix| query[prefix.len()..].trim_start());
+        Self {
+            command_spelling: known_psql_spelling(query, query.starts_with('\\')),
+            query: query.to_owned(),
+            qualifier,
+        }
+    }
+
+    fn score(&self, entry: &PaletteEntry, target: Option<PsqlScratchTarget>) -> Option<i32> {
+        let PaletteCommand::EditPsql { edit, .. } = &entry.command else {
+            return None;
+        };
+        let literal = edit.prepared_literal()?;
+        let append = matches!(edit, PsqlEdit::AppendWatch(_));
+        let current_scratch = !append && target == Some(PsqlScratchTarget::Current);
+        let destination_matches = match self.qualifier {
+            Some("current tab") => append || current_scratch,
+            Some("current scratch tab") => current_scratch,
+            Some("new scratch tab") => !append && !current_scratch,
+            _ => true,
+        };
+        if !destination_matches {
+            return None;
+        }
+        if self.query.is_empty() {
+            return Some(0);
+        }
+        let template = COMMAND_TEMPLATES
+            .iter()
+            .find(|template| !append && template.literal == literal);
+        let aliases = template.map_or(&[][..], |template| template.search_aliases);
+        if self.command_spelling {
+            let query = self.query.strip_prefix('\\').unwrap_or(&self.query);
+            // The two exact watch destinations tie so Append stays first.
+            return command_spellings(literal, aliases)
+                .filter_map(|spelling| {
+                    if spelling == query {
+                        Some(i32::MAX)
+                    } else {
+                        spelling.starts_with(query).then_some(i32::MAX - 1)
+                    }
+                })
+                .max();
+        }
+
+        let terms = psql_intent_terms(&self.query);
+        if aliases
+            .iter()
+            .any(|alias| psql_phrase_matches(&terms, alias))
+        {
+            return Some(i32::MAX - 2);
+        }
+        if template.is_some_and(|template| psql_phrase_matches(&terms, template.description)) {
+            return Some(i32::MAX - 3);
+        }
+        // The display destination is a qualifier, so it cannot accidentally
+        // satisfy a subsequence such as "watch" in "New scratch tab".
+        let syntax = template.map_or_else(
+            || entry.visible_detail(Purpose::PreparePsql),
+            |template| template.syntax,
+        );
+        fuzzy_score(&self.query, &entry.label)
+            .or_else(|| fuzzy_score(&self.query, syntax).map(|score| score - 40))
+            .or_else(|| {
+                aliases
+                    .iter()
+                    .filter_map(|alias| fuzzy_score(&self.query, alias))
+                    .max()
+            })
+    }
+}
+
+impl PaletteEntry {
+    fn search_score(&self, query: &str, purpose: Purpose) -> Option<i32> {
+        if purpose == Purpose::Commands && self.label.eq_ignore_ascii_case(query.trim()) {
             return Some(i32::MAX);
+        }
+        if purpose == Purpose::Commands
+            && self.command == PaletteCommand::Run(Action::PreparePsqlCommand)
+            && is_prepare_intent(query)
+        {
+            return Some(i32::MAX - 1);
         }
         fuzzy_score(query, &self.label)
             .or_else(|| fuzzy_score(query, &self.detail).map(|score| score - 40))
@@ -1178,8 +1358,8 @@ impl PaletteEntry {
     }
 
     pub(crate) fn visible_detail(&self, purpose: Purpose) -> &str {
-        // Keep the destination searchable. The prepare picker renders it in
-        // the full-width selected preview instead of repeating it here.
+        // The prepare picker renders the destination in the full-width
+        // selected preview instead of repeating it here.
         if purpose == Purpose::PreparePsql
             && let Some((_, detail)) = self.detail.split_once(" | ")
         {

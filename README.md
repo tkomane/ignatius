@@ -162,11 +162,13 @@ name and keeps existing arguments. Use Run when the draft is ready.
 
 Click **Palette** in the workbench header (**Menu** in a narrow window), or
 press `Ctrl+P`. The command palette keeps the workbench header and status in
-view. Use the displayed **Choose** and **Close** keys. Choose **Prepare psql
-command** to put a supported directive in the editor for review before you run
-it. Browse with the arrow keys or mouse wheel. The picker shows the exact
-selected command, its destination, and the **Stage** key when the edit is
-available. An exact command such as `\dt` ranks ahead of similar commands.
+view. Use the displayed **Choose** and **Close** keys. Search for a command
+such as `\dt` or a phrase such as `list views`, `connection info` or
+`repeat query`. Choose **Prepare psql command** to review the matches, or
+search for **Prepare psql command** itself to browse the full list. The
+picker shows the exact command, its destination and the **Stage** key when
+the edit is available. Browse with the arrow keys or mouse wheel. An exact
+command ranks ahead of similar commands.
 Press the displayed key or double-click a row to stage it. Choose **Append to
 editor SQL** to add `\watch` to a parameter-free read statement. If the
 draft already contains a watch directive, Prepare offers the standalone
@@ -180,6 +182,7 @@ Use ordinary Run for a statement that needs production review.
 Use the displayed **Arguments** key (Tab by default) or click **Arguments**
 when you want to supply a pattern, display setting or watch interval before
 staging. **Stage** writes the command and argument in one undoable edit.
+After a rejected paste, edit the value before staging or applying it.
 **Cancel** returns to the same selection and filter.
 Choose **Edit psql arguments** to change a pattern, display setting or watch
 interval in the current draft. Type to replace the selected value, or use
@@ -195,7 +198,8 @@ For a draft without a removable directive, the palette keeps the search
 open and shows **No psql command to remove**. If a directive has repeated
 `\watch` tokens on the same line, both **Edit psql arguments** and **Remove
 psql command** ask you to edit the line and keep the draft in place.
-Scroll to the end of a long review to see the **Remove command** key.
+Scroll to the end of a long review, then click **Remove command** or press
+its displayed key.
 Use the displayed **Keep** key or click **Keep** to leave the directive in
 place. The edit keeps the caret with the remaining SQL, and **Undo** in the
 palette restores it.
