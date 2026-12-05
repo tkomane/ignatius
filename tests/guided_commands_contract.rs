@@ -1569,6 +1569,8 @@ fn explicit_completion_replaces_only_the_psql_head_and_undo_restores_it() {
 #[test]
 fn redacted_saved_query_and_snippet_reviews_cannot_move_files() {
     const NAME: &str = "password=redaction-fixture";
+    const HIDDEN_FILENAME: &str = "Filename hidden by redaction.";
+    const HIDDEN_DETAILS: &[&str] = &[NAME, "Move ", "[Enter] Move", ".removed", "Rename it back"];
     const STORED: &[u8] = b"SELECT 7 AS private_fixture;\r\n";
     const SIZE: (usize, usize) = (40, 8);
     const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n";
@@ -1593,69 +1595,110 @@ fn redacted_saved_query_and_snippet_reviews_cannot_move_files() {
         &[NAME],
     );
     pty.send(b"\r");
+    // Observe the review before asking the terminal to resize. Enter and a
+    // resize can otherwise arrive in either order.
+    pty.expect_screen(
+        &["Review saved query removal", HIDDEN_FILENAME, "Enter Keep"],
+        HIDDEN_DETAILS,
+    );
     pty.resize("40", "8");
     pty.expect_screen_at(
         SIZE,
         &[
             "Review saved query removal",
-            "Filename hidden by redaction.",
+            HIDDEN_FILENAME,
             "[Enter] Keep",
             "[Esc] Close",
         ],
-        &[NAME, "Move ", ".removed", "Rename it back"],
+        HIDDEN_DETAILS,
     );
     pty.send(b"\x1b[B\r");
     pty.expect_screen_at(
         SIZE,
         &["SELECT 1;"],
-        &["Filename hidden by redaction.", NAME, "Move ", ".removed"],
+        &[
+            HIDDEN_FILENAME,
+            "Review saved query removal",
+            "Choose a file to review",
+            NAME,
+            "Move ",
+            ".removed",
+        ],
     );
     assert_eq!(fs::read(&saved).unwrap(), STORED);
     assert!(!saved_recovery.exists());
 
     pty.resize("120", "32");
-    pty.expect_screen(&["SELECT 1;", "Object tree unavailable until"], &[]);
+    pty.expect_screen(
+        &["SELECT 1;", "Object tree unavailable until"],
+        &["Review saved query removal"],
+    );
     pty.choose_action("Snippet library");
     pty.expect_screen(&["SQL SNIPPET & SCRATCHPAD LIBRARY"], &[]);
     pty.send(b"\t\t\t\t");
     pty.expect_screen(&["private_fixture"], &[NAME]);
+    let expect_wide_snippet_review = |pty: &mut Workbench| {
+        pty.expect_screen(
+            &["Review snippet removal", HIDDEN_FILENAME, "[Esc] Keep"],
+            HIDDEN_DETAILS,
+        );
+    };
     pty.send(b"d");
+    expect_wide_snippet_review(&mut pty);
     pty.resize("40", "8");
     pty.expect_screen_at(
         SIZE,
         &[
             "+ Review snippet removal ==============+",
-            "Filename hidden by redaction.",
+            HIDDEN_FILENAME,
             "[Esc] Keep",
         ],
-        &[NAME, "Move ", ".removed", "Rename it back"],
+        HIDDEN_DETAILS,
     );
-    pty.send(b"\r");
-    pty.resize("120", "32");
-    pty.expect_screen_matching_at(
-        (120, 32),
-        "wide snippet review still offers Keep after Enter",
-        |screen| {
-            screen
-                .lines()
-                .any(|row| row.contains("Review snippet removal") && row.matches('=').count() > 24)
-                && screen.contains("Filename hidden by redaction.")
-                && screen.contains("[Esc] Keep")
-                && !screen.contains("[Enter] Move")
-                && !screen.contains(".removed")
-                && !screen.contains(NAME)
-        },
+    // Attempt Move and then Keep at the painted compact size.
+    pty.send(b"\r\x1b");
+    pty.expect_screen_at(
+        SIZE,
+        &["Snippet kept", "SQL SNIPPET"],
+        &[
+            "Review snippet removal",
+            HIDDEN_FILENAME,
+            NAME,
+            "Move ",
+            ".removed",
+            "Rename it back",
+        ],
     );
     assert_eq!(fs::read(&saved).unwrap(), STORED);
     assert_eq!(fs::read(&snippet).unwrap(), STORED);
     assert!(!saved_recovery.exists());
     assert!(!snippet_recovery.exists());
 
+    let expect_wide_library_after_keep = |pty: &mut Workbench| {
+        pty.expect_screen_matching_at(
+            (120, 32),
+            "the painted wide snippet library after Keep",
+            |screen| {
+                screen.lines().any(|row| {
+                    row.contains("SQL SNIPPET & SCRATCHPAD LIBRARY")
+                        && row.matches('=').count() > 24
+                }) && screen.contains("Snippet kept")
+                    && !screen.contains("Review snippet removal")
+            },
+        );
+    };
+    pty.resize("120", "32");
+    expect_wide_library_after_keep(&mut pty);
+
+    pty.send(b"d");
+    expect_wide_snippet_review(&mut pty);
     pty.send(b"\x1b");
-    pty.expect_screen(
-        &["SQL SNIPPET & SCRATCHPAD LIBRARY", "Snippet kept"],
-        &["Review snippet removal"],
-    );
+    expect_wide_library_after_keep(&mut pty);
+    assert_eq!(fs::read(&saved).unwrap(), STORED);
+    assert_eq!(fs::read(&snippet).unwrap(), STORED);
+    assert!(!saved_recovery.exists());
+    assert!(!snippet_recovery.exists());
+
     pty.send(b"n");
     pty.expect_screen(
         &[

@@ -225,6 +225,9 @@
 - Exercise the editor and saved-query journeys through normal TUI input,
   including cancellation, undo, keyboard and mouse, compact ASCII and colour
   degradation, and clean exit. Run workbench viewport and resource tests.
+- In the redacted-filename terminal journey, observe the complete review
+  before resizing. Attempt Move and dismiss the snippet review at the
+  painted compact size. Check the original bytes and recovery paths there.
 - Check the small-terminal warning and restored argument field through an
   owned PTY. Verify input suspension and defer the first Apply that detects
   a resize at the runtime boundary with controlled backend dimensions.
