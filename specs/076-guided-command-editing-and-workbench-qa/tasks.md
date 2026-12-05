@@ -130,6 +130,10 @@
 - [x] T046 Keep saved queries and snippets in place when redaction hides
   the filename. Verify safe picker labels, the visible Keep action, no Move
   after keyboard or pointer input and unchanged files through a compact PTY.
+- [x] T047 Keep invalid saved-query names available for correction. Verify
+  shared name parsing, inline feedback, stale-source dismissal, no write
+  on invalid input and an exact compact keyboard and mouse Save after
+  correction.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -168,3 +172,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Reviewed Save verification](../../docs/status.md#review-occupied-saved-query-destinations-076-t043---5-december-2026)
 [Save PTY restoration verification](../../docs/status.md#wait-for-the-wide-save-frame-before-quitting-076-t044---5-december-2026)
 [Completion and file review verification](../../docs/status.md#complete-psql-commands-and-review-file-removals-076-t045-t046---5-december-2026)
+[Save name correction verification](../../docs/status.md#keep-an-invalid-save-name-editable-076-t047---5-december-2026)

@@ -2887,6 +2887,8 @@ pub enum NamePurpose {
         source: SubmissionSource,
         /// Identifies a write or destination check still in progress.
         request: Option<u64>,
+        /// Guidance for correcting the latest invalid name.
+        error: Option<&'static str>,
     },
     /// Writing the rows on screen to a file.
     ExportRows,
@@ -3039,6 +3041,12 @@ impl NamePrompt {
         }
     }
 
+    pub(crate) fn set_save_name_error(&mut self, message: Option<&'static str>) {
+        if let NamePurpose::SaveQuery { error, .. } = &mut self.purpose {
+            *error = message;
+        }
+    }
+
     pub(crate) fn requires_usable_geometry(&self) -> bool {
         self.edits_psql_argument() || self.saves_query()
     }
@@ -3052,6 +3060,7 @@ impl NamePrompt {
             purpose: NamePurpose::SaveQuery {
                 source,
                 request: None,
+                error: None,
             },
             note: "name or collection/name (.sql)".to_owned(),
             export_format: None,

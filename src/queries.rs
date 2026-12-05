@@ -131,41 +131,13 @@ impl Library {
 
     /// Resolves a query name into its optional collection name and safe path.
     fn resolve_target(&self, name: &str) -> Result<(Option<String>, PathBuf), Diagnostic> {
-        let trimmed = name.trim();
-        if trimmed.is_empty() {
-            return refuse_name(name, "a name cannot be empty");
-        }
-        if trimmed.chars().any(char::is_control) {
-            return refuse_name(name, "a name cannot contain control characters");
-        }
-        if trimmed.contains('\\') {
-            return refuse_name(name, "a name cannot contain a '\\' path separator");
-        }
-        if trimmed.contains(':') {
-            // A Windows drive or stream specifier is a path, not a name.
-            return refuse_name(name, "a name cannot contain a colon");
-        }
-        if trimmed.starts_with('/') || trimmed.ends_with('/') {
-            return refuse_name(name, "a name cannot start or end with a '/' path separator");
-        }
-
-        if let Some((raw_col, raw_query)) = trimmed.split_once('/') {
-            if raw_query.contains('/') {
-                return refuse_name(
-                    name,
-                    "a name cannot contain more than one '/' path separator",
-                );
-            }
-            let collection = validate_collection_segment(name, raw_col)?;
-            let file = validate_query_segment(name, raw_query)?;
-            Ok((
-                Some(collection.clone()),
-                self.directory.join(collection).join(file),
-            ))
-        } else {
-            let file = validate_query_segment(name, trimmed)?;
-            Ok((None, self.directory.join(file)))
-        }
+        let (collection, file) =
+            parse_save_name(name).map_err(|error| invalid_name(name, error.reason))?;
+        let path = match collection {
+            Some(collection) => self.directory.join(collection).join(file.as_ref()),
+            None => self.directory.join(file.as_ref()),
+        };
+        Ok((collection.map(str::to_owned), path))
     }
 
     /// Saves a query, replacing one of the same name.
@@ -567,66 +539,146 @@ impl Library {
     }
 }
 
+struct SaveNameError {
+    reason: &'static str,
+    hint: &'static str,
+}
+
+impl SaveNameError {
+    const WALK_UP: Self = Self::new("a name cannot walk up a directory", "Remove .. or a lone .");
+
+    const fn new(reason: &'static str, hint: &'static str) -> Self {
+        Self { reason, hint }
+    }
+}
+
+/// Compact feedback for a name refused by the saved-query library.
+pub(crate) fn save_name_hint(name: &str) -> Option<&'static str> {
+    parse_save_name(name).err().map(|error| error.hint)
+}
+
+fn parse_save_name(name: &str) -> Result<(Option<&str>, Cow<'_, str>), SaveNameError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(SaveNameError::new("a name cannot be empty", "Enter a name"));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(SaveNameError::new(
+            "a name cannot contain control characters",
+            "Remove control characters",
+        ));
+    }
+    if trimmed.contains('\\') {
+        return Err(SaveNameError::new(
+            "a name cannot contain a '\\' path separator",
+            "Use / instead of \\",
+        ));
+    }
+    if trimmed.contains(':') {
+        // A Windows drive or stream specifier is a path, not a name.
+        return Err(SaveNameError::new(
+            "a name cannot contain a colon",
+            "Remove the colon",
+        ));
+    }
+    if trimmed.starts_with('/') || trimmed.ends_with('/') {
+        let hint = if trimmed.ends_with('/') {
+            "Remove the final /"
+        } else {
+            "Remove the leading /"
+        };
+        return Err(SaveNameError::new(
+            "a name cannot start or end with a '/' path separator",
+            hint,
+        ));
+    }
+
+    if let Some((collection, query)) = trimmed.split_once('/') {
+        if query.contains('/') {
+            return Err(SaveNameError::new(
+                "a name cannot contain more than one '/' path separator",
+                "Use at most one /",
+            ));
+        }
+        validate_collection_segment(collection)?;
+        Ok((Some(collection), validate_query_segment(query)?))
+    } else {
+        Ok((None, validate_query_segment(trimmed)?))
+    }
+}
+
 /// Validates a standalone collection directory name using the exact same rules
 /// enforced by [`Library::path_for`].
 pub fn validate_collection_name(name: &str) -> Result<String, Diagnostic> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return refuse_name(name, "a collection name cannot be empty");
+        return Err(invalid_name(name, "a collection name cannot be empty"));
     }
     if trimmed.chars().any(char::is_control) {
-        return refuse_name(name, "a collection name cannot contain control characters");
+        return Err(invalid_name(
+            name,
+            "a collection name cannot contain control characters",
+        ));
     }
     if trimmed.contains('/') || trimmed.contains('\\') {
-        return refuse_name(name, "a collection name cannot contain a path separator");
+        return Err(invalid_name(
+            name,
+            "a collection name cannot contain a path separator",
+        ));
     }
     if trimmed.contains(':') {
-        return refuse_name(name, "a collection name cannot contain a colon");
+        return Err(invalid_name(
+            name,
+            "a collection name cannot contain a colon",
+        ));
     }
-    validate_collection_segment(name, trimmed)
+    validate_collection_segment(trimmed).map_err(|error| invalid_name(name, error.reason))?;
+    Ok(trimmed.to_owned())
 }
 
-fn validate_collection_segment(full_name: &str, segment: &str) -> Result<String, Diagnostic> {
+fn validate_collection_segment(segment: &str) -> Result<(), SaveNameError> {
     if segment.is_empty() || segment != segment.trim() {
-        return refuse_name(
-            full_name,
+        return Err(SaveNameError::new(
             "a collection name cannot be empty or have surrounding whitespace",
-        );
+            "Trim the collection name",
+        ));
     }
     if segment == "." || segment == ".." || segment.contains("..") {
-        return refuse_name(full_name, "a name cannot walk up a directory");
+        return Err(SaveNameError::WALK_UP);
     }
-    check_windows_reserved(full_name, segment)?;
-    Ok(segment.to_owned())
+    check_windows_reserved(segment)
 }
 
-fn validate_query_segment(full_name: &str, segment: &str) -> Result<String, Diagnostic> {
+fn validate_query_segment(segment: &str) -> Result<Cow<'_, str>, SaveNameError> {
     if segment.is_empty() || segment != segment.trim() {
-        return refuse_name(
-            full_name,
+        return Err(SaveNameError::new(
             "a query name cannot be empty or have surrounding whitespace",
-        );
+            "Trim the query name",
+        ));
     }
     if segment == "." || segment == ".." || segment.contains("..") {
-        return refuse_name(full_name, "a name cannot walk up a directory");
+        return Err(SaveNameError::WALK_UP);
     }
     let (stem, file) = match segment.rsplit_once('.') {
         Some((stem, extension)) if extension.eq_ignore_ascii_case(EXTENSION) => {
-            (stem, segment.to_owned())
+            (stem, Cow::Borrowed(segment))
         }
-        _ => (segment, format!("{segment}.{EXTENSION}")),
+        _ => (segment, Cow::Owned(format!("{segment}.{EXTENSION}"))),
     };
     if stem.is_empty() {
-        return refuse_name(full_name, "a name cannot be empty");
+        return Err(SaveNameError::new(
+            "a name cannot be empty",
+            "Add a name before .sql",
+        ));
     }
     if stem == "." || stem == ".." || stem.contains("..") {
-        return refuse_name(full_name, "a name cannot walk up a directory");
+        return Err(SaveNameError::WALK_UP);
     }
-    check_windows_reserved(full_name, stem)?;
+    check_windows_reserved(stem)?;
     Ok(file)
 }
 
-fn check_windows_reserved(full_name: &str, segment: &str) -> Result<(), Diagnostic> {
+fn check_windows_reserved(segment: &str) -> Result<(), SaveNameError> {
     // Windows reserves these whatever extension follows them: `CON.sql`
     // opens the console, not a file. Refused on every platform, because a
     // saved query is meant to travel between them.
@@ -635,19 +687,22 @@ fn check_windows_reserved(full_name: &str, segment: &str) -> Result<(), Diagnost
         .iter()
         .any(|reserved| device.eq_ignore_ascii_case(reserved))
     {
-        return refuse_name(full_name, "Windows reserves this name for a device");
+        return Err(SaveNameError::new(
+            "Windows reserves this name for a device",
+            "Avoid reserved device names",
+        ));
     }
     Ok(())
 }
 
-fn refuse_name<T>(name: &str, reason: &str) -> Result<T, Diagnostic> {
-    Err(Diagnostic::new(
+fn invalid_name(name: &str, reason: &str) -> Diagnostic {
+    Diagnostic::new(
         DiagnosticKind::Usage,
         format!("{name:?} is not a name a query can be saved under"),
         "naming a saved query",
     )
-    .likely_cause(reason.to_owned())
-    .next_action("use a plain name or collection/name, for example billing/monthly-revenue"))
+    .likely_cause(reason)
+    .next_action("use a plain name or collection/name, for example billing/monthly-revenue")
 }
 
 fn saved_query_text<'a>(path: &Path, sql: &'a str) -> Result<Cow<'a, str>, Diagnostic> {

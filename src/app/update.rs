@@ -7644,10 +7644,13 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
     match action {
         Action::Insert(ch) => {
             prompt.typed.push(ch);
+            prompt.set_save_name_error(None);
             Vec::new()
         }
         Action::Backspace => {
-            prompt.typed.pop();
+            if prompt.typed.pop().is_some() {
+                prompt.set_save_name_error(None);
+            }
             Vec::new()
         }
         Action::Activate | Action::RunBuffer => {
@@ -7669,10 +7672,13 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 return Vec::new();
             }
-            if prompt.typed.trim().is_empty() {
+            let name = prompt.typed.trim().to_owned();
+            if let crate::app::model::NamePurpose::SaveQuery { source, .. } = purpose {
+                return saved_queries::submit_save(model, name, source);
+            }
+            if name.is_empty() {
                 return Vec::new();
             }
-            let name = prompt.typed.trim().to_owned();
             if purpose == crate::app::model::NamePurpose::RenameBuffer
                 && crate::buffer::sanitize_buffer_title(&name).is_none()
             {
@@ -7681,9 +7687,6 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let export_format = prompt.export_format;
             model.name_prompt = None;
             match purpose {
-                crate::app::model::NamePurpose::SaveQuery { source, .. } => {
-                    saved_queries::submit_save(model, name, source)
-                }
                 crate::app::model::NamePurpose::ExportRows => {
                     if refuse_unavailable_result(model) {
                         return Vec::new();
@@ -7731,6 +7734,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::JumpToLine
+                | crate::app::model::NamePurpose::SaveQuery { .. }
                 | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
         }
@@ -10041,7 +10045,10 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         {
             return Vec::new();
         }
-        prompt.typed.push_str(&text);
+        if !text.is_empty() {
+            prompt.typed.push_str(&text);
+            prompt.set_save_name_error(None);
+        }
         model.paste_notice = None;
         return Vec::new();
     }

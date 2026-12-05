@@ -5018,6 +5018,82 @@ fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
 }
 
 #[test]
+fn invalid_saved_query_name_keeps_the_reviewed_source_and_allows_correction() {
+    const INVALID: &str = "ops/audit/";
+    const HINT: &str = "Remove the final /";
+    const SQL: &str = "SELECT 202 AS save_fixture;";
+    let mut model = connected();
+    model.size = (40, 8);
+    model.mouse_enabled = false;
+    model.editor.set_text(SQL);
+    model.editor.set_cursor(6);
+    let source = model.editor_submission(None);
+    let original_request = model.saved_query_write_request;
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted(INVALID.into()));
+
+    for action in [Action::Activate, Action::RunBuffer] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        let prompt = model.name_prompt.as_ref().expect("editable Save");
+        assert_eq!(prompt.typed, INVALID);
+        assert_eq!(
+            prompt.purpose,
+            crate::app::model::NamePurpose::SaveQuery {
+                source,
+                request: None,
+                error: Some(HINT),
+            }
+        );
+        assert_eq!(model.saved_query_write_request, original_request);
+        assert!(model.error.is_none());
+        let frame = guided_psql_frame(&model);
+        for text in ["Name: ops/audit/", HINT, "[Enter] Save", "[Esc] Cancel"] {
+            assert!(frame.contains(text), "missing {text:?}: {frame}");
+        }
+    }
+
+    for message in [
+        Message::Action(Action::Insert('x')),
+        Message::Pasted("x".into()),
+        Message::Action(Action::Backspace),
+    ] {
+        let mut editing = model.clone();
+        assert!(update(&mut editing, message).is_empty());
+        assert!(!guided_psql_frame(&editing).contains(HINT));
+    }
+    let mut cancelled = model.clone();
+    assert!(update(&mut cancelled, Message::Action(Action::Dismiss)).is_empty());
+    assert!(cancelled.name_prompt.is_none());
+    assert_eq!(cancelled.editor_submission(None), source);
+
+    let mut stale = model.clone();
+    stale.editor.set_text("SELECT 303;");
+    assert!(update(&mut stale, Message::Action(Action::Activate)).is_empty());
+    assert!(stale.name_prompt.is_none());
+    assert_eq!(stale.saved_query_write_request, original_request);
+    assert_eq!(
+        stale.buffer_notice.as_deref(),
+        Some("Reopen Save query. Editor changed.")
+    );
+
+    update(&mut model, Message::Action(Action::Backspace));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "ops/audit");
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SaveQuery {
+            name: "ops/audit".into(),
+            sql: SQL.into(),
+            source,
+            request: original_request.wrapping_add(1),
+            intent: SavedQueryWriteIntent::Save(None),
+        }]
+    );
+    assert_eq!(model.editor.text(), SQL);
+    assert_eq!(model.editor.cursor(), 6);
+    assert!(model.error.is_none());
+}
+
+#[test]
 fn saved_query_name_waits_for_visible_geometry_before_it_can_write() {
     let mut model = connected();
     model.editor.set_text("SELECT 1;");
@@ -5191,6 +5267,21 @@ fn an_empty_buffer_has_nothing_to_save_and_an_empty_name_saves_nothing() {
     assert!(
         model.name_prompt.is_some(),
         "so it is still being asked for"
+    );
+    assert!(guided_psql_frame(&model).contains("Enter a name"));
+
+    update(&mut model, Message::Action(Action::Insert(' ')));
+    assert!(!guided_psql_frame(&model).contains("Enter a name"));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, " ");
+    assert!(guided_psql_frame(&model).contains("Enter a name"));
+    let mut stale = model.clone();
+    stale.editor.set_text("SELECT 2;");
+    assert!(update(&mut stale, Message::Action(Action::Activate)).is_empty());
+    assert!(stale.name_prompt.is_none());
+    assert_eq!(
+        stale.buffer_notice.as_deref(),
+        Some("Reopen Save query. Editor changed.")
     );
 
     update(&mut model, Message::Action(Action::Dismiss));

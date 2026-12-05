@@ -343,6 +343,136 @@ fn a_name_can_never_reach_outside_the_directory() {
 }
 
 #[test]
+fn save_name_hints_share_path_validation_and_preserve_diagnostic_precedence() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    for (name, reason, hint) in [
+        (" \t ", "a name cannot be empty", "Enter a name"),
+        (
+            "ops/this\nfile:other",
+            "a name cannot contain control characters",
+            "Remove control characters",
+        ),
+        (
+            "C:\\report",
+            "a name cannot contain a '\\' path separator",
+            "Use / instead of \\",
+        ),
+        (
+            "CON/report:variant",
+            "a name cannot contain a colon",
+            "Remove the colon",
+        ),
+        (
+            "/ops/report",
+            "a name cannot start or end with a '/' path separator",
+            "Remove the leading /",
+        ),
+        (
+            "ops/audit/",
+            "a name cannot start or end with a '/' path separator",
+            "Remove the final /",
+        ),
+        (
+            "../ops/report",
+            "a name cannot contain more than one '/' path separator",
+            "Use at most one /",
+        ),
+        (
+            "ops / report",
+            "a collection name cannot be empty or have surrounding whitespace",
+            "Trim the collection name",
+        ),
+        (
+            "ops/ NUL",
+            "a query name cannot be empty or have surrounding whitespace",
+            "Trim the query name",
+        ),
+        (
+            "ops/.",
+            "a name cannot walk up a directory",
+            "Remove .. or a lone .",
+        ),
+        (
+            "ops/.sql",
+            "a name cannot be empty",
+            "Add a name before .sql",
+        ),
+        (
+            "ops/nul.txt",
+            "Windows reserves this name for a device",
+            "Avoid reserved device names",
+        ),
+    ] {
+        assert_eq!(save_name_hint(name), Some(hint), "{name:?}");
+        let error = library
+            .path_for(name)
+            .expect_err("invalid saved query name");
+        assert_eq!(error.kind, DiagnosticKind::Usage, "{name:?}");
+        assert_eq!(
+            error.headline,
+            format!("{name:?} is not a name a query can be saved under")
+        );
+        assert_eq!(error.attempted, "naming a saved query");
+        assert_eq!(error.likely_cause.as_deref(), Some(reason), "{name:?}");
+        assert_eq!(
+            error.next_action.as_deref(),
+            Some("use a plain name or collection/name, for example billing/monthly-revenue")
+        );
+    }
+    assert!(!library.directory().exists());
+}
+
+#[test]
+fn save_name_validation_keeps_path_normalization_and_extension_spelling() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let library = library(&dir);
+    for (name, expected) in [
+        (
+            "\t billing/report.SqL \n",
+            library.directory().join("billing").join("report.SqL"),
+        ),
+        ("report.sql.sql", library.directory().join("report.sql.sql")),
+        (
+            " billing/team report ",
+            library.directory().join("billing").join("team report.sql"),
+        ),
+    ] {
+        assert_eq!(save_name_hint(name), None, "{name:?}");
+        assert_eq!(
+            library.path_for(name).unwrap().as_os_str(),
+            expected.as_os_str()
+        );
+    }
+    assert!(!library.directory().exists());
+}
+
+#[test]
+fn standalone_collection_validation_keeps_its_own_diagnostic_reasons() {
+    for (name, reason) in [
+        (" ", "a collection name cannot be empty"),
+        (
+            "ops\n/report:",
+            "a collection name cannot contain control characters",
+        ),
+        (
+            "ops/report:",
+            "a collection name cannot contain a path separator",
+        ),
+        ("ops:reports", "a collection name cannot contain a colon"),
+        ("lpt2.reports", "Windows reserves this name for a device"),
+    ] {
+        let error = validate_collection_name(name).expect_err("invalid collection name");
+        assert_eq!(error.kind, DiagnosticKind::Usage, "{name:?}");
+        assert_eq!(error.likely_cause.as_deref(), Some(reason), "{name:?}");
+    }
+    assert_eq!(
+        validate_collection_name("\t billing \n").unwrap(),
+        "billing"
+    );
+}
+
+#[test]
 fn the_listing_is_by_name_and_says_what_each_one_does() {
     let dir = tempfile::tempdir().expect("temp dir");
     let library = library(&dir);
