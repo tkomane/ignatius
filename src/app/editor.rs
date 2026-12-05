@@ -4,9 +4,8 @@
 //! What that means here is specific: the cursor moves the way it does everywhere
 //! else, a mistake can be taken back, and nothing ever splits a character.
 //!
-//! The cursor is a byte offset, always on a character boundary. Byte offsets are
-//! what statement selection needs, so keeping them is what lets "run the
-//! statement under the cursor" be exact rather than approximate.
+//! The cursor is a byte offset at a character or complete line break boundary.
+//! Statement selection uses these offsets to find the exact SQL at the cursor.
 //!
 //! Undo keeps whole snapshots of a buffer that is, by its nature, small: a
 //! statement someone typed. Snapshots are simple enough to be obviously correct,
@@ -88,6 +87,22 @@ impl Editor {
         &self.text
     }
 
+    /// The body of the one-based line, with an empty body outside the buffer.
+    pub(crate) fn line_text(&self, one_based_line: usize) -> &str {
+        if one_based_line == 0 {
+            return "";
+        }
+        let start = self.start_of_line(one_based_line);
+        let end = line_content_end(&self.text, self.line_feed_after(start));
+        &self.text[start..end]
+    }
+
+    /// The current line body and caret as a byte offset within that body.
+    pub(crate) fn caret_line(&self) -> (&str, usize) {
+        let start = self.line_start();
+        (&self.text[start..self.line_end()], self.cursor - start)
+    }
+
     /// Cursor position as a byte offset, always on a character boundary.
     #[must_use]
     pub const fn cursor(&self) -> usize {
@@ -100,7 +115,7 @@ impl Editor {
         self.revision
     }
 
-    /// Places the caret on a UTF-8 boundary without adding undo history.
+    /// Places the caret on a UTF-8 or line break boundary without adding undo history.
     ///
     /// Error mapping uses this after a server response. It is intentionally not
     /// an edit: the SQL, modified flag and undo history remain untouched.
@@ -113,15 +128,7 @@ impl Editor {
     /// Places the caret at one-based `(line, column)` character coordinates
     /// without adding undo history.
     pub fn set_position(&mut self, line: usize, column: usize) {
-        let start = if line <= 1 {
-            0
-        } else {
-            self.text
-                .match_indices('\n')
-                .nth(line - 2)
-                .map_or(self.text.len(), |(index, _)| index + 1)
-        };
-        let offset = self.offset_in_line(start, column.saturating_sub(1));
+        let offset = self.offset_in_line(self.start_of_line(line), column.saturating_sub(1));
         self.set_cursor(offset);
     }
 
@@ -196,23 +203,24 @@ impl Editor {
     pub fn insert_newline(&mut self) {
         self.record(EditKind::Insert, false);
         self.last_insert_was_space = true;
+        let separator = self.line_break_to_insert(self.cursor);
         let indent: String = self
             .current_line()
             .chars()
             .take_while(|c| *c == ' ')
             .collect();
-        let mut inserted = String::with_capacity(indent.len() + 1);
-        inserted.push('\n');
+        let mut inserted = String::with_capacity(indent.len() + separator.len());
+        inserted.push_str(separator);
         // Only the indentation before the cursor is copied. Splitting a line in
         // the middle of its text must not invent leading spaces from further on.
-        let column = self.text[self.line_start()..self.cursor].chars().count();
+        let column = self.column();
         inserted.push_str(&indent[..indent.len().min(column)]);
         self.text.insert_str(self.cursor, &inserted);
         self.cursor += inserted.len();
         self.after_edit();
     }
 
-    /// Deletes the character before the cursor.
+    /// Deletes the character or complete line break before the cursor.
     pub fn backspace(&mut self) {
         if self.cursor == 0 {
             return;
@@ -224,7 +232,7 @@ impl Editor {
         self.after_edit();
     }
 
-    /// Deletes the character after the cursor.
+    /// Deletes the character or complete line break after the cursor.
     pub fn delete_forward(&mut self) {
         if self.cursor >= self.text.len() {
             return;
@@ -365,7 +373,7 @@ impl Editor {
         let replaced =
             crate::query::completion::replace_range(&mut self.text, range.clone(), replacement);
         debug_assert!(replaced);
-        self.cursor = self.clamp_to_boundary(range.start + replacement.len());
+        self.cursor = range.start + replacement.len();
         self.last_insert_was_space = replacement.chars().last().is_some_and(char::is_whitespace);
         self.end_undo_run();
         self.after_edit();
@@ -404,7 +412,7 @@ impl Editor {
         }
         self.record(EditKind::Replace, false);
         self.text = out;
-        self.cursor = self.clamp_to_boundary(mapped_cursor);
+        self.cursor = mapped_cursor;
         self.last_insert_was_space = replacement.chars().last().is_some_and(char::is_whitespace);
         self.end_undo_run();
         self.after_edit();
@@ -478,7 +486,6 @@ impl Editor {
                 self.cursor += 3;
             }
         }
-        self.cursor = self.clamp_to_boundary(self.cursor);
         self.end_undo_run();
         self.after_edit();
         true
@@ -490,16 +497,17 @@ impl Editor {
         let start = self.line_start();
         let end = self.line_end();
         let column = self.column();
-        let line_text = self.text[start..end].to_owned();
+        let line_text = &self.text[start..end];
+        let separator = self.line_break_to_insert(end);
 
-        let mut inserted = String::with_capacity(line_text.len() + 1);
-        inserted.push('\n');
-        inserted.push_str(&line_text);
+        let mut inserted = String::with_capacity(line_text.len() + separator.len());
+        inserted.push_str(separator);
+        inserted.push_str(line_text);
 
         self.end_undo_run();
         self.record(EditKind::Replace, false);
         self.text.insert_str(end, &inserted);
-        self.cursor = self.offset_in_line(end + 1, column);
+        self.cursor = self.offset_in_line(end + separator.len(), column);
         self.end_undo_run();
         self.after_edit();
         true
@@ -508,7 +516,7 @@ impl Editor {
     /// Swaps the current line with the line above, keeping the caret on the
     /// moved line at its character column as one undo step.
     ///
-    /// Returns `false` as a clean no-op when already on the first line.
+    /// Returns `false` at the first line or when moving would join a literal CR to LF.
     pub fn move_line_up(&mut self) -> bool {
         let start = self.line_start();
         if start == 0 {
@@ -518,40 +526,45 @@ impl Editor {
         let previous_start = self.text[..previous_lf]
             .rfind('\n')
             .map_or(0, |index| index + 1);
-        self.swap_adjacent_line_bodies(previous_start, previous_lf, self.line_end());
-        true
+        self.swap_adjacent_line_bodies(
+            previous_start,
+            previous_lf,
+            self.line_feed_after(self.cursor),
+        )
     }
 
     /// Swaps the current line with the line below, keeping the caret on the
     /// moved line at its character column as one undo step.
     ///
-    /// Returns `false` as a clean no-op when already on the last line.
+    /// Returns `false` at the last line or when moving would join a literal CR to LF.
     pub fn move_line_down(&mut self) -> bool {
-        let lf = self.line_end();
+        let lf = self.line_feed_after(self.cursor);
         if lf == self.text.len() {
             return false;
         }
         let next_start = lf + 1;
-        let next_end = self.text[next_start..]
-            .find('\n')
-            .map_or(self.text.len(), |index| next_start + index);
-        self.swap_adjacent_line_bodies(self.line_start(), lf, next_end);
-        true
+        let next_end = self.line_feed_after(next_start);
+        self.swap_adjacent_line_bodies(self.line_start(), lf, next_end)
     }
 
-    fn swap_adjacent_line_bodies(&mut self, upper_start: usize, upper_lf: usize, lower_end: usize) {
+    fn swap_adjacent_line_bodies(
+        &mut self,
+        upper_start: usize,
+        upper_lf: usize,
+        lower_end: usize,
+    ) -> bool {
         let lower_start = upper_lf + 1;
-        let upper = &self.text[upper_start..upper_lf];
-        let upper = upper.strip_suffix('\r').unwrap_or(upper);
-        let separator = &self.text[upper_start + upper.len()..lower_start];
-        let lower = &self.text[lower_start..lower_end];
-        // At EOF a trailing CR is content. Before LF it belongs to the separator.
-        let lower = if lower_end < self.text.len() {
-            lower.strip_suffix('\r').unwrap_or(lower)
-        } else {
-            lower
-        };
-        let lower_content_end = lower_start + lower.len();
+        let upper_content_end = line_content_end(&self.text, upper_lf);
+        let lower_content_end = line_content_end(&self.text, lower_end);
+        let upper = &self.text[upper_start..upper_content_end];
+        let separator = &self.text[upper_content_end..lower_start];
+        let lower = &self.text[lower_start..lower_content_end];
+        let lower_has_lf_only = lower_end < self.text.len() && lower_content_end == lower_end;
+        if (separator == "\n" && lower.ends_with('\r'))
+            || (lower_has_lf_only && upper.ends_with('\r'))
+        {
+            return false;
+        }
         let (moved_start, moved_len) = if self.cursor < lower_start {
             (upper_start + lower.len() + separator.len(), upper.len())
         } else {
@@ -569,6 +582,7 @@ impl Editor {
             .min(moved_start + moved_len);
         self.end_undo_run();
         self.after_edit();
+        true
     }
 
     /// Jumps the caret to the first non-whitespace byte (or line end if
@@ -581,17 +595,8 @@ impl Editor {
             return false;
         }
         let target_line = one_based_line.min(self.line_count());
-        let line_start = if target_line <= 1 {
-            0
-        } else {
-            self.text
-                .match_indices('\n')
-                .nth(target_line - 2)
-                .map_or(self.text.len(), |(index, _)| index + 1)
-        };
-        let line_end = self.text[line_start..]
-            .find('\n')
-            .map_or(self.text.len(), |index| line_start + index);
+        let line_start = self.start_of_line(target_line);
+        let line_end = line_content_end(&self.text, self.line_feed_after(line_start));
         let first_non_ws = self.text[line_start..line_end]
             .char_indices()
             .find(|(_, ch)| !ch.is_whitespace())
@@ -638,7 +643,7 @@ impl Editor {
 
     // ------------------------------------------------------------ movement
 
-    /// Moves the cursor one character left.
+    /// Moves the cursor left by one character or complete line break.
     pub fn move_left(&mut self) {
         self.end_undo_run();
         self.goal_column = None;
@@ -647,7 +652,7 @@ impl Editor {
         }
     }
 
-    /// Moves the cursor one character right.
+    /// Moves the cursor right by one character or complete line break.
     pub fn move_right(&mut self) {
         self.end_undo_run();
         self.goal_column = None;
@@ -677,7 +682,7 @@ impl Editor {
     /// Moves the cursor down one line, keeping the column where it can.
     pub fn move_down(&mut self) {
         self.end_undo_run();
-        let end = self.line_end();
+        let end = self.line_feed_after(self.cursor);
         if end >= self.text.len() {
             self.cursor = self.text.len();
             return;
@@ -772,6 +777,8 @@ impl Editor {
     }
 
     fn after_edit(&mut self) {
+        // Splicing text can bring a CR and LF together at the caret.
+        self.cursor = self.clamp_to_boundary(self.cursor);
         self.modified = true;
         self.goal_column = None;
         self.revision = self.revision.wrapping_add(1);
@@ -784,11 +791,42 @@ impl Editor {
             .map_or(0, |index| index + 1)
     }
 
-    /// The byte offset of the current line's LF, or the end of the buffer.
+    /// The first byte of a numbered line, or the buffer end.
+    fn start_of_line(&self, one_based_line: usize) -> usize {
+        if one_based_line <= 1 {
+            return 0;
+        }
+        self.text
+            .match_indices('\n')
+            .nth(one_based_line - 2)
+            .map_or(self.text.len(), |(index, _)| index + 1)
+    }
+
+    /// The end of the current line body.
     fn line_end(&self) -> usize {
-        self.text[self.cursor..]
+        line_content_end(&self.text, self.line_feed_after(self.cursor))
+    }
+
+    /// The LF at or after a byte offset, or the buffer end.
+    fn line_feed_after(&self, start: usize) -> usize {
+        self.text[start..]
             .find('\n')
-            .map_or(self.text.len(), |index| self.cursor + index)
+            .map_or(self.text.len(), |index| start + index)
+    }
+
+    fn line_break_to_insert(&self, at: usize) -> &'static str {
+        let end = self.line_feed_after(at);
+        let lf = if end < self.text.len() {
+            end
+        } else {
+            self.line_start().saturating_sub(1)
+        };
+        // A new LF alone would consume a literal CR just before the insertion.
+        if self.text[..at].ends_with('\r') || line_content_end(&self.text, lf) < lf {
+            "\r\n"
+        } else {
+            "\n"
+        }
     }
 
     /// The text of the line the cursor is on.
@@ -804,9 +842,7 @@ impl Editor {
     /// The offset of a column within the line starting at `start`, clamped to
     /// that line's length.
     fn offset_in_line(&self, start: usize, column: usize) -> usize {
-        let end = self.text[start..]
-            .find('\n')
-            .map_or(self.text.len(), |index| start + index);
+        let end = line_content_end(&self.text, self.line_feed_after(start));
         let line = &self.text[start..end];
         line.char_indices()
             .nth(column)
@@ -814,6 +850,9 @@ impl Editor {
     }
 
     fn previous_boundary(&self, from: usize) -> usize {
+        if self.text.as_bytes()[..from].ends_with(b"\r\n") {
+            return from - 2;
+        }
         let mut index = from.saturating_sub(1);
         while index > 0 && !self.text.is_char_boundary(index) {
             index -= 1;
@@ -822,6 +861,9 @@ impl Editor {
     }
 
     fn next_boundary(&self, from: usize) -> usize {
+        if self.text.as_bytes()[from..].starts_with(b"\r\n") {
+            return from + 2;
+        }
         let mut index = (from + 1).min(self.text.len());
         while index < self.text.len() && !self.text.is_char_boundary(index) {
             index += 1;
@@ -834,7 +876,7 @@ impl Editor {
         while index > 0 && !self.text.is_char_boundary(index) {
             index -= 1;
         }
-        index
+        line_content_end(&self.text, index)
     }
 
     /// The start of the word before an offset.
@@ -892,6 +934,17 @@ impl Editor {
 
     fn char_at(&self, index: usize) -> Option<char> {
         self.text[index..].chars().next()
+    }
+}
+
+/// Maps an LF offset to the preceding line's body end, preserving a lone CR.
+pub(crate) fn line_content_end(text: &str, line_feed_or_end: usize) -> usize {
+    let preceding = line_feed_or_end.saturating_sub(1);
+    let bytes = text.as_bytes();
+    if bytes.get(line_feed_or_end) == Some(&b'\n') && bytes.get(preceding) == Some(&b'\r') {
+        preceding
+    } else {
+        line_feed_or_end
     }
 }
 

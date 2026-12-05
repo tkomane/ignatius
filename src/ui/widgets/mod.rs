@@ -833,12 +833,7 @@ fn editor_region(model: &Model, editor: Rect, column: u16, row: u16) -> Option<R
     }
     let viewport = editor::view::viewport(&model.editor, capacity);
     let cell = usize::from(column.saturating_sub(text_start));
-    let line_text = model
-        .editor
-        .text()
-        .split('\n')
-        .nth(line.saturating_sub(1))
-        .unwrap_or("");
+    let line_text = model.editor.line_text(line);
     let column = if model.focus == crate::app::model::Focus::Editor
         && line == cursor_line
         && viewport.blank_caret

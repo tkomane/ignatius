@@ -68,13 +68,13 @@ available while a save is pending.
 | `Esc` | Dismiss help, then the current error | No |
 | `Ctrl+D` | Expand or collapse error detail | No |
 | `Up` `Down` `Left` `Right` | Move within the focused pane | No |
-| `Enter` | Insert a line break in the editor, keeping its indentation | No |
+| `Enter` | Insert a line break in the editor, keeping the local line ending and indentation | No |
 | `Home` `End` | Start and end of the line | No |
 | `Ctrl+Home` `Ctrl+End` | Start and end of the buffer, or the first and last row | No |
 | `Ctrl+Left` `Ctrl+Right` | Move a word | No |
 | `Alt+Left` `Alt+Right` | Move a word, where the terminal sends Alt for it | No |
 | `PageUp` `PageDown` | Move by what the pane can show | No |
-| `Delete` | Delete the character after the cursor | No |
+| `Delete` | Delete the character or line break after the cursor | No |
 | `Ctrl+W` `Alt+Backspace` | Delete the word before the cursor | No |
 | `Ctrl+Z` | Undo | No |
 | `Ctrl+Y` | Redo | No |
@@ -86,10 +86,15 @@ available while a save is pending.
 | `Ctrl+Shift+D` | Duplicate the current line | No |
 | `Alt+Up` `Alt+Down` | Move the current line up or down | No |
 | `Ctrl+L` | Jump to a line number | No |
-| `Backspace` | Delete the character before the cursor | No |
+| `Backspace` | Delete the character or line break before the cursor | No |
 | `Enter` | Use what is selected: a line break, an object's name, or a confirmation | No |
 | `/` | Filter what is in front of you: the rows when the results have focus, the object tree otherwise | No |
 | Any printable key | Type into the editor | No |
+
+The caret and mouse treat a CRLF pair as one line break. Enter and Duplicate
+line use the current line's ending, or the preceding one at the end of the
+buffer. An empty new draft uses LF. Move line reports a conflict if the move
+would join a literal CR to an LF line break.
 
 The palette's **Server notice retention** entry opens a read-only snapshot of
 client omission/shortening/abandoned-delivery counts. Page keys and Home/End
@@ -748,8 +753,8 @@ to the prior ordinary result without a rerun. The plan actions are chords so
 ## What a key means depends on where you are
 
 `Enter` is the clearest case. In the editor it inserts a line break. On an object
-in the tree it puts that object's quoted name where SQL is written, because that
-is what you wanted it for. On a cell in the results it opens the inspector, which
+in the tree it inserts the quoted name at the caret as one undoable edit.
+On a cell in the results it opens the inspector, which
 is the only thing there is to do to a value. On a schema or a group it opens them, because a
 container has no name worth pasting. In the palette it confirms.
 

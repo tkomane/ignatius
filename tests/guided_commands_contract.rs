@@ -2758,6 +2758,31 @@ fn snippet_removal_uses_the_version_selected_in_the_review() {
     pty.quit();
 }
 
+fn capture_sql_in_snippet(
+    pty: &mut Workbench,
+    snippets: &Path,
+    ordinal: usize,
+    editor_frame: &[&str],
+) -> String {
+    const LIBRARY: &str = "SQL SNIPPET & SCRATCHPAD LIBRARY";
+    let name = format!("user-snippet-{ordinal}");
+    pty.choose_action("Snippet library");
+    pty.expect_screen(&[LIBRARY, "[a] Add Buffer"], &[]);
+    pty.send(b"a");
+    pty.expect_screen(
+        &[LIBRARY, &format!("Saved buffer as snippet '{name}'")],
+        &[],
+    );
+    let captured = fs::read_to_string(snippets.join(format!("{name}.sql"))).unwrap();
+    pty.send(b"\x1b");
+    pty.expect_screen(editor_frame, &[LIBRARY, COMMANDS]);
+    captured
+        .split_once("\n\n")
+        .expect("snippet header")
+        .1
+        .to_owned()
+}
+
 #[test]
 fn moving_sql_lines_preserves_crlf_and_one_undo_restores_the_draft_and_caret() {
     const ORIGINAL: &str = "SELECT 1;\r\nSELECT 2;";
@@ -2784,25 +2809,6 @@ fn moving_sql_lines_preserves_crlf_and_one_undo_restores_the_draft_and_caret() {
         let snippets = root.path().join("config/snippets");
         let original_frame = [" 1 |SELECT 1;", " 2 |SELECT 2;", original_caret];
         let moved_frame = [" 1 |SELECT 2;", " 2 |SELECT 1;", moved_caret, "[modified]"];
-        let capture = |pty: &mut Workbench, ordinal: usize, editor_frame: &[&str]| {
-            let name = format!("user-snippet-{ordinal}");
-            pty.choose_action("Snippet library");
-            pty.expect_screen(&[LIBRARY, "[a] Add Buffer"], &[]);
-            pty.send(b"a");
-            pty.expect_screen(
-                &[LIBRARY, &format!("Saved buffer as snippet '{name}'")],
-                &[],
-            );
-            let captured = fs::read_to_string(snippets.join(format!("{name}.sql"))).unwrap();
-            pty.send(b"\x1b");
-            pty.expect_screen(editor_frame, &[LIBRARY, COMMANDS]);
-            captured
-                .split_once("\n\n")
-                .expect("snippet header")
-                .1
-                .to_owned()
-        };
-
         pty.expect_screen(
             &["Connection failed", " 1 |SELECT 1;", " 2 |SELECT 2;"],
             &[],
@@ -2811,11 +2817,11 @@ fn moving_sql_lines_preserves_crlf_and_one_undo_restores_the_draft_and_caret() {
         pty.expect_screen(&original_frame, &["[modified]"]);
         pty.choose_action(action);
         pty.expect_screen(&moved_frame, &[COMMANDS]);
-        let moved = capture(&mut pty, 1, &moved_frame);
+        let moved = capture_sql_in_snippet(&mut pty, &snippets, 1, &moved_frame);
 
         pty.send(b"\x1a"); // One Ctrl+Z restores the original ordering and caret.
         pty.expect_screen(&original_frame, &[LIBRARY, COMMANDS]);
-        let undone = capture(&mut pty, 2, &original_frame);
+        let undone = capture_sql_in_snippet(&mut pty, &snippets, 2, &original_frame);
         pty.quit();
 
         assert_eq!(moved.as_bytes(), MOVED, "{action} captured the wrong bytes");
@@ -2826,6 +2832,142 @@ fn moving_sql_lines_preserves_crlf_and_one_undo_restores_the_draft_and_caret() {
         );
         assert_eq!(fs::read(source).unwrap(), ORIGINAL.as_bytes());
     }
+}
+
+#[test]
+fn editing_across_crlf_preserves_exact_sql_and_one_undo_restores_the_caret() {
+    const CONFIG: &str = "[ui]\ncompletion = false\n[keys]\ntoggle-comment = \"f2\"\n";
+    const ORIGINAL: &str = "SELECT 1;\r\n  \r\nSELECT 2;\n";
+    const JOINED: &str = "SELECT 1;  \r\nSELECT 2;\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const FIRST_LINE_END: &str = "line 1, column 10";
+    const SECOND_LINE_START: &str = "line 2, column 1";
+    const END: &[u8] = b"\x1b[F";
+    const DOWN: &[u8] = b"\x1b[B";
+
+    for (label, position, before, key, row, after, edited) in [
+        (
+            "type at End",
+            END,
+            FIRST_LINE_END,
+            &b"X"[..],
+            " 1 |SELECT 1;X",
+            "line 1, column 11",
+            "SELECT 1;X\r\n  \r\nSELECT 2;\n",
+        ),
+        (
+            "Backspace from the second line",
+            DOWN,
+            SECOND_LINE_START,
+            &b"\x7f"[..],
+            " 2 |SELECT 2;",
+            FIRST_LINE_END,
+            JOINED,
+        ),
+        (
+            "Delete from the first line",
+            END,
+            FIRST_LINE_END,
+            &b"\x1b[3~"[..],
+            " 2 |SELECT 2;",
+            FIRST_LINE_END,
+            JOINED,
+        ),
+        (
+            "comment the indented blank line",
+            DOWN,
+            SECOND_LINE_START,
+            &b"\x1bOQ"[..], // F2, the configured Toggle line comment key.
+            " 2 |  --",
+            SECOND_LINE_START,
+            "SELECT 1;\r\n  -- \r\nSELECT 2;\n",
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        let mut pty = Workbench::with_sql_and_config(root.path(), ORIGINAL, CONFIG);
+        let source = root.path().join("fixture.sql");
+        let snippets = root.path().join("config/snippets");
+        assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
+        pty.expect_screen(&["Connection failed", "SELECT 1;"], &[]);
+        pty.send(b"\x1b[1;5H"); // Ctrl+Home, so End and Down begin on line 1.
+        pty.send(position);
+        // The wide ASCII title follows the column with a comma and line count.
+        let original_caret = format!("{before},");
+        let original_frame = [" 1 |SELECT 1;", " 3 |SELECT 2;", &original_caret];
+        pty.expect_screen(&original_frame, &["[modified]"]);
+
+        let edited_caret = format!("{after},");
+        let edited_frame = [row, &edited_caret, "[modified]"];
+        if key == b"X" {
+            pty.resize("40", "8");
+            pty.expect_screen_matching_at(COMPACT, "the compact editor at End", |frame| {
+                frame.lines().any(|line| line.starts_with("| 1 |SELECT 1;"))
+                    && frame.contains(before)
+            });
+            pty.send(key);
+            pty.expect_screen_at(COMPACT, &["| 1 |SELECT 1;X", after], &[]);
+            pty.resize("120", "32");
+            pty.expect_screen_matching_at(
+                (120, 32),
+                "the repainted wide editor with the same edit and caret",
+                |frame| {
+                    frame
+                        .lines()
+                        .next()
+                        .is_some_and(|header| header.ends_with("[Palette]"))
+                        && edited_frame.iter().all(|part| frame.contains(*part))
+                },
+            );
+        } else {
+            pty.send(key);
+            pty.expect_screen(&edited_frame, &[]);
+        }
+        let captured = capture_sql_in_snippet(&mut pty, &snippets, 1, &edited_frame);
+        assert_eq!(captured.as_bytes(), edited.as_bytes(), "{label}");
+
+        pty.send(b"\x1a"); // Ctrl+Z
+        pty.expect_screen(&original_frame, &[row]);
+        let restored = capture_sql_in_snippet(&mut pty, &snippets, 2, &original_frame);
+        assert_eq!(
+            restored.as_bytes(),
+            ORIGINAL.as_bytes(),
+            "Undo after {label}"
+        );
+        pty.quit();
+        assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes(), "{label}");
+    }
+}
+
+#[test]
+fn compact_move_shows_a_crlf_conflict_and_keeps_a_literal_cr() {
+    const ORIGINAL: &str = "SELECT 1;\nSELECT 2;\r";
+    const COMPACT: (usize, usize) = (40, 8);
+    const LAST_ROW: &str = r" 2 |SELECT 2;\r";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), ORIGINAL);
+    let caret = "line 2, column 11";
+    pty.expect_screen(&["Connection failed", LAST_ROW, caret], &["[modified]"]);
+
+    pty.resize("40", "8");
+    pty.expect_screen_at(COMPACT, &["[Menu]", LAST_ROW], &["[modified]"]);
+    pty.choose_action_at(COMPACT, "Move line up");
+    pty.expect_screen_at(
+        COMPACT,
+        &[LAST_ROW, caret, "CR would join LF."],
+        &[COMMANDS, "[modified]"],
+    );
+
+    pty.resize("120", "32");
+    let original_frame = [" 1 |SELECT 1;", LAST_ROW, caret];
+    pty.expect_screen(&original_frame, &[COMMANDS, "[modified]"]);
+    let snippets = root.path().join("config/snippets");
+    let captured = capture_sql_in_snippet(&mut pty, &snippets, 1, &original_frame);
+    assert_eq!(captured.as_bytes(), ORIGINAL.as_bytes());
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
 }
 
 #[test]

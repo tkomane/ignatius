@@ -214,18 +214,8 @@ impl Viewport {
     }
 }
 
-/// Current source line and its relative UTF-8 cursor, without changing editing.
-pub(crate) fn caret_line(editor: &Editor) -> (&str, usize) {
-    let cursor = editor.cursor();
-    let start = editor.text()[..cursor]
-        .rfind('\n')
-        .map_or(0, |byte| byte + 1);
-    let rest = &editor.text()[start..];
-    (rest.split('\n').next().unwrap_or(""), cursor - start)
-}
-
 pub(crate) fn viewport(editor: &Editor, capacity: usize) -> Viewport {
-    let (source, cursor) = caret_line(editor);
+    let (source, cursor) = editor.caret_line();
     Viewport::for_source(source, cursor, capacity)
 }
 

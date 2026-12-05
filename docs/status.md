@@ -4,6 +4,26 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Treat CRLF as one editing boundary (`076` T053) - 5 December 2026
+
+- An owned PTY captured four editing errors in a mixed LF and CRLF script.
+  End could place the caret between the separator bytes. Typing, Backspace,
+  Delete and commenting an indented blank line could split the pair.
+- The caret, renderer and pointer use the visible line body. Deleting across
+  a CRLF removes the whole pair. Enter and Duplicate line reuse the local
+  line ending. Activating a catalogue name inserts exact quoted bytes in
+  one edit, and a line move explains a conflict between a literal CR and LF.
+- 164 focused editor checks passed. Three owned macOS 27.2.1 arm64 PTY
+  contracts captured exact edit and Undo bytes, verified a compact edit
+  across a resize, and saw the complete move notice at 40x8. The original
+  files and terminal modes were preserved.
+- All four W10 resource contracts passed. Across 100 measured actions per
+  scenario, the debug-build p95 was 5.08 ms for input, palette and
+  completion and 5.14 ms for interaction with a 1,000-row result grid.
+- The full locked verifier passed 2,917 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence.
+
 ## Keep named parameters out of watch scheduling (`076` T052) - 5 December 2026
 
 - Prepare offered to append `\watch` to a named-parameter query. Run prompted

@@ -149,6 +149,10 @@
 - [x] T052 Keep parameterized SQL out of guided watch append and refuse
   companion and standalone watch before prompting or sending SQL. Verify
   ordinary prompting, an existing timer and literal colon syntax.
+- [x] T053 Treat CRLF as one line break for caret movement, deletion,
+  comments, display and pointer hits. Verify local line endings on Enter
+  and Duplicate line, conflicting moves, exact catalogue insertion, Undo
+  and compact resize.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -193,3 +197,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Snippet insertion verification](../../docs/status.md#insert-snippets-at-the-editor-caret-076-t050---5-december-2026)
 [SQL line move verification](../../docs/status.md#preserve-line-separators-when-moving-sql-076-t051---5-december-2026)
 [Named parameter watch verification](../../docs/status.md#keep-named-parameters-out-of-watch-scheduling-076-t052---5-december-2026)
+[CRLF editing verification](../../docs/status.md#treat-crlf-as-one-editing-boundary-076-t053---5-december-2026)

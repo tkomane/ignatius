@@ -4644,9 +4644,14 @@ fn a_deferred_tree_group_can_be_retried_without_a_root_reload() {
 
 #[test]
 fn choosing_an_object_puts_its_quoted_name_in_the_editor() {
+    const ORIGINAL: &str = "SELECT * FROM \nWHERE true;";
+    const INSERTED: &str = "SELECT * FROM \"public\".\"we\"\"\rird\"\nWHERE true;";
     let mut model = with_tree();
     model.focus = Focus::Objects;
-    model.editor.set_text("SELECT * FROM ");
+    model.editor.set_text(ORIGINAL);
+    let original_caret = ORIGINAL.find('\n').unwrap();
+    model.editor.set_cursor(original_caret);
+    model.sync_active_buffer_from_editor();
     update(&mut model, Message::Action(Action::Move(Direction::Right))); // open public
     update(&mut model, Message::Action(Action::Move(Direction::Down)));
     let effects = update(&mut model, Message::Action(Action::Move(Direction::Right))); // tables
@@ -4662,7 +4667,7 @@ fn choosing_an_object_puts_its_quoted_name_in_the_editor() {
                 crate::postgres::ObjectSummary {
                     kind: crate::postgres::ObjectKind::Table,
                     schema: "public".into(),
-                    name: "we\"ird".into(),
+                    name: "we\"\rird".into(),
                     readable: true,
                     detail: None,
                 },
@@ -4676,10 +4681,15 @@ fn choosing_an_object_puts_its_quoted_name_in_the_editor() {
 
     assert_eq!(
         model.editor.text(),
-        "SELECT * FROM \"public\".\"we\"\"ird\"",
-        "the name is quoted so a hostile one cannot change the statement"
+        INSERTED,
+        "insertion doubles the quote and preserves the literal carriage return and existing LF"
     );
+    assert_eq!(model.editor.cursor(), INSERTED.find('\n').unwrap());
     assert_eq!(model.focus, Focus::Editor, "focus follows the insertion");
+
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), ORIGINAL);
+    assert_eq!(model.editor.cursor(), original_caret);
 }
 
 /// A tree with one table selected, ready to be asked about.
@@ -18456,6 +18466,27 @@ fn editor_line_ops_sync_active_buffer_and_respect_focus_and_help() {
         assert_eq!(model.editor.text(), snapshot);
         assert!(model.help_open);
     }
+}
+
+#[test]
+fn editor_line_move_reports_when_a_literal_cr_would_join_lf() {
+    const SQL: &str = "SELECT 1;\nSELECT 2;\r";
+    let mut model = connected();
+    model.editor = crate::app::editor::Editor::with_text(SQL);
+    model.editor.set_position(2, 4);
+    model.sync_active_buffer_from_editor();
+    let cursor = model.editor.cursor();
+    let revision = model.editor.revision();
+
+    assert!(update(&mut model, Message::Action(Action::MoveLineDown)).is_empty());
+    assert!(model.buffer_notice.is_none());
+
+    assert!(update(&mut model, Message::Action(Action::MoveLineUp)).is_empty());
+    assert_eq!(model.buffer_notice.as_deref(), Some("CR would join LF."));
+    assert_eq!(model.editor.text().as_bytes(), SQL.as_bytes());
+    assert_eq!(model.editor.cursor(), cursor);
+    assert_eq!(model.editor.revision(), revision);
+    assert!(!model.editor.can_undo());
 }
 
 #[test]

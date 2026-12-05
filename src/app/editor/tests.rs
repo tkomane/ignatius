@@ -764,6 +764,179 @@ fn move_line_can_swap_with_the_empty_line_after_final_crlf() {
 }
 
 #[test]
+fn moving_lines_preserves_literal_cr_and_refuses_a_conflicting_lf_slot() {
+    for source in ["upper\nlower\r", "upper\r\r\nlower\n"] {
+        for (line, move_line) in [
+            (1, Editor::move_line_down as fn(&mut Editor) -> bool),
+            (2, Editor::move_line_up),
+        ] {
+            let mut editor = Editor::with_text(source);
+            editor.set_position(line, 2);
+            let before = editor.clone();
+            assert!(!move_line(&mut editor));
+            assert_eq!(editor, before);
+        }
+    }
+
+    let source = "upper\r\r\nlower\r\n";
+    let mut editor = Editor::with_text(source);
+    editor.set_position(2, 2);
+    assert!(editor.move_line_up());
+    assert_eq!(editor.text(), "lower\r\nupper\r\r\n");
+    assert_eq!(editor.line_text(2), "upper\r");
+    assert!(editor.move_line_down());
+    assert_eq!(editor.text(), source);
+}
+
+#[test]
+fn crlf_is_one_caret_boundary_even_when_restoring_an_old_offset() {
+    let source = "café\r\nx\r\nwide 😊";
+    let mut editor = Editor::with_text(source);
+    let first_end = "café".len();
+    let second_start = "café\r\n".len();
+    let revision = editor.revision();
+
+    editor.set_cursor(first_end + 1);
+    assert_eq!((editor.cursor(), editor.position()), (first_end, (1, 5)));
+    assert_eq!(editor.caret_line(), ("café", first_end));
+    editor.move_right();
+    assert_eq!((editor.cursor(), editor.position()), (second_start, (2, 1)));
+    editor.move_left();
+    assert_eq!(editor.cursor(), first_end);
+    editor.move_line_start();
+    editor.move_line_end();
+    assert_eq!(editor.cursor(), first_end);
+    editor.set_position(1, 100);
+    assert_eq!(editor.cursor(), first_end);
+    assert_eq!(editor.text(), source);
+    assert_eq!(editor.revision(), revision);
+    assert!(!editor.can_undo());
+}
+
+#[test]
+fn crlf_vertical_movement_and_jumps_stop_at_visible_line_ends() {
+    let mut editor = Editor::with_text("abcdef\r\nx\r\nabcdef\n  \r\n");
+    editor.set_position(1, 6);
+
+    editor.move_down();
+    assert_eq!(editor.position(), (2, 2));
+    assert_eq!(editor.caret_line(), ("x", 1));
+    editor.move_down();
+    assert_eq!(editor.position(), (3, 6));
+    editor.move_up();
+    editor.move_up();
+    assert_eq!(editor.position(), (1, 6));
+
+    assert!(editor.jump_to_line(4));
+    assert_eq!(editor.position(), (4, 3));
+    assert_eq!(editor.caret_line(), ("  ", 2));
+    editor.move_down();
+    assert_eq!(editor.position(), (5, 1));
+    assert_eq!(editor.caret_line(), ("", 0));
+    assert_eq!(editor.line_text(0), "");
+    assert_eq!(editor.line_text(2), "x");
+    assert_eq!(editor.line_text(5), "");
+    assert_eq!(editor.line_text(6), "");
+}
+
+#[test]
+fn deleting_across_crlf_joins_lines_and_undo_restores_both_bytes() {
+    let source = "café\r\n + 1";
+    let first_end = "café".len();
+    for (cursor, delete) in [
+        (first_end, Editor::delete_forward as fn(&mut Editor)),
+        (first_end + 2, Editor::backspace),
+    ] {
+        let mut editor = Editor::with_text(source);
+        editor.set_cursor(cursor);
+        delete(&mut editor);
+        assert_eq!((editor.text(), editor.cursor()), ("café + 1", first_end));
+        editor.undo();
+        assert_eq!((editor.text(), editor.cursor()), (source, cursor));
+        editor.redo();
+        assert_eq!((editor.text(), editor.cursor()), ("café + 1", first_end));
+    }
+}
+
+#[test]
+fn an_exact_edit_that_forms_crlf_leaves_the_caret_before_it() {
+    let mut editor = Editor::with_text("x\r!\ny");
+    editor.set_cursor(2);
+    editor.delete_forward();
+    assert_eq!((editor.text(), editor.cursor()), ("x\r\ny", 1));
+    editor.undo();
+    assert_eq!((editor.text(), editor.cursor()), ("x\r!\ny", 2));
+
+    let mut editor = Editor::with_text("x\ny");
+    editor.set_cursor(1);
+    editor.replace_range(1..1, "\r");
+    assert_eq!((editor.text(), editor.cursor()), ("x\r\ny", 1));
+    editor.undo();
+    assert_eq!((editor.text(), editor.cursor()), ("x\ny", 1));
+}
+
+#[test]
+fn enter_and_duplicate_reuse_the_line_ending_in_a_mixed_draft() {
+    let source = "header\n  café\r\nlast";
+    let mut editor = Editor::with_text(source);
+    editor.set_position(2, 7);
+    editor.insert_newline();
+    assert_eq!(editor.text(), "header\n  café\r\n  \r\nlast");
+    assert_eq!(editor.position(), (3, 3));
+    editor.undo();
+    assert_eq!(editor.text(), source);
+    assert_eq!(editor.position(), (2, 7));
+
+    editor.set_position(3, 2);
+    assert!(editor.duplicate_line());
+    assert_eq!(editor.text(), "header\n  café\r\nlast\r\nlast");
+    assert_eq!(editor.position(), (4, 2));
+    editor.undo();
+    assert_eq!(editor.text(), source);
+    assert_eq!(editor.position(), (3, 2));
+
+    editor.move_buffer_end();
+    editor.insert_newline();
+    assert_eq!(editor.text(), "header\n  café\r\nlast\r\n");
+    assert_eq!(editor.position(), (4, 1));
+}
+
+#[test]
+fn newly_inserted_line_breaks_keep_a_literal_cr_in_the_line_body() {
+    let mut editor = Editor::with_text("café\r");
+    assert!(editor.duplicate_line());
+    assert_eq!(editor.text(), "café\r\r\ncafé\r");
+    assert_eq!(editor.line_text(1), "café\r");
+    assert_eq!(editor.caret_line(), ("café\r", "café\r".len()));
+    editor.undo();
+
+    editor.insert_newline();
+    assert_eq!(editor.text(), "café\r\r\n");
+    assert_eq!(editor.line_text(1), "café\r");
+    assert_eq!(editor.position(), (2, 1));
+}
+
+#[test]
+fn commenting_an_indented_empty_crlf_line_keeps_the_separator_intact() {
+    let source = "SELECT 1;\r\n  \r\nSELECT 2;\n";
+    let commented = "SELECT 1;\r\n  -- \r\nSELECT 2;\n";
+    let mut editor = Editor::with_text(source);
+    editor.set_position(2, 3);
+    assert!(editor.toggle_line_comment());
+    assert_eq!(editor.text(), commented);
+    assert_eq!(editor.position(), (2, 6));
+    assert!(editor.toggle_line_comment());
+    assert_eq!(editor.text(), source);
+    assert_eq!(editor.position(), (2, 3));
+    editor.undo();
+    assert_eq!(editor.text(), commented);
+    assert_eq!(editor.position(), (2, 6));
+    editor.undo();
+    assert_eq!(editor.text(), source);
+    assert_eq!(editor.position(), (2, 3));
+}
+
+#[test]
 fn jump_to_line_clamps_targets_first_non_ws_and_leaves_history_untouched() {
     let mut editor = Editor::with_text("SELECT 1\n   FROM café\n    \nWHERE id = 2");
     editor.move_buffer_start();
