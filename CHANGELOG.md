@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Review the filename before Save replaces a different or externally changed
+  query. Edit the name, close the review or explicitly confirm replacement.
 - Ask for a fresh list when a saved query changes between preview and Open.
 - Enter a pattern, display setting or watch interval directly in Prepare.
   Stage writes the complete directive in one undoable editor change.

@@ -157,10 +157,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             let changed = model.size != (columns, rows);
             let accepting_palette = model.palette.as_ref().is_some_and(|palette| match action {
                 Action::Activate => {
-                    matches!(
-                        palette.purpose,
-                        Purpose::ConfirmSavedRemoval | Purpose::PreparePsql | Purpose::RemovePsql
-                    ) || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+                    palette.purpose.is_saved_file_review()
+                        || matches!(palette.purpose, Purpose::PreparePsql | Purpose::RemovePsql)
+                        || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
                 }
                 Action::FocusNext => palette.purpose == Purpose::PreparePsql,
                 _ => false,
@@ -170,7 +169,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     || model
                         .name_prompt
                         .as_ref()
-                        .is_some_and(crate::app::model::NamePrompt::edits_psql_argument)))
+                        .is_some_and(crate::app::model::NamePrompt::requires_usable_geometry)))
                 || (action == Action::Activate
                     && model
                         .snippet_library
@@ -774,17 +773,19 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
         Message::QuerySaved {
             name,
             source,
+            request,
             result,
         } => {
-            saved_queries::finish_save(model, name, source, *result);
+            saved_queries::finish_save(model, name, source, request, *result);
             Vec::new()
         }
         Message::QueryLoaded {
             name,
             source,
+            revision,
             result,
         } => {
-            saved_queries::finish_open(model, name, source, *result);
+            saved_queries::finish_open(model, name, source, revision, *result);
             Vec::new()
         }
         Message::QueryRemoved(result) => {
@@ -6802,17 +6803,16 @@ fn handle_mouse(
     if let Some(prompt) = model
         .name_prompt
         .as_ref()
-        .filter(|prompt| prompt.edits_psql_argument())
+        .filter(|prompt| prompt.requires_usable_geometry())
     {
         if model.parameter_prompt.is_none()
             && kind == MouseKind::Down(MouseButton::Left)
-            && let Some((apply, cancel)) =
-                crate::ui::widgets::overlays::psql_argument_prompt_buttons(
-                    prompt,
-                    &model.presentation,
-                    area,
-                    model.mouse_enabled,
-                )
+            && let Some((apply, cancel)) = crate::ui::widgets::overlays::name_prompt_buttons(
+                prompt,
+                &model.presentation,
+                area,
+                model.mouse_enabled,
+            )
         {
             let position = ratatui::layout::Position::new(column, row);
             if apply.contains(position) {
@@ -6861,7 +6861,7 @@ fn handle_mouse(
                 region_at(model, area, column, row),
                 Some(Region::OverlayItem { .. })
             ) && let Some(palette) = model.palette.as_mut()
-                && palette.purpose != Purpose::ConfirmSavedRemoval
+                && !palette.purpose.is_saved_file_review()
             {
                 let visible =
                     crate::ui::widgets::palette::visible_rows(palette, &model.presentation, area);
@@ -7614,6 +7614,13 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
     let Some(prompt) = model.name_prompt.as_mut() else {
         return Vec::new();
     };
+    if prompt.saves_query()
+        && (prompt.save_request().is_some()
+            || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1))
+        && !matches!(action, Action::Dismiss | Action::Cancel | Action::Quit)
+    {
+        return Vec::new();
+    }
     match action {
         Action::Insert(ch) => {
             prompt.typed.push(ch);
@@ -7654,16 +7661,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let export_format = prompt.export_format;
             model.name_prompt = None;
             match purpose {
-                crate::app::model::NamePurpose::SaveQuery { source } => {
-                    if model.editor_submission(None) != source {
-                        model.buffer_notice = Some("Reopen Save query. Editor changed.".to_owned());
-                        return Vec::new();
-                    }
-                    vec![Effect::SaveQuery {
-                        name,
-                        sql: model.editor.text().to_owned(),
-                        source,
-                    }]
+                crate::app::model::NamePurpose::SaveQuery { source, .. } => {
+                    saved_queries::submit_save(model, name, source)
                 }
                 crate::app::model::NamePurpose::ExportRows => {
                     if refuse_unavailable_result(model) {
@@ -9674,7 +9673,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             guided_commands::open_prepare_arguments(model);
             Vec::new()
         }
-        Action::Insert(_) | Action::Backspace if reviewing_command => Vec::new(),
+        Action::Insert(_) | Action::Backspace if !palette.purpose.has_search_field() => Vec::new(),
         Action::Insert(ch) => {
             palette.push(ch);
             Vec::new()
@@ -9730,8 +9729,12 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             if chosen.as_ref().is_some_and(|entry| {
-                matches!(entry.command, PaletteCommand::RemoveSavedQuery { .. })
-            }) && !crate::ui::widgets::palette::saved_removal_visible(
+                matches!(
+                    entry.command,
+                    PaletteCommand::RemoveSavedQuery { .. }
+                        | PaletteCommand::ReplaceSavedQuery { .. }
+                )
+            }) && !crate::ui::widgets::palette::saved_file_review_visible(
                 palette,
                 &model.presentation,
                 area,
@@ -9833,6 +9836,15 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     path,
                     version,
                 }],
+                Some(PaletteCommand::EditSavedQueryName { name, source }) => {
+                    saved_queries::edit_name(model, name, source);
+                    Vec::new()
+                }
+                Some(PaletteCommand::ReplaceSavedQuery {
+                    name,
+                    source,
+                    target,
+                }) => saved_queries::replace(model, name, source, target),
                 Some(PaletteCommand::KeepSavedQuery | PaletteCommand::UnavailablePsqlRemoval) => {
                     Vec::new()
                 }
@@ -10003,6 +10015,12 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         return Vec::new();
     }
     if let Some(prompt) = model.name_prompt.as_mut() {
+        if prompt.saves_query()
+            && (prompt.save_request().is_some()
+                || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1))
+        {
+            return Vec::new();
+        }
         prompt.typed.push_str(&text);
         model.paste_notice = None;
         return Vec::new();
@@ -10035,7 +10053,7 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
     }
     if let Some(palette) = model.palette.as_mut() {
         if crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
-            && palette.purpose != Purpose::RemovePsql
+            && palette.purpose.has_search_field()
         {
             for character in text.chars() {
                 palette.push(character);

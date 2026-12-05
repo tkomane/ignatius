@@ -155,6 +155,23 @@
   at 40x8 and show the active confirmation key. Prefer a bound Dismiss key
   for the Cancel hint, or the bound Cancel key when it is the available
   route. Long configured keys can use separate borders.
+- Create a file exclusively when the typed name is absent, including when
+  saving under a new name from an associated tab. A direct update to an
+  associated query requires the same resolved path and raw version previously
+  opened or saved. An occupied different or changed destination opens a review
+  showing its full filename. Edit name is the default and preserves the typed
+  name. Close cancels. Replace commits the exact reviewed file version and the
+  reviewed editor draft. Save and Replace require a usable viewport and a
+  confirmation after any resize first observed by the activation. The Save
+  prompt offers the same confirm and cancel actions through keyboard and mouse.
+  Paste leaves the confirmation selection intact. If redaction hides any part
+  of the filename, offer Edit name and Close.
+- If reviewed replacement fails, restore the previous name only when it is
+  free. Preserve competitors and report the retained path when restoration is
+  unavailable. Replacement can briefly leave the original path vacant. An
+  interrupted save can leave a `.previous` sibling. Windows read-only files
+  keep their bytes and attributes. CLI inspection and removal use their
+  existing file formats and name rules.
 - **Remove saved query** searches the same library. The review names the
   selected file within its collection and defaults to keeping it. Explicit
   acceptance after the full filename fits moves it to a sibling ending in

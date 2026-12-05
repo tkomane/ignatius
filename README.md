@@ -670,6 +670,7 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](docs/
 - At 40x8, **Open a saved query** keeps two choices in view when available. Long names show both ends, and search uses the whole name.
 - If a saved SQL file changes after the list loads, reopen the list and select the current version.
 - The idle editor border shows the active tab's **Save default** for the saved-query library. The Save prompt shows the active confirm and Cancel keys. If a pending Open changes the active editor while Save is open, reopen Save from the intended tab.
+- Save creates an unused name or updates the version already associated with the tab. An occupied or changed destination opens a filename review. **Edit name** returns to the field with the name intact. Select **Replace file** and use the displayed **Replace** control to confirm.
 - Query plans, estimated (`Ctrl+K l`) or measured (`Ctrl+K a`) with KPI strip and exclusive self-time bottleneck micro-bars, plus extended `EXPLAIN (BUFFERS, WAL)` A/B plan comparison (`Ctrl+K /`, `ignatius plan-diff`).
 
 **Schema and data**

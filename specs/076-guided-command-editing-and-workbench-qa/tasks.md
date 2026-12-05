@@ -115,6 +115,11 @@
   Refuse a changed, removed or unreadable target without changing the draft.
   Verify a same-length external edit after a painted preview, then reopen
   the library and open the new version as a separate editor tab.
+- [x] T043 Review occupied saved-query destinations before a destructive
+  Save. Allow direct creation and updates to a known unchanged file. Protect
+  the editor, existing bytes and competing files through confirmation and
+  no-clobber publication. Verify compact keyboard and mouse controls, stale
+  source and destination, and suspended Save at undersized geometry.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -150,3 +155,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Invalid directive removal verification](../../docs/status.md#guided-removal-of-invalid-psql-arguments-076-t040---5-december-2026)
 [Prepare argument verification](../../docs/status.md#arguments-directly-in-prepare-076-t041---5-december-2026)
 [Reviewed Open verification](../../docs/status.md#saved-query-open-checks-the-reviewed-version-076-t042---5-december-2026)
+[Reviewed Save verification](../../docs/status.md#review-occupied-saved-query-destinations-076-t043---5-december-2026)

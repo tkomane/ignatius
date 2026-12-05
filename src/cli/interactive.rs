@@ -1571,13 +1571,14 @@ async fn event_loop(
                         result: Box::new(library.list()),
                     });
                 }
-                Effect::SaveQuery { name, sql, source } => {
-                    let result = Box::new(library.save(&name, &sql));
-                    let _ = tx.send(Message::QuerySaved { name, source, result });
+                Effect::SaveQuery { name, sql, source, request, intent } => {
+                    let result = Box::new(library.save_with_intent(&name, &sql, &intent));
+                    let _ = tx.send(Message::QuerySaved { name, source, request, result });
                 }
                 Effect::LoadQuery { name, path, version, source } => {
                     let result = Box::new(library.load_reviewed(&name, &path, version));
-                    let _ = tx.send(Message::QueryLoaded { name, source, result });
+                    let revision = crate::queries::SavedQueryRevision { path, version };
+                    let _ = tx.send(Message::QueryLoaded { name, source, revision, result });
                 }
                 Effect::RemoveSavedQuery { name, path, version } => {
                     let _ = tx.send(Message::QueryRemoved(Box::new(
@@ -2015,7 +2016,7 @@ fn reduce_input_with_size(
                 || model
                     .name_prompt
                     .as_ref()
-                    .is_some_and(crate::app::model::NamePrompt::edits_psql_argument) =>
+                    .is_some_and(crate::app::model::NamePrompt::requires_usable_geometry) =>
         {
             let size = read_size()?;
             synchronize_model_size(model, size.width, size.height);
@@ -2034,19 +2035,19 @@ fn reduce_input_with_size(
                         | MouseKind::ScrollUp
                         | MouseKind::ScrollDown
                 );
-            let argument_buttons_moved = resized
+            let name_prompt_buttons_moved = resized
                 && kind == MouseKind::Down(MouseButton::Left)
                 && model
                     .name_prompt
                     .as_ref()
-                    .is_some_and(crate::app::model::NamePrompt::edits_psql_argument);
+                    .is_some_and(crate::app::model::NamePrompt::requires_usable_geometry);
             let previously_hit_completion =
                 resized && completion_menu_at_pointer(model, &message).is_some();
             let previously_hit_palette_control =
                 resized && palette_open_at_pointer(model, &message);
             synchronize_model_size(model, size.width, size.height);
             if palette_position_changed
-                || argument_buttons_moved
+                || name_prompt_buttons_moved
                 || resized
                     && (previously_hit_palette_control
                         || palette_open_at_pointer(model, &message)

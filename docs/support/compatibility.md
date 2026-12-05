@@ -435,9 +435,9 @@ delayed notices from completed or interrupted work. Deliberately returned query
 and export rows remain output.
 
 Saved queries are regular `.sql` files. Loading or saving a linked/non-regular
-entry refuses; the list skips it. Named replacements use exclusive private
-temporary files and atomic rename, as do configuration writes and history
-trimming. Earlier interrupted temporary files are preserved for inspection.
+entry refuses; the list skips it. Saved-query writes stage new bytes in private
+sibling temporary files and sync them before publication. Earlier interrupted
+temporary files are preserved for inspection.
 
 ## Saved query collections and offline CLI
 
@@ -464,7 +464,17 @@ In the TUI (`Ctrl+K o`), Saved Queries searches across query name, collection,
 `ignatius queries list [--collection <NAME>] [--tag <TAG>] [--format text|json]`
 and `ignatius queries show <NAME>`, respecting `--config-dir` with zero
 database or network calls. In the full-screen client, opening a saved query
-preserves an existing draft by using a new tab when needed.
+preserves an existing draft by using a new tab when needed. Opening uses the
+same file version that supplied the preview. Reopen the list if the file changed.
+
+**Save query** can create an unused name and update a tab's unchanged file
+version. For an occupied or changed name, the workbench shows the complete
+relative filename and defaults to **Edit name**. Choose **Replace file** to
+confirm against that version. A filename hidden by redaction offers **Edit
+name** and **Close**. If publication conflicts with another writer, a
+same-directory `.previous` file can retain the prior bytes. The original name
+can be briefly vacant during replacement and may stay vacant after interruption.
+On Windows, a read-only destination refuses replacement.
 
 **Remove saved query** shows the exact relative filename, including its
 collection, and defaults to **Keep**. When the complete filename fits, confirm

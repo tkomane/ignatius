@@ -3,6 +3,7 @@ use crate::app::model::ConnectingStep;
 use crate::connection::Environment;
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::{SessionInfo, TlsState};
+use crate::queries::{SavedQueryRevision, SavedQueryWrite, SavedQueryWriteIntent};
 use crate::query::result::{Execution, JobId, ResultSet, StatementResult};
 use crate::query::value::Cell;
 use std::collections::BTreeMap;
@@ -4940,6 +4941,20 @@ fn complete_saved_query_listing(model: &mut Model, entries: Vec<crate::queries::
     );
 }
 
+fn saved_revision(path: &str, sql: &str) -> SavedQueryRevision {
+    SavedQueryRevision {
+        path: path.into(),
+        version: crate::platform::FileVersion::from_bytes(sql.as_bytes()),
+    }
+}
+
+fn saved_query_receipt(path: &str, sql: &str) -> SavedQueryWrite {
+    SavedQueryWrite::Saved {
+        revision: saved_revision(path, sql),
+        recovery: None,
+    }
+}
+
 #[test]
 fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
     let mut model = connected();
@@ -4963,29 +4978,201 @@ fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
     );
 
     let effects = update(&mut model, Message::Action(Action::Activate));
-    match effects.as_slice() {
-        [Effect::SaveQuery { name, sql, source }] => {
-            assert_eq!(*source, model.editor_submission(None));
-            assert_eq!(name, "monthly");
-            assert_eq!(sql, "SELECT count(*) FROM orders;");
-        }
-        other => panic!("expected one save, got {other:?}"),
-    }
-    assert!(model.name_prompt.is_none());
-
+    let [
+        Effect::SaveQuery {
+            name,
+            sql,
+            source,
+            request,
+            intent,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected one save, got {effects:?}");
+    };
+    assert_eq!(*source, model.editor_submission(None));
+    assert_eq!(name, "monthly");
+    assert_eq!(sql, "SELECT count(*) FROM orders;");
+    assert_eq!(*intent, SavedQueryWriteIntent::Save(None));
+    assert_eq!(
+        model.name_prompt.as_ref().unwrap().save_request(),
+        Some(*request)
+    );
     assert!(model.buffers.active_buffer().saved_query_name.is_none());
-    let source = model.editor_submission(None);
     update(
         &mut model,
         Message::QuerySaved {
             name: "monthly".into(),
-            source,
-            result: Box::new(Ok("/tmp/monthly.sql".into())),
+            source: *source,
+            request: *request,
+            result: Box::new(Ok(saved_query_receipt(
+                "/tmp/monthly.sql",
+                "SELECT count(*) FROM orders;\n",
+            ))),
         },
     );
+    assert!(model.name_prompt.is_none());
     // Only the acknowledged save becomes the active tab's suggested name.
     update(&mut model, Message::Action(Action::SaveQuery));
     assert_eq!(model.name_prompt.as_ref().expect("prompt").typed, "monthly");
+}
+
+#[test]
+fn saved_query_name_waits_for_visible_geometry_before_it_can_write() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted("ops/monthly".into()));
+
+    let at_size = |action, columns, rows| Message::InputAtSize {
+        action,
+        columns,
+        rows,
+    };
+    assert!(update(&mut model, at_size(Action::Activate, 24, 2)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+    update(&mut model, Message::Action(Action::Insert('x')));
+    update(&mut model, Message::Pasted("hidden".into()));
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "ops/monthly");
+
+    let restored = at_size(Action::RunBuffer, 40, 8);
+    assert!(update(&mut model, restored.clone()).is_empty());
+    let frame = crate::ui::layout::render_to_string(
+        &model,
+        &crate::ui::Keymap::new(),
+        &model.presentation,
+        40,
+        8,
+    );
+    assert!(frame.contains("[Enter] Save"), "{frame}");
+    assert!(matches!(
+        update(&mut model, restored).as_slice(),
+        [Effect::SaveQuery { name, sql, .. }] if name == "ops/monthly" && sql == "SELECT 1;"
+    ));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
+fn saved_query_replacement_defaults_to_edit_then_requires_the_current_review() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    let source = model.editor_submission(None);
+    let name = "ops/monthly";
+    let target = saved_revision("/tmp/ops/monthly.sql", "SELECT 9;\n");
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted(name.into()));
+    update(&mut model, Message::Action(Action::Activate));
+    let first = model.name_prompt.as_ref().unwrap().save_request().unwrap();
+    let collision = |request| Message::QuerySaved {
+        name: name.into(),
+        source,
+        request,
+        result: Box::new(Ok(SavedQueryWrite::Review(target.clone()))),
+    };
+    update(&mut model, collision(first));
+    assert!(update(&mut model, Message::Pasted("Replace file".into())).is_empty());
+    assert!(model.palette.as_ref().unwrap().query.is_empty());
+    assert_eq!(
+        model
+            .palette
+            .as_ref()
+            .unwrap()
+            .selected_entry()
+            .unwrap()
+            .label,
+        "Edit name"
+    );
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, name);
+
+    update(&mut model, Message::Action(Action::Activate));
+    let second = model.name_prompt.as_ref().unwrap().save_request().unwrap();
+    update(&mut model, collision(first));
+    assert_eq!(
+        model.name_prompt.as_ref().unwrap().save_request(),
+        Some(second)
+    );
+    assert!(model.palette.is_none());
+
+    update(&mut model, collision(second));
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let wider = Message::InputAtSize {
+        action: Action::Activate,
+        columns: 80,
+        rows: 8,
+    };
+    assert!(update(&mut model, wider.clone()).is_empty());
+    assert!(matches!(
+        update(&mut model, wider).as_slice(),
+        [Effect::SaveQuery { intent: SavedQueryWriteIntent::Replace(reviewed), source: editor, sql, .. }]
+            if reviewed == &target && editor == &source && sql == "SELECT 1;"
+    ));
+
+    let replacement = model.name_prompt.as_ref().unwrap().save_request().unwrap();
+    update(
+        &mut model,
+        Message::QuerySaved {
+            name: name.into(),
+            source,
+            request: replacement,
+            result: Box::new(Ok(SavedQueryWrite::Changed)),
+        },
+    );
+    let retry = model.name_prompt.as_ref().unwrap();
+    assert_eq!(retry.typed, name);
+    assert_eq!(retry.note, "File changed. Review save again.");
+
+    update(&mut model, Message::Action(Action::Activate));
+    let next = model.name_prompt.as_ref().unwrap().save_request().unwrap();
+    update(&mut model, collision(next));
+    model.editor.set_text("SELECT 2;");
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 2;");
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Reopen Save query. Editor changed.")
+    );
+}
+
+#[test]
+fn saved_query_replacement_requires_a_filename_that_can_be_shown() {
+    const NAME: &str = "password=redaction-fixture";
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    let source = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted(NAME.into()));
+    update(&mut model, Message::Action(Action::Activate));
+    let request = model.name_prompt.as_ref().unwrap().save_request().unwrap();
+    update(
+        &mut model,
+        Message::QuerySaved {
+            name: NAME.into(),
+            source,
+            request,
+            result: Box::new(Ok(SavedQueryWrite::Review(saved_revision(
+                &format!("/tmp/{NAME}.sql"),
+                "SELECT 9;\n",
+            )))),
+        },
+    );
+    let review = model.palette.as_ref().unwrap();
+    assert_eq!(review.entries.len(), 1);
+    let frame = crate::ui::layout::render_to_string(
+        &model,
+        &crate::ui::Keymap::new(),
+        &model.presentation,
+        40,
+        8,
+    );
+    assert!(frame.contains("Filename hidden by redaction."), "{frame}");
+    assert!(frame.contains("[Enter] Edit name"), "{frame}");
+    assert!(!frame.contains(NAME), "{frame}");
+    assert!(!frame.contains("[Enter] Replace"), "{frame}");
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, NAME);
 }
 
 #[test]
@@ -5061,6 +5248,10 @@ fn a_late_open_cannot_save_a_different_tab_under_the_old_name() {
         Message::QueryLoaded {
             name: name.clone(),
             source: *source,
+            revision: SavedQueryRevision {
+                path: path.clone(),
+                version: *version,
+            },
             result: Box::new(Ok(Some("SELECT 2;".into()))),
         },
     );
@@ -5107,7 +5298,7 @@ fn a_late_open_cannot_save_a_different_tab_under_the_old_name() {
     assert_eq!(model.name_prompt.as_ref().unwrap().typed, "billing/monthly");
     assert!(matches!(
         update(&mut model, Message::Action(Action::Activate)).as_slice(),
-        [Effect::SaveQuery { name, sql, source }]
+        [Effect::SaveQuery { name, sql, source, .. }]
             if name == "billing/monthly" && sql == "SELECT 1;" && *source == billing_source
     ));
 }
@@ -5125,6 +5316,7 @@ fn a_late_open_cannot_save_a_replaced_revision_of_the_same_tab() {
         Message::QueryLoaded {
             name: "audit/monthly".into(),
             source,
+            revision: saved_revision("/tmp/audit/monthly.sql", "SELECT 2;"),
             result: Box::new(Ok(Some("SELECT 2;".into()))),
         },
     );
@@ -5189,6 +5381,10 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
         Message::QueryLoaded {
             name: "monthly-revenue".into(),
             source,
+            revision: saved_revision(
+                "/tmp/monthly-revenue.sql",
+                "SELECT sum(total) FROM orders;\n",
+            ),
             result: Box::new(Ok(Some("SELECT sum(total) FROM orders;\n".to_owned()))),
         },
     );
@@ -5202,6 +5398,16 @@ fn a_saved_query_can_be_found_by_name_and_opened_into_the_buffer() {
         !model.editor.is_modified(),
         "what was just loaded matches what is on disk"
     );
+    update(&mut model, Message::Action(Action::SaveQuery));
+    let expected = saved_revision(
+        "/tmp/monthly-revenue.sql",
+        "SELECT sum(total) FROM orders;\n",
+    );
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Activate)).as_slice(),
+        [Effect::SaveQuery { intent: SavedQueryWriteIntent::Save(Some(version)), .. }]
+            if *version == expected
+    ));
 
     // And it can be taken back, because loading is an edit like any other.
     model.editor.undo();
@@ -5302,6 +5508,7 @@ fn a_query_that_could_not_be_written_or_read_says_so() {
         Message::QuerySaved {
             name: "x".into(),
             source,
+            request: 0,
             result: Box::new(Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "could not write /queries/x.sql",
@@ -5321,6 +5528,7 @@ fn a_query_that_could_not_be_written_or_read_says_so() {
         Message::QueryLoaded {
             name: "gone".into(),
             source,
+            revision: saved_revision("/queries/gone.sql", "SELECT 1;"),
             result: Box::new(Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "could not read /queries/gone.sql",
@@ -5351,7 +5559,8 @@ fn a_late_save_marks_only_the_submitted_tab_and_revision_clean() {
         Message::QuerySaved {
             name: "first".into(),
             source,
-            result: Box::new(Ok("/tmp/first.sql".into())),
+            request: 0,
+            result: Box::new(Ok(saved_query_receipt("/tmp/first.sql", "SELECT 1;\n"))),
         },
     );
     let first = model
@@ -5375,12 +5584,17 @@ fn a_late_save_marks_only_the_submitted_tab_and_revision_clean() {
         Message::QuerySaved {
             name: "earlier".into(),
             source: earlier_revision,
-            result: Box::new(Ok("/tmp/earlier.sql".into())),
+            request: 0,
+            result: Box::new(Ok(saved_query_receipt("/tmp/earlier.sql", "a\n"))),
         },
     );
     assert_eq!(model.editor.text(), "ab");
     assert!(model.editor.is_modified());
     assert!(model.buffers.active_buffer().saved_query_name.is_none());
+    assert_eq!(
+        model.notices.last().unwrap().severity,
+        "SAVED EARLIER DRAFT"
+    );
 }
 
 #[test]
@@ -5394,6 +5608,7 @@ fn saved_query_load_keeps_dirty_tabs_and_ignores_a_stale_revision() {
         Message::QueryLoaded {
             name: "loaded".into(),
             source,
+            revision: saved_revision("/tmp/loaded.sql", "SELECT 2;"),
             result: Box::new(Ok(Some("SELECT 2;".into()))),
         },
     );
@@ -5413,6 +5628,7 @@ fn saved_query_load_keeps_dirty_tabs_and_ignores_a_stale_revision() {
         Message::QueryLoaded {
             name: "stale".into(),
             source,
+            revision: saved_revision("/tmp/stale.sql", "SELECT 3;"),
             result: Box::new(Ok(Some("SELECT 3;".into()))),
         },
     );
@@ -5800,6 +6016,7 @@ fn preparing_psql_requires_a_new_preview_when_an_empty_saved_query_loads() {
         Message::QueryLoaded {
             name: "empty query".to_owned(),
             source,
+            revision: saved_revision("/tmp/empty query.sql", ""),
             result: Box::new(Ok(Some(String::new()))),
         },
     );
@@ -5958,6 +6175,7 @@ fn prepare_arguments_rechecks_the_source_and_scratch_destination_on_stage() {
             Message::QueryLoaded {
                 name: "late saved query".to_owned(),
                 source,
+                revision: saved_revision("/tmp/late saved query.sql", loaded),
                 result: Box::new(Ok(Some(loaded.to_owned()))),
             },
         );
@@ -6292,6 +6510,7 @@ fn guided_argument_rejects_a_late_saved_query_tab_with_the_same_revision() {
         Message::QueryLoaded {
             name: "loaded".into(),
             source,
+            revision: saved_revision("/tmp/loaded.sql", r"\dt public.loaded"),
             result: Box::new(Ok(Some(r"\dt public.loaded".into()))),
         },
     );
@@ -6714,6 +6933,7 @@ fn a_changed_editor_withholds_the_guided_removal_key_and_refuses_removal() {
         Message::QueryLoaded {
             name: "replacement".to_owned(),
             source,
+            revision: saved_revision("/tmp/replacement.sql", "SELECT 7;"),
             result: Box::new(Ok(Some("SELECT 7;".to_owned()))),
         },
     );
@@ -10369,6 +10589,7 @@ fn notice_reader_saved_query_choice_reveals_covered_inspector_and_definition() {
             Message::QueryLoaded {
                 name: "synthetic-saved".into(),
                 source,
+                revision: saved_revision("/tmp/synthetic-saved.sql", "SELECT 77"),
                 result: Box::new(Ok(Some("SELECT 77".into()))),
             },
         );
@@ -16472,7 +16693,8 @@ fn motion_notice_settle_tracks_positive_outcomes_not_errors_and_respects_gates()
         Message::QuerySaved {
             name: "query".into(),
             source,
-            result: Box::new(Ok("query.sql".into())),
+            request: 0,
+            result: Box::new(Ok(saved_query_receipt("query.sql", "SELECT 1;\n"))),
         },
     );
     assert!(model.motion().notice_settle().is_some());
@@ -16483,6 +16705,7 @@ fn motion_notice_settle_tracks_positive_outcomes_not_errors_and_respects_gates()
         Message::QuerySaved {
             name: "query".into(),
             source,
+            request: 0,
             result: Box::new(Err(Diagnostic::new(
                 DiagnosticKind::Query,
                 "permission denied",

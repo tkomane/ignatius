@@ -83,8 +83,12 @@ chrono = { version = "0.4.42", default-features = false, features = ["std", "clo
 # Native atomic export publication without replacement.
 rustix = { version = "1.1.6", features = ["fs"] }
 
-[target.'cfg(windows)'.dependencies]
-# TempPath uses a native no-replace move on Windows.
+[target.'cfg(all(windows, target_pointer_width = "64"))'.dependencies]
+# Windows no-replace move that preserves the source file's attributes.
+renamore = { version = "0.3.2", features = ["always-supported"] }
+
+[target.'cfg(all(windows, not(target_pointer_width = "64")))'.dependencies]
+# Keep the existing backend for architectures outside the supported Windows build.
 tempfile = "3.27.0"
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]

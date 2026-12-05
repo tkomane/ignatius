@@ -84,3 +84,69 @@ fn missing_parent_is_a_failure_without_creating_a_destination() {
     assert!(write_atomic(&path, b"state").is_err());
     assert!(!path.exists());
 }
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+#[test]
+fn exclusive_moves_keep_read_only_source_attributes_and_competing_bytes() {
+    use std::os::windows::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("original");
+    let occupied = root.path().join("occupied");
+    let vacant = root.path().join("vacant");
+    fs::write(&source, b"original bytes").unwrap();
+    fs::write(&occupied, b"competing bytes").unwrap();
+    let original_permissions = fs::metadata(&source).unwrap().permissions();
+    let mut readonly = original_permissions.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&source, readonly).unwrap();
+    let source_attributes = fs::metadata(&source).unwrap().file_attributes();
+    let occupied_attributes = fs::metadata(&occupied).unwrap().file_attributes();
+
+    assert!(rename_noreplace(&source, &occupied).is_err());
+    assert_eq!(fs::read(&source).unwrap(), b"original bytes");
+    assert_eq!(
+        fs::metadata(&source).unwrap().file_attributes(),
+        source_attributes
+    );
+    assert_eq!(fs::read(&occupied).unwrap(), b"competing bytes");
+    assert_eq!(
+        fs::metadata(&occupied).unwrap().file_attributes(),
+        occupied_attributes
+    );
+
+    rename_noreplace(&source, &vacant).unwrap();
+    assert!(!source.exists());
+    assert_eq!(fs::read(&vacant).unwrap(), b"original bytes");
+    let moved_attributes = fs::metadata(&vacant).unwrap().file_attributes();
+    fs::set_permissions(&vacant, original_permissions).unwrap();
+    assert_eq!(moved_attributes, source_attributes);
+}
+
+#[cfg(windows)]
+#[test]
+fn exclusive_moves_reject_nul_in_either_path_before_touching_files() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("original");
+    let destination = root.path().join("vacant");
+    fs::write(&source, b"original bytes").unwrap();
+    let with_nul = |path: &Path| {
+        let mut invalid = path.as_os_str().to_owned();
+        invalid.push("\0truncated");
+        invalid
+    };
+    let invalid_source = with_nul(&source);
+    let invalid_destination = with_nul(&destination);
+
+    for (from, to) in [
+        (Path::new(&invalid_source), destination.as_path()),
+        (source.as_path(), Path::new(&invalid_destination)),
+    ] {
+        assert_eq!(
+            rename_noreplace(from, to).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+        );
+        assert_eq!(fs::read(&source).unwrap(), b"original bytes");
+        assert!(!destination.exists());
+    }
+}

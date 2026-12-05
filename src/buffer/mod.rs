@@ -93,6 +93,8 @@ pub struct EditorBuffer {
     pub file_path: Option<PathBuf>,
     /// Last saved-query library name associated with this tab.
     pub saved_query_name: Option<String>,
+    /// The exact library file last read or written by this tab.
+    pub(crate) saved_query_revision: Option<crate::queries::SavedQueryRevision>,
     /// Whether this buffer is pinned against accidental closure.
     pub pinned: bool,
 }
@@ -112,6 +114,7 @@ impl EditorBuffer {
             editor,
             file_path: None,
             saved_query_name: None,
+            saved_query_revision: None,
             pinned: false,
         }
     }

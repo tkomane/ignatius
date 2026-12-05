@@ -52,10 +52,12 @@ fn palette_row_layout(
 ) -> (Rect, Vec<String>, usize, usize) {
     let box_area = palette_box(palette, presentation, area);
     let inner_h = usize::from(box_area.height.saturating_sub(2));
-    let confirm_removal = palette.purpose == Purpose::ConfirmSavedRemoval;
+    let saved_review = palette.purpose.is_saved_file_review();
     let mut notes = match palette.purpose {
-        Purpose::ConfirmSavedRemoval => saved_removal_lines(palette, box_area)
-            .unwrap_or_else(|| vec!["Resize to see the full filename".into()]),
+        Purpose::ConfirmSavedRemoval | Purpose::ConfirmSavedReplacement => {
+            saved_file_review_lines(palette, box_area)
+                .unwrap_or_else(|| vec!["Resize to see the full filename".into()])
+        }
         // Keep the preview row in the same place while selection and filtering change.
         Purpose::PreparePsql => vec![String::new()],
         _ => palette
@@ -66,7 +68,7 @@ fn palette_row_layout(
     };
     let standing = standing_rows(palette.purpose);
     // The confirmation reserves one input row and both action rows.
-    let avail_for_notes = inner_h.saturating_sub(if confirm_removal { 3 } else { 2 });
+    let avail_for_notes = inner_h.saturating_sub(if saved_review { 3 } else { 2 });
     if palette.purpose == Purpose::Commands {
         // Keep the filter, a match and the standing rail. A context row can
         // carry a second shortcut when two complete pairs need separate rows.
@@ -85,19 +87,21 @@ fn palette_row_layout(
     (box_area, notes, effective_standing, visible)
 }
 
-fn saved_removal_lines(palette: &Palette, box_area: Rect) -> Option<Vec<String>> {
+fn saved_file_review_lines(palette: &Palette, box_area: Rect) -> Option<Vec<String>> {
     let name = palette.context_note.as_deref()?;
     let lines = wrap_review_text(name, usize::from(box_area.width.saturating_sub(3)));
     (!lines.is_empty() && lines.len() <= usize::from(box_area.height.saturating_sub(5)))
         .then_some(lines)
 }
 
-pub(crate) fn saved_removal_visible(
+pub(crate) fn saved_file_review_visible(
     palette: &Palette,
     presentation: &Presentation,
     area: Rect,
 ) -> bool {
-    saved_removal_lines(palette, palette_box(palette, presentation, area)).is_some()
+    layout_mode(area) != LayoutMode::TooSmall
+        && palette.purpose.is_saved_file_review()
+        && saved_file_review_lines(palette, palette_box(palette, presentation, area)).is_some()
 }
 
 pub(crate) fn palette_box(palette: &Palette, presentation: &Presentation, area: Rect) -> Rect {
@@ -109,7 +113,7 @@ pub(crate) fn palette_box(palette: &Palette, presentation: &Presentation, area: 
 }
 
 fn dismiss_control(purpose: Purpose, frame: Rect) -> Option<(Rect, &'static str)> {
-    if purpose == Purpose::ConfirmSavedRemoval {
+    if purpose.is_saved_file_review() {
         return None;
     }
     let (label, width) = if purpose == Purpose::RemovePsql {
@@ -132,9 +136,9 @@ fn prepare_arguments_button(frame: Rect) -> Rect {
     Rect::new(frame.right() - 1 - width, frame.bottom() - 2, width, 1)
 }
 
-fn saved_removal_close_strip(purpose: Purpose, frame: Rect, area: Rect) -> Option<Rect> {
-    (purpose == Purpose::ConfirmSavedRemoval
-        && frame.bottom() == area.bottom()
+fn saved_file_close_strip(purpose: Purpose, frame: Rect, area: Rect) -> Option<Rect> {
+    (purpose.is_saved_file_review()
+        && (frame.bottom() == area.bottom() || purpose == Purpose::ConfirmSavedReplacement)
         && frame.height > 0
         && frame.width > 2)
         .then(|| Rect::new(frame.x + 1, frame.bottom() - 1, frame.width - 2, 1))
@@ -143,7 +147,7 @@ fn saved_removal_close_strip(purpose: Purpose, frame: Rect, area: Rect) -> Optio
 fn palette_bounds(palette: &Palette, presentation: &Presentation, area: Rect) -> Rect {
     let minimum = if matches!(
         palette.purpose,
-        Purpose::ConfirmSavedRemoval | Purpose::RemovePsql
+        Purpose::ConfirmSavedRemoval | Purpose::ConfirmSavedReplacement | Purpose::RemovePsql
     ) {
         crate::ui::USABLE_ROWS
     } else {
@@ -316,7 +320,7 @@ pub(crate) fn hit_region(
         model.mouse_enabled
             && dismiss_control(palette.purpose, frame)
                 .map(|(control, _)| control)
-                .or_else(|| saved_removal_close_strip(palette.purpose, frame, area))
+                .or_else(|| saved_file_close_strip(palette.purpose, frame, area))
                 .is_some_and(|control| super::in_rect(control, column, row))
     };
     if palette.purpose == Purpose::RemovePsql {
@@ -382,10 +386,30 @@ pub(crate) fn hit_region(
         return None;
     }
     let index = offset.saturating_add(position);
-    if index >= matches.len() {
+    let entry = matches.get(index)?;
+    if replacement_blocked(entry, palette, model, presentation, area).is_some() {
         return None;
     }
     Some(Region::OverlayItem { index })
+}
+
+fn replacement_blocked(
+    entry: &PaletteEntry,
+    palette: &Palette,
+    model: &Model,
+    presentation: &Presentation,
+    area: Rect,
+) -> Option<&'static str> {
+    let PaletteCommand::ReplaceSavedQuery { source, .. } = &entry.command else {
+        return None;
+    };
+    if *source != model.editor_submission(None) {
+        Some("Editor changed. Reopen Save.")
+    } else if !saved_file_review_visible(palette, presentation, area) {
+        Some("Resize to enable Replace")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -429,6 +453,7 @@ const fn purpose_icon(purpose: crate::app::palette::Purpose) -> Icon {
         Purpose::SavedQueries
         | Purpose::RemoveSavedQueries
         | Purpose::ConfirmSavedRemoval
+        | Purpose::ConfirmSavedReplacement
         | Purpose::PreparePsql
         | Purpose::RemovePsql => Icon::Editor,
         Purpose::ResultControls | Purpose::ResultColumns | Purpose::ExportFormats => Icon::Rows,
@@ -1011,8 +1036,8 @@ pub(crate) fn render_palette(
     let unicode = !presentation.glyphs.is_ascii();
     let (palette_area, mut note_lines, effective_standing, visible) =
         palette_row_layout(palette, presentation, area);
-    let saved_close = saved_removal_close_strip(palette.purpose, palette_area, area);
-    let clear_area = if saved_close.is_some() {
+    let saved_close = saved_file_close_strip(palette.purpose, palette_area, area);
+    let clear_area = if saved_close.is_some() && palette_area.bottom() == area.bottom() {
         // The full-height review hides the workbench. Clear the exposed margins too.
         area
     } else {
@@ -1030,7 +1055,7 @@ pub(crate) fn render_palette(
         !matches.is_empty(),
     );
     if let Some(strip) = saved_close {
-        render_saved_removal_close(strip, model.mouse_enabled, keymap, theme, buf);
+        render_saved_file_close(strip, model.mouse_enabled, keymap, theme, buf);
     }
 
     let mut inner = Rect {
@@ -1057,8 +1082,14 @@ pub(crate) fn render_palette(
     let saved_action_key = if saved_close.is_some() {
         let label = selected.and_then(|entry| match &entry.command {
             PaletteCommand::KeepSavedQuery => Some("Keep"),
+            PaletteCommand::EditSavedQueryName { .. } => Some("Edit name"),
+            PaletteCommand::ReplaceSavedQuery { .. }
+                if replacement_blocked(entry, palette, model, presentation, area).is_none() =>
+            {
+                Some("Replace")
+            }
             PaletteCommand::RemoveSavedQuery { .. }
-                if saved_removal_visible(palette, presentation, area) =>
+                if saved_file_review_visible(palette, presentation, area) =>
             {
                 // The action carries the recovery destination when the
                 // exact filename takes the standing note's rows.
@@ -1124,9 +1155,13 @@ pub(crate) fn render_palette(
         None
     };
     let match_key = saved_action_key.or(prepare_match_key);
+    let compact_labels = compact_open || palette.purpose == Purpose::ConfirmSavedReplacement;
     let highlight_query = palette.highlight_query();
     let match_line = |index: usize, entry: &PaletteEntry, detail: &str, width: usize| {
         let selected = index == palette.selected;
+        if let Some(reason) = replacement_blocked(entry, palette, model, presentation, area) {
+            return Line::styled(format!(" {reason}"), theme.style(Token::Warning));
+        }
         if selected
             && let Some(key_line) = &match_key
             && key_line.width() <= width
@@ -1139,7 +1174,7 @@ pub(crate) fn render_palette(
             selected,
             detail,
             width,
-            compact_open,
+            compact_labels,
             unicode,
             theme,
         )
@@ -1158,13 +1193,14 @@ pub(crate) fn render_palette(
             .collect()
     };
 
-    render_spotlight_input(
-        palette,
-        matches.len(),
-        presentation,
-        Rect::new(inner.x, inner.y, inner.width, 1),
-        buf,
-    );
+    let input_row = Rect::new(inner.x, inner.y, inner.width, 1);
+    if palette.purpose == Purpose::ConfirmSavedReplacement {
+        Paragraph::new(" This file already exists.")
+            .style(theme.style(Token::Text))
+            .render(input_row, buf);
+    } else {
+        render_spotlight_input(palette, matches.len(), presentation, input_row, buf);
+    }
 
     if !show_preview {
         let body_area = Rect::new(
@@ -1515,7 +1551,7 @@ fn render_prepare_close(frame: Rect, keymap: &Keymap, theme: &Theme, buf: &mut B
         .render(strip, buf);
 }
 
-fn render_saved_removal_close(
+fn render_saved_file_close(
     strip: Rect,
     mouse_enabled: bool,
     keymap: &Keymap,
