@@ -969,8 +969,12 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::OpenQuery => "a saved query to open".to_owned(),
         Action::RemoveSavedQuery => "a saved query to remove".to_owned(),
         Action::PreparePsqlCommand => "an available command picker".to_owned(),
-        Action::EditPsqlArguments => "a psql directive with an editable argument".to_owned(),
-        Action::RemovePsqlCommand => crate::app::palette::PSQL_REMOVAL_UNAVAILABLE.to_owned(),
+        Action::EditPsqlArguments => crate::app::palette::ambiguous_watch_notice(model)
+            .unwrap_or("a psql directive with an editable argument")
+            .to_owned(),
+        Action::RemovePsqlCommand => crate::app::palette::ambiguous_watch_notice(model)
+            .unwrap_or(crate::app::palette::PSQL_REMOVAL_UNAVAILABLE)
+            .to_owned(),
         Action::ShowDefinition | Action::ShowDependencies => {
             "a selected object in the tree".to_owned()
         }

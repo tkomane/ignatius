@@ -86,10 +86,10 @@ pub(crate) fn watch_start(input: &str) -> Option<usize> {
     if trimmed.starts_with('\\') {
         return is_watch_prefix(trimmed.trim_end()).then_some(input.len() - trimmed.len());
     }
-    find_trailing_watch(input).map(|watch| watch.start)
+    find_trailing_watch(input).map(|watch| watch.candidate.start)
 }
 
-/// Whether an isolated SQL fragment contains a watch token, even before more SQL.
+/// Whether a draft contains an unprotected watch token, even before more SQL.
 pub(crate) fn contains_watch_directive(input: &str) -> bool {
     last_watch_candidate(input.trim()).is_some()
 }
@@ -109,7 +109,7 @@ pub fn parse_input(input: &str) -> Option<Result<MetaCommand, Diagnostic>> {
         return Some(parse_standalone(trimmed));
     }
     if let Some(watch) = find_trailing_watch(input) {
-        let prefix = input[..watch.start].trim();
+        let prefix = input[..watch.candidate.start].trim();
         let companion_sql = (!strip_comments(prefix).trim().is_empty()).then(|| prefix.to_owned());
         return Some(parse_watch_line(watch.line, companion_sql));
     }
@@ -323,40 +323,70 @@ pub(crate) fn removable_command_span(input: &str) -> Option<Range<usize>> {
     if !input.contains('\\') {
         return None;
     }
-    let parsed = parse_input(input)?;
-    let (span, has_earlier_watch) = directive_location(input)?;
-    if parsed.is_ok() {
-        return Some(span);
+    let location = directive_location(input)?;
+    if location.has_ambiguous_watch() {
+        return None;
     }
-    if has_earlier_watch {
+    if parse_input(input)?.is_ok() {
+        return Some(location.span);
+    }
+    if location.watch.is_some_and(|watch| watch.has_earlier_watch) {
         return None;
     }
     editable_argument(input)?.validation_error()?;
-    Some(span)
+    Some(location.span)
+}
+
+/// Whether the guided target has another live watch token on the same line.
+pub(crate) fn has_ambiguous_watch_target(input: &str) -> bool {
+    directive_location(input).is_some_and(|location| location.has_ambiguous_watch())
 }
 
 /// Locates the standalone command or SQL-aware trailing watch before validation.
 fn directive_span(input: &str) -> Option<Range<usize>> {
-    directive_location(input).map(|(span, _)| span)
+    let location = directive_location(input)?;
+    (!location.has_ambiguous_watch()).then_some(location.span)
 }
 
-fn directive_location(input: &str) -> Option<(Range<usize>, bool)> {
+struct DirectiveLocation {
+    span: Range<usize>,
+    watch: Option<WatchCandidate>,
+}
+
+impl DirectiveLocation {
+    fn has_ambiguous_watch(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|watch| watch.has_earlier_on_line)
+    }
+}
+
+fn directive_location(input: &str) -> Option<DirectiveLocation> {
     let trimmed = input.trim_start();
     if trimmed.starts_with('\\') {
-        return Some((input.len() - trimmed.len()..input.trim_end().len(), false));
+        let watch = if is_watch_prefix(trimmed.trim_end()) {
+            find_trailing_watch(input).map(|watch| watch.candidate)
+        } else {
+            None
+        };
+        return Some(DirectiveLocation {
+            span: input.len() - trimmed.len()..input.trim_end().len(),
+            watch,
+        });
     }
     let watch = find_trailing_watch(input)?;
-    Some((
-        watch.start..watch.start + watch.line.len(),
-        watch.has_earlier_watch,
-    ))
+    let start = watch.candidate.start;
+    Some(DirectiveLocation {
+        span: start..start + watch.line.len(),
+        watch: Some(watch.candidate),
+    })
 }
 
 /// Suffix that appends a watch to a single read-classified editor statement without parameters.
 /// The resulting text has to parse with the original SQL as its companion.
 #[must_use]
 pub fn watch_suffix(sql: &str) -> Option<&'static str> {
-    if contains_metacommand(sql) {
+    if sql.trim_start().starts_with('\\') || contains_watch_directive(sql) {
         return None;
     }
     let statements = crate::query::split(sql);
@@ -849,21 +879,25 @@ fn parse_toggle_arg(cmd: &str, args: &[PatternArg]) -> Result<Option<bool>, Diag
     }
 }
 
-struct TrailingWatch<'a> {
+struct WatchCandidate {
     start: usize,
-    line: &'a str,
     has_earlier_watch: bool,
+    has_earlier_on_line: bool,
 }
 
-/// Last unprotected watch token and whether another watch token preceded it.
-fn last_watch_candidate(input: &str) -> Option<(usize, bool)> {
+struct TrailingWatch<'a> {
+    candidate: WatchCandidate,
+    line: &'a str,
+}
+
+/// Last unprotected watch token and whether it follows another on this or a prior line.
+fn last_watch_candidate(input: &str) -> Option<WatchCandidate> {
     if !input.contains('\\') {
         return None;
     }
     let bytes = input.as_bytes();
     let mut i = 0usize;
-    let mut last_watch_candidate = None;
-    let mut has_earlier_watch = false;
+    let mut candidate: Option<WatchCandidate> = None;
 
     while i < bytes.len() {
         match bytes[i] {
@@ -879,7 +913,15 @@ fn last_watch_candidate(input: &str) -> Option<(usize, bool)> {
                 let at_boundary =
                     i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r' | b';');
                 if at_boundary && is_watch_prefix(&input[i..]) {
-                    has_earlier_watch = last_watch_candidate.replace(i).is_some();
+                    // Both LF and CRLF start a new physical line at LF.
+                    let has_earlier_on_line = candidate
+                        .as_ref()
+                        .is_some_and(|previous| !bytes[previous.start..i].contains(&b'\n'));
+                    candidate = Some(WatchCandidate {
+                        start: i,
+                        has_earlier_watch: candidate.is_some(),
+                        has_earlier_on_line,
+                    });
                 }
                 i += 1;
             }
@@ -888,12 +930,12 @@ fn last_watch_candidate(input: &str) -> Option<(usize, bool)> {
         }
     }
 
-    last_watch_candidate.map(|start| (start, has_earlier_watch))
+    candidate
 }
 
 fn find_trailing_watch(input: &str) -> Option<TrailingWatch<'_>> {
-    let (pos, has_earlier_watch) = last_watch_candidate(input)?;
-    let tail = &input[pos..];
+    let candidate = last_watch_candidate(input)?;
+    let tail = &input[candidate.start..];
     let (first_line, after_line) = match tail.split_once('\n') {
         Some((line, rest)) => (line.trim_end_matches('\r').trim_end(), rest.trim()),
         None => (tail.trim_end(), ""),
@@ -902,9 +944,8 @@ fn find_trailing_watch(input: &str) -> Option<TrailingWatch<'_>> {
         return None;
     }
     Some(TrailingWatch {
-        start: pos,
+        candidate,
         line: first_line,
-        has_earlier_watch,
     })
 }
 

@@ -168,6 +168,9 @@
 - [x] T058 Explain the existing 64-name limit before staging a wide INSERT.
   Verify the 64/65 boundary, generated omissions, visible compact guidance,
   direct binding and unchanged editor state.
+- [x] T059 Guide Prepare, Edit arguments and Remove for existing watches.
+  Verify unavailable append, the standalone destination, same-line target
+  refusal, direct guidance, exact draft and caret, and lexical controls.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -218,3 +221,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Catalogue SQL verification](../../docs/status.md#preserve-exact-catalogue-sql-in-the-editor-076-t056---5-december-2026)
 [Generated INSERT verification](../../docs/status.md#generate-insert-templates-with-server-defaults-076-t057---5-december-2026)
 [Wide INSERT verification](../../docs/status.md#explain-the-wide-insert-limit-before-staging-076-t058---5-december-2026)
+[Guided watch verification](../../docs/status.md#guide-watch-edits-for-existing-directives-076-t059---5-december-2026)

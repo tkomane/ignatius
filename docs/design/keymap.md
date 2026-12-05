@@ -429,8 +429,9 @@ Click a row to select it. Check the exact command and destination above the
 matches, then press the displayed **Stage** key or double-click the row. A
 standalone command uses the current empty scratch tab or a new scratch tab.
 The preview tells you when you need to close a tab. For a compatible read
-statement without named parameters, searching for `\watch` puts **Append
-to editor SQL** first. The standalone choice repeats the last query.
+statement without named parameters or an existing watch directive, searching
+for `\watch` puts **Append to editor SQL** first. The standalone choice
+repeats the last query.
 With the caret on a trailing `\watch`, **Run Statement** watches the
 preceding SQL statement. With the caret on SQL, it executes the selected
 statement once. **Run the whole buffer** watches all SQL before the directive.
@@ -460,8 +461,10 @@ buttons. Apply updates the draft as one undoable edit. Run uses the ordinary
 editor action.
 **Remove psql command** previews a standalone directive or trailing `\watch`.
 A directive with one recoverable invalid argument can also be reviewed.
-When the row shows **No psql command to remove**, Enter and double-click keep
-the search open and **Close** remains available. Use the arrow keys, page keys
+When the row shows **No psql command to remove**, Enter and double-click
+keep the search open and **Close** remains available. The same controls apply
+when **Remove psql command** or **Edit psql arguments** shows guidance for
+repeated `\watch` tokens on one line. Use the arrow keys, page keys
 or mouse wheel to reach the end of a long review. Press the displayed
 **Remove command** key or double-click the row. Use the displayed **Keep** key
 or click **Keep** to close the review with the directive in place.

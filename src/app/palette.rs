@@ -18,14 +18,25 @@ use crate::query::value::sanitize_for_display;
 use std::path::PathBuf;
 
 pub(crate) const PSQL_REMOVAL_UNAVAILABLE: &str = "No psql command to remove";
+pub(crate) const PSQL_WATCH_AMBIGUOUS: &str = r"Repeated \watch. Edit the line.";
+
+pub(crate) fn ambiguous_watch_notice(model: &Model) -> Option<&'static str> {
+    crate::metacommand::has_ambiguous_watch_target(model.editor.text())
+        .then_some(PSQL_WATCH_AMBIGUOUS)
+}
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
     /// Perform an action, exactly as a key binding would.
     Run(Action),
-    /// Explain why the editor has no psql directive to review.
-    UnavailablePsqlRemoval,
+    /// Explain why a guided psql edit is unavailable.
+    UnavailablePsqlEdit {
+        /// Command being explained.
+        action: Action,
+        /// Guidance shown while the row is selected.
+        reason: &'static str,
+    },
     /// Explain why the selected relation needs too many values for an INSERT template.
     UnavailableInsertTemplate(String),
     /// Switch directly to a built-in theme for this session.
@@ -89,7 +100,7 @@ impl PaletteCommand {
     /// A status message for a row that cannot be activated.
     pub(crate) fn unavailable_reason(&self) -> Option<&str> {
         match self {
-            Self::UnavailablePsqlRemoval => Some(PSQL_REMOVAL_UNAVAILABLE),
+            Self::UnavailablePsqlEdit { reason, .. } => Some(reason),
             Self::UnavailableInsertTemplate(reason) => Some(reason),
             _ => None,
         }

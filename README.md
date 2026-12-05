@@ -168,7 +168,9 @@ it. Browse with the arrow keys or mouse wheel. The picker shows the exact
 selected command, its destination, and the **Stage** key when the edit is
 available. An exact command such as `\dt` ranks ahead of similar commands.
 Press the displayed key or double-click a row to stage it. Choose **Append to
-editor SQL** to add `\watch` to a read statement without named parameters.
+editor SQL** to add `\watch` to a parameter-free read statement. If the
+draft already contains a watch directive, Prepare offers the standalone
+command in a separate tab.
 Standalone `\watch` repeats the last query. Run a named-parameter query
 by itself to enter values for one execution.
 With the caret on a trailing `\watch`, Run Statement watches the SQL
@@ -190,7 +192,9 @@ PostgreSQL connection.
 **Remove psql command** previews a directive or trailing `\watch`, including
 one with a single invalid argument the argument editor can recover.
 For a draft without a removable directive, the palette keeps the search
-open and shows **No psql command to remove**.
+open and shows **No psql command to remove**. If a directive has repeated
+`\watch` tokens on the same line, both **Edit psql arguments** and **Remove
+psql command** ask you to edit the line and keep the draft in place.
 Scroll to the end of a long review to see the **Remove command** key.
 Use the displayed **Keep** key or click **Keep** to leave the directive in
 place. The edit keeps the caret with the remaining SQL, and **Undo** in the

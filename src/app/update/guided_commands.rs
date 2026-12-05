@@ -4,6 +4,7 @@ use super::{edit_editor, quit, sync_editor_after_buffer_change};
 use crate::app::model::{Focus, Model, NamePrompt, NamePurpose, SubmissionSource};
 use crate::app::palette::{
     Palette, PaletteCommand, PaletteEntry, PsqlEdit, PsqlEditBlock, PsqlScratchTarget, Purpose,
+    ambiguous_watch_notice,
 };
 use crate::app::{Action, Effect};
 use crate::buffer::MAX_EDITOR_BUFFERS;
@@ -50,8 +51,11 @@ pub(super) fn prepare(model: &mut Model) {
 
 pub(super) fn review_removal(model: &mut Model) {
     let Some(span) = removable_command_span(model.editor.text()) else {
-        model.buffer_notice =
-            Some("The editor has no standalone psql command or trailing watch.".to_owned());
+        model.buffer_notice = Some(
+            ambiguous_watch_notice(model)
+                .unwrap_or("The editor has no standalone psql command or trailing watch.")
+                .to_owned(),
+        );
         return;
     };
     let directive = &model.editor.text()[span.clone()];
@@ -75,7 +79,11 @@ pub(super) fn open_arguments(model: &mut Model) {
         return;
     }
     let Some(argument) = editable_argument(model.editor.text()) else {
-        model.buffer_notice = Some("No editable psql argument in the draft.".to_owned());
+        model.buffer_notice = Some(
+            ambiguous_watch_notice(model)
+                .unwrap_or("No editable psql argument in the draft.")
+                .to_owned(),
+        );
         return;
     };
     model.name_prompt = Some(NamePrompt::for_psql_argument(
