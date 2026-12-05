@@ -156,6 +156,12 @@
   retained-result refresh keeps its previous snapshot and reports the unknown
   outcome without retrying. A local oversized-cell refusal advises verifying
   write effects before attempting another execution.
+- Run the interrupted-batch terminal journey in the Linux PostgreSQL
+  Unix-socket CI job. Start execution at 40x8 and end the verified test
+  backend while statement two waits. Check all three compact status messages,
+  the first statement's computed value in Results and SQLSTATE `57P01`
+  in expanded diagnostics. Ctrl+Q restores the terminal and leaves the
+  fixture file intact.
 - At 40x8, show a retained value under the column names where there is room
   after the retention warning and active notice. Defer optional grid spacing
   and metadata before losing the data row. Use the visible rows for keyboard

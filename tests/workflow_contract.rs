@@ -794,6 +794,8 @@ fn shared_ci_runs_the_complete_declared_coverage() {
     for expected in [
         "IGNATIUS_TEST_PG_SOCKET_URI=\"host='$IGNATIUS_SOCKET_DIR'",
         "cargo test --locked --test postgres_socket_integration",
+        "cargo test --locked --test guided_commands_contract",
+        "compact_connection_loss::compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss -- --exact --nocapture",
         "Start the socket fixture",
         "pg_isready -h 127.0.0.1",
     ] {

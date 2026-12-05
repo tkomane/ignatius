@@ -371,12 +371,14 @@ jobs:
             docker logs "$container"
             exit 1
           fi
-      - name: Unix socket connection contract
+      - name: Unix socket connection and compact terminal loss contracts
         shell: bash
         run: |
           set -euo pipefail
-          IGNATIUS_TEST_PG_SOCKET_URI="host='$IGNATIUS_SOCKET_DIR' port=5432 user=ignatius_test dbname=ignatius_demo password=not-a-real-password-disposable-container sslmode=disable" \
-            cargo test --locked --test postgres_socket_integration
+          export IGNATIUS_TEST_PG_SOCKET_URI="host='$IGNATIUS_SOCKET_DIR' port=5432 user=ignatius_test dbname=ignatius_demo password=not-a-real-password-disposable-container sslmode=disable"
+          cargo test --locked --test postgres_socket_integration
+          cargo test --locked --test guided_commands_contract \
+            compact_connection_loss::compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss -- --exact --nocapture
       - name: Show socket fixture diagnostics after a failure
         if: failure()
         shell: bash
