@@ -61,3 +61,10 @@ clean quit. [Wave 79](../../docs/status.md#wave-79---recover-cleared-file-backed
   Redo, a second crash, and the same headless warning and status count.
 
 [Truncated draft recovery results](../../docs/status.md#keep-the-missing-tail-warning-after-recovery-043-t017---5-december-2026)
+
+- [x] T018 Give one workbench ownership of the existing recovery slot until
+  exit, warn an editable secondary, guard headless discard and keep the
+  pending decision after a failed interactive discard. Verify exact draft
+  preservation, release and retry with isolated processes.
+
+[Recovery slot verification](../../docs/status.md#protect-the-crash-recovery-slot-043-t018---5-december-2026)

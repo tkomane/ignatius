@@ -6782,7 +6782,7 @@ pub enum RecoveryAction {
         #[arg(short = 'f', long, value_enum, default_value = "sql")]
         format: CliRecoveryRestoreFormat,
     },
-    /// Delete the recovery journal.
+    /// Delete the recovery journal when no workbench is using the slot.
     Discard,
 }
 
@@ -6950,12 +6950,12 @@ fn run_recovery(
                     if emitted {
                         writeln!(
                             err,
-                            "Recovered SQL was written to standard output. The journal is still on disk;"
+                            "Recovered SQL was written to standard output. The journal is still on disk."
                         )
                         .map_err(io_diagnostic)?;
                         writeln!(
                             err,
-                            "run `ignatius recovery discard` after saving what you need."
+                            "After saving what you need and closing any workbench using this data directory, run `ignatius recovery discard`."
                         )
                         .map_err(io_diagnostic)?;
                     } else {
@@ -6970,11 +6970,7 @@ fn run_recovery(
             }
         }
         RecoveryAction::Discard => {
-            let existed = recovery_dir
-                .join(crate::recovery::RECOVERY_FILE_NAME)
-                .exists();
-            crate::recovery::RecoveryJournal::discard(&recovery_dir)?;
-            if existed {
+            if crate::recovery::discard_idle_journal(&recovery_dir)? {
                 writeln!(out, "Discarded the session recovery journal.").map_err(io_diagnostic)?;
             } else {
                 writeln!(out, "No session recovery journal to discard.").map_err(io_diagnostic)?;

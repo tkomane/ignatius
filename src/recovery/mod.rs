@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub mod session;
 
-pub use session::RecoverySession;
+pub use session::{RecoverySession, RecoveryStartup};
 
 /// Current schema version for session recovery serialization.
 pub const RECOVERY_SCHEMA_VERSION: u32 = 1;
@@ -273,26 +273,15 @@ impl RecoveryJournal {
     /// only then does a rename publish them. A crash mid-write leaves the prior
     /// journal intact.
     pub fn save_to_disk(&self, recovery_dir: &Path) -> Result<PathBuf, Diagnostic> {
+        create_recovery_dir(recovery_dir)?;
+        let slot = RecoverySlot::claim_idle(recovery_dir)?;
+        self.save_owned(&slot)
+    }
+
+    fn save_owned(&self, slot: &RecoverySlot) -> Result<PathBuf, Diagnostic> {
         use std::io::Write as _;
 
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt as _;
-            builder.mode(0o700);
-        }
-        builder.create(recovery_dir).map_err(|e| {
-            Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "failed to create recovery directory {}: {e}",
-                    recovery_dir.display()
-                ),
-                "saving recovery journal",
-            )
-        })?;
-
+        let recovery_dir = &slot.dir;
         let file_path = recovery_dir.join(RECOVERY_FILE_NAME);
 
         let json = serde_json::to_string_pretty(self).map_err(|e| {
@@ -381,43 +370,37 @@ impl RecoveryJournal {
     /// Loads the session journal from `<recovery_dir>/session_journal.json` if it exists.
     pub fn load_from_disk(recovery_dir: &Path) -> Result<Option<Self>, Diagnostic> {
         let file_path = recovery_dir.join(RECOVERY_FILE_NAME);
-        let metadata = match std::fs::metadata(&file_path) {
-            Ok(metadata) => metadata,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    format!(
-                        "failed to inspect recovery journal {}: {e}",
-                        file_path.display()
-                    ),
-                    "loading recovery journal",
-                ));
-            }
-        };
-        if metadata.len() > MAX_JOURNAL_BYTES {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "recovery journal is {} bytes, above the {MAX_JOURNAL_BYTES}-byte bound",
-                    metadata.len()
-                ),
-                "loading recovery journal",
-            )
-            .likely_cause("the journal was not written by this build or was damaged")
-            .next_action("run `ignatius recovery discard` to remove it"));
-        }
+        use std::io::Read as _;
 
-        let content = std::fs::read_to_string(&file_path).map_err(|e| {
+        let read_error = |error: std::io::Error| {
             Diagnostic::new(
                 DiagnosticKind::Usage,
                 format!(
-                    "failed to read recovery journal {}: {e}",
+                    "failed to read recovery journal {}: {error}",
                     file_path.display()
                 ),
                 "loading recovery journal",
             )
-        })?;
+        };
+        let file = match crate::platform::open_regular_file(&file_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(read_error(error)),
+        };
+        // A live workbench may replace the pathname while a headless reader
+        // is exporting. Inspect and read the same open checkpoint.
+        let metadata = file.metadata().map_err(read_error)?;
+        if metadata.len() > MAX_JOURNAL_BYTES {
+            return Err(oversized_journal(metadata.len()));
+        }
+
+        let mut content = String::new();
+        file.take(MAX_JOURNAL_BYTES + 1)
+            .read_to_string(&mut content)
+            .map_err(read_error)?;
+        if content.len() as u64 > MAX_JOURNAL_BYTES {
+            return Err(oversized_journal(content.len() as u64));
+        }
 
         let journal: Self = serde_json::from_str(&content).map_err(|e| {
             Diagnostic::new(
@@ -446,29 +429,143 @@ impl RecoveryJournal {
 
     /// Discards and deletes the recovery journal file from disk.
     pub fn discard(recovery_dir: &Path) -> Result<(), Diagnostic> {
-        let file_path = recovery_dir.join(RECOVERY_FILE_NAME);
-        match std::fs::remove_file(&file_path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "failed to remove recovery journal {}: {e}",
-                    file_path.display()
-                ),
-                "discarding recovery journal",
-            )),
+        discard_idle_journal(recovery_dir).map(|_| ())
+    }
+
+    /// Marks the journal clean while the recovery slot is idle.
+    pub fn mark_clean_exit(recovery_dir: &Path) -> Result<(), Diagnostic> {
+        if let Some(slot) = RecoverySlot::claim_existing(recovery_dir)?
+            && let Some(mut journal) = Self::load_from_disk(recovery_dir)?
+        {
+            journal.clean_exit = true;
+            journal.saved_at = chrono::Local::now().to_rfc3339();
+            journal.save_owned(&slot)?;
+        }
+        Ok(())
+    }
+}
+
+fn oversized_journal(size: u64) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!("recovery journal is {size} bytes, above the {MAX_JOURNAL_BYTES}-byte bound"),
+        "loading recovery journal",
+    )
+    .likely_cause("the journal was not written by this build or was damaged")
+    .next_action("run `ignatius recovery discard` to remove it")
+}
+
+fn create_recovery_dir(dir: &Path) -> Result<(), Diagnostic> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(|error| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "failed to create recovery directory {}: {error}",
+                dir.display()
+            ),
+            "opening the recovery slot",
+        )
+    })
+}
+
+const LOCK_FILE_NAME: &str = "session.lock";
+pub(crate) const DISCARD_OPERATION: &str = "discarding recovery journal";
+
+/// The lock is on a permanent sibling. The journal itself is replaced on
+/// every successful checkpoint and cannot carry a stable ownership lock.
+#[derive(Debug)]
+struct RecoverySlot {
+    dir: PathBuf,
+    lock: std::fs::File,
+}
+
+impl RecoverySlot {
+    fn try_claim(dir: &Path) -> Result<Option<Self>, Diagnostic> {
+        let path = dir.join(LOCK_FILE_NAME);
+        let file = match crate::platform::create_private_file(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Some filesystems require write access for an exclusive lock.
+                crate::platform::open_writable_regular_file(&path)
+            }
+            result => result,
+        }
+        .map_err(slot_error)?;
+
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self {
+                dir: dir.to_path_buf(),
+                lock: file,
+            })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(slot_error(error)),
         }
     }
 
-    /// Updates the journal on disk with `clean_exit: true`.
-    pub fn mark_clean_exit(recovery_dir: &Path) -> Result<(), Diagnostic> {
-        if let Some(mut journal) = Self::load_from_disk(recovery_dir)? {
-            journal.clean_exit = true;
-            journal.saved_at = chrono::Local::now().to_rfc3339();
-            journal.save_to_disk(recovery_dir)?;
+    fn claim_idle(dir: &Path) -> Result<Self, Diagnostic> {
+        Self::try_claim(dir)?.ok_or_else(|| {
+            Diagnostic::new(
+                DiagnosticKind::Config,
+                "session recovery slot is in use",
+                "claiming the recovery slot",
+            )
+            .next_action("close the other workbench and retry")
+        })
+    }
+
+    fn claim_existing(dir: &Path) -> Result<Option<Self>, Diagnostic> {
+        match std::fs::symlink_metadata(dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(slot_error(error)),
+            Ok(_) => Self::claim_idle(dir).map(Some),
         }
-        Ok(())
+    }
+
+    fn discard(&self) -> Result<bool, Diagnostic> {
+        let path = self.dir.join(RECOVERY_FILE_NAME);
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!(
+                    "failed to remove recovery journal {}: {error}",
+                    path.display()
+                ),
+                DISCARD_OPERATION,
+            )),
+        }
+    }
+}
+
+impl Drop for RecoverySlot {
+    fn drop(&mut self) {
+        // Release the claim even if an in-flight spawn briefly inherited a descriptor.
+        let _ = self.lock.unlock();
+    }
+}
+
+fn slot_error(error: std::io::Error) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Config,
+        format!("could not claim the session recovery slot: {error}"),
+        "opening the recovery slot",
+    )
+    .next_action("check the recovery directory and its session.lock file, then retry")
+}
+
+/// Removes a journal only while this process owns the otherwise idle slot.
+/// Returns whether a journal was removed. An absent recovery directory stays absent.
+pub fn discard_idle_journal(recovery_dir: &Path) -> Result<bool, Diagnostic> {
+    match RecoverySlot::claim_existing(recovery_dir)? {
+        Some(slot) => slot.discard(),
+        None => Ok(false),
     }
 }
 

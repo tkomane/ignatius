@@ -9,7 +9,8 @@ use std::path::Path;
 
 mod atomic;
 pub(crate) use atomic::{
-    create_private_file, open_regular_file, rename_noreplace, write_atomic, write_new_atomic,
+    create_private_file, open_regular_file, open_writable_regular_file, rename_noreplace,
+    write_atomic, write_new_atomic,
 };
 pub mod font;
 mod reviewed;

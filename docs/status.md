@@ -4,6 +4,28 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Protect the crash recovery slot (`043` T018) - 5 December 2026
+
+- Two owned macOS PTYs reproduced a lost checkpoint in `0236e0f`. A draft
+  in the second workbench replaced the first workbench's draft. A separate
+  clean Quit replaced the other workbench's dirty checkpoint with a clean
+  marker, so headless restore returned no draft.
+- The first enabled workbench now claims the existing recovery slot for its
+  lifetime. Another workbench can edit SQL and sees a warning to save its
+  drafts. Headless status and restore can read the checkpoint. Headless
+  discard requires an idle slot. A failed interactive discard keeps the
+  decision open for retry or restore.
+- The 70 focused library checks and all 14 recovery contracts passed.
+  Owned macOS 27.2.1 arm64 PTYs confirmed early and late contention, exact
+  checkpoint preservation, lock release after interruption, and discard
+  retry. A separate 40x8 inspection showed the warning and edited SQL together.
+  The `--no-history` control created no recovery directory.
+- The full locked verifier passed 2,973 tests across 56 suites with
+  PostgreSQL 18.7 over plain TCP, verified TLS and a native Unix socket.
+  All eight locked security gates passed. One guided INSERT PTY frame wait
+  failed on the first full run. The test passed five isolated retries, its
+  full contract suite and the full verifier rerun.
+
 ## Verify real resource and file-recovery paths (W10-014) - 5 December 2026
 
 - The standalone resource suite now uses the real configuration Save and Load

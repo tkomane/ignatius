@@ -72,8 +72,8 @@ fn code(output: &Output) -> i32 {
     output.status.code().expect("process exited normally")
 }
 
-/// Seeds the same shape a crashed interactive session would leave behind.
-fn seed_crashed_journal(root: &Path) -> RecoveryJournal {
+/// The same shape a crashed interactive session would leave behind.
+fn crashed_journal() -> RecoveryJournal {
     let mut manager = BufferManager::new();
     manager
         .active_buffer_mut()
@@ -89,7 +89,11 @@ fn seed_crashed_journal(root: &Path) -> RecoveryJournal {
     manager.active_buffer_mut().editor.insert(' ');
     manager.split_mode = EditorSplitMode::Vertical;
 
-    let journal = RecoveryJournal::from_buffers(&manager, "contract-session", false);
+    RecoveryJournal::from_buffers(&manager, "contract-session", false)
+}
+
+fn seed_crashed_journal(root: &Path) -> RecoveryJournal {
+    let journal = crashed_journal();
     journal
         .save_to_disk(&recovery_dir(root))
         .expect("seed journal");
@@ -207,6 +211,75 @@ fn discard_removes_the_journal_and_a_second_discard_is_harmless() {
         .expect("run recovery discard again");
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
     assert!(stdout(&output).contains("No session recovery journal"));
+}
+
+#[test]
+fn headless_discard_refuses_an_owned_slot_but_status_and_restore_can_read() {
+    let root = tempfile::tempdir().expect("private recovery state");
+    let seed = crashed_journal();
+    let journal_dir = recovery_dir(root.path());
+    std::fs::create_dir_all(&journal_dir).expect("private recovery directory");
+    let journal_path = journal_dir.join(RECOVERY_FILE_NAME);
+    let lock_path = journal_dir.join("session.lock");
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let lock = options
+        .open(&lock_path)
+        .expect("create the private lock file");
+    lock.try_lock()
+        .expect("hold the recovery slot in the parent");
+    let checkpoint = serde_json::to_vec_pretty(&seed).expect("serialize the exact checkpoint");
+    std::fs::write(&journal_path, &checkpoint).expect("publish the owned test journal");
+
+    let status = binary(root.path())
+        .args(["recovery", "status", "--format", "json"])
+        .output()
+        .expect("read status with the recovery slot held");
+    assert_eq!(code(&status), 0, "stderr: {}", stderr(&status));
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status JSON");
+    assert_eq!(report["present"], true);
+    assert_eq!(report["clean_exit"], false);
+    assert_eq!(report["session_id"], seed.session_id);
+    assert_eq!(report["unsaved_buffers"], 2);
+
+    let restore = binary(root.path())
+        .args(["recovery", "restore", "--format", "json"])
+        .output()
+        .expect("export with the recovery slot held");
+    assert_eq!(code(&restore), 0, "stderr: {}", stderr(&restore));
+    let restored: RecoveryJournal = serde_json::from_slice(&restore.stdout).expect("export JSON");
+    assert_eq!(restored, seed);
+
+    let discard = || {
+        binary(root.path())
+            .args(["recovery", "discard"])
+            .output()
+            .expect("run recovery discard")
+    };
+    let blocked = discard();
+    assert_eq!(code(&blocked), 3, "stderr: {}", stderr(&blocked));
+    assert!(stderr(&blocked).contains("session recovery slot is in use"));
+    assert_eq!(
+        std::fs::read(&journal_path).expect("read the preserved journal"),
+        checkpoint
+    );
+
+    lock.unlock().expect("release the recovery slot");
+    drop(lock);
+    let removed = discard();
+    assert_eq!(code(&removed), 0, "stderr: {}", stderr(&removed));
+    assert!(stdout(&removed).contains("Discarded"));
+    assert!(!journal_path.exists());
+    assert!(
+        std::fs::read(&lock_path)
+            .expect("persistent lock file")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -463,7 +536,7 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    fn wait_for_frame(&mut self, description: &str, ready: impl Fn(&str) -> bool) {
+    fn wait_for_frame(&mut self, description: &str, ready: impl Fn(&str) -> bool) -> String {
         let deadline = Instant::now() + PTY_STEP_LIMIT;
         loop {
             let transcript = self.transcript();
@@ -476,7 +549,7 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
                 "PTY exited before {description}: {frame}"
             );
             if ready(&frame) {
-                return;
+                return frame;
             }
             assert!(
                 Instant::now() < deadline,
@@ -486,13 +559,15 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
         }
     }
 
-    fn enter_checkpointed_draft(&mut self, journal_dir: &Path, draft: &str) {
+    fn wait_for_initial_editor(&mut self) -> String {
         self.wait_for_frame("the initial editor", |frame| {
             frame.contains("Connection failed")
                 && frame.contains("Editor")
                 && frame.contains("SELECT current_database()")
-        });
+        })
+    }
 
+    fn replace_draft(&mut self, draft: &str) {
         // Clear the starter buffer and enter the complete draft on the owned PTY.
         let mut replacement = b"\x1b[1;5H".to_vec();
         for _ in 0..160 {
@@ -500,6 +575,15 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
         }
         replacement.extend_from_slice(draft.as_bytes());
         self.send(&replacement);
+    }
+
+    fn enter_checkpointed_draft(&mut self, journal_dir: &Path, draft: &str) {
+        self.wait_for_initial_editor();
+        self.replace_draft(draft);
+        self.wait_for_checkpoint(journal_dir, draft);
+    }
+
+    fn wait_for_checkpoint(&mut self, journal_dir: &Path, draft: &str) {
         self.wait_for_frame(
             "the painted draft and its dirty active checkpoint",
             |frame| {
@@ -674,6 +758,157 @@ fn a_killed_interactive_session_is_recoverable_and_a_quit_without_deciding_prese
         .output()
         .expect("discard the synthetic checkpoint");
     assert_eq!(code(&discard), 0, "stderr: {}", stderr(&discard));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_live_owner_keeps_its_checkpoint_through_secondary_edits_and_quits() {
+    if !script_available() {
+        eprintln!("skipping: `script` is not available to allocate a pty");
+        return;
+    }
+    const OWNER_DRAFT: &str = "SELECT 'owner draft';";
+    const EARLY_DRAFT: &str = "SELECT 'early secondary draft';";
+    const LATE_DRAFT: &str = "SELECT 'late secondary draft';";
+    const NEXT_DRAFT: &str = "SELECT 'successor draft';";
+    let assert_secondary = |frame: &str| {
+        assert!(
+            frame.contains("Recovery in use - save drafts")
+                || frame.contains("No recovery - save SQL"),
+            "secondary must show the recovery warning: {frame}"
+        );
+        assert!(!frame.contains("CRASH RECOVERY"), "{frame}");
+    };
+    let root = tempfile::tempdir().expect("private recovery state");
+    let journal_dir = recovery_dir(root.path());
+    let journal_path = journal_dir.join(RECOVERY_FILE_NAME);
+    let mut owner = RecoveryPty::start(root.path(), "owner");
+    owner.wait_for_initial_editor();
+
+    // Both editors start before the owner enters a draft.
+    let mut early = RecoveryPty::start(root.path(), "early-secondary");
+    let early_start = early.wait_for_initial_editor();
+    owner.enter_checkpointed_draft(&journal_dir, OWNER_DRAFT);
+    let checkpoint = std::fs::read(&journal_path).expect("capture the owner's checkpoint");
+
+    let restored = binary(root.path())
+        .args(["recovery", "restore", "--format", "json"])
+        .output()
+        .expect("export the live owner's checkpoint");
+    assert_eq!(code(&restored), 0, "stderr: {}", stderr(&restored));
+    let exported: RecoveryJournal =
+        serde_json::from_slice(&restored.stdout).expect("live export JSON");
+    assert_eq!(
+        exported.buffers[exported.active_buffer_idx].sql,
+        OWNER_DRAFT
+    );
+
+    early.replace_draft(EARLY_DRAFT);
+    let early_edited = early.wait_for_frame("the early secondary draft", |frame| {
+        frame.contains(EARLY_DRAFT)
+    });
+    early.send(b"\x11");
+    let exit = early.wait_for_exit("Ctrl+Q in the early secondary");
+    assert!(exit.success(), "secondary Ctrl+Q failed: {exit}");
+    assert!(
+        early.transcript().contains("\x1b[?1049l"),
+        "secondary Ctrl+Q must restore the alternate screen"
+    );
+    assert_eq!(
+        std::fs::read(&journal_path).expect("read the checkpoint after secondary quit"),
+        checkpoint,
+        "the early secondary must never replace the owner's checkpoint"
+    );
+    assert_secondary(&early_start);
+    assert_secondary(&early_edited);
+
+    // Starting once the owner has a dirty checkpoint must not offer to restore it.
+    let mut late = RecoveryPty::start(root.path(), "late-secondary");
+    let late_start = late.wait_for_initial_editor();
+    assert_secondary(&late_start);
+    assert!(!late_start.contains(OWNER_DRAFT), "{late_start}");
+
+    assert!(
+        owner.signal_client("-KILL"),
+        "SIGKILL must reach the owned client"
+    );
+    owner.wait_for_exit("the interrupted recovery owner");
+
+    // An already open secondary remains editable with recovery off, even after
+    // the original owner releases the slot.
+    late.replace_draft(LATE_DRAFT);
+    let late_edited = late.wait_for_frame("the late secondary draft", |frame| {
+        frame.contains(LATE_DRAFT)
+    });
+    assert_secondary(&late_edited);
+    late.send(b"\x11");
+    let exit = late.wait_for_exit("Ctrl+Q in the late secondary");
+    assert!(exit.success(), "secondary Ctrl+Q failed: {exit}");
+    assert_eq!(
+        std::fs::read(&journal_path).expect("read the interrupted owner's journal"),
+        checkpoint
+    );
+
+    let mut successor = RecoveryPty::start(root.path(), "successor");
+    successor.wait_for_frame("the released slot's recovery capsule", |frame| {
+        frame.contains("CRASH RECOVERY") && frame.contains("Restore")
+    });
+    successor.send(b"\x0br");
+    let recovered = successor.wait_for_frame("the successor's restored draft", |frame| {
+        frame.contains(OWNER_DRAFT) && !frame.contains("CRASH RECOVERY")
+    });
+    assert!(!recovered.contains(EARLY_DRAFT), "{recovered}");
+    assert!(!recovered.contains(LATE_DRAFT), "{recovered}");
+
+    successor.replace_draft(NEXT_DRAFT);
+    successor.wait_for_checkpoint(&journal_dir, NEXT_DRAFT);
+    successor.terminate();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_interactive_discard_keeps_the_capsule_until_a_retry_succeeds() {
+    if !script_available() {
+        eprintln!("skipping: `script` is not available to allocate a pty");
+        return;
+    }
+    let root = tempfile::tempdir().expect("private recovery state");
+    let previous = seed_crashed_journal(root.path());
+    let journal_dir = recovery_dir(root.path());
+    let path = journal_dir.join(RECOVERY_FILE_NAME);
+    let original = std::fs::read(&path).expect("capture the pending checkpoint");
+    let preserved = journal_dir.join("fault-fixture.json");
+
+    let mut owner = RecoveryPty::start(root.path(), "discard-retry");
+    owner.wait_for_frame("the editable recovery capsule", |frame| {
+        frame.contains("CRASH RECOVERY") && frame.contains("Connection failed")
+    });
+    std::fs::rename(&path, &preserved).expect("hold the synthetic journal safely");
+    std::fs::create_dir(&path).expect("induce a refuse-to-remove error");
+    owner.send(b"\x0bd");
+    let failed = owner.wait_for_frame("the discard error", |frame| {
+        frame.contains("failed to remove recovery journal")
+    });
+    assert!(failed.contains("CRASH RECOVERY"), "{failed}");
+    assert!(path.is_dir(), "the pending session cannot publish a draft");
+
+    std::fs::remove_dir(&path).expect("remove the synthetic obstruction");
+    std::fs::rename(preserved, &path).expect("restore the synthetic journal");
+    assert_eq!(std::fs::read(&path).expect("read pending bytes"), original);
+    owner.send(b"\x0bd");
+    owner.wait_for_frame("the acknowledged discard", |frame| {
+        frame.contains("Editor")
+            && !frame.contains("CRASH RECOVERY")
+            && !frame.contains("failed to remove recovery journal")
+    });
+    owner.send(b"\x11");
+    let exit = owner.wait_for_exit("Ctrl+Q after retrying discard");
+    assert!(exit.success(), "Ctrl+Q failed: {exit}");
+    let current = RecoveryJournal::load_from_disk(&journal_dir)
+        .expect("load the clean session")
+        .expect("clean session was recorded");
+    assert!(current.clean_exit);
+    assert_ne!(current.session_id, previous.session_id);
 }
 
 #[test]

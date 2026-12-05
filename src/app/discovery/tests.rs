@@ -471,10 +471,7 @@ fn recovery_actions_are_available_only_with_a_banner() {
 
     let journal =
         crate::recovery::RecoveryJournal::from_buffers(&model.buffers, "test-session", false);
-    model.recovery_banner = Some(crate::app::model::SessionRecoveryBanner::new(
-        journal,
-        std::path::PathBuf::from("/tmp/ignatius-recovery"),
-    ));
+    model.recovery_banner = Some(journal);
 
     for action in [Action::RestoreSession, Action::DiscardRecovery] {
         assert!(action_is_available(&model, &action));

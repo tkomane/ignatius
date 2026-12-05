@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Protect crash recovery when workbenches share a data directory. The first
+  workbench owns the recovery slot, and a second editor warns you to save its
+  drafts. A refused discard leaves the recovery decision open.
 - Preserve the missing-tail warning when a recovered draft is edited and
   checkpointed again.
 - Guide watch edits when the draft already has a directive. Prepare offers a

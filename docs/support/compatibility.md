@@ -1169,6 +1169,15 @@ Recovery status, the startup capsule and SQL export continue to identify a
 missing tail when a saved recovery prefix was edited and checkpointed again.
 The version 1 JSON recovery format keeps the same truncation field.
 
+One enabled workbench owns the recovery slot per data directory. A workbench
+that finds the slot in use remains editable with recovery off for that launch.
+Use a separate `IGNATIUS_DATA_DIR` to give concurrent workbenches independent
+recovery. Use separate directories when one executable predates slot locking.
+Headless status and restore can read a checkpoint while its workbench is open.
+Headless discard reports a configuration error (exit `3`) while the slot is
+held. An unreadable or non-regular journal is reported at startup and left in
+place for a later explicit discard.
+
 On macOS, owned-PTY children prove error-return and caught-panic cleanup through
 the actual terminal guard/hook for all mouse/paste/alternate-screen options.
 The hook attempts acquired-mode restoration before previous-hook details and
