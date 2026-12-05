@@ -167,6 +167,9 @@
 - Exercise the editor and saved-query journeys through normal TUI input,
   including cancellation, undo, keyboard and mouse, compact ASCII and colour
   degradation, and clean exit. Run workbench viewport and resource tests.
+- Check the small-terminal warning and restored argument field through an
+  owned PTY. Verify input suspension and defer the first Apply that detects
+  a resize at the runtime boundary with controlled backend dimensions.
 - On pull requests and main pushes, drive guided command editing in the
   Windows CI build through an owned ConPTY. From a synthetic help directive,
   stage the help command by its intent, verify the new scratch destination and

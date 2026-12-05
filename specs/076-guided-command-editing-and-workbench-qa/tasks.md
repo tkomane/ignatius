@@ -97,6 +97,11 @@
   invalid toggle, pattern and watch values, strict Apply, compact repair and
   exact Undo. Exercise recovery through Windows ConPTY and preserve explicit
   Run and Remove eligibility.
+- [x] T039 Make compact argument resize verification deterministic. Use the
+  PTY for visible validation, warning, resume, Apply and Undo/Redo. Hold the
+  backend size fixed when verifying suppressed input at the runtime boundary.
+  Confirm the restored wide frame before quitting the live backend-loss
+  journey and include restoration markers in timeout diagnostics.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -128,3 +133,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided argument editing verification](../../docs/status.md#guided-psql-argument-editing-076-t036---5-december-2026)
 [Reviewed Save source verification](../../docs/status.md#save-confirmation-for-the-reviewed-editor-076-t037---5-december-2026)
 [Guided psql argument repair verification](../../docs/status.md#guided-repair-of-invalid-psql-arguments-076-t038---5-december-2026)
+[Argument resize verification](../../docs/status.md#compact-argument-resize-verification-076-t039---5-december-2026)

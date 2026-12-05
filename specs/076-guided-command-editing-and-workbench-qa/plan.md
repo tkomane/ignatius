@@ -42,7 +42,15 @@
    the editor's single range replacement. Preserve the caret before or after
    the range and map a caret inside it to the end of the edit.
    Exercise the field at 40x8 across the colour depths and verify typed and
-   bracketed paste input through POSIX PTYs. Extend the existing Windows
+   bracketed paste input through POSIX PTYs. Observe the small-terminal
+   warning and restored field in the PTY before sending one Apply. Test
+   suppressed keyboard and paste input with a fixed backend geometry at the
+   runtime boundary. Check the first Apply that detects a resize before
+   drawing and applying again. Resize output and input arrival use separate
+   paths in the POSIX harness. In the backend-loss journey, observe
+   the wider retained result after the final resize before sending Quit.
+   Report the terminal restoration markers if the child times out.
+   Extend the existing Windows
    ConPTY journey with a disposable third tab. Apply and undo an expanded
    display setting, then use the original tabular help result as the
    execution boundary. In the same Windows journey, use a fourth scratch

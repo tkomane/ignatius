@@ -240,7 +240,14 @@ before=$(stty -g) &&
                 assert!(status.success(), "script exited with {status}");
                 break;
             }
-            assert!(Instant::now() < deadline, "Ctrl+Q did not exit");
+            if Instant::now() >= deadline {
+                let transcript = self.transcript();
+                panic!(
+                    "Ctrl+Q did not exit. Alternate screen restored: {}. TTY attributes verified: {}.",
+                    transcript.contains("\x1b[?1049l"),
+                    transcript.contains("PTY-restored")
+                );
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         let transcript = self.transcript();
@@ -644,7 +651,7 @@ fn prepare_preview_shows_destination_and_stages_at_short_supported_sizes() {
 }
 
 #[test]
-fn compact_watch_interval_survives_validation_and_suspended_input() {
+fn compact_watch_interval_survives_validation_and_resizes() {
     const SIZE: (usize, usize) = (40, 8);
     const SQL: &str = "SELECT 19 + 23 AS total;\r\n\\watch   3;\r\n";
     const ORIGINAL: &str = r" 2 |\watch   3;";
@@ -688,8 +695,8 @@ fn compact_watch_interval_survives_validation_and_suspended_input() {
 
     pty.resize("36", "7");
     pty.expect_screen_at((36, 7), &["Now 36x7, need 40x8"], &["Edit arguments"]);
-    pty.send(b"9\r");
-    // Wait for another painted, still unsupported geometry before resuming.
+    // Resize frames acknowledge geometry. The runtime test checks input
+    // separately while the backend stays at the unsupported size.
     pty.resize("37", "7");
     pty.expect_screen_at((37, 7), &["Now 37x7, need 40x8"], &["Edit arguments"]);
     pty.resize("40", "8");
