@@ -150,10 +150,8 @@ impl Editor {
     pub fn position(&self) -> (usize, usize) {
         let before = &self.text[..self.cursor];
         let line = before.matches('\n').count() + 1;
-        let column = before
-            .rsplit_once('\n')
-            .map_or(before.chars().count(), |(_, last)| last.chars().count())
-            + 1;
+        let current_line = before.rsplit_once('\n').map_or(before, |(_, last)| last);
+        let column = current_line.chars().count() + 1;
         (line, column)
     }
 

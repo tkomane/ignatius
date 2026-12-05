@@ -4,6 +4,30 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Large-draft editor rendering (`076` T032) - 5 December 2026
+
+- Focused editor frames reuse their syntax tokens for matching delimiters.
+  The statement lexer checks leading comments when establishing whether a
+  statement is empty, and the column count uses the current line.
+- A rendered regression keeps a delimiter inside a dollar quote whose
+  opener is above the viewport unhighlighted. A same-length replacement
+  highlights the actual pair. The statement tests cover nested leading
+  comments and quoted comment delimiters.
+- At 120x32, six palette opens and 96 filter inputs used a 1,048,554-byte
+  synthetic SQL draft in each macOS arm64 debug build. Median filter render
+  time fell from 206.88 ms to 93.85 ms, with p95 falling from 229.39 ms to
+  105.76 ms. The measurements cover model-to-frame rendering.
+- A private macOS 27.2.1 arm64 PTY compared freshly built debug executables
+  using the same draft. Over 12 measured actions per path, median palette
+  open fell from 215.91 ms to 101.95 ms and median filter-key latency fell
+  from 216.70 ms to 106.30 ms. Filter-key p95 fell from 225.17 ms to
+  112.11 ms. Both sessions preserved the fixture and exited on Ctrl+Q
+  with the input still open.
+- The combined isolated candidate passed 2,223 unit tests, 21 guided PTY
+  tests and four resource checks.
+- The full locked verifier passed 2,804 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket.
+
 ## Remove command eligibility in the palette (`076` T031) - 5 December 2026
 
 - **Remove psql command** stays searchable and shows **No psql command to

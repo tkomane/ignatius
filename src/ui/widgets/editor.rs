@@ -1022,7 +1022,7 @@ fn render_editor_buffer_pane(
 
     let syntax = crate::query::highlight::tokens(text);
     let delimiter_pair = if focused {
-        crate::query::highlight::matching_delimiter(text, editor.cursor())
+        crate::query::highlight::matching_delimiter_with_tokens(text, editor.cursor(), &syntax)
     } else {
         None
     };

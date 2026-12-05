@@ -139,6 +139,9 @@
   the absence of execution during editing, exercise Keep, Remove and Undo,
   then verify the help result after explicit Run. Observe normal Ctrl+Q exit
   before closing the pseudoconsole and verify the original fixture bytes.
+- Exercise repeated editor and command-palette frames with a large SQL
+  draft. Preserve delimiter and statement markings across quoted or
+  commented regions, and compare model-to-frame rendering timings.
 - Test interrupted PostgreSQL execution on disposable sessions. A server
   FATAL or PANIC response during a statement carries the connection-loss
   outcome and unknown transaction state. Keep delivered SQLSTATE and completed

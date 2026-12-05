@@ -1062,6 +1062,36 @@ fn matching_delimiter_highlights_when_active_and_focused_only() {
 }
 
 #[test]
+fn matching_delimiter_respects_an_offscreen_dollar_quote_after_replacement() {
+    let mut model = Model::new(10);
+    model.focus = crate::app::model::Focus::Editor;
+    let quoted = format!("SELECT $body$\n{}(1)$body$;", "\n".repeat(12));
+    let cursor = quoted.find('(').unwrap();
+    let plain = quoted.replace("$body$", "      ");
+    let pres = presentation(ColorDepth::TrueColor);
+    let keymap = crate::ui::keymap::Keymap::new();
+    let area = Rect::new(0, 0, 60, 8);
+
+    for (sql, matched) in [(quoted, false), (plain, true)] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(cursor);
+        let mut frame = Buffer::empty(area);
+        super::render_editor(&model, &keymap, &pres, area, &mut frame);
+        assert!(
+            !rendered_rows(&frame, area)
+                .iter()
+                .any(|row| row.contains("SELECT"))
+        );
+        let partner = frame
+            .content()
+            .iter()
+            .find(|cell| cell.symbol() == ")")
+            .expect("visible closing parenthesis");
+        assert_eq!(partner.modifier.contains(Modifier::UNDERLINED), matched);
+    }
+}
+
+#[test]
 fn format_ripple_waves_only_active_gutter_ink_and_respects_gates() {
     use std::time::Duration;
 

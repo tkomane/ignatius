@@ -167,18 +167,25 @@ pub fn matching_delimiter(source: &str, cursor: usize) -> Option<(usize, usize)>
     if cursor > source.len() || !source.is_char_boundary(cursor) {
         return None;
     }
+    matching_delimiter_with_tokens(source, cursor, &tokens(source))
+}
+
+/// Matches delimiters using the complete token slice already produced for this source.
+pub(crate) fn matching_delimiter_with_tokens(
+    source: &str,
+    cursor: usize,
+    syntax: &[Token],
+) -> Option<(usize, usize)> {
     let bytes = source.as_bytes();
-    let toks = tokens(source);
-    let is_delim = |byte: u8| matches!(byte, b'(' | b')' | b'[' | b']');
-    let active = if cursor < bytes.len()
-        && is_delim(bytes[cursor])
-        && kind_at(&toks, cursor) == TokenKind::Plain
-    {
+    let plain_delimiter = |index: usize| {
+        bytes
+            .get(index)
+            .is_some_and(|byte| matches!(byte, b'(' | b')' | b'[' | b']'))
+            && kind_at(syntax, index) == TokenKind::Plain
+    };
+    let active = if plain_delimiter(cursor) {
         cursor
-    } else if cursor > 0
-        && is_delim(bytes[cursor - 1])
-        && kind_at(&toks, cursor - 1) == TokenKind::Plain
-    {
+    } else if cursor > 0 && plain_delimiter(cursor - 1) {
         cursor - 1
     } else {
         return None;
@@ -186,10 +193,10 @@ pub fn matching_delimiter(source: &str, cursor: usize) -> Option<(usize, usize)>
 
     match bytes[active] {
         b'(' | b'[' => {
-            find_closing_delimiter(bytes, &toks, active).map(|partner| (active, partner))
+            find_closing_delimiter(bytes, syntax, active).map(|partner| (active, partner))
         }
         b')' | b']' => {
-            find_opening_delimiter(bytes, &toks, active).map(|partner| (active, partner))
+            find_opening_delimiter(bytes, syntax, active).map(|partner| (active, partner))
         }
         _ => None,
     }
