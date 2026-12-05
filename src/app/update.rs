@@ -1896,12 +1896,12 @@ fn clear_find_replace(model: &mut Model) {
 
 /// Applies an editor text mutation and invalidates an old server marker if it
 /// actually changed the buffer.
-fn edit_editor<F>(model: &mut Model, edit: F)
+fn edit_editor<F, R>(model: &mut Model, edit: F) -> R
 where
-    F: FnOnce(&mut crate::app::editor::Editor),
+    F: FnOnce(&mut crate::app::editor::Editor) -> R,
 {
     let before = model.editor.revision();
-    edit(&mut model.editor);
+    let result = edit(&mut model.editor);
     if model.editor.revision() != before {
         retire_error_location(
             model,
@@ -1911,6 +1911,7 @@ where
         model.paste_notice = None;
     }
     model.sync_active_buffer_from_editor();
+    result
 }
 
 /// Formats the editor as one local, undoable edit.
@@ -2715,16 +2716,26 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             });
             Vec::new()
         }
-        Action::MoveLineUp if model.focus == Focus::Editor => {
-            edit_editor(model, |editor| {
-                editor.move_line_up();
+        line_move @ (Action::MoveLineUp | Action::MoveLineDown) if model.focus == Focus::Editor => {
+            let upward = line_move == Action::MoveLineUp;
+            let moved = edit_editor(model, |editor| {
+                if upward {
+                    editor.move_line_up()
+                } else {
+                    editor.move_line_down()
+                }
             });
-            Vec::new()
-        }
-        Action::MoveLineDown if model.focus == Focus::Editor => {
-            edit_editor(model, |editor| {
-                editor.move_line_down();
-            });
+            if !moved {
+                let (line, _) = model.editor.position();
+                let at_boundary = if upward {
+                    line == 1
+                } else {
+                    line == model.editor.line_count()
+                };
+                if !at_boundary {
+                    model.buffer_notice = Some("CR would join LF.".to_owned());
+                }
+            }
             Vec::new()
         }
         Action::JumpToLine if model.focus == Focus::Editor => {
@@ -10231,10 +10242,9 @@ fn objects_action(model: &mut Model, action: &Action) -> Option<Vec<Effect>> {
             match insertable {
                 Some(name) => {
                     model.focus = Focus::Editor;
+                    let caret = model.editor.cursor();
                     edit_editor(model, |editor| {
-                        for ch in name.chars() {
-                            editor.insert(ch);
-                        }
+                        editor.replace_range(caret..caret, &name);
                     });
                     Some(Vec::new())
                 }

@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Treat CRLF as one line break during caret movement, deletion and commenting.
+  Enter and Duplicate line use the surrounding line ending.
 - Offer watch append for read statements without named parameters. Running
   a watch on SQL with named parameters explains the requirement before
   prompting or sending SQL.

@@ -336,6 +336,10 @@ Ignatius is built and tested across macOS, Linux, and Windows in CI. Warp on mac
 
 Every action has a configurable name under `[keys]`, every chord appears in help, and the complete reference lives below in [the chord menu](#two-key-chord-menu-ctrlk) and [the keymap](docs/design/keymap.md).
 
+In SQL files with CRLF endings, End stops before the line break. Left,
+Right, Delete and Backspace treat it as one unit. Enter and Duplicate line
+use the local line ending.
+
 For SQL completion in Warp or another terminal that uses `Ctrl+Space`, press
 `Ctrl+K`, release it, then press plain `Space` while the editor has focus. You
 can also open the command palette and choose **Show schema completion**.

@@ -76,9 +76,9 @@ fn offset_beyond_u16_recomputes_for_home_and_resize() {
 fn caret_line_tracks_utf8_relative_offset_and_empty_trailing_line() {
     let mut editor = Editor::with_text("界\n\nabc");
     editor.set_cursor("界\n".len());
-    assert_eq!(caret_line(&editor), ("", 0));
+    assert_eq!(editor.caret_line(), ("", 0));
     editor.set_cursor(editor.text().len());
-    assert_eq!(caret_line(&editor), ("abc", 3));
+    assert_eq!(editor.caret_line(), ("abc", 3));
 }
 
 #[test]

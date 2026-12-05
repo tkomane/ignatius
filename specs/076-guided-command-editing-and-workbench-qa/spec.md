@@ -230,11 +230,22 @@
 
 ## QA acceptance
 
+- In a CRLF draft, End stops at the visible line end. Left and Right cross
+  the pair in one keypress. Backspace and Delete join lines by removing the
+  whole pair. Line comments preserve it. The editor displays the line body,
+  uses the same body for pointer placement, and keeps a lone CR as text.
+  Enter and Duplicate line use the current separator or the preceding
+  separator on an unterminated line. Use LF when neither exists and CRLF
+  when the new break immediately follows a literal CR. Undo restores the
+  exact bytes and caret.
 - Move SQL lines up or down without changing the original LF and CRLF
   separators. Keep each separator between the same line positions, including
   in a mixed-ending script. Move the caret with its text and restore the
   exact previous draft and caret with one Undo. An empty final line can
-  participate in a swap.
+  participate in a swap. If a move would join a literal CR to an LF-only
+  separator, explain the conflict and keep the draft and caret in place.
+- Insert an activated catalogue name at the caret as one undoable edit.
+  Keep the exact quoted name, including any literal CR before a line break.
 - In Save and psql argument fields, move by grapheme with Left and Right,
   reach the ends with Home and End, and delete on either side of the caret.
   Typing into the initially selected argument can still replace the value in

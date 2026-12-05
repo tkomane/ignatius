@@ -5,6 +5,7 @@ use super::{
     overlay_block_line, pane_block_line_with_motion, row_wave_progress, syntax_token,
 };
 use crate::app::completion::CompletionMenu;
+use crate::app::editor::line_content_end;
 use crate::app::model::{Focus, Model};
 use crate::diagnostics::redact_text;
 use crate::query::completion::CompletionScope;
@@ -1058,8 +1059,8 @@ fn render_editor_buffer_pane(
     let gutter = lines.len().to_string().len().max(2);
     let (cursor_line, _) = editor.position();
     let capacity = usize::from(content_area.width).saturating_sub(gutter + 2);
-    let viewport = view::viewport(editor, capacity);
-    let (_, cursor) = view::caret_line(editor);
+    let (caret_line, cursor) = editor.caret_line();
+    let viewport = view::Viewport::for_source(caret_line, cursor, capacity);
 
     let height = content_area.height as usize;
     let offset = cursor_line
@@ -1110,13 +1111,15 @@ fn render_editor_buffer_pane(
     let mut line_start = 0usize;
     let mut active_cursor_y = None;
 
-    for (index, source) in lines.iter().enumerate() {
+    for (index, raw_line) in lines.iter().enumerate() {
         let number = index + 1;
         let start = line_start;
-        line_start += source.len() + 1;
+        let line_feed_or_end = start + raw_line.len();
+        line_start = line_feed_or_end + 1;
         if number <= offset || number > offset + height {
             continue;
         }
+        let source = &text[start..line_content_end(text, line_feed_or_end)];
 
         let on_cursor_line = number == cursor_line;
         let visible_row = number - offset - 1;
@@ -1127,7 +1130,7 @@ fn render_editor_buffer_pane(
 
         let in_statement = current
             .as_ref()
-            .is_some_and(|s| start < s.end.max(s.start + 1) && start + source.len() >= s.start);
+            .is_some_and(|s| start < s.end.max(s.start + 1) && line_feed_or_end >= s.start);
         let error_line = error_location.is_some_and(|location| location.line == number);
         let line_marker = if error_line {
             "!"

@@ -1550,10 +1550,10 @@ fn pinned_tab_marker_renders_and_hit_testing_matches_rendered_columns() {
 }
 
 #[test]
-fn editor_highlights_active_and_inactive_find_matches_with_theme_tokens() {
+fn editor_highlights_active_and_inactive_find_matches_after_crlf() {
     let mut model = Model::new(100);
     model.focus = crate::app::model::Focus::Editor;
-    model.editor.set_text("SELECT foo, foo FROM t;");
+    model.editor.set_text("-- café\r\nSELECT foo, foo FROM t;");
     model.editor.set_cursor(0);
     model.find_replace = Some(crate::app::model::FindReplaceState {
         query: "foo".to_owned(),

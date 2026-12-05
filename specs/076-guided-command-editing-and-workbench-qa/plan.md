@@ -309,3 +309,11 @@
     Verify companion and retained SQL, one ordinary prompted execution,
     protected colons and the existing timer. Exercise the palette and Run
     through a PTY.
+12. Use the same line body for editor movement, comments, rendering and
+    pointer hits. Advance to each next line by its full source separator
+    to preserve absolute offsets. Clamp a caret inside a CRLF at restore
+    and after an edit. Use the local separator for Enter and Duplicate
+    line. Check both destinations before a line swap can join a literal
+    CR to an LF-only separator. Insert catalogue names as one splice.
+    Capture exact edited and undone bytes through a PTY and resize after
+    a compact editor input.

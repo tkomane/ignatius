@@ -1052,6 +1052,37 @@ fn editor_eol_probe_control_hit_matches_caret() {
 }
 
 #[test]
+fn editor_crlf_renders_a_blank_end_caret_and_hits_only_line_content() {
+    let (model, buf, area, carets) = editor_eol_probe("é\r\nB\rC\r\n", "é".len(), "crlf");
+    assert_eq!(carets.len(), 1);
+    let (x, y) = carets[0];
+    assert_eq!(buf[(x - 1, y)].symbol(), "é");
+    assert_eq!(buf[(x, y)].symbol(), " ");
+    for hit_x in [x, x + 4] {
+        assert_eq!(
+            region_at(&model, area, hit_x, y),
+            Some(Region::EditorText { line: 1, column: 2 })
+        );
+    }
+
+    // The lone CR in the second row occupies both cells of its display escape.
+    let second: String = (x - 1..=x + 3)
+        .map(|cx| buf[(cx, y + 1)].symbol())
+        .collect();
+    assert_eq!(second, "B\\rC ");
+    for hit_x in [x, x + 1] {
+        assert_eq!(
+            region_at(&model, area, hit_x, y + 1),
+            Some(Region::EditorText { line: 2, column: 2 })
+        );
+    }
+    assert_eq!(
+        region_at(&model, area, x, y + 2),
+        Some(Region::EditorText { line: 3, column: 1 })
+    );
+}
+
+#[test]
 fn editor_eol_probe_home_and_very_long_ascii_remain_visible() {
     let text = "a".repeat(70_000);
     let (_, _, _, end) = editor_eol_probe(&text, text.len(), "very-long-ascii");
