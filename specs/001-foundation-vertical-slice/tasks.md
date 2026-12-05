@@ -193,6 +193,12 @@ when the behaviour exists and a test or recorded evidence proves it.
   1.97.1, all platform/MSRV jobs, real Linux socket and CodeQL. The macOS
   full-gate socket case is still a semantic skip. Native hand-use, incoming
   allocation and whole-process bounds remain separate from this closed slice.
+- [x] W10-014 Exercise real configuration save, reload and failed publication
+  in the W10 standalone contracts. Prove that a failed publish preserves
+  the occupied destination and nearby saved bytes and removes the temporary
+  sibling. Use the production unit and fixture-backed retained
+  result tests for the execution-wide 32 MiB allowance.
+  [Configuration and retained-data verification](../../docs/status.md#verify-real-resource-and-file-recovery-paths-w10-014---5-december-2026)
 - [x] T056 Private repository with CI on three platforms and three server versions
 - [x] T057 Advertised keys that no operating system claims by default
 - [x] T058 Visual system: glyph tiers, icons, capsules, striping, motion
