@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Preserve line separators when moving SQL (`076` T051) - 5 December 2026
+
+- Both Move line directions previously changed `SELECT 1;\r\nSELECT 2;`
+  into `SELECT 2;\nSELECT 1;\r`. The line swap moved a CR with the SQL.
+- Move line up and down now swap the line text while retaining each LF or
+  CRLF separator at the same line position. The caret follows the moved text
+  and the edit remains one Undo step.
+- Focused tests covered mixed line endings, a UTF-8 caret, the empty final
+  line, boundary no-ops and Undo/Redo. Owned macOS 27.2.1 arm64 PTYs captured
+  the exact SQL after moving up and down, then captured the original bytes
+  after one Undo. Both source files and terminal modes were preserved.
+- The full locked verifier passed 2,901 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence.
+
 ## Insert snippets at the editor caret (`076` T050) - 5 December 2026
 
 - Inserting a snippet replaced a whitespace-only draft and left it clean.

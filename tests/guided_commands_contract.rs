@@ -2631,6 +2631,76 @@ fn snippet_removal_uses_the_version_selected_in_the_review() {
 }
 
 #[test]
+fn moving_sql_lines_preserves_crlf_and_one_undo_restores_the_draft_and_caret() {
+    const ORIGINAL: &str = "SELECT 1;\r\nSELECT 2;";
+    const MOVED: &[u8] = b"SELECT 2;\r\nSELECT 1;";
+    const LIBRARY: &str = "SQL SNIPPET & SCRATCHPAD LIBRARY";
+
+    for (action, place_caret, original_caret, moved_caret) in [
+        (
+            "Move line up",
+            b"\x1b[1;5F", // Ctrl+End
+            "line 2, column 10",
+            "line 1, column 10",
+        ),
+        (
+            "Move line down",
+            b"\x1b[1;5H", // Ctrl+Home
+            "line 1, column 1",
+            "line 2, column 1",
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        let mut pty = Workbench::with_sql(root.path(), ORIGINAL);
+        let source = root.path().join("fixture.sql");
+        let snippets = root.path().join("config/snippets");
+        let original_frame = [" 1 |SELECT 1;", " 2 |SELECT 2;", original_caret];
+        let moved_frame = [" 1 |SELECT 2;", " 2 |SELECT 1;", moved_caret, "[modified]"];
+        let capture = |pty: &mut Workbench, ordinal: usize, editor_frame: &[&str]| {
+            let name = format!("user-snippet-{ordinal}");
+            pty.choose_action("Snippet library");
+            pty.expect_screen(&[LIBRARY, "[a] Add Buffer"], &[]);
+            pty.send(b"a");
+            pty.expect_screen(
+                &[LIBRARY, &format!("Saved buffer as snippet '{name}'")],
+                &[],
+            );
+            let captured = fs::read_to_string(snippets.join(format!("{name}.sql"))).unwrap();
+            pty.send(b"\x1b");
+            pty.expect_screen(editor_frame, &[LIBRARY, COMMANDS]);
+            captured
+                .split_once("\n\n")
+                .expect("snippet header")
+                .1
+                .to_owned()
+        };
+
+        pty.expect_screen(
+            &["Connection failed", " 1 |SELECT 1;", " 2 |SELECT 2;"],
+            &[],
+        );
+        pty.send(place_caret);
+        pty.expect_screen(&original_frame, &["[modified]"]);
+        pty.choose_action(action);
+        pty.expect_screen(&moved_frame, &[COMMANDS]);
+        let moved = capture(&mut pty, 1, &moved_frame);
+
+        pty.send(b"\x1a"); // One Ctrl+Z restores the original ordering and caret.
+        pty.expect_screen(&original_frame, &[LIBRARY, COMMANDS]);
+        let undone = capture(&mut pty, 2, &original_frame);
+        pty.quit();
+
+        assert_eq!(moved.as_bytes(), MOVED, "{action} captured the wrong bytes");
+        assert_eq!(
+            undone.as_bytes(),
+            ORIGINAL.as_bytes(),
+            "Undo after {action}"
+        );
+        assert_eq!(fs::read(source).unwrap(), ORIGINAL.as_bytes());
+    }
+}
+
+#[test]
 fn snippet_insertion_saves_exact_bytes_and_one_undo_restores_the_draft_and_caret() {
     const ORIGINAL: &str = "SELECT 1;  SELECT 2;\n";
     const INSERTED: &[u8] = b"SELECT 1; SELECT 73 AS snippet_fixture;\r\n SELECT 2;\n";

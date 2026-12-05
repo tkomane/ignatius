@@ -702,6 +702,68 @@ fn move_line_up_and_down_swap_lines_preserve_column_and_noop_at_bounds() {
 }
 
 #[test]
+fn move_line_up_and_down_keep_crlf_and_unterminated_end() {
+    let source = "left\r\nright";
+    let original_caret = "left\r\nrig".len();
+    let swapped = "right\r\nleft";
+    let swapped_caret = "rig".len();
+    let mut editor = Editor::with_text(source);
+    editor.set_cursor(original_caret);
+    let revision = editor.revision();
+
+    assert!(editor.move_line_up());
+    assert_eq!((editor.text(), editor.cursor()), (swapped, swapped_caret));
+    assert_eq!(editor.revision(), revision + 1);
+    assert!(editor.is_modified());
+
+    editor.undo();
+    assert_eq!((editor.text(), editor.cursor()), (source, original_caret));
+    assert!(!editor.can_undo());
+    editor.redo();
+    assert_eq!((editor.text(), editor.cursor()), (swapped, swapped_caret));
+
+    assert!(editor.move_line_down());
+    assert_eq!((editor.text(), editor.cursor()), (source, original_caret));
+    editor.undo();
+    assert_eq!((editor.text(), editor.cursor()), (swapped, swapped_caret));
+    editor.redo();
+    assert_eq!((editor.text(), editor.cursor()), (source, original_caret));
+}
+
+#[test]
+fn move_line_keeps_mixed_separator_slots_and_the_utf8_caret() {
+    let mut editor = Editor::with_text("top\r\ncafé\r noir\nshort\r\nend");
+    editor.set_cursor("top\r\ncafé".len());
+
+    assert!(editor.move_line_down());
+    assert_eq!(editor.text(), "top\r\nshort\ncafé\r noir\r\nend");
+    assert_eq!(editor.cursor(), "top\r\nshort\ncafé".len());
+    assert_eq!(editor.position(), (3, 5));
+}
+
+#[test]
+fn move_line_can_swap_with_the_empty_line_after_final_crlf() {
+    let mut editor = Editor::with_text("left\r\n");
+    let initial = editor.clone();
+    assert_eq!(editor.position(), (2, 1));
+    assert!(!editor.move_line_down());
+    assert_eq!(editor, initial);
+
+    editor.set_position(1, 3);
+    assert!(editor.move_line_down());
+    assert_eq!(editor.text(), "\r\nleft");
+    assert_eq!(editor.cursor(), "\r\nle".len());
+    editor.undo();
+    assert_eq!(editor.text(), "left\r\n");
+    assert_eq!(editor.position(), (1, 3));
+
+    editor.move_buffer_end();
+    assert!(editor.move_line_up());
+    assert_eq!(editor.text(), "\r\nleft");
+    assert_eq!(editor.cursor(), 0);
+}
+
+#[test]
 fn jump_to_line_clamps_targets_first_non_ws_and_leaves_history_untouched() {
     let mut editor = Editor::with_text("SELECT 1\n   FROM café\n    \nWHERE id = 2");
     editor.move_buffer_start();

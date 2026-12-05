@@ -299,3 +299,8 @@
    action notice when navigating the library. Verify the current tab's exact
    bytes, caret, changed status and source association. Exercise exact Save
    and Undo in an owned PTY, plus the tab-limit notice.
+10. Share the adjacent-line splice between Move line up and Move line down.
+    Recognize CRLF as a complete separator and leave each existing separator
+    at its original line position. Retain the editor's caret and Undo
+    behaviour. Capture both directions through an owned PTY to check exact
+    bytes, including the unterminated final line.

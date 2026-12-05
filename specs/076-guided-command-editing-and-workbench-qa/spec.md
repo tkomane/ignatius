@@ -228,6 +228,11 @@
 
 ## QA acceptance
 
+- Move SQL lines up or down without changing the original LF and CRLF
+  separators. Keep each separator between the same line positions, including
+  in a mixed-ending script. Move the caret with its text and restore the
+  exact previous draft and caret with one Undo. An empty final line can
+  participate in a swap.
 - In Save and psql argument fields, move by grapheme with Left and Right,
   reach the ends with Home and End, and delete on either side of the caret.
   Typing into the initially selected argument can still replace the value in
