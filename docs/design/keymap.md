@@ -432,7 +432,8 @@ With no matches, Enter keeps the filter open and Close stays available.
 Choose **Edit psql arguments** to change the pattern, display setting or
 watch interval in an existing directive. The prompt selects the current
 value. Type or paste one line to replace it, or clear the field to omit the
-argument. Use the displayed **Apply** and **Cancel** keys or click the
+argument. A single invalid argument is selected with its correction
+guidance. Use the displayed **Apply** and **Cancel** keys or click the
 corresponding buttons. Apply updates the draft as one undoable edit. Run
 uses the ordinary editor action.
 **Remove psql command** previews a standalone directive or trailing `\watch`.

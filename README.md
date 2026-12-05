@@ -165,7 +165,8 @@ Press the displayed key or double-click a row to stage it. Choose **Append to
 editor SQL** to add `\watch` to the current statement.
 Choose **Edit psql arguments** to change a pattern, display setting or watch
 interval in the current draft. Type the new value or clear the field to use
-the command's default. **Apply** makes one undoable edit.
+the command's default. A single invalid argument opens with guidance for
+correction. **Apply** makes one undoable edit.
 Choose **Run the whole buffer** to open staged help or change display settings
 even before connecting. SQL, catalogue reads and starting a watch use a
 PostgreSQL connection.

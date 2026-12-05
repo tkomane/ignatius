@@ -4,6 +4,28 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guided repair of invalid psql arguments (`076` T038) - 5 December 2026
+
+- At 40x8 on `9fddd47`, `\watch 3601` and an invalid dotted
+  catalogue pattern both showed zero matches for **Edit psql arguments**.
+- The field now opens when the existing lexer identifies one complete
+  invalid argument. It selects the original value and shows the correction
+  guidance. Apply validates the candidate with the exact original suffix.
+- The 18 focused unit checks, compact PTY and 26 documentation contracts
+  passed. Four resource contracts passed. Input, palette and completion
+  measured 5.43 ms p95. The 1,000-row grid measured 5.54 ms p95.
+- At 40x8 on macOS 27.2.1 arm64, unchanged Apply and a stop alias kept the
+  watch field open. A valid interval updated the draft and Undo restored
+  the original SQL, spacing and terminator. Ctrl+Q left the file intact.
+- On the PostgreSQL 18.7 Unix socket, Apply left Results empty. Explicit
+  Run started the repaired watch and displayed `42869`. Dismiss stopped
+  the watch and kept the result. Ctrl+Q restored the terminal.
+- The Windows journey passed through a macOS POSIX adapter. It applied
+  and undid an invalid display argument in a separate tab, then returned
+  to the original staged help directive for explicit Run and clean exit.
+- The full locked verifier passed 2,833 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket.
+
 ## Save confirmation for the reviewed editor (`076` T037) - 5 December 2026
 
 - On `9fddd47`, a held Open result changed the active editor after Save

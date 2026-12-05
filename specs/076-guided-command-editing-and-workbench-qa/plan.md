@@ -24,9 +24,15 @@
    hardware cursor after each draw's terminal cells.
    Reuse the execution command span and argument lexer to locate the
    editable token of a recognized directive. Derive the field kind from
-   the parsed intent. Reparse the candidate with its original terminator
-   under the same trimming rules as execution. The optional terminator and original separator
-   remain outside the edit. Add a separating space when an omitted argument
+   the parsed intent. For an invalid directive, use the existing
+   standalone-first and SQL-aware trailing-watch locator. Recover a field
+   only when the existing lexer establishes one complete token and its
+   suffix, and the bare directive supports an optional argument. An accepted
+   StopWatch intent ends argument discovery. Seed the command-specific error
+   and require strict validation of unchanged, cleared and replaced values
+   in a recovery prompt. Reparse the candidate with its original terminator
+   under the same trimming rules as execution. The optional terminator
+   and original separator remain outside the edit. Add a separating space when an omitted argument
    is inserted immediately after the command name.
    Use the existing name prompt's bindings and input ownership. Record the
    source tab and revision. Select the original argument on open, keep
@@ -39,7 +45,10 @@
    bracketed paste input through POSIX PTYs. Extend the existing Windows
    ConPTY journey with a disposable third tab. Apply and undo an expanded
    display setting, then use the original tabular help result as the
-   execution boundary. Preserve the existing fixture and teardown checks.
+   execution boundary. In the same Windows journey, use a fourth scratch
+   tab for an invalid display setting. Exercise the initial error, Apply and
+   Undo before returning through both scratch tabs to the staged help.
+   Preserve the existing fixture and teardown checks.
    Derive wrapping, scroll bounds, action visibility and mouse hit testing from
    the same palette geometry. Accept only once the end of the review and its
    action are visible. If activation first observes a resize, draw the new

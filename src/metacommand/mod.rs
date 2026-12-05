@@ -259,6 +259,11 @@ pub const COMMAND_TEMPLATES: &[CommandTemplate] = &[
 #[must_use]
 pub fn command_span(input: &str) -> Option<std::ops::Range<usize>> {
     parse_input(input)?.ok()?;
+    directive_span(input)
+}
+
+/// Locates the standalone command or SQL-aware trailing watch before validation.
+fn directive_span(input: &str) -> Option<std::ops::Range<usize>> {
     let trimmed = input.trim_start();
     if trimmed.starts_with('\\') {
         return Some(input.len() - trimmed.len()..input.trim_end().len());
