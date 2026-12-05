@@ -128,6 +128,12 @@
 - Exercise the editor and saved-query journeys through normal TUI input,
   including cancellation, undo, keyboard and mouse, compact ASCII and colour
   degradation, and clean exit. Run workbench viewport and resource tests.
+- On pull requests and main pushes, drive guided command editing in the
+  Windows CI build through an owned ConPTY. From a synthetic help directive,
+  stage the help command by its intent, verify the new scratch destination and
+  the absence of execution during editing, exercise Keep, Remove and Undo,
+  then verify the help result after explicit Run. Observe normal Ctrl+Q exit
+  before closing the pseudoconsole and verify the original fixture bytes.
 - Test interrupted PostgreSQL execution on disposable sessions. A server
   FATAL or PANIC response during a statement carries the connection-loss
   outcome and unknown transaction state. Keep delivered SQLSTATE and completed

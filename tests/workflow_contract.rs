@@ -714,6 +714,29 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         platform_tests.contains("- name: Linux\n            runner: ubuntu-24.04"),
         "Linux tests must run on the Ubuntu 24.04 GNU release baseline"
     );
+    let steps: Vec<_> = platform_tests.lines().collect();
+    let guided = steps
+        .iter()
+        .position(|line| line.trim() == "- name: Guided commands through Windows ConPTY")
+        .expect("Windows CI must exercise guided command editing through ConPTY");
+    assert!(
+        steps[..guided].iter().any(|line| {
+            line.trim() == "run: cargo build --locked --workspace --all-targets --all-features"
+        }),
+        "guided ConPTY must exercise the binary already built in the Windows job"
+    );
+    let step = step_lines(&steps, guided);
+    for expected in [
+        "if: runner.os == 'Windows' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))",
+        "timeout-minutes: 4",
+        "shell: pwsh",
+        "run: ./tests/support/windows_guided/Run.ps1 -IgnatiusExe target/debug/ignatius.exe",
+    ] {
+        assert!(
+            step.iter().any(|line| line.trim() == expected),
+            "the guided ConPTY CI step is missing {expected}"
+        );
+    }
 
     let integration = job_block(&workflow, "integration");
     assert!(

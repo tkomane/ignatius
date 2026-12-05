@@ -132,3 +132,12 @@
    outcomes, resource timings, and remaining platform gaps. Run `cargo fmt`,
    `cargo --locked xtask verify`, `cargo --locked xtask security`, and
    `diff -u AGENTS.md CLAUDE.md` before the hosted merge gates.
+7. Add a Windows CI step for pull requests and main pushes after building
+   Ignatius. Compile a test-only ConPTY bridge with the installed MSVC tools
+   and run a Rust driver that shares the existing PTY screen renderer. Use
+   a fixed 120x32 ASCII console and temporary config, data and SQL fixture.
+   Drive each action through the input pipe and wait for the current frame
+   before sending the next key. Use the local help result as the execution
+   control while PostgreSQL is unavailable. Drain output independently and
+   use a private Windows Job to bound process teardown on failure. Record
+   this headless Windows evidence separately from W08 hand observations.

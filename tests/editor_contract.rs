@@ -230,7 +230,8 @@ fn wait_for_editor_frame_at_size(
                     .any(|window| window == CURSOR_HIDDEN)
             })
         });
-        let screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&display), columns, rows);
+        let screen =
+            pty_screen::rendered_screen(&String::from_utf8_lossy(&display), columns, rows, false);
         let rendered = screen.join("\n");
         if drew_frame && ready(&rendered) {
             return Ok(());
@@ -369,7 +370,7 @@ fn a_real_pty_can_type_correct_and_render_the_eight_line_statement() {
         return;
     };
 
-    let screen = pty_screen::rendered_screen(&transcript, 100, 30);
+    let screen = pty_screen::rendered_screen(&transcript, 100, 30, false);
     let rendered = screen.join("\n");
     assert!(rendered.contains("SELECT"), "editor did not render SELECT");
     assert!(

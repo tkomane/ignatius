@@ -1,0 +1,289 @@
+//! Drives the 120x32 guided edit journey through the ConPTY bridge's byte streams.
+#![forbid(unsafe_code)]
+
+#[path = "../pty_screen.rs"]
+mod pty_screen;
+
+use std::env;
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+const STEP: Duration = Duration::from_secs(12);
+const TOTAL: Duration = Duration::from_secs(45);
+const POLL: Duration = Duration::from_millis(25);
+const MAX_TRANSCRIPT: usize = 4 * 1024 * 1024;
+const REFUSAL: &str = "could not reach 127.0.0.1";
+const SOURCE_ROW: &str = r" 1 |\h ";
+const STAGED_ROW: &str = r" 1 |\? ";
+const COMMANDS: &str = "Command palette";
+const PREPARE: &str = "Prepare psql command";
+const REMOVE: &str = "Remove psql command";
+const HELP: &str = "Show the psql command help table";
+const TAB: &str = "buffer-2.sql";
+
+struct Session {
+    child: Child,
+    output: File,
+    bytes: Vec<u8>,
+    screen: String,
+    input_offset: u64,
+    deadline: Instant,
+    phase: &'static str,
+    ran_help: bool,
+}
+
+impl Session {
+    fn start(bridge: &Path, client: &Path, root: &Path) -> Result<Self> {
+        let path = root.join("guided-vt.bin");
+        let writer = File::create_new(&path)?;
+        let output = File::open(&path)?;
+        let child = Command::new(bridge)
+            .arg(client)
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        Ok(Self {
+            child,
+            output,
+            bytes: Vec::new(),
+            screen: String::new(),
+            input_offset: 0,
+            deadline: Instant::now() + TOTAL,
+            phase: "start workbench",
+            ran_help: false,
+        })
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        let before = self.bytes.len();
+        (&self.output)
+            .take((MAX_TRANSCRIPT - before + 1) as u64)
+            .read_to_end(&mut self.bytes)?;
+        if self.bytes.len() > MAX_TRANSCRIPT {
+            return Err("translated terminal output exceeded 4 MiB".into());
+        }
+        if self.bytes.len() > before {
+            let text = String::from_utf8_lossy(&self.bytes);
+            self.screen = pty_screen::rendered_screen(&text, 120, 32, true).join("\n");
+            if !self.ran_help && self.has_help_grid() {
+                return Err("help result appeared before the explicit Run key".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn has_help_grid(&self) -> bool {
+        // At this viewport the grid can leave Description off screen.
+        self.screen.contains("Results  Completed")
+            && self
+                .screen
+                .lines()
+                .any(|row| row.contains("# Command") && row.contains("| Syntax"))
+            && self.screen.contains(r"\d [pattern]")
+    }
+
+    fn send(&mut self, phase: &'static str, input: &[u8]) -> Result<()> {
+        self.phase = phase;
+        self.input_offset = self.output.metadata()?.len();
+        let stdin = self.child.stdin.as_mut().ok_or("bridge stdin closed")?;
+        stdin.write_all(input)?;
+        stdin.flush()?;
+        Ok(())
+    }
+
+    fn expect(&mut self, present: &[&str], absent: &[&str]) -> Result<()> {
+        let until = self.deadline.min(Instant::now() + STEP);
+        loop {
+            self.refresh()?;
+            if let Some(status) = self.child.try_wait()? {
+                return Err(format!("bridge exited early ({status})").into());
+            }
+            if Instant::now() >= until {
+                return Err(
+                    format!("timed out waiting for {present:?}, excluding {absent:?}").into(),
+                );
+            }
+            if self.bytes.len() as u64 > self.input_offset
+                && present.iter().all(|s| self.screen.contains(s))
+                && absent.iter().all(|s| !self.screen.contains(s))
+                && (!self.ran_help || self.has_help_grid())
+            {
+                println!("{}: observed at VT byte {}", self.phase, self.bytes.len());
+                return Ok(());
+            }
+            sleep(POLL);
+        }
+    }
+
+    fn command(&mut self, name: &str) -> Result<()> {
+        self.send("open command palette", b"\x10")?;
+        self.expect(&[COMMANDS, "Type to search"], &[])?;
+        self.send("filter command palette", name.as_bytes())?;
+        self.expect(
+            &[COMMANDS, &format!("> {name}|"), &format!("Editor  {name}")],
+            &[],
+        )?;
+        self.send("choose filtered command", b"\r")
+    }
+
+    fn removal_review(&mut self) -> Result<()> {
+        self.command(REMOVE)?;
+        self.phase = "review exact command and Keep binding";
+        self.expect(
+            &[
+                REMOVE,
+                r"Command  \?",
+                "[Enter] Remove command",
+                "[Ctrl+E] Keep",
+            ],
+            &[COMMANDS],
+        )
+    }
+
+    fn journey(&mut self) -> Result<()> {
+        self.expect(&["Connection failed", REFUSAL, SOURCE_ROW], &[TAB])?;
+        self.command(PREPARE)?;
+        self.phase = "enter Prepare picker";
+        self.expect(&[PREPARE, "Choose a command to edit"], &[COMMANDS])?;
+        self.send("preview help in a new scratch tab", HELP.as_bytes())?;
+        self.expect(
+            &[
+                PREPARE,
+                &format!("> {HELP}|"),
+                r"New scratch tab: \?",
+                "[Enter] Stage",
+            ],
+            &[],
+        )?;
+        self.send("stage help without executing it", b"\r")?;
+        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[PREPARE, SOURCE_ROW])?;
+        self.removal_review()?;
+        self.send("keep the staged directive with Ctrl+E", b"\x05")?;
+        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[REMOVE])?;
+        self.removal_review()?;
+        self.send("remove only the reviewed directive", b"\r")?;
+        self.expect(
+            &[TAB, "psql command removed", REFUSAL],
+            &[REMOVE, STAGED_ROW],
+        )?;
+        self.send("undo restores the directive", b"\x1a")?;
+        self.expect(&[TAB, STAGED_ROW, REFUSAL], &[REMOVE])?;
+
+        self.ran_help = true;
+        self.send("run the restored local help command with Ctrl+R", b"\x12")?;
+        self.expect(&[TAB, STAGED_ROW], &[REFUSAL, REMOVE])?;
+        self.send("quit with Ctrl+Q", b"\x11")?;
+        // Leave stdin open until exit. An EOF-triggered exit cannot satisfy this phase.
+        let until = self.deadline.min(Instant::now() + STEP);
+        loop {
+            self.refresh()?;
+            if let Some(status) = self.child.try_wait()? {
+                if !status.success() {
+                    return Err(format!("bridge exited with {status}").into());
+                }
+                println!("Ctrl+Q: bridge exited successfully with stdin open");
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err("timeout waiting for Ctrl+Q exit".into());
+            }
+            sleep(POLL);
+        }
+    }
+
+    fn reap_after_failure(&mut self) -> Result<()> {
+        drop(self.child.stdin.take());
+        for force in [false, true] {
+            if self.child.try_wait()?.is_some() {
+                return Ok(());
+            }
+            if force {
+                self.child.kill()?;
+            }
+            let until = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < until {
+                if self.child.try_wait()?.is_some() {
+                    return Ok(());
+                }
+                sleep(POLL);
+            }
+        }
+        Err("owned bridge did not exit within its cleanup deadline".into())
+    }
+}
+
+fn print_failure_trace(bytes: &[u8]) {
+    const EDGE: usize = 4096;
+    const ROW: usize = 32;
+    let prefix_end = EDGE.min(bytes.len());
+    let tail_start = bytes.len().saturating_sub(EDGE).max(prefix_end);
+    eprintln!(
+        "Translated VT: {} bytes total, {} omitted; hex rows start at original byte offsets",
+        bytes.len(),
+        tail_start - prefix_end,
+    );
+    for (start, segment) in [
+        (0, &bytes[..prefix_end]),
+        (tail_start, &bytes[tail_start..]),
+    ] {
+        for (index, row) in segment.chunks(ROW).enumerate() {
+            eprintln!("{:08x}: {row:02x?}", start + index * ROW);
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
+    let [bridge, client, root] = args.as_slice() else {
+        return Err(
+            "usage: driver <bridge exe> <absolute ignatius exe> <absolute owned fixture dir>"
+                .into(),
+        );
+    };
+    if !client.is_absolute() || !root.is_absolute() {
+        return Err("client and fixture directory must be absolute".into());
+    }
+    fs::create_dir_all(root)?;
+    let config = root.join("config");
+    fs::create_dir(&config)?;
+    fs::create_dir(root.join("data"))?;
+    File::create_new(config.join("config.toml"))?.write_all(
+        b"[ui]\ncompletion = false\nmouse = false\nreduced-motion = true\n[keys]\ndismiss = \"ctrl+e\"\n",
+    )?;
+    let draft = root.join("draft.sql");
+    File::create_new(&draft)?.write_all(br"\h")?;
+    let mut session = Session::start(bridge, client, root)?;
+    if let Err(error) = session.journey() {
+        eprintln!(
+            "{} failed: {error}\nLast 120x32 frame:\n{}",
+            session.phase, session.screen
+        );
+        print_failure_trace(&session.bytes);
+        session.reap_after_failure()?;
+        return Err(error);
+    }
+    if fs::read(&draft)? != br"\h" {
+        return Err("guided operations changed draft.sql on disk".into());
+    }
+    println!("Original draft.sql preserved byte-for-byte.");
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("guided ConPTY smoke failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -127,7 +127,8 @@ before=$(stty -g) &&
     ) -> String {
         let deadline = Instant::now() + STEP_LIMIT;
         loop {
-            let screen = pty_screen::rendered_screen(&self.transcript(), columns, rows).join("\n");
+            let screen =
+                pty_screen::rendered_screen(&self.transcript(), columns, rows, false).join("\n");
             if matches(&screen) {
                 return screen;
             }

@@ -782,7 +782,8 @@ fn wait_for_pty_screen(child: &mut Child, display: &Path, markers: &[&str]) -> i
         let Ok(bytes) = std::fs::read(display) else {
             return false;
         };
-        screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&bytes), 100, 30).join("\n");
+        screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&bytes), 100, 30, false)
+            .join("\n");
         markers.iter().all(|&marker| screen.contains(marker))
     }) {
         return Ok(screen);
@@ -963,7 +964,7 @@ fn run_transaction_editor_sql(
             return false;
         };
         let transcript = String::from_utf8_lossy(&bytes);
-        screen = pty_screen::rendered_screen(&transcript, 100, 30).join("\n");
+        screen = pty_screen::rendered_screen(&transcript, 100, 30, false).join("\n");
         // The first R can be shared with the previous Ready footer. The
         // transcript keeps the busy redraw even if polling missed that frame.
         bytes

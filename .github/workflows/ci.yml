@@ -196,6 +196,11 @@ jobs:
             echo "expected connection exit code 4, got $query_status" >&2
             exit 1
           fi
+      - name: Guided commands through Windows ConPTY
+        if: runner.os == 'Windows' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        timeout-minutes: 4
+        shell: pwsh
+        run: ./tests/support/windows_guided/Run.ps1 -IgnatiusExe target/debug/ignatius.exe
       - name: Check installed Azure CLI x64 MSI launch routes
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.check_windows_azure_msi
         timeout-minutes: 5
