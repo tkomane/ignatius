@@ -2670,14 +2670,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let sql = model.editor.text().to_owned();
             run(model, sql, None)
         }
-        Action::RunStatement => {
-            let source =
-                error_location::source_at_cursor(model.editor.text(), model.editor.cursor());
-            let sql = source
-                .map(|source| model.editor.text()[source.start..source.end].to_owned())
-                .unwrap_or_default();
-            run(model, sql, source)
-        }
+        Action::RunStatement => run_statement(model),
         Action::Cancel => cancel_query(model),
         Action::Insert(ch) if model.focus == Focus::Editor => {
             edit_editor(model, |editor| editor.insert(ch));
@@ -9054,6 +9047,95 @@ fn is_explain_statement(sql: &str) -> bool {
         .is_some_and(|word| word.eq_ignore_ascii_case("explain"))
 }
 
+/// Selects one SQL statement, keeping a watch directive's editor context.
+fn run_statement(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        return Vec::new();
+    }
+    let text = model.editor.text();
+    let cursor = model.editor.cursor();
+    let Some(mut source) = error_location::source_at_cursor(text, cursor) else {
+        return Vec::new();
+    };
+    if let Some(watch_start) = crate::metacommand::watch_start(text) {
+        if cursor >= watch_start {
+            // Directives consume the line, including malformed text after ';'.
+            let on_directive = text[watch_start..]
+                .split_once('\n')
+                .is_none_or(|(line, rest)| {
+                    cursor <= watch_start + line.len() || rest.trim().is_empty()
+                });
+            if on_directive {
+                return run_statement_watch(model, watch_start);
+            }
+        } else if (source.start..=source.end).contains(&watch_start) {
+            let Some(sql_source) = error_location::source_at_cursor(&text[..watch_start], cursor)
+            else {
+                return run_statement_watch(model, watch_start);
+            };
+            source = sql_source;
+        }
+    }
+
+    let sql = &text[source.start..source.end];
+    if crate::metacommand::contains_watch_directive(sql) {
+        return report_run_error(
+            model,
+            crate::diagnostics::Diagnostic::new(
+                crate::diagnostics::DiagnosticKind::Usage,
+                "Watch must follow the SQL",
+                r"starting \watch",
+            )
+            .next_action(r"Put \watch after the final SQL statement, or on its own in a tab."),
+        );
+    }
+    run(model, sql.to_owned(), Some(source))
+}
+
+/// Validates the whole directive before limiting a companion watch to one SQL statement.
+fn run_statement_watch(model: &mut Model, watch_start: usize) -> Vec<Effect> {
+    use crate::metacommand::MetaCommand;
+
+    let text = model.editor.text();
+    let (command, statement) = match crate::metacommand::parse_input(text) {
+        Some(Ok(MetaCommand::StartWatch {
+            interval_secs,
+            companion_sql: Some(_),
+        })) => {
+            let prefix = &text[..watch_start];
+            let Some(statement) = error_location::source_at_cursor(prefix, prefix.len()) else {
+                return report_run_error(
+                    model,
+                    crate::diagnostics::Diagnostic::new(
+                        crate::diagnostics::DiagnosticKind::Usage,
+                        r"No statement before \watch",
+                        r"starting \watch",
+                    )
+                    .next_action(
+                        r"Put a SQL statement before \watch, or put \watch on its own in a tab.",
+                    ),
+                );
+            };
+            let command = MetaCommand::StartWatch {
+                interval_secs,
+                companion_sql: Some(text[statement.start..statement.end].to_owned()),
+            };
+            (command, Some(statement))
+        }
+        Some(Ok(command)) => (command, None),
+        Some(Err(diag)) => return report_run_error(model, diag),
+        None => return Vec::new(),
+    };
+    let source = Some(model.editor_submission(statement));
+    run_metacommand(model, command, source)
+}
+
+fn report_run_error(model: &mut Model, diag: crate::diagnostics::Diagnostic) -> Vec<Effect> {
+    model.error = Some(diag);
+    clear_error_location(model);
+    Vec::new()
+}
+
 /// Starts an execution, interpreting `psql`-style meta-commands first, refusing when
 /// there is nothing to run or nowhere to run it, and holding it back when the target is
 /// production and it is not a read.
@@ -9066,11 +9148,7 @@ fn run(model: &mut Model, sql: String, statement: Option<StatementSource>) -> Ve
         match crate::metacommand::parse_input(&sql) {
             Some(Ok(cmd)) => return run_metacommand(model, cmd, source),
             None => {}
-            Some(Err(diag)) => {
-                model.error = Some(diag);
-                clear_error_location(model);
-                return Vec::new();
-            }
+            Some(Err(diag)) => return report_run_error(model, diag),
         }
     }
     run_sql_statement(model, sql, source, None)

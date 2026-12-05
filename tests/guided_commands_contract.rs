@@ -639,23 +639,14 @@ fn a_named_parameter_draft_offers_only_standalone_watch_in_prepare() {
     );
 }
 
-#[test]
-#[allow(clippy::print_stderr)]
-fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
+fn open_workbench_on_socket(root: &Path, draft: &Path, application: &str) -> Option<Workbench> {
     use ignatius::config::Config;
     use ignatius::connection::{ConnectionArgs, EnvSnapshot, Host, resolve};
     use secrecy::ExposeSecret;
 
-    const SQL: &str = "SELECT length(:probe) AS watch_regression_receipt;\n\\watch 2";
-    let Some(uri) = std::env::var("IGNATIUS_TEST_PG_SOCKET_URI")
+    let uri = std::env::var("IGNATIUS_TEST_PG_SOCKET_URI")
         .ok()
-        .filter(|uri| !uri.is_empty())
-    else {
-        eprintln!(
-            "skipping guided watch refusal PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
-        );
-        return;
-    };
+        .filter(|uri| !uri.is_empty())?;
     let target = resolve(
         Some(&uri),
         &ConnectionArgs::default(),
@@ -669,25 +660,22 @@ fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
         "fixture must name exactly one absolute Unix socket"
     );
 
-    let root = TempDir::new().unwrap();
-    let draft = root.path().join("fixture.sql");
-    fs::write(&draft, SQL).unwrap();
     let Host::Socket(socket) = &target.host else {
         unreachable!()
     };
-    let mut pty = Workbench::start_with_environment(
-        root.path(),
-        Some(&draft),
+    Some(Workbench::start_with_environment(
+        root,
+        Some(draft),
         "[ui]\ncompletion = false\nreduced-motion = true\n",
         |command| {
             // Resolve the configured disposable URI once, then pass the
             // resulting socket fields through the same environment route as
             // the existing live socket PTY checks. The URI never enters argv.
             command
-                .current_dir(root.path())
+                .current_dir(root)
                 .env(
                     "CONNECTION_TARGET",
-                    "application_name=ignatius_watch_contract",
+                    format!("application_name={application}"),
                 )
                 .env("PGHOST", socket)
                 .env("PGPORT", target.port.to_string())
@@ -698,7 +686,23 @@ fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
                 command.env("PGPASSWORD", password.expose_secret());
             }
         },
-    );
+    ))
+}
+
+#[test]
+#[allow(clippy::print_stderr)]
+fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
+    const SQL: &str = "SELECT length(:probe) AS watch_regression_receipt;\n\\watch 2";
+    let root = TempDir::new().unwrap();
+    let draft = root.path().join("fixture.sql");
+    fs::write(&draft, SQL).unwrap();
+    let Some(mut pty) = open_workbench_on_socket(root.path(), &draft, "ignatius_watch_contract")
+    else {
+        eprintln!(
+            "skipping guided watch refusal PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
     pty.expect_screen(
         &[
             "Ctrl+R Run the buffer.",
@@ -725,6 +729,59 @@ fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
 
     pty.quit();
     assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
+}
+
+#[test]
+#[allow(clippy::print_stderr)]
+fn a_live_statement_watch_polls_the_sql_before_its_directive() {
+    const INITIAL: &str = "SELECT 731 AS prior_poll_target;";
+    const WATCHED: &str =
+        "SELECT missing_watch_prefix;\nSELECT 8642 AS intended_poll_target;\n\\watch 1";
+    const WIDE: (usize, usize) = (140, 32);
+    let root = TempDir::new().unwrap();
+    let draft = root.path().join("fixture.sql");
+    fs::write(&draft, INITIAL).unwrap();
+    let Some(mut pty) = open_workbench_on_socket(root.path(), &draft, "ignatius_statement_watch")
+    else {
+        eprintln!(
+            "skipping statement watch PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
+
+    pty.expect_screen(&["Ctrl+R Run the buffer.", INITIAL], &[]);
+    pty.send(b"\x12");
+    pty.expect_screen(&["1 row", "prior_poll_target"], &["[WATCH:"]);
+    pty.resize("140", "32");
+    pty.expect_screen_matching_at(WIDE, "the wide editor and retained result", |screen| {
+        screen.contains("1 row")
+            && screen
+                .lines()
+                .nth(1)
+                .is_some_and(|line| line.ends_with('+'))
+    });
+
+    pty.send(b"\x1b[1;5H"); // Ctrl+Home
+    pty.send(&b"\x1b[3~".repeat(INITIAL.len()));
+    pty.send(b"\x1b[200~");
+    pty.send(WATCHED.as_bytes());
+    pty.send(b"\x1b[201~");
+    pty.expect_screen_at(WIDE, &[r"\watch 1", "line 3, column 9"], &[]);
+    pty.send(b"\x14"); // Ctrl+T on the directive
+    pty.expect_screen_matching_at(
+        WIDE,
+        "the selected query's second watch iteration",
+        |screen| {
+            screen.contains("[WATCH: 1s #2]")
+                && screen.contains("1 row")
+                && !screen.contains("prior_poll_target")
+                && screen
+                    .lines()
+                    .any(|line| line.contains("8642") && !line.contains("SELECT"))
+        },
+    );
+    pty.quit();
+    assert_eq!(fs::read(&draft).unwrap(), INITIAL.as_bytes());
 }
 
 #[test]

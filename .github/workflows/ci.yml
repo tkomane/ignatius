@@ -381,6 +381,8 @@ jobs:
             compact_connection_loss::compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss -- --exact --nocapture
           cargo test --locked --test guided_commands_contract \
             a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result -- --exact --nocapture
+          cargo test --locked --test guided_commands_contract \
+            a_live_statement_watch_polls_the_sql_before_its_directive -- --exact --nocapture
       - name: Show socket fixture diagnostics after a failure
         if: failure()
         shell: bash

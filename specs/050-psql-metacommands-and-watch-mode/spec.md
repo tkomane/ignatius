@@ -76,6 +76,11 @@ it was refused and pointing to `\?`, `ignatius query -f`, or `ignatius import`.
   as read-only. Run reports an ineligible watch before prompting or
   sending SQL. An existing watch keeps its schedule. Ordinary Run accepts
   parameters and required production confirmation for one execution.
+  Run Buffer applies a companion watch to the whole preceding batch. Run
+  Statement on the directive validates it in the full draft and watches
+  the immediately preceding SQL statement. Run Statement on SQL executes
+  the selected statement once. An isolated non-trailing directive reports a
+  usage error. A genuinely standalone watch uses the current retained SQL.
 - FR-5008: Never misparse backslashes inside PostgreSQL single-quoted strings
   (`'...'`, `E'...'`), double-quoted identifiers (`"..."`), dollar-quoted
   bodies (`$tag$...$tag$`), line comments (`-- ...`), or nested block comments

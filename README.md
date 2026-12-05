@@ -171,6 +171,8 @@ Press the displayed key or double-click a row to stage it. Choose **Append to
 editor SQL** to add `\watch` to a read statement without named parameters.
 Standalone `\watch` repeats the last query. Run a named-parameter query
 by itself to enter values for one execution.
+With the caret on a trailing `\watch`, Run Statement watches the SQL
+statement immediately before it. Run Buffer watches the whole SQL prefix.
 On a PROD connection, watch requires SQL the workbench classifies as a read.
 Use ordinary Run for a statement that needs production review.
 Use the displayed **Arguments** key (Tab by default) or click **Arguments**

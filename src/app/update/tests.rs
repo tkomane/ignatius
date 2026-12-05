@@ -15469,6 +15469,280 @@ fn complete_watch_test_query(model: &mut Model, input: &str) {
 }
 
 #[test]
+fn run_statement_on_sql_before_a_watch_runs_once() {
+    for draft in [
+        r"SELECT 2 \watch 1",
+        "SELECT 2;\r\n\\watch 1",
+        r"SELECT 2 \watch typo",
+    ] {
+        let mut model = connected();
+        complete_watch_test_query(&mut model, "SELECT 731;");
+        model.focus = Focus::Editor;
+        model.editor.set_text(draft);
+        model.editor.set_cursor(draft.find('2').unwrap());
+
+        let effects = update(&mut model, Message::Action(Action::RunStatement));
+        let [Effect::Execute { job, sql }] = effects.as_slice() else {
+            panic!("expected one SQL execution for {draft:?}, got {effects:?}");
+        };
+        assert_eq!(sql, "SELECT 2");
+        assert!(model.watch.is_none());
+        update(
+            &mut model,
+            Message::ExecutionFinished(execution(*job, ExecutionStatus::Succeeded, &["2"])),
+        );
+        assert!(update(&mut model, Message::WatchTick).is_empty());
+    }
+}
+
+#[test]
+fn run_statement_on_a_trailing_watch_uses_the_selected_sql_on_each_iteration() {
+    const DRAFT: &str = "SELECT 2;\n\\watch 1";
+    const INLINE: &str = r"SELECT 2 \watch 1";
+    const TERMINATED: &str = "SELECT 2;\r\n\\watch 1;  \r\n";
+    for (draft, caret) in [
+        (DRAFT, DRAFT.find('\\').unwrap()),
+        (DRAFT, DRAFT.find('1').unwrap()),
+        (DRAFT, DRAFT.len()),
+        (INLINE, INLINE.find('\\').unwrap()),
+        (TERMINATED, TERMINATED.rfind(';').unwrap()),
+        (TERMINATED, TERMINATED.len()),
+    ] {
+        let mut model = connected();
+        complete_watch_test_query(&mut model, "SELECT 731;");
+        assert_eq!(model.last_sql.as_deref(), Some("SELECT 731;"));
+        model.focus = Focus::Editor;
+        model.editor.set_text(draft);
+        model.editor.set_cursor(caret);
+
+        let effects = update(&mut model, Message::Action(Action::RunStatement));
+        let [Effect::Execute { job, sql }] = effects.as_slice() else {
+            panic!("expected one watch execution at {caret} in {draft:?}, got {effects:?}");
+        };
+        assert_eq!(sql, "SELECT 2");
+        let watch = model.watch.as_ref().expect("selected watch is armed");
+        assert_eq!(
+            (watch.sql.as_str(), watch.interval_secs, watch.iteration),
+            ("SELECT 2", 1, 1)
+        );
+        update(
+            &mut model,
+            Message::ExecutionFinished(execution(*job, ExecutionStatus::Succeeded, &["2"])),
+        );
+
+        let tick = update(&mut model, Message::WatchTick);
+        assert!(matches!(tick.as_slice(), [Effect::Execute { sql, .. }] if sql == "SELECT 2"));
+        assert_eq!(model.watch.as_ref().unwrap().iteration, 2);
+        assert_eq!(model.editor.text(), draft);
+    }
+}
+
+#[test]
+fn run_statement_limits_a_batch_watch_to_its_last_statement() {
+    const BATCH: &str = "SELECT 1;\nSELECT 2;\nSELECT 3;";
+    let draft = format!("{BATCH}\n\\watch 1");
+    for (action, expected) in [
+        (Action::RunStatement, "SELECT 3"),
+        (Action::RunBuffer, BATCH),
+    ] {
+        let mut model = connected();
+        model.editor.set_text(&draft);
+
+        let effects = update(&mut model, Message::Action(action));
+        assert!(matches!(effects.as_slice(), [Effect::Execute { sql, .. }] if sql == expected));
+        assert_eq!(model.watch.as_ref().unwrap().sql, expected);
+    }
+}
+
+#[test]
+fn run_statement_watch_positions_map_to_the_original_utf8_crlf_draft() {
+    const SELECTED: &str = "SELECT 'é', missing";
+    const DRAFT: &str = "SELECT 'é';\r\nSELECT 'é', missing;\r\n\\watch 1";
+    let mut model = connected();
+    model.editor.set_text(DRAFT);
+    let selected_start = DRAFT.find(SELECTED).unwrap();
+    let missing_start = DRAFT.find("missing").unwrap();
+
+    let effects = update(&mut model, Message::Action(Action::RunStatement));
+    let [Effect::Execute { job, sql }] = effects.as_slice() else {
+        panic!("expected one watch execution, got {effects:?}");
+    };
+    assert_eq!(sql, SELECTED);
+    assert_eq!(
+        model.running_source,
+        Some(SubmissionSource::Editor {
+            buffer_id: model.buffers.active_buffer().id,
+            revision: model.editor.revision(),
+            statement: Some(StatementSource {
+                start: selected_start,
+                end: selected_start + SELECTED.len(),
+                number: 2,
+            }),
+        })
+    );
+    let diagnostic = Diagnostic::new(
+        DiagnosticKind::Query,
+        "column missing does not exist",
+        "running the selected watch",
+    )
+    .in_statement(1)
+    .at_position(13);
+    model.focus = Focus::Results;
+    update(
+        &mut model,
+        Message::ExecutionFinished(failed_execution(*job, diagnostic)),
+    );
+
+    let location = model
+        .error_location
+        .as_ref()
+        .expect("mapped editor position");
+    assert_eq!(
+        (location.statement_number, location.line, location.column),
+        (2, 2, 13)
+    );
+    assert_eq!(
+        location.token,
+        Some(missing_start..missing_start + "missing".len())
+    );
+    assert_eq!(location.character, 13);
+    assert_eq!(model.editor.cursor(), missing_start);
+    assert_eq!(model.editor.text(), DRAFT);
+    assert_eq!(model.focus, Focus::Editor);
+    assert!(model.watch.is_none());
+}
+
+#[test]
+fn run_statement_refuses_invalid_and_misplaced_watches_without_changing_the_timer() {
+    const RUNNING: &str = "SELECT 731;";
+    let mut model = connected();
+    let mut info = session();
+    info.environment = Environment::Production;
+    update(&mut model, Message::Connected(info));
+    complete_watch_test_query(&mut model, r"SELECT 731; \watch 60");
+    model.focus = Focus::Editor;
+    let watch = model.watch.clone().expect("earlier watch is armed");
+    let next_job = model.next_job;
+
+    for (draft, at_end, headline) in [
+        (
+            "SELECT 2;\n\\watch typo",
+            false,
+            "Invalid watch interval 'typo'",
+        ),
+        (
+            "SELECT 2;\n\\watch stop",
+            false,
+            r"Cannot combine SQL with '\watch stop'",
+        ),
+        (
+            "SELECT 2;\n\\watch 1;\nSELECT 3;",
+            false,
+            "Watch must follow the SQL",
+        ),
+        (
+            "SELECT 2;\n\\watch 1; SELECT 3",
+            true,
+            r"Invalid arguments for '\watch'",
+        ),
+        (
+            r"\watch 1; SELECT 3",
+            true,
+            r"Invalid arguments for '\watch'",
+        ),
+        (
+            "SELECT :value;\n\\watch 1",
+            false,
+            "Watch requires SQL without named parameters",
+        ),
+        (
+            "UPDATE watch_fixture SET value = value WHERE false;\n\\watch 1",
+            false,
+            "PROD watch needs a read query",
+        ),
+    ] {
+        model.editor.set_text(draft);
+        let cursor = if at_end {
+            draft.len()
+        } else {
+            draft.find('\\').unwrap()
+        };
+        model.editor.set_cursor(cursor);
+
+        let effects = update(&mut model, Message::Action(Action::RunStatement));
+        assert!(effects.is_empty(), "rejected watch emitted {effects:?}");
+        assert_eq!(model.phase, QueryPhase::Idle);
+        assert_eq!(model.next_job, next_job);
+        assert_eq!(model.watch.as_ref(), Some(&watch));
+        assert!(model.pending_run.is_none());
+        assert!(model.parameter_prompt.is_none());
+        let diagnostic = model.error.as_ref().expect("watch refusal");
+        assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+        assert_eq!(diagnostic.headline, headline);
+    }
+
+    let tick = update(&mut model, Message::WatchTick);
+    assert!(matches!(tick.as_slice(), [Effect::Execute { sql, .. }] if sql == RUNNING));
+}
+
+#[test]
+fn run_statement_on_a_standalone_watch_still_uses_retained_sql() {
+    const RETAINED: &str = "SELECT 731;";
+    for (draft, at_start) in [
+        (r"\watch 1", false),
+        ("  \\watch 1", true),
+        ("-- Repeat the last result\r\n\\watch 1;", true),
+        ("-- Repeat the last result\r\n\\watch 1;", false),
+    ] {
+        let mut model = connected();
+        complete_watch_test_query(&mut model, RETAINED);
+        model.focus = Focus::Editor;
+        model.editor.set_text(draft);
+        if at_start {
+            model.editor.set_cursor(0);
+        }
+
+        let effects = update(&mut model, Message::Action(Action::RunStatement));
+        assert!(matches!(effects.as_slice(), [Effect::Execute { sql, .. }] if sql == RETAINED));
+        assert_eq!(model.running_source, Some(SubmissionSource::WatchedQuery));
+        assert_eq!(model.watch.as_ref().unwrap().sql, RETAINED);
+    }
+}
+
+#[test]
+fn run_statement_can_select_sql_after_a_separate_misplaced_watch_line() {
+    for draft in ["\\watch 1;\nSELECT 3;", "SELECT 2;\n\\watch 1;\nSELECT 3;"] {
+        let mut model = connected();
+        complete_watch_test_query(&mut model, "SELECT 731;");
+        model.editor.set_text(draft);
+
+        let effects = update(&mut model, Message::Action(Action::RunStatement));
+        assert!(matches!(effects.as_slice(), [Effect::Execute { sql, .. }] if sql == "SELECT 3"));
+        assert!(model.watch.is_none());
+    }
+}
+
+#[test]
+fn run_statement_treats_watch_text_in_quotes_and_comments_as_sql() {
+    for (draft, expected) in [
+        (r"SELECT '\watch 1';", r"SELECT '\watch 1'"),
+        (r#"SELECT 2 AS "\watch 1";"#, r#"SELECT 2 AS "\watch 1""#),
+        (r"SELECT $$\watch 1$$;", r"SELECT $$\watch 1$$"),
+        (r"SELECT 2 /* \watch 1 */;", r"SELECT 2 /* \watch 1 */"),
+        (r"SELECT 2; -- \watch 1", "SELECT 2"),
+    ] {
+        let mut model = connected();
+        model.editor.set_text(draft);
+        model.editor.set_cursor(draft.find('\\').unwrap());
+
+        let effects = update(&mut model, Message::Action(Action::RunStatement));
+        assert!(matches!(effects.as_slice(), [Effect::Execute { sql, .. }] if sql == expected));
+        assert!(model.watch.is_none());
+        assert!(model.error.is_none());
+    }
+}
+
+#[test]
 fn w02_watch_profile_switch_retires_the_previous_timer() {
     let mut model = watched_profile();
     complete_watch_test_query(&mut model, r"SELECT 1; \watch 60");

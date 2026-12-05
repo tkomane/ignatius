@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Run the watch selected in the editor (`076` T055) - 5 December 2026
+
+- An owned PTY ran `SELECT 731`, then placed the caret on `\watch` below
+  `SELECT 8642`. Ctrl+T polled 731. Run Statement on the directive now
+  polls the SQL statement immediately before it. Run Buffer polls the
+  whole SQL prefix.
+- A caret on ordinary SQL runs that statement once. The full directive
+  must validate before it can send SQL or change a timer. Genuine
+  standalone watch still uses the last eligible query. The first watch
+  execution keeps the original statement number and source position.
+- All 40 focused watch checks and 10 watch-related PTY tests passed. The
+  regression on an owned macOS 27.2.1 arm64 PTY used PostgreSQL 18.7 and
+  observed the selected SQL at iteration two. The earlier statement in
+  the draft would have failed if executed.
+- The full locked verifier passed 2,932 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence. Installed terminal and screen-reader
+  acceptance remains open under W08.
+
 ## Keep a watch separate from one-time production review (`076` T054) - 5 December 2026
 
 - A watch previously opened the ordinary production review when its SQL
