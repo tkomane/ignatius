@@ -80,6 +80,9 @@
 - [x] T033 Rank the exact prepared directive first. Verify related
   catalogue matches, both watch destinations and compact staging without
   execution or changes to the original draft.
+- [x] T034 Exercise the compact connection-loss diagnostic and retained
+  prefix through an owned PTY and PostgreSQL Unix socket. Wire the exact
+  journey into ordinary Linux CI and verify terminal restoration.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -106,3 +109,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Remove eligibility verification](../../docs/status.md#remove-command-eligibility-in-the-palette-076-t031---5-december-2026)
 [Large-draft rendering verification](../../docs/status.md#large-draft-editor-rendering-076-t032---5-december-2026)
 [Exact Prepare matching verification](../../docs/status.md#exact-psql-command-matches-in-prepare-076-t033---5-december-2026)
+[Compact connection loss verification](../../docs/status.md#compact-terminal-recovery-after-connection-loss-076-t034---5-december-2026)

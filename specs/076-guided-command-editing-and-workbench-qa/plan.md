@@ -136,6 +136,12 @@
    compact connection, diagnostic and transaction wording, then expand the
    diagnostic at full size to verify SQLSTATE. Exercise the oversized
    write-result diagnostic with a session-local temporary table.
+   Reuse the guided PTY harness in the Linux Unix-socket job. Observe the
+   client's per-run application name, backend PID and start time. Recheck
+   the identity, database, role and exact tagged sleeping statement when
+   ending that backend. Use a computed prefix value absent from the editor
+   text and confirm it in compact Results after dismissal. Verify normal
+   exit with the input stream open and the original file bytes intact.
 5. Use one Results row allocation for painting, paging and hit-testing.
    Reclaim optional grid rows only when ordinary sizing would hide all data.
    Preserve retention warnings and notices, and restore grid metadata at a

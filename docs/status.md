@@ -4,6 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Compact terminal recovery after connection loss (`076` T034) - 5 December 2026
+
+- The Linux PostgreSQL Unix-socket job now runs the compact backend-loss
+  workbench journey through the shared POSIX PTY harness. A workflow contract
+  checks that the socket job invokes the named test.
+- The test ends its own marked backend during the second statement. At 40x8,
+  the workbench shows connection loss and both unknown outcomes. Results
+  retains the computed value `271828`. Expanded diagnostics show SQLSTATE
+  `57P01`, and Ctrl+Q restores the terminal with the draft file intact.
+- All 23 guided PTY tests and 24 workflow contracts passed on macOS 27.2.1
+  arm64. The live compact test used a PostgreSQL 18.7 SCRAM Unix socket.
+- The full locked verifier passed 2,807 tests with PostgreSQL 18.7 over plain
+  TCP, verified TLS and Unix socket.
+
 ## Exact psql command matches in Prepare (`076` T033) - 5 December 2026
 
 - An exact catalogue literal ranks ahead of fuzzy matches. On compatible SQL,

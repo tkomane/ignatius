@@ -1,6 +1,8 @@
 //! Drive guided psql edits and local SQL file removal through a real terminal.
 #![cfg(unix)]
 
+#[path = "support/compact_connection_loss.rs"]
+mod compact_connection_loss;
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
 
@@ -42,6 +44,15 @@ impl Workbench {
     }
 
     fn start_with_file(root: &Path, preload: Option<&Path>, config_text: &str) -> Self {
+        Self::start_with_environment(root, preload, config_text, |_| {})
+    }
+
+    fn start_with_environment(
+        root: &Path,
+        preload: Option<&Path>,
+        config_text: &str,
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
         let config = root.join("config");
         let data = root.join("data");
         fs::create_dir(&config).unwrap();
@@ -61,7 +72,7 @@ before=$(stty -g) &&
     else
         set --
     fi
-    "$CLIENT" --ascii --color never --no-history connect 'postgres://someone@127.0.0.1:1/nothing?connect_timeout=2' "$@"
+    "$CLIENT" --ascii --color never --no-history connect "$CONNECTION_TARGET" "$@"
 } &&
 [ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
         if cfg!(target_os = "linux") {
@@ -69,7 +80,7 @@ before=$(stty -g) &&
         } else {
             command.args(["-q", "/dev/null", "/bin/sh", "-c", INNER]);
         }
-        let child = command
+        command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("SHELL", "/bin/sh")
@@ -82,7 +93,13 @@ before=$(stty -g) &&
             .env("NO_COLOR", "1")
             .env("CLIENT", env!("CARGO_BIN_EXE_ignatius"))
             .env("TTY_RECORD", &tty)
-            .env("PRELOAD_SQL", preload.unwrap_or_else(|| Path::new("")))
+            .env(
+                "CONNECTION_TARGET",
+                "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2",
+            )
+            .env("PRELOAD_SQL", preload.unwrap_or_else(|| Path::new("")));
+        configure(&mut command);
+        let child = command
             .stdin(Stdio::piped())
             .stdout(display.reopen().unwrap())
             .spawn()
@@ -121,21 +138,29 @@ before=$(stty -g) &&
 
     fn expect_screen_matching_at(
         &mut self,
-        (columns, rows): (usize, usize),
+        size: (usize, usize),
         expectation: &str,
         matches: impl Fn(&str) -> bool,
     ) -> String {
+        self.wait_for_screen_at(size, matches)
+            .unwrap_or_else(|screen| panic!("{expectation}; last frame:\n{screen}"))
+    }
+
+    fn wait_for_screen_at(
+        &mut self,
+        (columns, rows): (usize, usize),
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<String, String> {
         let deadline = Instant::now() + STEP_LIMIT;
         loop {
             let screen =
                 pty_screen::rendered_screen(&self.transcript(), columns, rows, false).join("\n");
             if matches(&screen) {
-                return screen;
+                return Ok(screen);
             }
-            assert!(
-                Instant::now() < deadline && self.child.try_wait().unwrap().is_none(),
-                "{expectation}; last frame:\n{screen}"
-            );
+            if Instant::now() >= deadline || self.child.try_wait().unwrap().is_some() {
+                return Err(screen);
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
     }
