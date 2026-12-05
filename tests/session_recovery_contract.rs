@@ -400,7 +400,7 @@ impl RecoveryPty {
 (set -C; printf '%s\n' "$$" > "$IGNATIUS_TEST_CLIENT_PID") &&
 exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGET""#;
         let client_pid = root.join(format!("{stage}.pid"));
-        let stdout = tempfile::tempfile().expect("private PTY capture");
+        let stdout = tempfile::NamedTempFile::new_in(root).expect("private PTY capture");
         let mut command = Command::new("script");
         if cfg!(target_os = "linux") {
             command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
@@ -425,12 +425,13 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
             .env("PGPASSFILE", root.join("missing.pgpass"))
             .process_group(0)
             .stdin(Stdio::piped())
-            .stdout(Stdio::from(stdout.try_clone().expect("clone PTY capture")))
+            // Reopen so rewinding the transcript cannot move the writer's offset.
+            .stdout(stdout.reopen().expect("open PTY capture writer"))
             .spawn()
             .expect("spawn an owned recovery PTY");
         Self {
             child,
-            stdout,
+            stdout: stdout.into_file(),
             client_pid,
         }
     }

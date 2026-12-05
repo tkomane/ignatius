@@ -700,10 +700,16 @@ fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
         },
     );
     pty.expect_screen(
-        &["Ready", "watch_regression_receipt", r"\watch 2"],
+        &[
+            "Ctrl+R Run the buffer.",
+            "watch_regression_receipt",
+            r"\watch 2",
+        ],
         &["Connection failed"],
     );
-    pty.choose_action("Run the whole buffer");
+    // The footer can be Ready while the connection is opening. The Run hint
+    // in the results pane appears only once this connection can take SQL.
+    pty.send(b"\x12");
     pty.expect_screen(
         &["Watch requires SQL without named parameters"],
         &["Parameter 1 of 1", "[WATCH:", "Results  Completed"],
@@ -712,7 +718,7 @@ fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
     pty.review_removal_for(r"\watch 2");
     pty.send(b"\r");
     pty.expect_screen(&["psql command removed"], &[r" 2 |\watch"]);
-    pty.choose_action("Run the whole buffer");
+    pty.send(b"\x12");
     pty.expect_screen(&["Parameter 1 of 1: :probe"], &["[WATCH:"]);
     pty.send(b"synthetic-check\r");
     pty.expect_screen(&["1 row"], &["Parameter 1 of 1", "[WATCH:"]);

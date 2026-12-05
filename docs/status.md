@@ -21,6 +21,13 @@ before trusting anything else.
   plain TCP, verified TLS and a native Unix socket. The hosted Linux socket
   job also runs the live regression. The delivery PR records hosted
   acceptance.
+- On the first hosted attempt, the Linux socket test waited for a refusal
+  after sending Run without a connection-specific readiness check. It now
+  waits for the connected Run hint. The separate crash-recovery PTY timed
+  out on a partial startup frame. The reader and writer now use independent
+  capture handles so a reader rewind cannot move the writer's offset.
+  [Socket job](https://github.com/tkomane/ignatius/actions/runs/47524187214/job/145686883072)
+  [Linux job](https://github.com/tkomane/ignatius/actions/runs/47524187214/job/145686883079)
 
 ## Preserve line separators when moving SQL (`076` T051) - 5 December 2026
 
