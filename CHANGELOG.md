@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Keep the caret position and unsaved status readable in the compact editor
+  title.
 - Protect crash recovery when workbenches share a data directory. The first
   workbench owns the recovery slot, and a second editor warns you to save its
   drafts. A refused discard leaves the recovery decision open.

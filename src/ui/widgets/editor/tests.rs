@@ -637,6 +637,118 @@ fn no_recovery_capsule_is_rendered_without_a_banner() {
 }
 
 #[test]
+fn compact_workbench_shows_full_caret_and_unsaved_warning_above_the_draft() {
+    use crate::app::model::Focus;
+    use crate::diagnostics::{Diagnostic, DiagnosticKind};
+    use crate::query::value::display_width;
+    use crate::ui::layout::render;
+
+    const DRAFT: &str = "SELECT 'private draft';";
+    let mut model = Model::new(100);
+    model.focus = Focus::Editor;
+    model.editor.set_text(DRAFT);
+    model.editor.set_position(1, 24);
+    model.editor.restore_modified(true);
+    model.sync_active_buffer_from_editor();
+    model.error = Some(Diagnostic::new(
+        DiagnosticKind::Connection,
+        "connection refused",
+        "connecting to PostgreSQL",
+    ));
+    let area = Rect::new(0, 0, 40, 8);
+    let keymap = Keymap::new();
+    for depth in [
+        ColorDepth::TrueColor,
+        ColorDepth::Indexed256,
+        ColorDepth::Basic16,
+        ColorDepth::None,
+    ] {
+        for tier in [GlyphTier::Ascii, GlyphTier::Unicode, GlyphTier::Nerd] {
+            model.presentation = Presentation::new(
+                Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth),
+                Glyphs::new(tier),
+                false,
+            );
+            let mut buf = Buffer::empty(area);
+            render(&model, &keymap, area, &mut buf);
+            let rows = rendered_rows(&buf, area);
+            let title = &rows[4];
+            assert!(title.contains("line 1, column 24 unsaved"), "{title}");
+            assert!(rows[5].contains(DRAFT), "{}", rows.join("\n"));
+            let start = title.find("unsaved").unwrap();
+            let warning_x = display_width(&title[..start]) as u16;
+            let warning = model.presentation.theme.pill(Token::Warning);
+            let cell = &buf[(warning_x, 4)];
+            if let Some(fg) = warning.fg {
+                assert_eq!(cell.fg, fg);
+            }
+            if let Some(bg) = warning.bg {
+                assert_eq!(cell.bg, bg);
+            }
+            assert!(cell.modifier.contains(warning.add_modifier));
+        }
+    }
+}
+
+#[test]
+fn editor_title_keeps_the_long_dirty_badge_whole_at_its_width_boundary() {
+    let mut model = Model::new(100);
+    model.focus = crate::app::model::Focus::Editor;
+    model.editor.set_text("x".repeat(23));
+    model.editor.set_position(1, 24);
+    model.editor.restore_modified(true);
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let keymap = Keymap::new();
+    for (width, expected) in [
+        (41, "Editor  line 1, column 24 unsaved"),
+        (42, "Editor line 1, column 24  [modified]"),
+        (43, "Editor  line 1, column 24  [modified]"),
+    ] {
+        let area = Rect::new(0, 0, width, 3);
+        let mut buf = Buffer::empty(area);
+        render_editor(&model, &keymap, &presentation, area, &mut buf);
+        let rows = rendered_rows(&buf, area);
+        assert!(rows[0].contains(expected), "{width}: {}", rows[0]);
+    }
+}
+
+#[test]
+fn compact_editor_title_preserves_clean_caret_and_abbreviates_long_dirty_coordinates() {
+    let mut model = Model::new(100);
+    model.focus = crate::app::model::Focus::Editor;
+    model.buffers.new_buffer(None, None);
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let area = Rect::new(0, 0, 40, 3);
+    let keymap = Keymap::new();
+
+    let mut clean = Buffer::empty(area);
+    render_editor(&model, &keymap, &presentation, area, &mut clean);
+    let rows = rendered_rows(&clean, area);
+    assert!(rows[0].contains("Editor  line 1, column 1"), "{}", rows[0]);
+    assert!(!rows[0].contains("[BUFF"), "{}", rows[0]);
+    assert!(!rows[0].contains("unsaved"), "{}", rows[0]);
+
+    model
+        .editor
+        .set_text(format!("{}{}", "\n".repeat(119), "x".repeat(125)));
+    model.editor.set_position(120, 126);
+    model.editor.restore_modified(true);
+    let mut dirty = Buffer::empty(area);
+    render_editor(&model, &keymap, &presentation, area, &mut dirty);
+    let rows = rendered_rows(&dirty, area);
+    assert!(rows[0].contains("Editor  L120 C126 unsaved"), "{}", rows[0]);
+    assert!(!rows[0].contains("[BUFF"), "{}", rows[0]);
+}
+
+#[test]
 fn a_workbench_without_a_recovery_slot_warns_without_taking_an_editor_row() {
     use crate::diagnostics::{Diagnostic, DiagnosticKind};
     use crate::ui::layout::render_to_string;
@@ -1370,10 +1482,9 @@ fn editor_title_shows_line_count_modified_pill_focus_pulse_and_tab_glide() {
     super::render_editor(&model, &keymap, &pres, area, &mut resting);
     let top_row: String = (0..area.width).map(|x| resting[(x, 0)].symbol()).collect();
     assert!(
-        top_row.contains("line 2, column 4 \u{00b7} 3 lines"),
+        top_row.contains("Editor  line 2, column 4 \u{00b7} 3 lines  [modified]  [focused]"),
         "{top_row}"
     );
-    assert!(top_row.contains("[modified]"), "{top_row}");
     let mod_x = top_row[..top_row.find("[modified]").expect("modified pill")]
         .chars()
         .count() as u16;

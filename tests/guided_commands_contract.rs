@@ -3243,7 +3243,23 @@ async fn a_live_wide_insert_template_explains_limit_before_staging() {
             expand_catalogue_table(&mut pty, schema, RELATION);
             pty.expect_screen(&["v01"], &[]);
             pty.resize("40", "8");
-            pty.expect_screen_at(COMPACT, &[RELATION], &["Ctrl+R Run the buffer.", LIMIT]);
+            // A replay of the wide tree can already contain the relation.
+            // Wait for its expanded row in the full-width compact Objects pane.
+            let expanded_relation = format!("v {RELATION}");
+            pty.expect_screen_matching_at(COMPACT, "compact Objects before F2", |screen| {
+                let mut rows = screen.lines();
+                let header = rows.next().unwrap_or_default();
+                let title = rows.next().unwrap_or_default();
+                let footer = rows.next_back().unwrap_or_default();
+                header.contains("[Menu]")
+                    && title.starts_with('+')
+                    && title.ends_with('+')
+                    && title.contains("[focused]")
+                    && rows.any(|row| row.starts_with('|') && row.contains(&expanded_relation))
+                    && footer.contains(RETAINED)
+                    && !screen.contains("Ctrl+R Run the buffer.")
+                    && !screen.contains(LIMIT)
+            });
 
             pty.send(b"\x1bOQ"); // F2, the configured Object INSERT shortcut.
             pty.expect_screen_at(

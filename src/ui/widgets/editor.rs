@@ -1268,6 +1268,41 @@ fn render_editor_buffer_pane(
     }
 }
 
+const MODIFIED_TITLE_BADGE: &str = "  [modified]";
+const UNSAVED_TITLE_BADGE: &str = " unsaved";
+
+fn compact_editor_title_status(
+    mut position: String,
+    (line, column): (usize, usize),
+    modified: bool,
+    width: usize,
+) -> (Option<String>, Option<&'static str>) {
+    let position_width = display_width(&position);
+    if modified {
+        for badge in [MODIFIED_TITLE_BADGE, UNSAVED_TITLE_BADGE] {
+            let pair_width = position_width + display_width(badge);
+            if pair_width <= width {
+                return (Some(position), Some(badge));
+            }
+            if pair_width == width + 1 {
+                // Keep the full coordinates by using one space after Editor.
+                position.remove(0);
+                return (Some(position), Some(badge));
+            }
+        }
+    } else if position_width <= width {
+        return (Some(position), None);
+    }
+
+    let short_position = format!("  L{line} C{column}");
+    let badge = modified
+        .then_some(UNSAVED_TITLE_BADGE)
+        .filter(|badge| display_width(badge) <= width);
+    let position = (display_width(&short_position) + badge.map_or(0, display_width) <= width)
+        .then_some(short_position);
+    (position, badge)
+}
+
 pub(crate) fn render_editor(
     model: &Model,
     keymap: &Keymap,
@@ -1351,25 +1386,47 @@ pub(crate) fn render_editor(
             .find(|label| prefix_width + 2 + display_width(label) <= width)
     });
     let used_width = prefix_width + recovery_notice.map_or(0, |label| 2 + display_width(label));
-    let modified_width = usize::from(model.editor.is_modified()) * 12;
-    let reserved_w = used_width
-        + display_width(&pos_label)
+    let modified = model.editor.is_modified();
+    let modified_badge = modified.then_some(MODIFIED_TITLE_BADGE);
+    let focus_badge = focused.then_some("  [focused]");
+    let metadata_width = display_width(&pos_label)
         + split_badge.as_deref().map_or(0, display_width)
         + buffers_badge.as_deref().map_or(0, display_width)
-        + modified_width
-        + usize::from(focused) * 11;
+        + modified_badge.map_or(0, display_width)
+        + focus_badge.map_or(0, display_width);
     title_spans.push(Span::styled(editor_label, primary_style));
     if let Some(notice) = recovery_notice {
         title_spans.push(Span::raw("  "));
         title_spans.push(Span::styled(notice, theme.pill(Token::Warning)));
     }
-    let show_metadata = recovery_notice.is_none() || reserved_w <= width;
-    if show_metadata {
-        let pos_text = if reserved_w + display_width(&line_count_suffix) <= width {
-            format!("{pos_label}{line_count_suffix}")
-        } else {
-            pos_label
+    let mut remaining = width.saturating_sub(used_width);
+    let (position, modified_badge) = if metadata_width <= remaining {
+        (Some(pos_label), modified_badge)
+    } else if recovery_notice.is_some() {
+        (
+            None,
+            modified_badge.filter(|badge| display_width(badge) <= remaining),
+        )
+    } else {
+        compact_editor_title_status(pos_label, (line, column), modified, remaining)
+    };
+
+    let focus_badge = if let Some(mut pos_text) = position {
+        remaining -= display_width(&pos_text) + modified_badge.map_or(0, display_width);
+        let mut fits = |label: &str| {
+            let label_width = display_width(label);
+            if label_width > remaining {
+                return false;
+            }
+            remaining -= label_width;
+            true
         };
+        let split_badge = split_badge.filter(|badge| fits(badge));
+        let buffers_badge = buffers_badge.filter(|badge| fits(badge));
+        let focus_badge = focus_badge.filter(|badge| fits(badge));
+        if fits(&line_count_suffix) {
+            pos_text.push_str(&line_count_suffix);
+        }
         title_spans.push(Span::styled(pos_text, theme.style(Token::Muted)));
         if let Some(badge) = split_badge {
             title_spans.push(Span::styled(
@@ -1380,13 +1437,17 @@ pub(crate) fn render_editor(
         if let Some(badge) = buffers_badge {
             title_spans.push(Span::styled(badge, theme.style(Token::Muted)));
         }
+        focus_badge
+    } else {
+        None
+    };
+    if let Some(badge) = modified_badge {
+        let label = badge.trim_start();
+        title_spans.push(Span::raw(&badge[..badge.len() - label.len()]));
+        title_spans.push(Span::styled(label, theme.pill(Token::Warning)));
     }
-    if model.editor.is_modified() && (show_metadata || used_width + modified_width <= width) {
-        title_spans.push(Span::raw("  "));
-        title_spans.push(Span::styled("[modified]", theme.pill(Token::Warning)));
-    }
-    if focused && show_metadata {
-        title_spans.push(Span::styled("  [focused]", focus_style));
+    if let Some(badge) = focus_badge {
+        title_spans.push(Span::styled(badge, focus_style));
     }
 
     let mut block =
