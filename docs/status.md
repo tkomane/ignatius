@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keep editor status visible at 40x8 (`076` T060) - 5 December 2026
+
+- The previous build clipped the dirty badge at 40x8. The new editor title
+  keeps a readable caret position and uses `unsaved` when the full modified
+  badge would not fit. Narrow panes abbreviate long coordinates. The draft
+  keeps its text rows and the recovery warning keeps priority.
+- An owned macOS 27.2.1 arm64 PTY painted `line 1, column 24 unsaved` above
+  the full draft and restored the terminal on Ctrl+Q. Rendering checks cover
+  all four colour depths, all three glyph tiers and the width transitions.
+- The old guided INSERT test accepted a pre-resize transcript replayed at
+  40x8. The revised check waits for the compact Objects header, expanded
+  relation and retained-result footer. An owned PostgreSQL 18.7 socket PTY
+  confirmed the limit notice after a single F2 press. All 49 guided-command
+  contracts passed in the isolated candidate run.
+- The full locked verifier passed 2,976 tests across 56 suites with
+  PostgreSQL 18.7 over plain TCP, verified TLS and a native Unix socket.
+  All eight locked security gates passed.
+
 ## Protect the crash recovery slot (`043` T018) - 5 December 2026
 
 - Two owned macOS PTYs reproduced a lost checkpoint in `0236e0f`. A draft

@@ -655,6 +655,10 @@ configured direct key. Other chords retain their usual input handling.
 
 ## Editing keys
 
+The editor title keeps the caret position and unsaved status readable in the
+compact workbench. An abbreviated position such as `L120 C126` gives the line
+and column when the full wording needs more room.
+
 Word movement is bound twice, with `Ctrl` and with `Alt`, because terminals do
 not agree: Windows Terminal and most Linux emulators send `Ctrl` for that
 gesture and macOS terminals conventionally send `Alt`. Binding both means the

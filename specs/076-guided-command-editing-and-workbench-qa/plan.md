@@ -345,3 +345,10 @@
     removal or argument editing. Verify exact bytes, caret and filter through
     keyboard and pointer input at 40x8, with protected and separate-line
     controls.
+19. Fit the ordinary editor title to the actual pane width. Reserve room for
+    the caret and dirty status, then add optional title details where they fit.
+    Exercise the minimum layout across colour and glyph modes, with clean and
+    dirty drafts, long coordinates, a normal wide title and a recovery warning.
+    In the wide INSERT PTY, wait for the painted compact Objects header, body
+    and footer before pressing F2 once. Replay a wide transcript at 40x8 to
+    prove that it cannot satisfy the compact frame check.

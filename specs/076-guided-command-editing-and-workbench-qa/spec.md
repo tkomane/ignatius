@@ -312,3 +312,8 @@
   after the retention warning and active notice. Defer optional grid spacing
   and metadata before losing the data row. Use the visible rows for keyboard
   paging, mouse hit targets and scrollbar placement.
+- At 40x8, keep the caret position and an entire unsaved marker in the editor
+  title. Use `unsaved` when space rules out `[modified]` and abbreviate unusually
+  long coordinates when needed. Give optional title information the remaining
+  space. Preserve the editor text rows and the priority of a visible crash
+  recovery warning.

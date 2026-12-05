@@ -171,8 +171,12 @@
 - [x] T059 Guide Prepare, Edit arguments and Remove for existing watches.
   Verify unavailable append, the standalone destination, same-line target
   refusal, direct guidance, exact draft and caret, and lexical controls.
+- [x] T060 Keep caret and unsaved status readable at 40x8. Balance the full
+  title, compact coordinates and recovery warning. Confirm a genuine compact
+  frame before sending the wide INSERT fixture's direct key binding.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
+[Compact editor status verification](../../docs/status.md#keep-editor-status-visible-at-40x8-076-t060---5-december-2026)
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
 [Saved SQL removal verification](../../docs/status.md#saved-sql-removal-checks-the-reviewed-version-076---4-december-2026)
 [Picker navigation verification](../../docs/status.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
