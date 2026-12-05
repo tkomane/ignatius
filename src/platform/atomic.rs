@@ -21,8 +21,10 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 pub(super) fn open_read_no_follow(path: &Path) -> io::Result<fs::File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
+    open_no_follow(path, OpenOptions::new().read(true))
+}
+
+fn open_no_follow(path: &Path, options: &mut OpenOptions) -> io::Result<fs::File> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::OFlags;
@@ -39,6 +41,15 @@ pub(super) fn open_read_no_follow(path: &Path) -> io::Result<fs::File> {
 }
 
 pub(crate) fn open_regular_file(path: &Path) -> io::Result<fs::File> {
+    open_existing_regular_file(path, OpenOptions::new().read(true))
+}
+
+/// Opens an existing regular file with write access without changing its contents.
+pub(crate) fn open_writable_regular_file(path: &Path) -> io::Result<fs::File> {
+    open_existing_regular_file(path, OpenOptions::new().write(true))
+}
+
+fn open_existing_regular_file(path: &Path, options: &mut OpenOptions) -> io::Result<fs::File> {
     let check_type = |metadata: fs::Metadata| {
         if metadata.is_file() && !is_link(&metadata) {
             Ok(())
@@ -50,7 +61,7 @@ pub(crate) fn open_regular_file(path: &Path) -> io::Result<fs::File> {
         }
     };
     check_type(fs::symlink_metadata(path)?)?;
-    let file = open_read_no_follow(path)?;
+    let file = open_no_follow(path, options)?;
     check_type(file.metadata()?)?;
     Ok(file)
 }

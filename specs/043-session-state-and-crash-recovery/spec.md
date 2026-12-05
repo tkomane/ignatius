@@ -50,7 +50,7 @@ associated with the corresponding editor text.
 An operator working in an automated terminal environment or headless server checks if any orphaned queries remain:
 - `ignatius recovery status` prints a clear summary of unrecovered buffers, timestamps, and session ID.
 - `ignatius recovery restore --format sql` outputs the recovered SQL statements directly to stdout.
-- `ignatius recovery discard` cleans up orphaned recovery files.
+- `ignatius recovery discard` deletes the journal while the recovery slot is idle.
 
 The status includes file-backed drafts with blank text in its recoverable
 buffer count. The SQL route emits nonblank SQL and reports an empty SQL
@@ -69,6 +69,21 @@ workspace as interrupted. The draft remains available through headless restore
 and at the next interactive launch. A journal awaiting a recovery decision
 stays byte-for-byte intact. The checkpoint respects the existing recovery
 opt-out and leaves any previous journal intact if publication fails.
+
+### Scenario 4: Workbenches sharing a data directory
+
+Each data directory provides one recovery slot. The first enabled workbench
+claims it before loading, cleaning or checkpointing the v1 journal and holds
+the claim until exit. A competing workbench can edit SQL and warns the operator
+to save its drafts. It starts with recovery off for that launch. A later
+workbench can claim the slot after the owner exits or is interrupted. Separate
+`IGNATIUS_DATA_DIR` values give workbenches independent recovery.
+
+Headless status and restore read the latest committed checkpoint while a
+workbench owns the slot. Headless discard requires the slot and reports exit
+`3` while it is held. Interactive discard closes the pending decision only
+after the runtime confirms removal. On failure, keep the decision open and
+guard the journal against checkpoint or clean-exit replacement.
 
 ## 3. Non-Functional Requirements & Design Principles
 - **Dieter Rams Field Industrial Design**: Hardware recovery capsule styled with `Token::Focus` (phosphor amber `#FBBF24`) and high-contrast labels.

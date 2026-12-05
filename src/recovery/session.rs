@@ -4,7 +4,10 @@
 //! and the decision to write, so the interactive runtime only has to say "look
 //! at the current buffers" and "the session is ending".
 
-use super::{RecoveryJournal, content_signature, has_recovery_content, structure_signature};
+use super::{
+    RecoveryJournal, RecoverySlot, content_signature, create_recovery_dir, has_recovery_content,
+    structure_signature,
+};
 use crate::buffer::BufferManager;
 use crate::diagnostics::Diagnostic;
 use std::path::{Path, PathBuf};
@@ -14,60 +17,67 @@ use std::time::{Duration, Instant};
 /// (new tab, close tab, split, save path) bypass the throttle.
 pub const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Startup outcome for the workbench's single recovery slot.
+#[derive(Debug)]
+pub enum RecoveryStartup {
+    /// Recovery was disabled before touching any local state.
+    Disabled,
+    /// Another process owns the slot.
+    Busy,
+    /// This workbench owns the slot, with a possible previous draft to review.
+    Ready(RecoverySession, Option<Box<RecoveryJournal>>),
+}
+
 /// Owns recovery persistence for one interactive session.
 #[derive(Debug)]
 pub struct RecoverySession {
-    dir: PathBuf,
+    slot: RecoverySlot,
     session_id: String,
     started_at: String,
-    enabled: bool,
-    /// Set when an unrecovered journal needs a user decision. Nothing may
-    /// overwrite it before that decision.
     pending: bool,
-    /// Set when the journal on disk could not be read. Preserve it.
-    blocked: bool,
     last_write: Option<Instant>,
     last_structure: Option<u64>,
     last_content: Option<u64>,
 }
 
 impl RecoverySession {
-    /// Builds a session rooted at the given recovery directory.
-    #[must_use]
-    pub fn new(dir: PathBuf, enabled: bool) -> Self {
+    /// Claims the slot before loading, preserving or retiring a previous journal.
+    pub fn start(dir: PathBuf, enabled: bool) -> Result<RecoveryStartup, Diagnostic> {
+        if !enabled {
+            return Ok(RecoveryStartup::Disabled);
+        }
+        create_recovery_dir(&dir)?;
+        let Some(slot) = RecoverySlot::try_claim(&dir)? else {
+            return Ok(RecoveryStartup::Busy);
+        };
+        let previous = match RecoveryJournal::load_from_disk(&dir)? {
+            Some(journal) if journal.has_recoverable_content() => Some(Box::new(journal)),
+            Some(_) => {
+                slot.discard()?;
+                None
+            }
+            None => None,
+        };
         let now = chrono::Local::now();
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
-        Self {
-            dir,
+        let session = Self {
+            slot,
             session_id: format!("{}-{nanos}", std::process::id()),
             started_at: now.to_rfc3339(),
-            enabled,
-            pending: false,
-            blocked: false,
+            pending: previous.is_some(),
             last_write: None,
             last_structure: None,
             last_content: None,
-        }
+        };
+        Ok(RecoveryStartup::Ready(session, previous))
     }
 
-    /// Builds a session from resolved paths.
-    #[must_use]
-    pub fn from_paths(paths: &crate::config::Paths, enabled: bool) -> Self {
-        Self::new(paths.data_dir.join(super::RECOVERY_DIR_NAME), enabled)
-    }
-
-    /// Recovery directory this session writes to.
+    /// Recovery directory this session owns.
     #[must_use]
     pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    /// Whether persistence is on for this session.
-    #[must_use]
-    pub const fn is_enabled(&self) -> bool {
-        self.enabled
+        &self.slot.dir
     }
 
     /// Whether an undecided journal is being preserved.
@@ -76,35 +86,7 @@ impl RecoverySession {
         self.pending
     }
 
-    /// Loads the journal left by a previous session.
-    ///
-    /// A clean journal is discarded. A journal with content is returned and
-    /// marks this session pending, so checkpoints cannot overwrite it until
-    /// [`Self::decide`] is called. A damaged journal returns an error and
-    /// blocks checkpoints rather than destroying evidence.
-    pub fn take_startup(&mut self) -> Result<Option<RecoveryJournal>, Diagnostic> {
-        if !self.enabled {
-            return Ok(None);
-        }
-        match RecoveryJournal::load_from_disk(&self.dir) {
-            Ok(Some(journal)) if journal.has_recoverable_content() => {
-                self.pending = true;
-                Ok(Some(journal))
-            }
-            Ok(Some(_)) => {
-                // A clean exit, or nothing worth recovering. Start fresh.
-                RecoveryJournal::discard(&self.dir)?;
-                Ok(None)
-            }
-            Ok(None) => Ok(None),
-            Err(error) => {
-                self.blocked = true;
-                Err(error)
-            }
-        }
-    }
-
-    /// Acknowledge that the operator decided what to do with a pending journal.
+    /// Allows a fresh checkpoint after the operator accepts a recovered workspace.
     pub fn decide(&mut self) {
         self.pending = false;
         self.last_write = None;
@@ -112,15 +94,24 @@ impl RecoverySession {
         self.last_content = None;
     }
 
+    /// Removes the journal awaiting a decision. On failure it stays pending.
+    pub fn discard_pending(&mut self) -> Result<(), Diagnostic> {
+        if self.pending {
+            self.slot.discard()?;
+            self.decide();
+        }
+        Ok(())
+    }
+
     /// Writes a checkpoint when one is due.
     ///
     /// Returns `true` when bytes were written. Never writes while a recovery
-    /// decision is pending, while blocked, or when disabled.
+    /// decision is pending.
     pub fn checkpoint(&mut self, buffers: &BufferManager, force: bool) -> Result<bool, Diagnostic> {
-        if !self.enabled || self.pending || self.blocked {
+        if self.pending {
             return Ok(false);
         }
-        let has_content = self.dir.join(super::RECOVERY_FILE_NAME).exists()
+        let has_content = self.dir().join(super::RECOVERY_FILE_NAME).exists()
             || buffers.buffers.iter().any(|buffer| {
                 has_recovery_content(buffer.file_path.as_deref(), buffer.editor.text())
             });
@@ -146,9 +137,9 @@ impl RecoverySession {
         let journal =
             RecoveryJournal::from_buffers_at(buffers, &self.session_id, &self.started_at, false);
         // An oversized journal is refused with the actionable diagnostic in
-        // save_to_disk, and the runtime surfaces it once rather than silently
+        // the writer, and the runtime surfaces it once rather than silently
         // dropping crash protection.
-        journal.save_to_disk(&self.dir)?;
+        journal.save_owned(&self.slot)?;
         self.last_write = Some(Instant::now());
         self.last_structure = Some(structure);
         self.last_content = Some(content);
@@ -157,16 +148,16 @@ impl RecoverySession {
 
     /// Marks the journal as a clean exit.
     ///
-    /// This only writes when the session is enabled and no recovery decision
+    /// This only writes when no recovery decision
     /// is outstanding: quitting without deciding must not replace the crashed
     /// journal with the empty workspace it landed on.
     pub fn finish(&mut self, buffers: &BufferManager) -> Result<(), Diagnostic> {
-        if !self.enabled || self.pending || self.blocked {
+        if self.pending {
             return Ok(());
         }
         let journal =
             RecoveryJournal::from_buffers_at(buffers, &self.session_id, &self.started_at, true);
-        journal.save_to_disk(&self.dir)?;
+        journal.save_owned(&self.slot)?;
         Ok(())
     }
 }

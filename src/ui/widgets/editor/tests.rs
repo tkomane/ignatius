@@ -2,7 +2,7 @@
 
 use super::{render_completion, render_editor, render_recovery_capsule};
 use crate::app::completion::CompletionMenu;
-use crate::app::model::{ConnectionState, Model};
+use crate::app::model::{ConnectionState, Model, RecoveryUnavailable};
 use crate::config::ThemeChoice;
 use crate::connection::Environment;
 use crate::postgres::{SessionInfo, TlsState};
@@ -448,10 +448,7 @@ fn recovery_model(buffer_count: usize) -> Model {
     model.sync_editor_from_active_buffer();
     let journal =
         crate::recovery::RecoveryJournal::from_buffers(&model.buffers, "render-session", false);
-    model.recovery_banner = Some(crate::app::model::SessionRecoveryBanner::new(
-        journal,
-        std::path::PathBuf::from("/tmp/ignatius-recovery"),
-    ));
+    model.recovery_banner = Some(journal);
     model
 }
 
@@ -523,8 +520,8 @@ fn recovery_capsule_sits_above_the_tab_bar_with_ascii_wording_and_keys() {
 #[test]
 fn recovery_capsule_reports_truncated_buffers_and_singular_counts() {
     let mut model = recovery_model(1);
-    if let Some(banner) = model.recovery_banner.as_mut() {
-        banner.journal.buffers[0].truncated = true;
+    if let Some(journal) = model.recovery_banner.as_mut() {
+        journal.buffers[0].truncated = true;
     }
     let area = Rect::new(0, 0, 100, 24);
     let mut buf = Buffer::empty(area);
@@ -599,10 +596,7 @@ fn recovery_capsule_calls_untouched_tabs_open_rather_than_unsaved() {
     let journal = crate::recovery::RecoveryJournal::from_buffers(&loaded, "loaded", false);
 
     let mut model = Model::new(100);
-    model.recovery_banner = Some(crate::app::model::SessionRecoveryBanner::new(
-        journal,
-        std::path::PathBuf::from("/tmp/ignatius-recovery"),
-    ));
+    model.recovery_banner = Some(journal);
 
     let area = Rect::new(0, 0, 100, 24);
     let mut buf = Buffer::empty(area);
@@ -643,6 +637,61 @@ fn no_recovery_capsule_is_rendered_without_a_banner() {
 }
 
 #[test]
+fn a_workbench_without_a_recovery_slot_warns_without_taking_an_editor_row() {
+    use crate::diagnostics::{Diagnostic, DiagnosticKind};
+    use crate::ui::layout::render_to_string;
+
+    let mut model = Model::new(100);
+    model.editor.set_text("SELECT 'local draft';");
+    model.editor.restore_modified(true);
+    model.sync_active_buffer_from_editor();
+    model.error = Some(Diagnostic::new(
+        DiagnosticKind::Connection,
+        "connection refused",
+        "connecting to PostgreSQL",
+    ));
+    let keymap = Keymap::new();
+    for depth in [
+        ColorDepth::TrueColor,
+        ColorDepth::Indexed256,
+        ColorDepth::Basic16,
+        ColorDepth::None,
+    ] {
+        for tier in [GlyphTier::Ascii, GlyphTier::Unicode] {
+            let presentation = Presentation::new(
+                Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth),
+                Glyphs::new(tier),
+                false,
+            );
+            model.recovery_unavailable = None;
+            let ordinary = render_to_string(&model, &keymap, &presentation, 40, 8);
+            assert!(!ordinary.contains("No recovery"), "{ordinary}");
+            model.recovery_unavailable = Some(RecoveryUnavailable::SlotBusy);
+            let compact = render_to_string(&model, &keymap, &presentation, 40, 8);
+            assert!(compact.contains("No recovery - save SQL"), "{compact}");
+            assert!(compact.contains("SELECT 'local draft';"), "{compact}");
+            assert!(!compact.contains("CRASH RECOVERY"), "{compact}");
+
+            let wide = render_to_string(&model, &keymap, &presentation, 160, 30);
+            assert!(
+                wide.contains(
+                    "Recovery in use - save drafts or reopen with a different IGNATIUS_DATA_DIR"
+                ),
+                "{wide}"
+            );
+            assert!(wide.contains("[modified]"), "{wide}");
+            model.recovery_unavailable = Some(RecoveryUnavailable::Storage);
+            let storage = render_to_string(&model, &keymap, &presentation, 160, 30);
+            assert!(
+                storage.contains("Recovery unavailable - save drafts"),
+                "{storage}"
+            );
+            assert!(!storage.contains("Recovery in use"), "{storage}");
+        }
+    }
+}
+
+#[test]
 fn recovery_capsule_uses_warning_capsule_for_unsaved_and_focus_pill_for_open() {
     let pres = presentation(ColorDepth::TrueColor);
     let area = Rect::new(0, 0, 100, 1);
@@ -674,10 +723,7 @@ fn recovery_capsule_uses_warning_capsule_for_unsaved_and_focus_pill_for_open() {
     loaded.active_buffer_mut().editor.set_text("SELECT 1;");
     let journal = crate::recovery::RecoveryJournal::from_buffers(&loaded, "loaded", false);
     let mut open_model = Model::new(100);
-    open_model.recovery_banner = Some(crate::app::model::SessionRecoveryBanner::new(
-        journal,
-        std::path::PathBuf::from("/tmp/ignatius-recovery"),
-    ));
+    open_model.recovery_banner = Some(journal);
     let mut open_buf = Buffer::empty(area);
     render_recovery_capsule(&open_model, &pres, area, &mut open_buf);
     let open_row = rendered_rows(&open_buf, area).pop().unwrap();

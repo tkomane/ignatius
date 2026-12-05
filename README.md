@@ -466,6 +466,13 @@ recovery decision is pending, the restored workspace keeps the draft beside
 the recovered tabs. If they exceed 16 tabs together, both the current
 workspace and the journal stay available.
 
+Each data directory has one recovery slot. The first workbench to claim it
+keeps it until exit. Another workbench using that directory stays editable
+and warns you to save its drafts. Set a different `IGNATIUS_DATA_DIR` when
+opening a workbench that needs its own recovery. The CLI can inspect and export
+the latest checkpoint. Close the workbench using the slot before running
+`ignatius recovery discard`.
+
 If recovery retained only the beginning of a draft, the capsule, recovery
 status and SQL export identify the missing tail. The warning stays with
 the recovered draft through later edits and checkpoints.

@@ -13,6 +13,7 @@
 
 use crate::ExitCode;
 use crate::app::message::{CatalogueRefresh, ImportFailure};
+use crate::app::model::RecoveryUnavailable;
 use crate::app::{Effect, Message, Model, update};
 use crate::cli::{ConnectionOptions, Presentation};
 use crate::config::{Config, Paths};
@@ -22,6 +23,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::session::{CatalogueDeferral, StatementCancellation};
 use crate::postgres::{Session, session};
 use crate::query::result::{Execution, JobId, NoticeCounts, NoticeReport, Reported};
+use crate::recovery::{RECOVERY_DIR_NAME, RecoverySession, RecoveryStartup};
 use crate::ui::keymap::Keymap;
 use crate::ui::layout;
 use crossterm::event::{self, Event};
@@ -736,17 +738,23 @@ async fn event_loop(
 
     // Crash recovery is a local convenience, never a silent second history
     // file: a session that has history disabled does not persist buffers.
-    let mut recovery = crate::recovery::RecoverySession::from_paths(paths, recovery_enabled);
-    match recovery.take_startup() {
-        Ok(Some(journal)) => {
-            model.recovery_banner = Some(crate::app::model::SessionRecoveryBanner::new(
-                journal,
-                recovery.dir().to_path_buf(),
-            ));
-        }
-        Ok(None) => {}
-        Err(error) => model.error = Some(error),
-    }
+    let mut recovery =
+        match RecoverySession::start(paths.data_dir.join(RECOVERY_DIR_NAME), recovery_enabled) {
+            Ok(RecoveryStartup::Ready(session, journal)) => {
+                model.recovery_banner = journal.map(|journal| *journal);
+                Some(session)
+            }
+            Ok(RecoveryStartup::Disabled) => None,
+            Ok(RecoveryStartup::Busy) => {
+                model.recovery_unavailable = Some(RecoveryUnavailable::SlotBusy);
+                None
+            }
+            Err(error) => {
+                model.recovery_unavailable = Some(RecoveryUnavailable::Storage);
+                model.error = Some(error);
+                None
+            }
+        };
 
     if open_setup
         || (source == crate::config::ConfigSource::Defaults
@@ -901,6 +909,7 @@ async fn event_loop(
                 // A burst of typing followed by an idle terminal still needs a
                 // checkpoint; this tick is the only wakeup guaranteed to run.
                 if model.recovery_banner.is_none()
+                    && let Some(recovery) = recovery.as_mut()
                     && let Err(error) = recovery.checkpoint(&model.buffers, false)
                     && !recovery_error_reported
                 {
@@ -944,12 +953,15 @@ async fn event_loop(
         // Start or stop motion frames before any effect is awaited, so a slow
         // effect cannot collect frames for a transition that already settled.
         sync_ticker(&motion_activity, model.is_in_motion());
-        if had_recovery_banner && model.recovery_banner.is_none() {
-            // The operator restored or discarded; the journal is theirs to
-            // replace from the next checkpoint onwards.
+        if had_recovery_banner
+            && model.recovery_banner.is_none()
+            && let Some(recovery) = recovery.as_mut()
+        {
+            // Restoring in the reducer releases the pending checkpoint gate.
             recovery.decide();
         }
         if model.recovery_banner.is_none()
+            && let Some(recovery) = recovery.as_mut()
             && let Err(error) = recovery.checkpoint(&model.buffers, false)
             && !recovery_error_reported
         {
@@ -960,18 +972,26 @@ async fn event_loop(
         }
         for effect in effects {
             match effect {
+                Effect::DiscardRecoveryJournal => {
+                    if let Some(recovery) = recovery.as_mut() {
+                        let result = recovery.discard_pending().map_err(Box::new);
+                        update(&mut model, Message::RecoveryDiscardFinished(result));
+                    }
+                }
                 Effect::Quit | Effect::ShutdownAfterSignal => {
                     input_stop.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let recovery_result = if matches!(effect, Effect::ShutdownAfterSignal) {
-                        recovery.checkpoint(&model.buffers, true).map(|_| ())
-                    } else {
-                        recovery.finish(&model.buffers)
-                    };
-                    if let Err(error) = recovery_result
-                        && model.error.is_none()
-                    {
-                        model.error = Some(error);
-                        let _ = draw(&mut terminal, &mut model, &keymap);
+                    if let Some(recovery) = recovery.as_mut() {
+                        let recovery_result = if matches!(effect, Effect::ShutdownAfterSignal) {
+                            recovery.checkpoint(&model.buffers, true).map(|_| ())
+                        } else {
+                            recovery.finish(&model.buffers)
+                        };
+                        if let Err(error) = recovery_result
+                            && model.error.is_none()
+                        {
+                            model.error = Some(error);
+                            let _ = draw(&mut terminal, &mut model, &keymap);
+                        }
                     }
                     return Ok(ExitCode::Success);
                 }

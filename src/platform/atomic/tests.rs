@@ -14,6 +14,33 @@ fn an_existing_temporary_is_never_reopened_or_truncated() {
     assert_eq!(fs::read(&temporary).unwrap(), b"earlier operation");
 }
 
+#[test]
+fn an_existing_regular_file_can_be_opened_for_writing_without_truncation() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let path = root.path().join("state");
+    fs::write(&path, b"existing bytes").expect("existing file");
+    let mut file = open_writable_regular_file(&path).expect("open existing writable file");
+    assert_eq!(file.metadata().expect("file metadata").len(), 14);
+    file.write_all(b"replaced")
+        .expect("write through the handle");
+    drop(file);
+    assert_eq!(fs::read(&path).expect("read file"), b"replaced bytes");
+    assert!(open_writable_regular_file(root.path()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_an_existing_writable_file_refuses_symlinks() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().expect("temporary root");
+    let path = root.path().join("state");
+    let link = root.path().join("link");
+    fs::write(&path, b"original").expect("link target");
+    symlink(&path, &link).expect("link leaf");
+    assert!(open_writable_regular_file(&link).is_err());
+    assert_eq!(fs::read(&path).expect("original bytes"), b"original");
+}
+
 #[cfg(unix)]
 #[test]
 fn even_a_dangling_temporary_symlink_is_not_followed() {

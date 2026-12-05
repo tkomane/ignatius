@@ -226,7 +226,8 @@ through the terminal display sanitiser to strip escape sequences before renderin
 | User snippets | `snippets/` under the resolved configuration directory | `0600` for new captures from the full-screen editor on Unix; profile ACL on Windows | Written explicitly and kept until removed from disk |
 | Removed saved queries and user snippets | Beside the original file, with `.removed` appended | Inherited from the original file | Kept until recovered or removed from disk |
 | Statement history | `~/.local/share/ignatius/history.jsonl` | `0600` on Unix, set at creation and kept when the file is trimmed | Last 1000 entries by default; `ignatius history clear` removes it |
-| Session recovery journal | `~/.local/share/ignatius/recovery/session_journal.json` (Windows: `%LOCALAPPDATA%\ignatius\recovery\session_journal.json`) | `0600` on Unix; recovery directory `0700` | Flagged clean on a normal exit and deleted at the next launch; `ignatius recovery discard` removes it immediately. 1 MiB per buffer, 24 MiB total |
+| Session recovery journal | `~/.local/share/ignatius/recovery/session_journal.json` (Windows: `%LOCALAPPDATA%\ignatius\recovery\session_journal.json`) | `0600` on Unix; recovery directory `0700` | Flagged clean on a normal exit and deleted at the next launch. `ignatius recovery discard` removes it when the slot is idle. 1 MiB per buffer, 24 MiB total |
+| Session recovery lock | Empty `session.lock` beside the recovery journal | `0600` on Unix; profile ACL on Windows | Held by one workbench for its lifetime. The empty file stays between launches |
 
 The session recovery journal holds the current text of open editor buffers, not
 what ran. It holds no result rows, no connection credentials, no prompted
@@ -237,11 +238,14 @@ a statement; the journal is a scratchpad, not a secret store, and
 execution and does not add an entry to the statement history. A session started
 with `history.enabled = false` or `--no-history` writes no recovery state at
 all, so the mode that keeps less stays the mode that keeps less. `ignatius
-recovery restore` prints the journal and leaves it in place. Interactive
-restore keeps the old journal until the next atomic checkpoint replaces it.
-Explicit discard removes it immediately. A clean exit marks it for removal
-at the next launch. Two clients sharing one data directory share one recovery
-slot. Use different `IGNATIUS_DATA_DIR` values for independent sessions.
+recovery restore` prints the latest checkpoint and leaves it in place.
+Interactive restore keeps the old journal until the next atomic checkpoint
+replaces it. An enabled workbench claims the single recovery slot before
+reading for startup, saving or removing the journal. A second workbench can
+edit SQL and warns you to save its drafts. `recovery discard` requires an idle
+slot. Keep `session.lock` in place while a workbench is open. Use different
+`IGNATIUS_DATA_DIR` values for independent recovery or when running older
+clients alongside this build.
 
 Configuration writes, saved-query replacements, full-screen snippet captures,
 history trimming and session recovery checkpoints reserve new sibling temporary
@@ -249,8 +253,9 @@ files exclusively, with Unix mode `0600` from creation.
 Their contents are flushed and synced before rename; an existing temporary is
 never reopened, followed or removed. Failed-write cleanup attempts remove
 only this attempt's staging file. Stale files from an interrupted attempt are
-left for the owner to inspect. This does not claim directory-entry durability
-across power loss or multi-process locking.
+left for the owner to inspect. Recovery uses the slot lock above to coordinate
+its writers. Directory-entry durability across power loss depends on the
+filesystem and operating system.
 
 Migration backups reserve their timestamped name with exclusive creation,
 including Unix `0600` before the first byte. Up to 128 existing-entry collisions

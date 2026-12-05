@@ -145,3 +145,20 @@ complete draft. Include the field in checkpoint identity so a change of
 source can trigger a new checkpoint even when the text is identical.
 Reuse the journal's current limit and format. Verify a recovered prefix,
 edits and replacement, a second owned crash, and exact headless output.
+
+## Protect the recovery slot across workbenches
+
+Acquire the exclusive OS lock on a persistent private `session.lock` before
+interactive startup reads or mutates the journal. Hold the file handle for the
+workbench lifetime and release it on exit. Preserve the v1 journal schema and
+checkpoint limits. Skip recovery state entirely for disabled history. A busy
+startup leaves the workbench editable and shows a recovery warning in the
+editor title. Headless discard uses the same lock. Status and restore read
+the committed snapshot through one open file handle.
+
+Send interactive discard from the reducer as a runtime effect. Acknowledge
+success before clearing the capsule. An error keeps the draft decision open.
+Verify with simultaneous first claims, a headless contender, early and late
+secondary PTY workbenches, owner interruption, exact restore, and successful
+retry after an induced discard failure. Check the compact editor warning and
+the existing recovery opt-out.

@@ -1963,27 +1963,13 @@ impl SnippetLibraryState {
     }
 }
 
-/// Interactive state of the crash recovery notification banner.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRecoveryBanner {
-    /// The loaded crash recovery journal.
-    pub journal: crate::recovery::RecoveryJournal,
-    /// Path to the recovery directory.
-    pub recovery_dir: std::path::PathBuf,
-}
-
-impl SessionRecoveryBanner {
-    /// Creates a new recovery banner from a journal and directory.
-    #[must_use]
-    pub fn new(
-        journal: crate::recovery::RecoveryJournal,
-        recovery_dir: std::path::PathBuf,
-    ) -> Self {
-        Self {
-            journal,
-            recovery_dir,
-        }
-    }
+/// Why an enabled workbench could not start crash recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryUnavailable {
+    /// Another process held the recovery slot at startup.
+    SlotBusy,
+    /// The recovery slot or journal could not be opened safely.
+    Storage,
 }
 
 /// Controls how statement execution timing is displayed in the status chrome.
@@ -4566,7 +4552,9 @@ pub struct Model {
     /// Most recent local snippet request.
     pub snippet_request: u64,
     /// Active crash recovery notification banner, if unrecovered session found at startup.
-    pub recovery_banner: Option<SessionRecoveryBanner>,
+    pub recovery_banner: Option<crate::recovery::RecoveryJournal>,
+    /// Persistent editor warning when crash recovery could not start.
+    pub recovery_unavailable: Option<RecoveryUnavailable>,
     /// Active offline lint findings overlay, when one is open.
     pub lint_findings: Option<LintFindingsState>,
     /// Active psql `\watch` periodic polling loop.

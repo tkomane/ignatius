@@ -482,6 +482,24 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.error = Some(*diagnostic);
             Vec::new()
         }
+        Message::RecoveryDiscardFinished(result) => {
+            match result {
+                Ok(()) => {
+                    model.recovery_banner = None;
+                    if model.error.as_ref().is_some_and(|diagnostic| {
+                        diagnostic.attempted == crate::recovery::DISCARD_OPERATION
+                    }) {
+                        model.error = None;
+                    }
+                }
+                Err(diagnostic) => {
+                    model.error_expanded = false;
+                    clear_error_location(model);
+                    model.error = Some(*diagnostic);
+                }
+            }
+            Vec::new()
+        }
         Message::CancellationDelivered(_) => Vec::new(),
         Message::CancelledBeforeSubmission(job) => {
             if model.phase == (QueryPhase::CancellationRequested { job }) {
@@ -6437,7 +6455,7 @@ fn finish_snippet_request(
 /// The banner is the only route in: without an unrecovered journal on screen
 /// there is nothing to restore, and the action is a no-op rather than a guess.
 fn restore_session_action(model: &mut Model) -> Vec<Effect> {
-    let Some(banner) = model.recovery_banner.take() else {
+    let Some(journal) = model.recovery_banner.take() else {
         return Vec::new();
     };
     // Anything typed after the capsule appeared was never checkpointed. Refuse
@@ -6447,11 +6465,16 @@ fn restore_session_action(model: &mut Model) -> Vec<Effect> {
             && crate::recovery::has_recovery_content(b.file_path.as_deref(), b.editor.text())
     });
     let preserved_in_flight_count = in_flight.clone().count();
-    let restorable = banner.journal.recoverable_buffer_count();
+    let restorable = journal.recoverable_buffer_count();
+    if restorable == 0 {
+        model.recovery_banner = Some(journal);
+        model.sync_editor_from_active_buffer();
+        return discard_recovery_action(model);
+    }
     if preserved_in_flight_count > 0
         && preserved_in_flight_count + restorable > crate::buffer::MAX_EDITOR_BUFFERS
     {
-        model.recovery_banner = Some(banner);
+        model.recovery_banner = Some(journal);
         model.error = Some(
             crate::diagnostics::Diagnostic::new(
                 crate::diagnostics::DiagnosticKind::Usage,
@@ -6463,44 +6486,34 @@ fn restore_session_action(model: &mut Model) -> Vec<Effect> {
         );
         return Vec::new();
     }
-    if restorable > 0 {
-        // Keep the previous checkpoint until the runtime successfully writes
-        // the restored workspace. A refused checkpoint can then be retried.
-        let preserved_in_flight: Vec<_> = in_flight.cloned().collect();
-        banner.journal.restore_into(&mut model.buffers);
-        retire_error_location(
-            model,
-            "The editor tabs were restored. This error location belongs to the previous submission.",
-        );
-        // Restored tabs can reuse an ID from the workspace they replace.
-        if matches!(model.running_source, Some(SubmissionSource::Editor { .. })) {
-            model.running_source = None;
-        }
-        for mut buffer in preserved_in_flight {
-            buffer.id = model.buffers.next_id;
-            model.buffers.next_id = model.buffers.next_id.wrapping_add(1);
-            model.buffers.buffers.push(buffer);
-        }
-    } else if let Err(diagnostic) = crate::recovery::RecoveryJournal::discard(&banner.recovery_dir)
-    {
-        model.error = Some(diagnostic);
+    // Keep the previous checkpoint until the runtime successfully writes
+    // the restored workspace. A refused checkpoint can then be retried.
+    let preserved_in_flight: Vec<_> = in_flight.cloned().collect();
+    journal.restore_into(&mut model.buffers);
+    retire_error_location(
+        model,
+        "The editor tabs were restored. This error location belongs to the previous submission.",
+    );
+    // Restored tabs can reuse an ID from the workspace they replace.
+    if matches!(model.running_source, Some(SubmissionSource::Editor { .. })) {
+        model.running_source = None;
     }
-    // A journal can legitimately yield zero restorable buffers (every tab was
-    // empty). The editor still has to follow whatever the workspace holds now,
-    // or the screen would show text the buffers do not.
+    for mut buffer in preserved_in_flight {
+        buffer.id = model.buffers.next_id;
+        model.buffers.next_id = model.buffers.next_id.wrapping_add(1);
+        model.buffers.buffers.push(buffer);
+    }
     model.sync_editor_from_active_buffer();
     Vec::new()
 }
 
-/// Discards the unrecovered crash journal without touching the workspace.
-fn discard_recovery_action(model: &mut Model) -> Vec<Effect> {
-    let Some(banner) = model.recovery_banner.take() else {
-        return Vec::new();
-    };
-    if let Err(diagnostic) = crate::recovery::RecoveryJournal::discard(&banner.recovery_dir) {
-        model.error = Some(diagnostic);
+/// Asks the runtime to discard the pending journal before closing the decision.
+fn discard_recovery_action(model: &Model) -> Vec<Effect> {
+    if model.recovery_banner.is_some() {
+        vec![Effect::DiscardRecoveryJournal]
+    } else {
+        Vec::new()
     }
-    Vec::new()
 }
 
 /// Lints the active buffer and opens the findings overlay.

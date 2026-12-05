@@ -197,6 +197,9 @@ bindable names `restore-session` and `discard-recovery` remain available for an
 explicit configuration binding. In a pane too narrow for the full hint the
 capsule shortens `Ctrl+K` to `^K`, then to `r/d` in the narrowest panes; the
 count and the two choices stay visible until the pane cannot hold them at all.
+When another workbench owns the recovery slot, the editor title warns you to
+save drafts and the ordinary chord meanings apply. If a discard fails, the
+capsule stays open so `Ctrl+K d` can retry and `Ctrl+K r` can still restore.
 
 When Results has focus, `Ctrl+K c` asks before sending the selected text cell
 through the terminal. A NULL, disabled transport, stale selection, or value

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::app::completion::CompletionMenu;
 use crate::app::editor::line_content_end;
-use crate::app::model::{Focus, Model};
+use crate::app::model::{Focus, Model, RecoveryUnavailable};
 use crate::diagnostics::redact_text;
 use crate::query::completion::CompletionScope;
 use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
@@ -481,14 +481,13 @@ fn render_recovery_capsule(
     area: Rect,
     buf: &mut Buffer,
 ) {
-    let Some(banner) = &model.recovery_banner else {
+    let Some(journal) = &model.recovery_banner else {
         return;
     };
     if area.width == 0 || area.height == 0 {
         return;
     }
     let theme = &presentation.theme;
-    let journal = &banner.journal;
     let unsaved = journal.unsaved_buffer_count();
     let (count, noun) = if unsaved > 0 {
         (unsaved, "UNSAVED BUFFER")
@@ -1326,37 +1325,67 @@ pub(crate) fn render_editor(
             crate::buffer::MAX_EDITOR_BUFFERS
         )
     });
-    let reserved_w = 2
+    let prefix_width = 2
         + usize::from(presentation.spacing().title_padding) * 2
         + usize::from(focused) * 2
         + usize::from(model.splits.zoomed && focused) * 9
-        + display_width(&editor_label)
+        + display_width(&editor_label);
+    let width = usize::from(area.width);
+    let recovery_notice = model.recovery_unavailable.and_then(|reason| {
+        let labels = match reason {
+            RecoveryUnavailable::SlotBusy => [
+                "Recovery in use - save drafts or reopen with a different IGNATIUS_DATA_DIR",
+                "Recovery in use - save drafts",
+                "No recovery - save SQL",
+                "Recovery off",
+            ],
+            RecoveryUnavailable::Storage => [
+                "Recovery unavailable - save drafts and check the data directory",
+                "Recovery unavailable - save drafts",
+                "No recovery - save SQL",
+                "Recovery off",
+            ],
+        };
+        labels
+            .into_iter()
+            .find(|label| prefix_width + 2 + display_width(label) <= width)
+    });
+    let used_width = prefix_width + recovery_notice.map_or(0, |label| 2 + display_width(label));
+    let modified_width = usize::from(model.editor.is_modified()) * 12;
+    let reserved_w = used_width
         + display_width(&pos_label)
         + split_badge.as_deref().map_or(0, display_width)
         + buffers_badge.as_deref().map_or(0, display_width)
-        + usize::from(model.editor.is_modified()) * 12
+        + modified_width
         + usize::from(focused) * 11;
-    let pos_text = if reserved_w + display_width(&line_count_suffix) <= usize::from(area.width) {
-        format!("{pos_label}{line_count_suffix}")
-    } else {
-        pos_label
-    };
     title_spans.push(Span::styled(editor_label, primary_style));
-    title_spans.push(Span::styled(pos_text, theme.style(Token::Muted)));
-    if let Some(badge) = split_badge {
-        title_spans.push(Span::styled(
-            badge,
-            theme.style(Token::Info).add_modifier(Modifier::BOLD),
-        ));
+    if let Some(notice) = recovery_notice {
+        title_spans.push(Span::raw("  "));
+        title_spans.push(Span::styled(notice, theme.pill(Token::Warning)));
     }
-    if let Some(badge) = buffers_badge {
-        title_spans.push(Span::styled(badge, theme.style(Token::Muted)));
+    let show_metadata = recovery_notice.is_none() || reserved_w <= width;
+    if show_metadata {
+        let pos_text = if reserved_w + display_width(&line_count_suffix) <= width {
+            format!("{pos_label}{line_count_suffix}")
+        } else {
+            pos_label
+        };
+        title_spans.push(Span::styled(pos_text, theme.style(Token::Muted)));
+        if let Some(badge) = split_badge {
+            title_spans.push(Span::styled(
+                badge,
+                theme.style(Token::Info).add_modifier(Modifier::BOLD),
+            ));
+        }
+        if let Some(badge) = buffers_badge {
+            title_spans.push(Span::styled(badge, theme.style(Token::Muted)));
+        }
     }
-    if model.editor.is_modified() {
+    if model.editor.is_modified() && (show_metadata || used_width + modified_width <= width) {
         title_spans.push(Span::raw("  "));
         title_spans.push(Span::styled("[modified]", theme.pill(Token::Warning)));
     }
-    if focused {
+    if focused && show_metadata {
         title_spans.push(Span::styled("  [focused]", focus_style));
     }
 

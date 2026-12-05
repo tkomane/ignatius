@@ -14813,37 +14813,32 @@ fn install_recovery_banner(
     recovery_dir: &std::path::Path,
     journal: crate::recovery::RecoveryJournal,
 ) {
-    use crate::app::model::SessionRecoveryBanner;
-
     assert!(
         recovery_dir
             .join(crate::recovery::RECOVERY_FILE_NAME)
             .exists(),
         "the test journal is on disk before the banner is installed"
     );
-    model.recovery_banner = Some(SessionRecoveryBanner::new(
-        journal,
-        recovery_dir.to_path_buf(),
-    ));
+    model.recovery_banner = Some(journal);
 }
 
 #[test]
 fn restore_session_restores_exact_buffers_and_retains_journal_until_checkpoint() {
-    use crate::recovery::{RECOVERY_FILE_NAME, RecoveryJournal, RecoverySession};
+    use crate::recovery::{RECOVERY_FILE_NAME, RecoveryJournal, RecoverySession, RecoveryStartup};
 
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let recovery_dir = temp_dir.path().join("recovery");
     seed_recovery_journal(&recovery_dir);
     let recovery_file = recovery_dir.join(RECOVERY_FILE_NAME);
     let original = std::fs::read(&recovery_file).expect("original journal bytes");
-    let mut session = RecoverySession::new(recovery_dir.clone(), true);
-    let journal = session
-        .take_startup()
-        .expect("check pending journal")
-        .expect("pending journal");
+    let RecoveryStartup::Ready(mut session, Some(journal)) =
+        RecoverySession::start(recovery_dir.clone(), true).expect("check pending journal")
+    else {
+        panic!("a previous journal must be pending");
+    };
 
     let mut model = Model::new(100);
-    install_recovery_banner(&mut model, &recovery_dir, journal);
+    install_recovery_banner(&mut model, &recovery_dir, *journal);
 
     let effects = update(&mut model, Message::Action(Action::RestoreSession));
     assert!(effects.is_empty());
@@ -15130,7 +15125,9 @@ fn restore_session_syncs_the_editor_even_when_nothing_could_be_restored() {
     let live_before = model.buffers.clone();
 
     let effects = update(&mut model, Message::Action(Action::RestoreSession));
-    assert!(effects.is_empty());
+    assert_eq!(effects, vec![Effect::DiscardRecoveryJournal]);
+    assert!(model.recovery_banner.is_some());
+    update(&mut model, Message::RecoveryDiscardFinished(Ok(())));
     assert!(model.recovery_banner.is_none());
     assert_eq!(model.buffers.count(), 1, "the live tab is not duplicated");
     assert_eq!(
@@ -15154,16 +15151,10 @@ fn restore_session_syncs_the_editor_even_when_nothing_could_be_restored() {
         model.buffers.active_editor().text(),
         "the editor is synchronized even when zero buffers were restored"
     );
-    assert!(
-        !recovery_dir
-            .join(crate::recovery::RECOVERY_FILE_NAME)
-            .exists(),
-        "an empty journal is still consumed"
-    );
 }
 
 #[test]
-fn discard_recovery_removes_the_journal_and_leaves_buffers_untouched() {
+fn discard_recovery_waits_for_acknowledgement_and_leaves_buffers_untouched() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let recovery_dir = temp_dir.path().join("recovery");
     let journal = seed_recovery_journal(&recovery_dir);
@@ -15175,16 +15166,20 @@ fn discard_recovery_removes_the_journal_and_leaves_buffers_untouched() {
     let editor_before = model.editor.text().to_owned();
 
     let effects = update(&mut model, Message::Action(Action::DiscardRecovery));
-    assert!(effects.is_empty());
+    assert_eq!(effects, vec![Effect::DiscardRecoveryJournal]);
+    assert!(
+        model.recovery_banner.is_some(),
+        "a decision is still pending"
+    );
+    assert!(
+        recovery_dir
+            .join(crate::recovery::RECOVERY_FILE_NAME)
+            .exists()
+    );
+    update(&mut model, Message::RecoveryDiscardFinished(Ok(())));
     assert!(model.recovery_banner.is_none(), "the capsule is dismissed");
     assert_eq!(model.buffers, buffers_before, "buffers are untouched");
     assert_eq!(model.editor.text(), editor_before);
-    assert!(
-        !recovery_dir
-            .join(crate::recovery::RECOVERY_FILE_NAME)
-            .exists(),
-        "the discarded journal is removed"
-    );
 }
 
 #[test]
@@ -15241,15 +15236,12 @@ fn a_pending_prefix_uses_recovery_letters_only_while_the_capsule_is_visible() {
     install_recovery_banner(&mut model, &recovery_dir, journal);
     let buffers_before = model.buffers.clone();
     update(&mut model, Message::Action(Action::BeginPrefix));
-    update(&mut model, Message::Action(Action::Insert('d')));
+    let effects = update(&mut model, Message::Action(Action::Insert('d')));
+    assert_eq!(effects, vec![Effect::DiscardRecoveryJournal]);
+    assert!(model.recovery_banner.is_some());
+    update(&mut model, Message::RecoveryDiscardFinished(Ok(())));
     assert!(model.recovery_banner.is_none(), "d discarded the recovery");
     assert_eq!(model.buffers, buffers_before);
-    assert!(
-        !recovery_dir
-            .join(crate::recovery::RECOVERY_FILE_NAME)
-            .exists(),
-        "d removed the journal"
-    );
 }
 
 #[test]
@@ -15280,12 +15272,16 @@ fn journal_path_blocked_by_a_directory(recovery_dir: &std::path::Path) {
 
 #[test]
 fn a_failed_checkpoint_after_restore_is_reported_without_losing_the_restored_draft() {
-    use crate::app::model::SessionRecoveryBanner;
     use crate::buffer::BufferManager;
-    use crate::recovery::{RECOVERY_FILE_NAME, RecoveryJournal, RecoverySession};
+    use crate::recovery::{RECOVERY_FILE_NAME, RecoveryJournal, RecoverySession, RecoveryStartup};
 
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let recovery_dir = temp_dir.path().join("recovery");
+    let RecoveryStartup::Ready(mut recovery, None) =
+        RecoverySession::start(recovery_dir.clone(), true).expect("claim session")
+    else {
+        panic!("a new session must own its slot");
+    };
     journal_path_blocked_by_a_directory(&recovery_dir);
 
     let mut source = BufferManager::new();
@@ -15296,15 +15292,13 @@ fn a_failed_checkpoint_after_restore_is_reported_without_losing_the_restored_dra
     let journal = RecoveryJournal::from_buffers(&source, "session-blocked", false);
 
     let mut model = Model::new(100);
-    model.recovery_banner = Some(SessionRecoveryBanner::new(journal, recovery_dir.clone()));
+    model.recovery_banner = Some(journal);
 
     let effects = update(&mut model, Message::Action(Action::RestoreSession));
     assert!(effects.is_empty());
     assert!(model.recovery_banner.is_none());
     assert!(model.error.is_none());
 
-    let mut recovery = RecoverySession::new(recovery_dir.clone(), true);
-    recovery.decide();
     let error = recovery
         .checkpoint(&model.buffers, false)
         .expect_err("the blocked journal path refuses publication");
@@ -15320,30 +15314,37 @@ fn a_failed_checkpoint_after_restore_is_reported_without_losing_the_restored_dra
 }
 
 #[test]
-fn a_failed_discard_is_reported_instead_of_swallowed() {
-    use crate::app::model::SessionRecoveryBanner;
-    use crate::buffer::BufferManager;
-    use crate::recovery::RecoveryJournal;
-
+fn a_failed_discard_preserves_the_decision_and_can_be_retried() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let recovery_dir = temp_dir.path().join("recovery");
-    journal_path_blocked_by_a_directory(&recovery_dir);
-
-    let journal = RecoveryJournal::from_buffers(&BufferManager::new(), "session-blocked", false);
+    let journal = seed_recovery_journal(&recovery_dir);
     let mut model = Model::new(100);
-    model.recovery_banner = Some(SessionRecoveryBanner::new(journal, recovery_dir));
+    model.editor.set_text("keep the new draft");
+    model.sync_active_buffer_from_editor();
+    let workspace = model.buffers.clone();
+    model.recovery_banner = Some(journal.clone());
 
     let effects = update(&mut model, Message::Action(Action::DiscardRecovery));
-    assert!(effects.is_empty());
-    assert!(model.recovery_banner.is_none());
-    let error = model
-        .error
-        .expect("a journal that could not be removed must be reported");
-    assert!(
-        error.headline.contains("failed to remove recovery journal"),
-        "{}",
-        error.headline
+    assert_eq!(effects, vec![Effect::DiscardRecoveryJournal]);
+    let error = crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Usage,
+        "failed to remove recovery journal",
+        crate::recovery::DISCARD_OPERATION,
     );
+    update(
+        &mut model,
+        Message::RecoveryDiscardFinished(Err(Box::new(error.clone()))),
+    );
+    assert_eq!(model.error.as_ref(), Some(&error));
+    assert_eq!(model.recovery_banner.as_ref(), Some(&journal));
+    assert_eq!(model.buffers, workspace);
+
+    let retry = update(&mut model, Message::Action(Action::DiscardRecovery));
+    assert_eq!(retry, vec![Effect::DiscardRecoveryJournal]);
+    update(&mut model, Message::RecoveryDiscardFinished(Ok(())));
+    assert!(model.recovery_banner.is_none());
+    assert!(model.error.is_none());
+    assert_eq!(model.buffers, workspace);
 }
 
 #[test]

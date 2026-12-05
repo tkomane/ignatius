@@ -4,6 +4,15 @@ use super::*;
 use crate::buffer::{BufferManager, EditorSplitMode};
 use std::path::PathBuf;
 
+fn start_session(dir: &Path) -> (RecoverySession, Option<Box<RecoveryJournal>>) {
+    let RecoveryStartup::Ready(session, journal) =
+        RecoverySession::start(dir.to_owned(), true).expect("start recovery")
+    else {
+        panic!("an enabled session must own this idle slot");
+    };
+    (session, journal)
+}
+
 #[test]
 fn recovery_journal_roundtrip_serialization() {
     let mut manager = BufferManager::new();
@@ -102,7 +111,7 @@ fn assert_cleared_file_recovery(remaining: &str) {
     editor.set_cursor(original.len());
     editor.backspace();
 
-    let mut session = RecoverySession::new(temp_dir.path().join("recovery"), true);
+    let (mut session, _) = start_session(&temp_dir.path().join("recovery"));
     assert!(session.checkpoint(&manager, false).expect("checkpoint"));
     let journal = RecoveryJournal::load_from_disk(session.dir())
         .expect("load journal")
@@ -118,15 +127,14 @@ fn assert_cleared_file_recovery(remaining: &str) {
     );
     assert!(journal.buffers[0].dirty);
 
-    let mut next_session = RecoverySession::new(session.dir().to_path_buf(), true);
-    let startup = next_session
-        .take_startup()
-        .expect("startup must retain the crashed file buffer");
+    let dir = session.dir().to_owned();
+    drop(session);
+    let (_next_session, startup) = start_session(&dir);
     assert_eq!(
         startup.expect("recoverable journal").session_id,
         journal.session_id
     );
-    assert!(session.dir().join(RECOVERY_FILE_NAME).exists());
+    assert!(dir.join(RECOVERY_FILE_NAME).exists());
 
     let mut restored = BufferManager::new();
     assert_eq!(journal.restore_into(&mut restored), 1);
@@ -357,6 +365,10 @@ fn the_journal_and_its_directory_are_owner_only_on_unix() {
         & 0o777;
     assert_eq!(file_mode, 0o600, "journal must not be group/world readable");
     assert_eq!(dir_mode, 0o700, "recovery directory must be owner-only");
+    let lock = std::fs::metadata(recovery_dir.join(LOCK_FILE_NAME)).expect("lock metadata");
+    assert!(lock.is_file());
+    assert_eq!(lock.len(), 0);
+    assert_eq!(lock.permissions().mode() & 0o777, 0o600);
 }
 
 #[cfg(unix)]
@@ -424,8 +436,10 @@ fn disk_atomic_save_load_mark_clean_and_discard() {
         std::fs::read_dir(&recovery_dir)
             .expect("read dir")
             .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .filter(|name| name != LOCK_FILE_NAME && name != RECOVERY_FILE_NAME)
             .count(),
-        1,
+        0,
         "the atomic write must not leave a temporary sibling behind"
     );
 
@@ -546,7 +560,7 @@ fn an_oversized_journal_is_refused_by_size_before_parsing() {
 #[test]
 fn session_checkpoints_structure_immediately_and_throttles_typing() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
-    let mut session = RecoverySession::new(temp_dir.path().join("recovery"), true);
+    let (mut session, _) = start_session(&temp_dir.path().join("recovery"));
     let mut manager = BufferManager::new();
 
     assert!(
@@ -601,11 +615,8 @@ fn a_pending_journal_is_never_overwritten_and_finish_leaves_it_alone() {
         .save_to_disk(&recovery_dir)
         .expect("seed journal");
 
-    let mut session = RecoverySession::new(recovery_dir.clone(), true);
-    let journal = session
-        .take_startup()
-        .expect("startup")
-        .expect("recoverable journal");
+    let (mut session, journal) = start_session(&recovery_dir);
+    let journal = journal.expect("recoverable journal");
     assert_eq!(journal.session_id, "crashed");
     assert!(session.is_pending());
 
@@ -652,8 +663,8 @@ fn startup_discards_a_clean_journal_and_reports_nothing() {
     journal.clean_exit = true;
     journal.save_to_disk(&recovery_dir).expect("seed");
 
-    let mut session = RecoverySession::new(recovery_dir.clone(), true);
-    assert!(session.take_startup().expect("startup").is_none());
+    let (_session, previous) = start_session(&recovery_dir);
+    assert!(previous.is_none());
     assert!(
         !recovery_dir.join(RECOVERY_FILE_NAME).exists(),
         "a clean journal is cleared at startup"
@@ -664,7 +675,7 @@ fn startup_discards_a_clean_journal_and_reports_nothing() {
 fn finish_marks_the_journal_clean_for_the_next_launch() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let recovery_dir = temp_dir.path().join("recovery");
-    let mut session = RecoverySession::new(recovery_dir.clone(), true);
+    let (mut session, _) = start_session(&recovery_dir);
     let mut manager = BufferManager::new();
     manager
         .active_buffer_mut()
@@ -680,8 +691,9 @@ fn finish_marks_the_journal_clean_for_the_next_launch() {
     assert!(journal.clean_exit);
     assert!(!journal.has_recoverable_content());
 
-    let mut next = RecoverySession::new(recovery_dir, true);
-    assert!(next.take_startup().expect("startup").is_none());
+    drop(session);
+    let (_next, previous) = start_session(&recovery_dir);
+    assert!(previous.is_none());
 }
 
 #[test]
@@ -689,22 +701,150 @@ fn a_disabled_session_never_touches_the_disk() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let recovery_dir = temp_dir.path().join("recovery");
 
-    let mut crashed = BufferManager::new();
-    crashed
-        .active_buffer_mut()
-        .editor
-        .set_text("SELECT 'private';");
-    RecoveryJournal::from_buffers(&crashed, "private", false)
-        .save_to_disk(&recovery_dir)
-        .expect("seed journal");
+    assert!(matches!(
+        RecoverySession::start(recovery_dir.clone(), false).expect("privacy opt-out"),
+        RecoveryStartup::Disabled
+    ));
+    assert!(!recovery_dir.exists(), "a disabled launch creates no state");
 
-    let mut session = RecoverySession::new(recovery_dir.clone(), false);
-    assert!(session.take_startup().expect("startup").is_none());
-    assert!(!session.checkpoint(&crashed, true).expect("checkpoint"));
-    session.finish(&crashed).expect("finish");
+    // A v1 journal from an earlier build has no lock sibling.
+    std::fs::create_dir(&recovery_dir).expect("create directory");
+    let path = recovery_dir.join(RECOVERY_FILE_NAME);
+    std::fs::write(&path, b"prior checkpoint").expect("seed private state");
+    assert!(matches!(
+        RecoverySession::start(recovery_dir.clone(), false).expect("privacy opt-out"),
+        RecoveryStartup::Disabled
+    ));
+    assert!(!recovery_dir.join(LOCK_FILE_NAME).exists());
+    assert_eq!(std::fs::read(path).expect("preserved"), b"prior checkpoint");
+}
 
-    let untouched = RecoveryJournal::load_from_disk(&recovery_dir)
-        .expect("load")
-        .expect("journal untouched");
-    assert_eq!(untouched.session_id, "private");
+#[test]
+fn simultaneous_startup_in_a_new_directory_grants_exactly_one_claim() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let dir = temp_dir.path().join("recovery");
+    let barrier = std::sync::Barrier::new(2);
+    let launch = || {
+        barrier.wait();
+        RecoverySession::start(dir.clone(), true).expect("launch")
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let first = scope.spawn(launch);
+        let second = scope.spawn(launch);
+        // Both returned values keep any acquired lease until after both joins.
+        (first.join().expect("first"), second.join().expect("second"))
+    });
+    assert!(matches!(
+        (left, right),
+        (RecoveryStartup::Ready(_, None), RecoveryStartup::Busy)
+            | (RecoveryStartup::Busy, RecoveryStartup::Ready(_, None))
+    ));
+    assert!(!dir.join(RECOVERY_FILE_NAME).exists());
+}
+
+#[test]
+fn an_owner_blocks_workbench_and_headless_mutation_before_the_first_checkpoint() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let dir = temp_dir.path().join("recovery");
+    assert!(!discard_idle_journal(&dir).expect("absent"));
+    assert!(!dir.exists());
+    let (mut owner, previous) = start_session(&dir);
+    assert!(previous.is_none());
+    assert!(matches!(
+        RecoverySession::start(dir.clone(), true).expect("second launch"),
+        RecoveryStartup::Busy
+    ));
+    let blocked_before_checkpoint = discard_idle_journal(&dir).expect_err("busy empty slot");
+    assert_eq!(blocked_before_checkpoint.kind, DiagnosticKind::Config);
+    assert!(!dir.join(RECOVERY_FILE_NAME).exists());
+
+    let mut manager = BufferManager::new();
+    manager.active_buffer_mut().editor.insert('A');
+    owner.checkpoint(&manager, true).expect("owned checkpoint");
+    let path = dir.join(RECOVERY_FILE_NAME);
+    let before = std::fs::read(&path).expect("checkpoint bytes");
+    let journal = RecoveryJournal::from_buffers(&manager, "other", true);
+    for error in [
+        discard_idle_journal(&dir).expect_err("busy discard"),
+        journal.save_to_disk(&dir).expect_err("busy replacement"),
+        RecoveryJournal::mark_clean_exit(&dir).expect_err("busy clean marker"),
+    ] {
+        assert_eq!(error.kind, DiagnosticKind::Config);
+        assert_eq!(error.headline, "session recovery slot is in use");
+    }
+    assert_eq!(std::fs::read(&path).expect("untouched"), before);
+
+    drop(owner);
+    assert!(dir.join(LOCK_FILE_NAME).is_file());
+    let (next, previous) = start_session(&dir);
+    assert_eq!(previous.expect("interrupted draft").buffers[0].sql, "A");
+    drop(next);
+    assert!(discard_idle_journal(&dir).expect("remove once"));
+    assert!(!discard_idle_journal(&dir).expect("already gone"));
+    assert!(dir.join(LOCK_FILE_NAME).is_file());
+}
+
+#[test]
+fn discard_pending_retries_without_releasing_the_checkpoint_guard() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let dir = temp_dir.path().join("recovery");
+    let mut manager = BufferManager::new();
+    manager.active_buffer_mut().editor.insert('A');
+    let original = RecoveryJournal::from_buffers(&manager, "previous", false);
+    let path = original.save_to_disk(&dir).expect("seed");
+    let (mut owner, previous) = start_session(&dir);
+    assert!(previous.is_some());
+    let saved = dir.join("held");
+    std::fs::rename(&path, &saved).expect("retain original");
+    std::fs::create_dir(&path).expect("induce remove error");
+
+    let error = owner.discard_pending().expect_err("refused");
+    assert_eq!(error.attempted, DISCARD_OPERATION);
+    assert!(owner.is_pending());
+    assert!(!owner.checkpoint(&manager, true).expect("guarded"));
+    owner.finish(&manager).expect("guarded quit");
+
+    std::fs::remove_dir(&path).expect("remove obstruction");
+    std::fs::rename(saved, &path).expect("put original back");
+    assert_eq!(
+        RecoveryJournal::load_from_disk(&dir).expect("read"),
+        Some(original)
+    );
+    owner.discard_pending().expect("retry");
+    assert!(!owner.is_pending());
+    assert!(!path.exists());
+    assert!(owner.checkpoint(&manager, true).expect("resumed"));
+    owner.discard_pending().expect("duplicate acknowledgement");
+    assert!(
+        path.exists(),
+        "a late discard cannot erase the new workspace"
+    );
+}
+
+#[test]
+fn unreadable_startup_preserves_the_journal_and_releases_the_slot() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let dir = temp_dir.path();
+    let path = dir.join(RECOVERY_FILE_NAME);
+    std::fs::write(&path, b"damaged").expect("seed damaged journal");
+    let error = RecoverySession::start(dir.to_owned(), true).expect_err("refuse");
+    assert!(error.headline.contains("parse recovery journal"));
+    assert_eq!(std::fs::read(path).expect("preserved"), b"damaged");
+    assert!(discard_idle_journal(dir).expect("explicit discard after failed launch"));
+}
+
+#[test]
+fn an_invalid_lock_entry_retains_the_journal_and_never_grants_ownership() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let dir = temp_dir.path();
+    let journal = dir.join(RECOVERY_FILE_NAME);
+    std::fs::write(&journal, b"old checkpoint").expect("seed");
+    std::fs::create_dir(dir.join(LOCK_FILE_NAME)).expect("invalid lock");
+    let error = RecoverySession::start(dir.to_owned(), true).expect_err("refuse lock entry");
+    assert_eq!(error.kind, DiagnosticKind::Config);
+    assert!(discard_idle_journal(dir).is_err());
+    assert_eq!(
+        std::fs::read(journal).expect("preserved"),
+        b"old checkpoint"
+    );
 }

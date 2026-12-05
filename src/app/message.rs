@@ -604,6 +604,8 @@ pub enum Message {
     RetainedDataUnavailable,
     /// The terminal clipboard write or flush failed.
     ClipboardFailed(Box<Diagnostic>),
+    /// The runtime finished discarding the pending recovery journal.
+    RecoveryDiscardFinished(Result<(), Box<Diagnostic>>),
     /// The cancellation request was delivered to the server.
     CancellationDelivered(JobId),
     /// The job was withdrawn while waiting for the SQL gate.
@@ -1131,6 +1133,8 @@ pub enum Effect {
     Quit,
     /// Leave after external termination and preserve the recovery checkpoint.
     ShutdownAfterSignal,
+    /// Delete the pending journal with the workbench's recovery slot held.
+    DiscardRecoveryJournal,
     /// Load the root tree and local completion catalogue together.
     ReloadCatalogue {
         /// Identity used to discard a late response after another reload.
