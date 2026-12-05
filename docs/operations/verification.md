@@ -14,8 +14,11 @@ Keep key, removal, Undo, explicit Run and normal quit using an isolated
 synthetic SQL fixture. The driver waits for painted console state after each
 action. The bridge drains output independently of input and uses a private
 Windows Job and an overall deadline to contain failures. The bridge follows
-Microsoft's pipe and teardown rules.
-[Microsoft pseudoconsole session guide](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session).
+Microsoft's pipe and teardown rules. The client starts with the standard
+handles supplied by its new console. The worker retains the redirected
+streams used by the test driver.
+[Microsoft pseudoconsole session guide](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session)
+[Microsoft standard handle reference](https://learn.microsoft.com/en-us/windows/console/getstdhandle#attachdetach-behavior)
 
 Run the same check on Windows with
 `./tests/support/windows_guided/Run.ps1 -IgnatiusExe target/debug/ignatius.exe`

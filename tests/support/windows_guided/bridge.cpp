@@ -190,6 +190,8 @@ void worker(const fs::path& exe, const fs::path& root) {
     attributes.set(PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console.value, sizeof(console.value));
     STARTUPINFOEXW info{};
     info.lpAttributeList = attributes.list;
+    // The null handles request console defaults even when the worker uses redirected streams.
+    info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     auto product = launch({exe.native(), L"--ascii", L"--color", L"never", L"--no-history",
                            L"connect", L"postgres://someone@127.0.0.1:1/nothing?connect_timeout=2",
                            L"--file", (root / L"draft.sql").native()}, root, info, false);

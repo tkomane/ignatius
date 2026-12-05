@@ -15,7 +15,11 @@ before trusting anything else.
   help result after Run, normal exit with the input stream still open and
   the original `\h` draft preserved byte-for-byte. It rejected an injected
   early Run. The PowerShell launcher parsed successfully. Native Windows CI
-  execution is pending.
+  acceptance is pending.
+- The first hosted Windows job compiled the bridge and driver. Ignatius
+  refused the worker's redirected stdout. The bridge now requests the
+  pseudoconsole's standard handles at launch.
+  [First Windows job](https://github.com/tkomane/ignatius/actions/runs/47452751482/job/145458446982)
 - The full locked verifier passed 2,794 tests with PostgreSQL 18.7 over
   plain TCP, verified TLS and Unix socket. All eight locked security gates
   passed.
