@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Insert snippets at the editor caret (`076` T050) - 5 December 2026
+
+- Inserting a snippet replaced a whitespace-only draft and left it clean.
+  Inserting into a nonempty draft added two newlines. At 16 tabs, the new-tab
+  action closed the snippet library without opening the selection.
+- Insert now splices the loaded SQL body at the caret and marks the current
+  tab modified. Empty insertion and the full-tab limit keep the selected
+  snippet visible with an explanation. Navigating clears the previous notice.
+- Focused checks covered exact whitespace, CRLF, a body over 1 MiB, tab and
+  file identity, and Undo and Redo. Owned macOS 27.2.1 arm64 PTYs verified
+  exact saved bytes before and after one Undo, both refusal notices at 40x8,
+  the original files and terminal restoration.
+- Five owned 120x32 debug PTY trials inserted and undid a 1,120,058-byte
+  snippet. The time from Enter to the painted editor was 313 ms median and
+  427 ms maximum. Both fixture files kept their original bytes.
+- The full locked verifier passed 2,897 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence.
+
 ## Edit Save names and psql arguments at the caret (`076` T049) - 5 December 2026
 
 - At 40x8 on `1c51271`, Left followed by typing replaced the selected psql

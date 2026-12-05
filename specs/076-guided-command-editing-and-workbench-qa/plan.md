@@ -293,3 +293,9 @@
    from the same clipped field, masking the complete value before display.
    Verify in-place repairs and exact text through compact PTY input and the
    existing Windows ConPTY driver.
+9. Insert the loaded snippet body at a zero-length editor range. Reuse the
+   normal edit, revision and Undo flow. Keep the selection active when the
+   snippet is empty or an open-tab request exceeds capacity. Clear the prior
+   action notice when navigating the library. Verify the current tab's exact
+   bytes, caret, changed status and source association. Exercise exact Save
+   and Undo in an owned PTY, plus the tab-limit notice.
