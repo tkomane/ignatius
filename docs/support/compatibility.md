@@ -345,6 +345,8 @@ Deliberate differences:
   the editor caret and focus. The first execution of literal companion SQL
   can point into its original editor draft. Scheduled runs wait while a
   named-parameter prompt or run confirmation is open.
+  Starting either form of watch requires SQL without named parameters.
+  Ordinary Run prompts for named values for one execution.
 - **Guided full-screen editing (Feature 076).** Choose **Prepare psql command**
   in the command palette to put a supported directive into an empty scratch tab
   or a new tab for review and explicit execution. **Append to editor SQL** adds

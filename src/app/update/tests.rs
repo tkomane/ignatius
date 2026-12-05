@@ -15610,6 +15610,70 @@ fn editor_positions_work_for_companion_sql_and_a_manual_query_during_watch() {
 }
 
 #[test]
+fn a_companion_watch_with_named_parameters_keeps_the_active_watch() {
+    let mut model = connected();
+    complete_watch_test_query(&mut model, r"SELECT 1; \watch 60");
+    let watch = model.watch.clone().expect("earlier watch is armed");
+    model.editor.set_text("SELECT :value AS sample;\n\\watch 2");
+
+    let effects = update(&mut model, Message::Action(Action::RunBuffer));
+
+    assert!(effects.is_empty(), "rejected watch emitted {effects:?}");
+    assert!(model.parameter_prompt.is_none());
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert_eq!(model.watch.as_ref(), Some(&watch));
+    let diagnostic = model.error.as_ref().expect("watch refusal");
+    assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+    assert_eq!(
+        diagnostic.headline,
+        "Watch requires SQL without named parameters"
+    );
+}
+
+#[test]
+fn a_bare_watch_refuses_the_latest_parameterized_run_without_replaying_older_sql() {
+    let mut model = connected();
+    complete_watch_test_query(&mut model, "SELECT 1;");
+    assert_eq!(model.last_sql.as_deref(), Some("SELECT 1;"));
+
+    let template = "SELECT :value AS sample;";
+    model.editor.set_text(template);
+    assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+    let prompt = model
+        .parameter_prompt
+        .as_ref()
+        .expect("ordinary named Run prompt");
+    assert_eq!(prompt.active_name(), Some("value"));
+    update(&mut model, Message::Action(Action::Insert('x')));
+    let named_run = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::ExecuteParameterized { job, sql, .. }] = named_run.as_slice() else {
+        panic!("expected one parameterized execution, got {named_run:?}");
+    };
+    assert_eq!(sql, template);
+    assert!(model.parameter_prompt.is_none());
+    update(
+        &mut model,
+        Message::ExecutionFinished(execution(*job, ExecutionStatus::Succeeded, &["x"])),
+    );
+    assert_eq!(model.last_sql.as_deref(), Some(template));
+
+    model.editor.set_text(r"\watch 2");
+    let effects = update(&mut model, Message::Action(Action::RunBuffer));
+
+    assert!(effects.is_empty(), "rejected watch emitted {effects:?}");
+    assert!(model.parameter_prompt.is_none());
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert!(model.watch.is_none());
+    assert_eq!(model.last_sql.as_deref(), Some(template));
+    let diagnostic = model.error.as_ref().expect("watch refusal");
+    assert_eq!(diagnostic.kind, DiagnosticKind::Usage);
+    assert_eq!(
+        diagnostic.headline,
+        "Watch requires SQL without named parameters"
+    );
+}
+
+#[test]
 fn a_watch_tick_waits_for_parameterized_result_refresh() {
     let mut model = connected();
     complete_watch_test_query(&mut model, r"SELECT 1; \watch 60");

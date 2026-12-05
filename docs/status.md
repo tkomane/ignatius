@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keep named parameters out of watch scheduling (`076` T052) - 5 December 2026
+
+- Prepare offered to append `\watch` to a named-parameter query. Run prompted
+  for a value and returned once. For that draft, Prepare now offers the
+  standalone watch start command. The label shows "Last query" at 40x8.
+- Both companion watch and standalone watch of a parameterized result
+  explain the SQL requirement before opening a prompt or sending a query.
+  A refusal preserves the active watch. Ordinary Run still prompts for
+  one execution. Colons in casts, strings, quoted identifiers and comments
+  remain eligible for watch.
+- All 26 focused watch tests passed. Owned macOS 27.2.1 arm64 PTYs covered
+  wide and compact Prepare, live refusal on PostgreSQL 18.7, guided removal,
+  one ordinary prompted result, preserved source and terminal restoration.
+- The full locked verifier passed 2,905 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The hosted Linux socket
+  job also runs the live regression. The delivery PR records hosted
+  acceptance.
+
 ## Preserve line separators when moving SQL (`076` T051) - 5 December 2026
 
 - Both Move line directions previously changed `SELECT 1;\r\nSELECT 2;`

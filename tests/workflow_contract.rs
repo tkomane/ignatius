@@ -796,6 +796,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "cargo test --locked --test postgres_socket_integration",
         "cargo test --locked --test guided_commands_contract",
         "compact_connection_loss::compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss -- --exact --nocapture",
+        "a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result -- --exact --nocapture",
         "Start the socket fixture",
         "pg_isready -h 127.0.0.1",
     ] {

@@ -71,6 +71,10 @@ it was refused and pointing to `\?`, `ignatius query -f`, or `ignatius import`.
   defaulting to `DEFAULT_WATCH_INTERVAL_SECS = 2`, enforcing
   `1 <= interval_secs <= MAX_WATCH_INTERVAL_SECS` (`3600`), and capping
   iterations at `MAX_WATCH_ITERATIONS` (`1000`).
+  Both start forms require SQL without named parameters. If the selected
+  SQL has a named placeholder, Run reports the reason before prompting or
+  sending SQL. An existing watch keeps its schedule. Ordinary Run accepts
+  parameters for one execution.
 - FR-5008: Never misparse backslashes inside PostgreSQL single-quoted strings
   (`'...'`, `E'...'`), double-quoted identifiers (`"..."`), dollar-quoted
   bodies (`$tag$...$tag$`), line comments (`-- ...`), or nested block comments

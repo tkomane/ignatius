@@ -600,6 +600,128 @@ fn preparing_psql_stages_the_exact_watch_directive_in_a_compact_pty() {
 }
 
 #[test]
+fn a_named_parameter_draft_offers_only_standalone_watch_in_prepare() {
+    const SQL: &str = "SELECT :probe::text;";
+    const COMPACT: (usize, usize) = (40, 8);
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), SQL);
+    pty.expect_screen(&["Connection failed", SQL], &[]);
+
+    pty.choose_action("Prepare psql command");
+    pty.expect_screen(&["Choose a command to edit"], &[]);
+    pty.send(br"\watch");
+    pty.expect_screen(
+        &[
+            r"New scratch tab: \watch",
+            "Last query, re-run every N seconds",
+        ],
+        &[r"Append \watch to current tab"],
+    );
+
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        COMPACT,
+        &[r"New scratch tab: \watch", r"\watch  Last query"],
+        &[r"Append \watch to current tab"],
+    );
+    pty.send(b"\x1b"); // Esc closes Prepare without staging a directive.
+    pty.expect_screen_at(
+        COMPACT,
+        &["| 1 |SELECT :probe::text;"],
+        &["Prepare psql command"],
+    );
+    pty.resize("120", "32");
+    pty.expect_screen(&["Connection failed", SQL], &[r" 2 |\watch"]);
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
+#[allow(clippy::print_stderr)]
+fn a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result() {
+    use ignatius::config::Config;
+    use ignatius::connection::{ConnectionArgs, EnvSnapshot, Host, resolve};
+    use secrecy::ExposeSecret;
+
+    const SQL: &str = "SELECT length(:probe) AS watch_regression_receipt;\n\\watch 2";
+    let Some(uri) = std::env::var("IGNATIUS_TEST_PG_SOCKET_URI")
+        .ok()
+        .filter(|uri| !uri.is_empty())
+    else {
+        eprintln!(
+            "skipping guided watch refusal PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
+    let target = resolve(
+        Some(&uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::default(),
+        &Config::default().connection,
+    )
+    .unwrap_or_else(|_| panic!("disposable socket fixture did not resolve"));
+    assert!(
+        matches!(&target.host, Host::Socket(path) if path.is_absolute())
+            && target.endpoints.len() == 1,
+        "fixture must name exactly one absolute Unix socket"
+    );
+
+    let root = TempDir::new().unwrap();
+    let draft = root.path().join("fixture.sql");
+    fs::write(&draft, SQL).unwrap();
+    let Host::Socket(socket) = &target.host else {
+        unreachable!()
+    };
+    let mut pty = Workbench::start_with_environment(
+        root.path(),
+        Some(&draft),
+        "[ui]\ncompletion = false\nreduced-motion = true\n",
+        |command| {
+            // Resolve the configured disposable URI once, then pass the
+            // resulting socket fields through the same environment route as
+            // the existing live socket PTY checks. The URI never enters argv.
+            command
+                .current_dir(root.path())
+                .env(
+                    "CONNECTION_TARGET",
+                    "application_name=ignatius_watch_contract",
+                )
+                .env("PGHOST", socket)
+                .env("PGPORT", target.port.to_string())
+                .env("PGDATABASE", &target.database)
+                .env("PGUSER", &target.user)
+                .env("PGSSLMODE", target.sslmode.as_str());
+            if let Some(password) = &target.password {
+                command.env("PGPASSWORD", password.expose_secret());
+            }
+        },
+    );
+    pty.expect_screen(
+        &["Ready", "watch_regression_receipt", r"\watch 2"],
+        &["Connection failed"],
+    );
+    pty.choose_action("Run the whole buffer");
+    pty.expect_screen(
+        &["Watch requires SQL without named parameters"],
+        &["Parameter 1 of 1", "[WATCH:", "Results  Completed"],
+    );
+
+    pty.review_removal_for(r"\watch 2");
+    pty.send(b"\r");
+    pty.expect_screen(&["psql command removed"], &[r" 2 |\watch"]);
+    pty.choose_action("Run the whole buffer");
+    pty.expect_screen(&["Parameter 1 of 1: :probe"], &["[WATCH:"]);
+    pty.send(b"synthetic-check\r");
+    pty.expect_screen(&["1 row"], &["Parameter 1 of 1", "[WATCH:"]);
+
+    pty.quit();
+    assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
+}
+
+#[test]
 fn compact_prepare_arguments_cancel_and_stage_a_quoted_pattern_by_keyboard() {
     const SIZE: (usize, usize) = (40, 8);
     const FILTER: &str = "> List user tables|";

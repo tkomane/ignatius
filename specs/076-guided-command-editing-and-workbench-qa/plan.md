@@ -304,3 +304,8 @@
     at its original line position. Retain the editor's caret and Undo
     behaviour. Capture both directions through an owned PTY to check exact
     bytes, including the unterminated final line.
+11. Share the named-parameter check between guided watch append and
+    execution. Explain a rejected watch before a prompt or SQL execution.
+    Verify companion and retained SQL, one ordinary prompted execution,
+    protected colons and the existing timer. Exercise the palette and Run
+    through a PTY.

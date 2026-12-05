@@ -143,12 +143,17 @@ fn watch_preparation_preserves_line_endings_and_rejects_other_input() {
     assert_eq!(watch_suffix("SELECT 1; -- look"), Some("\n\\watch"));
     assert_eq!(watch_suffix("SELECT\r\n  1;"), Some("\r\n\\watch"));
     assert_eq!(watch_suffix("SELECT 1;\r\n"), Some("\\watch"));
+    assert_eq!(
+        watch_suffix("SELECT ':literal'::text, $tag$:body$tag$ AS \":alias\"; -- :comment"),
+        Some("\n\\watch")
+    );
     for sql in [
         "",
         "-- draft",
         "SELECT 1; SELECT 2;",
         "DELETE FROM t;",
         "SELECT $x$unfinished",
+        "SELECT :customer_id::text;",
         "\\dt",
         "SELECT 1;\n\\watch 2",
     ] {
