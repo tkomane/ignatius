@@ -17,11 +17,15 @@ use crate::platform::FileVersion;
 use crate::query::value::sanitize_for_display;
 use std::path::PathBuf;
 
+pub(crate) const PSQL_REMOVAL_UNAVAILABLE: &str = "No psql command to remove";
+
 /// What choosing an entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
     /// Perform an action, exactly as a key binding would.
     Run(Action),
+    /// Explain why the editor has no psql directive to review.
+    UnavailablePsqlRemoval,
     /// Switch directly to a built-in theme for this session.
     SelectTheme(ThemeChoice),
     /// Open the read-only connection and authentication details surface.
@@ -595,8 +599,7 @@ impl Palette {
                 let score = if use_saved_metadata {
                     score_saved_query_entry(&self.query, entry, &self.saved_queries[index])
                 } else {
-                    fuzzy_score(&self.query, &entry.label)
-                        .or_else(|| fuzzy_score(&self.query, &entry.detail).map(|s| s - 40))
+                    entry.search_score(&self.query)
                 };
                 score.map(|score| (score, index))
             })
@@ -664,6 +667,27 @@ impl Palette {
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         scored.into_iter().map(|(_, idx)| idx).collect()
+    }
+
+    /// The footer reads the stored removal state. An empty filter uses the
+    /// visible index directly; unrelated searches need no match ranking.
+    pub(crate) fn selected_psql_removal_is_unavailable(&self) -> bool {
+        let unavailable =
+            |entry: &PaletteEntry| entry.command == PaletteCommand::UnavailablePsqlRemoval;
+        if self.query.trim().is_empty() {
+            return self
+                .entries
+                .get(self.selected.min(self.entries.len().saturating_sub(1)))
+                .is_some_and(unavailable);
+        }
+        let Some(index) = self.entries.iter().position(unavailable) else {
+            return false;
+        };
+        if self.entries[index].search_score(&self.query).is_none() {
+            return false;
+        }
+        let matches = self.matched_indices();
+        matches.get(self.selected.min(matches.len().saturating_sub(1))) == Some(&index)
     }
 
     /// The entry that would be chosen right now.
@@ -932,6 +956,11 @@ fn history_entry_preview_lines(entry: &crate::history::Entry) -> Vec<String> {
 }
 
 impl PaletteEntry {
+    fn search_score(&self, query: &str) -> Option<i32> {
+        fuzzy_score(query, &self.label)
+            .or_else(|| fuzzy_score(query, &self.detail).map(|score| score - 40))
+    }
+
     /// Returns the built-in theme targeted by this entry, if any.
     #[must_use]
     pub const fn theme_choice(&self) -> Option<ThemeChoice> {

@@ -1442,6 +1442,111 @@ fn scrolled_selection_in_preview_mode_stays_visible_and_highlighted() {
 }
 
 #[test]
+fn command_palette_explains_unavailable_psql_removal_and_restores_choose_on_navigation() {
+    use crate::app::model::Model;
+    use crate::app::palette::PSQL_REMOVAL_UNAVAILABLE;
+    use crate::config::schema::KeySpec;
+    use crate::ui::widgets::footer::PaletteFooterKeys;
+
+    let mut palette = Palette::over_commands(
+        vec![
+            PaletteEntry {
+                group: "Editor",
+                label: "Remove psql command".into(),
+                detail: "Delete a command from the editor".into(),
+                command: PaletteCommand::UnavailablePsqlRemoval,
+            },
+            PaletteEntry {
+                group: "Editor",
+                label: "Prepare psql command".into(),
+                detail: "Generate or insert commands".into(),
+                command: PaletteCommand::Run(Action::PreparePsqlCommand),
+            },
+        ],
+        "Focus: Editor.",
+    );
+    palette.query = "psql".into();
+    let keymap = Keymap::from_config(&std::collections::BTreeMap::from([(
+        "dismiss".into(),
+        KeySpec::One("ctrl+e".into()),
+    )]))
+    .unwrap();
+    let mut model = Model::new(10);
+    model.mouse_enabled = false;
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        true,
+    );
+    for area in [Rect::new(0, 0, 40, 8), Rect::new(0, 0, 120, 32)] {
+        for footer_has_close in [false, true] {
+            palette.selected = 0;
+            for (index, label) in ["Remove psql command", "Prepare psql command"]
+                .into_iter()
+                .enumerate()
+            {
+                let mut buf = Buffer::empty(area);
+                super::render_palette(
+                    &palette,
+                    &model,
+                    &keymap,
+                    &presentation,
+                    area,
+                    PaletteFooterKeys {
+                        close: footer_has_close,
+                        choose: false,
+                    },
+                    &mut buf,
+                );
+                let text = buffer_to_string(&buf);
+                assert!(text.contains("> psql|"), "{text}");
+                assert_eq!(
+                    text.contains(PSQL_REMOVAL_UNAVAILABLE),
+                    index == 0,
+                    "{text}"
+                );
+                assert_eq!(text.contains("[Enter] Choose"), index == 1, "{text}");
+                assert_eq!(text.contains("[Ctrl+E] Close"), !footer_has_close, "{text}");
+                let row = text
+                    .lines()
+                    .position(|line| line.contains(label))
+                    .expect("visible match");
+                let x = super::palette_box(&palette, &presentation, area).x + 2;
+                assert_eq!(
+                    super::hit_row(
+                        &palette,
+                        &presentation,
+                        area,
+                        x,
+                        u16::try_from(row).unwrap()
+                    ),
+                    Some(index),
+                    "{text}"
+                );
+                if index == 0 {
+                    let reason = text
+                        .lines()
+                        .position(|line| line.contains(PSQL_REMOVAL_UNAVAILABLE))
+                        .unwrap();
+                    assert_eq!(
+                        super::hit_row(
+                            &palette,
+                            &presentation,
+                            area,
+                            x,
+                            u16::try_from(reason).unwrap()
+                        ),
+                        None,
+                        "{text}"
+                    );
+                    palette.move_selection(1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn saved_query_close_strip_uses_the_active_key_and_pointer_geometry() {
     use crate::app::model::Model;
     use crate::app::palette::Purpose;

@@ -5715,6 +5715,122 @@ fn preparing_psql_keeps_the_destinations_searchable() {
 }
 
 #[test]
+fn unavailable_psql_removal_keeps_the_filtered_palette_over_help_and_notice_details() {
+    use crate::app::palette::PaletteCommand;
+
+    let mut model = connected();
+    model.size = (40, 8);
+    model.editor.set_text(r"SELECT '\watch' AS label;");
+    model.editor.set_cursor(6);
+    let draft = model.editor.clone();
+    for over_help in [true, false] {
+        model.help_open = over_help;
+        model.notice_details = (!over_help).then(|| crate::app::model::NoticeDetails {
+            snapshot: model.notice_state.snapshot(),
+            scroll: 3,
+        });
+        assert!(update(&mut model, Message::Action(Action::OpenPalette)).is_empty());
+        let query = "delete a command";
+        for ch in query.chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        for pointer in [false, true] {
+            if pointer {
+                let (col, row) = find_region(&model, |r| r == Region::OverlayItem { index: 0 });
+                assert!(update(&mut model, mouse_down(col, row)).is_empty());
+                model.advance_mouse_clock(Duration::from_millis(150));
+                assert!(update(&mut model, mouse_down(col, row)).is_empty());
+            } else {
+                assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            }
+            let palette = model.palette.as_ref().expect("filter stays open");
+            assert_eq!(palette.query, query);
+            assert_eq!(palette.selected, 0);
+            assert_eq!(
+                palette.selected_entry().unwrap().command,
+                PaletteCommand::UnavailablePsqlRemoval
+            );
+            let hints = crate::app::discovery::overlay_hint_actions(&model).unwrap();
+            assert!(hints.contains(&(Action::Dismiss, "Close")));
+            assert!(!hints.iter().any(|(action, _)| *action == Action::Activate));
+            assert_eq!(model.editor, draft);
+            assert_eq!(model.help_open, over_help);
+            assert_eq!(
+                model.notice_details.as_ref().map(|details| details.scroll),
+                (!over_help).then_some(3)
+            );
+        }
+        update(&mut model, Message::Action(Action::Dismiss));
+        assert!(model.palette.is_none());
+        assert_eq!(model.help_open, over_help);
+        assert_eq!(
+            model.notice_details.as_ref().map(|details| details.scroll),
+            (!over_help).then_some(3)
+        );
+    }
+}
+
+#[test]
+fn psql_removal_has_one_searchable_row_with_configured_bindings() {
+    use crate::app::discovery::KeyChordSnapshot;
+    use crate::app::palette::PaletteCommand;
+    use crate::config::schema::KeySpec;
+
+    let mut model = connected();
+    let keys = BTreeMap::from([("remove-psql-command".into(), KeySpec::One("alt+f12".into()))]);
+    model.keymap_snapshot = crate::ui::keymap::Keymap::from_config(&keys)
+        .unwrap()
+        .snapshot();
+    model.keymap_snapshot.chords.push(KeyChordSnapshot {
+        action: Action::RemovePsqlCommand,
+        key: 'j',
+        description: "Remove psql command".into(),
+    });
+    for (sql, available) in [
+        ("", false),
+        (r"SELECT '\watch';", false),
+        (r"\?", true),
+        ("SELECT 1;\n\\watch 2", true),
+    ] {
+        model.editor.set_text(sql);
+        update(&mut model, Message::Action(Action::OpenPalette));
+        let palette = model.palette.as_mut().unwrap();
+        let rows: Vec<_> = palette
+            .entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.command,
+                    PaletteCommand::Run(Action::RemovePsqlCommand)
+                        | PaletteCommand::UnavailablePsqlRemoval
+                )
+            })
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].detail.contains("Alt+F12"));
+        assert!(rows[0].detail.contains("Ctrl+K j"));
+        palette.query = "delete a command".into();
+        let selected = palette.selected_entry().unwrap();
+        assert_eq!(selected.label, "Remove psql command");
+        assert_eq!(
+            selected.command == PaletteCommand::Run(Action::RemovePsqlCommand),
+            available
+        );
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert_eq!(
+            model.palette.as_ref().unwrap().purpose,
+            if available {
+                Purpose::RemovePsql
+            } else {
+                Purpose::Commands
+            }
+        );
+        assert_eq!(model.editor.text(), sql);
+        update(&mut model, Message::Action(Action::Dismiss));
+    }
+}
+
+#[test]
 fn preparing_and_removing_a_watch_are_each_one_undoable_local_edit() {
     let mut model = connected();
     let sql = "SELECT '\\watch' AS label;\r\n";

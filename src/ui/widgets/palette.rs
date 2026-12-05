@@ -5,7 +5,8 @@ use super::{
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
 use crate::app::palette::{
-    Palette, PaletteCommand, PaletteEntry, PsqlEditBlock, Purpose, theme_family_label,
+    PSQL_REMOVAL_UNAVAILABLE, Palette, PaletteCommand, PaletteEntry, PsqlEditBlock, Purpose,
+    theme_family_label,
 };
 use crate::config::ThemeChoice;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
@@ -1033,6 +1034,8 @@ pub(crate) fn render_palette(
     let compact_open = palette.purpose == Purpose::SavedQueries && !show_preview;
 
     let selected = matches.get(palette.selected.min(matches.len().saturating_sub(1)));
+    let removal_unavailable = selected
+        .is_some_and(|entry| matches!(entry.command, PaletteCommand::UnavailablePsqlRemoval));
     let saved_action_key = if saved_close.is_some() {
         let label = selected.and_then(|entry| match &entry.command {
             PaletteCommand::KeepSavedQuery => Some("Keep"),
@@ -1069,12 +1072,18 @@ pub(crate) fn render_palette(
         .into_iter()
         .map(|note| Line::styled(format!(" {}", sanitize_for_display(&note)), note_style))
         .collect();
+    if removal_unavailable && let Some(note) = note_lines.first_mut() {
+        *note = Line::styled(
+            format!(" {PSQL_REMOVAL_UNAVAILABLE}"),
+            theme.style(Token::Warning),
+        );
+    }
     let command_keys = (palette.purpose == Purpose::Commands && effective_standing > 0)
         .then(|| {
             command_palette_keys(
                 keymap,
                 footer_keys,
-                selected.is_some(),
+                selected.is_some() && !removal_unavailable,
                 inner.width,
                 theme,
                 &mut note_lines,
@@ -1335,7 +1344,7 @@ pub(crate) fn render_palette(
 fn command_palette_keys(
     keymap: &Keymap,
     footer_keys: PaletteFooterKeys,
-    has_match: bool,
+    can_choose: bool,
     width: u16,
     theme: &Theme,
     notes: &mut [Line<'static>],
@@ -1344,7 +1353,7 @@ fn command_palette_keys(
         guided_key_line(keymap, action, label, theme)
             .map(|line| line.style(theme.style(Token::Text)))
     };
-    let choose = (!footer_keys.choose && has_match)
+    let choose = (!footer_keys.choose && can_choose)
         .then(|| key_line(&Action::Activate, "Choose"))
         .flatten();
     let close = (!footer_keys.close)

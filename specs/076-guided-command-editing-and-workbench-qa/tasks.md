@@ -69,9 +69,12 @@
   and preserve the existing resize checks for queued events.
 - [x] T029 Require the painted compact Editor header before activating the
   two Prepare destinations at 80x8 in the guided PTY contract.
-- [ ] T030 Exercise guided Prepare, Keep, Remove, Undo, explicit Run and
+- [x] T030 Exercise guided Prepare, Keep, Remove, Undo, explicit Run and
   clean quit on the Windows CI build through an owned ConPTY. Verify the
   painted destination, isolated fixture bytes and owned process cleanup.
+- [x] T031 Show the complete reason when Remove psql command has no valid
+  directive to review. Keep the row searchable and the filter usable. Verify
+  keyboard and mouse acceptance for unavailable and recognized directives.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -94,3 +97,5 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Empty picker focus verification](../../docs/status.md#empty-guided-picker-focus-076-t027---5-december-2026)
 [Idle viewport recovery verification](../../docs/status.md#idle-viewport-recovery-076-t028---5-december-2026)
 [Compact frame test verification](../../docs/status.md#prepare-pty-waits-for-compact-layout-076-t029---5-december-2026)
+[Windows guided editing verification](../../docs/status.md#guided-commands-through-windows-conpty-076-t030---5-december-2026)
+[Remove eligibility verification](../../docs/status.md#remove-command-eligibility-in-the-palette-076-t031---5-december-2026)

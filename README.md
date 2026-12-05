@@ -163,6 +163,8 @@ selected command, its destination, and the **Stage** key when the edit is
 available. Press that key or double-click a row to stage the command. Choose
 **Append to editor SQL** to add `\watch` to the current statement.
 **Remove psql command** previews a directive or trailing `\watch`.
+For a draft without a removable directive, the palette keeps the search
+open and shows **No psql command to remove**.
 Scroll to the end of a long review to see the **Remove command** key.
 Use the displayed **Keep** key or click **Keep** to leave the directive in
 place. The edit keeps the caret with the remaining SQL, and **Undo** in the

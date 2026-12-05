@@ -65,6 +65,12 @@
    choice. Share the empty-choice rule between the displayed instructions and
    the reducer. Preserve an in-flight saved-query listing and the editor
    draft while the user corrects a filter.
+   Derive Remove availability from the command span when building the
+   palette. Keep one searchable row and store an unavailable selection on
+   the entry. Use the same selection for the reason, shortcut hints and
+   Enter or double-click. Keep the filter and the underlying surface when
+   the row cannot be chosen. Verify the visible reason at 40x8 and the
+   unchanged review route for a trailing watch.
    Resolve the ordinary running query's Cancel shortcut from the active
    keymap. Fit the pair after the clock and transaction state, ahead of the
    search path. Use the bottom pane border when the footer is full. Give a

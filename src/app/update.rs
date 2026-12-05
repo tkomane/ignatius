@@ -9669,6 +9669,12 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if chosen.is_none() && palette.purpose.requires_match_to_accept() {
                 return Vec::new();
             }
+            if chosen
+                .as_ref()
+                .is_some_and(|entry| entry.command == PaletteCommand::UnavailablePsqlRemoval)
+            {
+                return Vec::new();
+            }
             if chosen.as_ref().is_some_and(|entry| {
                 matches!(entry.command, PaletteCommand::RemoveSavedQuery { .. })
             }) && !crate::ui::widgets::palette::saved_removal_visible(
@@ -9752,7 +9758,9 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     path,
                     version,
                 }],
-                Some(crate::app::palette::PaletteCommand::KeepSavedQuery) => Vec::new(),
+                Some(PaletteCommand::KeepSavedQuery | PaletteCommand::UnavailablePsqlRemoval) => {
+                    Vec::new()
+                }
                 Some(crate::app::palette::PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);
                     edit_editor(model, |editor| {
@@ -10384,8 +10392,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             command: PaletteCommand::SelectTheme(choice),
         });
     }
-    for action in crate::app::discovery::palette_actions(model) {
-        if action == Action::SwitchTheme {
+    let available_actions = crate::app::discovery::palette_actions(model);
+    let removal_available = available_actions.contains(&Action::RemovePsqlCommand);
+    for action in available_actions {
+        if matches!(action, Action::SwitchTheme | Action::RemovePsqlCommand) {
             continue;
         }
         let bindings: Vec<&crate::app::discovery::KeyBindingSnapshot> = snapshot
@@ -10506,13 +10516,35 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
                 keys.push(binding.key.clone());
             }
         }
+        if action == Action::RemovePsqlCommand
+            && let Some(prefix) = &snapshot.prefix
+        {
+            keys.extend(
+                snapshot
+                    .chords
+                    .iter()
+                    .filter(|chord| chord.action == action)
+                    .map(|chord| format!("{prefix} {}", chord_key_label(chord.key))),
+            );
+        }
         let key_prefix = if keys.is_empty() {
             "Command palette".to_owned()
         } else {
             keys.join(" / ")
         };
-        let detail = if crate::app::discovery::action_is_available(model, &action) {
+        let available = if action == Action::RemovePsqlCommand {
+            removal_available
+        } else {
+            crate::app::discovery::action_is_available(model, &action)
+        };
+        let unavailable_removal = action == Action::RemovePsqlCommand && !available;
+        let detail = if available {
             key_prefix
+        } else if unavailable_removal {
+            format!(
+                "{key_prefix} | {}",
+                crate::app::palette::PSQL_REMOVAL_UNAVAILABLE
+            )
         } else {
             format!(
                 "{key_prefix}; {}",
@@ -10530,7 +10562,11 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             label: label.to_owned(),
             detail,
             group: crate::app::discovery::palette_group(&action),
-            command: PaletteCommand::Run(action),
+            command: if unavailable_removal {
+                PaletteCommand::UnavailablePsqlRemoval
+            } else {
+                PaletteCommand::Run(action)
+            },
         });
     }
 
@@ -10539,7 +10575,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     // actions remain visible with an explicit prerequisite rather than a
     // selectable row that appears to do nothing.
     for chord in &snapshot.chords {
-        if chord.action == Action::Complete
+        if matches!(chord.action, Action::Complete | Action::RemovePsqlCommand)
             || entries
                 .iter()
                 .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
