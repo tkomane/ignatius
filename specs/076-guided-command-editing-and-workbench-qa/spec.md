@@ -127,6 +127,10 @@
   filenames such as `report.sql.sql` and files with an uppercase extension.
   A saved file fits the library's documented read limit after newline
   normalization. Listing errors are visible.
+- Open uses the exact path and bounded file contents captured for its list
+  entry. If the file changes or disappears after listing, preserve the current
+  editor and ask for a fresh view of the library before opening. No SQL is
+  loaded from an unverified preview.
 - In the saved-query open and removal lists, Enter with no match keeps the
   current filter in focus, including while the library is loading. Show
   choice instructions when a matching row is available.

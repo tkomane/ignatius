@@ -459,6 +459,8 @@ Use `Ctrl+K o` or **Open a saved query** to search and open saved SQL. At
 40x8 the picker keeps room for two matches. Names that fit appear in full.
 Long names keep both ends visible, and typing any part of the full name
 still filters the list.
+If a file changes after listing, **File changed. Reopen.** asks you to
+open the list again and select the current version.
 The saved-query open and removal lists keep the filter active if Enter has
 no match, including while the library is loading.
 

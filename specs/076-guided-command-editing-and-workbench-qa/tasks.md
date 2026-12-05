@@ -111,6 +111,10 @@
   same filter, one Undo, stale and full tab handling, and compact keyboard and
   pointer controls. Execute only through the separate Run action. Replay
   preparation and staging in the existing native Windows ConPTY journey.
+- [x] T042 Bind saved-query Open to the listed path and raw file version.
+  Refuse a changed, removed or unreadable target without changing the draft.
+  Verify a same-length external edit after a painted preview, then reopen
+  the library and open the new version as a separate editor tab.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -145,3 +149,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Argument resize verification](../../docs/status.md#compact-argument-resize-verification-076-t039---5-december-2026)
 [Invalid directive removal verification](../../docs/status.md#guided-removal-of-invalid-psql-arguments-076-t040---5-december-2026)
 [Prepare argument verification](../../docs/status.md#arguments-directly-in-prepare-076-t041---5-december-2026)
+[Reviewed Open verification](../../docs/status.md#saved-query-open-checks-the-reviewed-version-076-t042---5-december-2026)

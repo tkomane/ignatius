@@ -1575,8 +1575,8 @@ async fn event_loop(
                     let result = Box::new(library.save(&name, &sql));
                     let _ = tx.send(Message::QuerySaved { name, source, result });
                 }
-                Effect::LoadQuery { name, source } => {
-                    let result = Box::new(library.load(&name));
+                Effect::LoadQuery { name, path, version, source } => {
+                    let result = Box::new(library.load_reviewed(&name, &path, version));
                     let _ = tx.send(Message::QueryLoaded { name, source, result });
                 }
                 Effect::RemoveSavedQuery { name, path, version } => {

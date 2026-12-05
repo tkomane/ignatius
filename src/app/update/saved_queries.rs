@@ -99,7 +99,7 @@ pub(super) fn finish_open(
     model: &mut Model,
     name: String,
     source: SubmissionSource,
-    result: Result<String, Diagnostic>,
+    result: Result<Option<String>, Diagnostic>,
 ) {
     if model.editor_submission(None) != source {
         model.buffer_notice =
@@ -107,7 +107,7 @@ pub(super) fn finish_open(
         return;
     }
     match result {
-        Ok(text) => {
+        Ok(Some(text)) => {
             let active = model.buffers.active_buffer();
             let preserve = model.editor.is_modified()
                 || active.file_path.is_some()
@@ -120,6 +120,7 @@ pub(super) fn finish_open(
             model.buffers.active_buffer_mut().saved_query_name = Some(name);
             model.focus = Focus::Editor;
         }
+        Ok(None) => model.buffer_notice = Some("File changed. Reopen.".to_owned()),
         Err(error) => model.error = Some(error),
     }
 }

@@ -749,8 +749,8 @@ pub enum Message {
         name: String,
         /// The editor that was current when the open was requested.
         source: crate::app::model::SubmissionSource,
-        /// Loaded SQL or a diagnostic.
-        result: Box<Result<String, Diagnostic>>,
+        /// Loaded SQL, a changed review (`None`), or a diagnostic.
+        result: Box<Result<Option<String>, Diagnostic>>,
     },
     /// Outcome of moving a confirmed saved query to its recovery sibling.
     QueryRemoved(Box<Result<ReviewedRemoval, Diagnostic>>),
@@ -1159,10 +1159,14 @@ pub enum Effect {
         /// Which shape the user selected before naming the destination.
         format: crate::app::model::ExportFormat,
     },
-    /// Read a saved query.
+    /// Read the saved query version shown in the picker.
     LoadQuery {
-        /// The name to read.
+        /// The reviewed library name.
         name: String,
+        /// The exact path that supplied the listing.
+        path: std::path::PathBuf,
+        /// Identity of the raw bytes shown in the listing and preview.
+        version: crate::platform::FileVersion,
         /// The editor that requested the open.
         source: crate::app::model::SubmissionSource,
     },

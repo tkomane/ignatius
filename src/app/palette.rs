@@ -492,6 +492,10 @@ impl Palette {
         }
     }
 
+    pub(crate) fn listed_saved_query(&self, name: &str) -> Option<&crate::queries::SavedQuery> {
+        self.saved_queries.iter().find(|query| query.name == name)
+    }
+
     /// Opens the view-only result-grid controls.
     #[must_use]
     pub fn over_result_controls(entries: Vec<PaletteEntry>) -> Self {
@@ -844,10 +848,7 @@ impl Palette {
         }
         let entry = self.entries.get(orig_idx)?;
         if self.purpose.lists_saved_queries()
-            && let Some(saved) = self
-                .saved_queries
-                .iter()
-                .find(|query| query.name == entry.label)
+            && let Some(saved) = self.listed_saved_query(&entry.label)
         {
             return Some(saved_query_preview_lines(saved));
         }
