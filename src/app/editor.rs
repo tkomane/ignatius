@@ -44,6 +44,7 @@ enum EditKind {
 struct Snapshot {
     text: String,
     cursor: usize,
+    missing_recovery_tail: bool,
 }
 
 /// A multi-line SQL buffer with movement, editing and undo.
@@ -51,10 +52,12 @@ struct Snapshot {
 pub struct Editor {
     text: String,
     cursor: usize,
-    /// Changes only when the buffer text changes, so async diagnostics can tell
+    /// Changes on edits and source replacement, so async diagnostics can tell
     /// whether their source span still belongs to the visible buffer.
     revision: u64,
     modified: bool,
+    /// This draft descends from a checkpoint that omitted the end of its source.
+    missing_recovery_tail: bool,
     /// The column vertical movement is trying to keep, in characters.
     ///
     /// Without it, moving down through a short line and back up would land in
@@ -144,6 +147,16 @@ impl Editor {
     /// would correctly report "matches disk" for content that never did.
     pub const fn restore_modified(&mut self, modified: bool) {
         self.modified = modified;
+    }
+
+    /// Whether recovery omitted the tail of the source this draft was edited from.
+    pub(crate) const fn has_missing_recovery_tail(&self) -> bool {
+        self.missing_recovery_tail
+    }
+
+    /// Applies the journal's missing-tail marker to a newly restored editor.
+    pub(crate) const fn restore_missing_recovery_tail(&mut self, missing: bool) {
+        self.missing_recovery_tail = missing;
     }
 
     /// Whether the buffer has unsaved edits.
@@ -261,11 +274,12 @@ impl Editor {
     /// exactly the kind of thing someone wants back.
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
-        if text == self.text {
+        if text == self.text && !self.missing_recovery_tail {
             return;
         }
         self.record(EditKind::Replace, false);
         self.text = text;
+        self.missing_recovery_tail = false;
         self.cursor = self.text.len();
         self.goal_column = None;
         self.last_edit = Some(EditKind::Replace);
@@ -615,17 +629,8 @@ impl Editor {
         let Some(previous) = self.past.pop() else {
             return;
         };
-        self.future.push(Snapshot {
-            text: self.text.clone(),
-            cursor: self.cursor,
-        });
-        self.text = previous.text;
-        self.cursor = previous.cursor.min(self.text.len());
-        self.cursor = self.clamp_to_boundary(self.cursor);
-        self.goal_column = None;
-        self.last_edit = None;
-        self.modified = true;
-        self.revision = self.revision.wrapping_add(1);
+        self.future.push(self.snapshot());
+        self.restore_snapshot(previous);
     }
 
     /// Puts back what undo took away.
@@ -633,13 +638,22 @@ impl Editor {
         let Some(next) = self.future.pop() else {
             return;
         };
-        self.past.push(Snapshot {
+        self.past.push(self.snapshot());
+        self.restore_snapshot(next);
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
             text: self.text.clone(),
             cursor: self.cursor,
-        });
-        self.text = next.text;
-        self.cursor = next.cursor.min(self.text.len());
-        self.cursor = self.clamp_to_boundary(self.cursor);
+            missing_recovery_tail: self.missing_recovery_tail,
+        }
+    }
+
+    fn restore_snapshot(&mut self, snapshot: Snapshot) {
+        self.text = snapshot.text;
+        self.missing_recovery_tail = snapshot.missing_recovery_tail;
+        self.cursor = self.clamp_to_boundary(snapshot.cursor);
         self.goal_column = None;
         self.last_edit = None;
         self.modified = true;
@@ -768,10 +782,7 @@ impl Editor {
     /// Records the state before a change, unless it folds into the last one.
     fn record(&mut self, kind: EditKind, coalesce: bool) {
         if !coalesce {
-            self.past.push(Snapshot {
-                text: self.text.clone(),
-                cursor: self.cursor,
-            });
+            self.past.push(self.snapshot());
             if self.past.len() > HISTORY_LIMIT {
                 self.past.remove(0);
             }

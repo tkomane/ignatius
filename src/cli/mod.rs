@@ -6940,7 +6940,7 @@ fn run_recovery(
                         if buffer.truncated {
                             writeln!(
                                 out,
-                                "-- truncated at {} bytes; the tail was not retained",
+                                "-- recovery captured at most {} bytes from the source. The tail was not retained.",
                                 crate::recovery::MAX_RECOVERED_BUFFER_BYTES
                             )
                             .map_err(io_diagnostic)?;

@@ -41,6 +41,11 @@ new draft beside the recovered tabs. Every preserved draft counts toward
 the 16-tab limit. If the two sets cannot fit, keep the current workspace
 and the unrecovered journal available for a later decision.
 
+A recovered prefix keeps its missing-tail marker through ordinary edits,
+formatting, saving and later checkpoints. Replacing the entire editor from
+a complete source clears the marker. Undo and Redo restore the marker
+associated with the corresponding editor text.
+
 ### Scenario 2: Headless Scriptable Recovery
 An operator working in an automated terminal environment or headless server checks if any orphaned queries remain:
 - `ignatius recovery status` prints a clear summary of unrecovered buffers, timestamps, and session ID.
@@ -51,6 +56,8 @@ The status includes file-backed drafts with blank text in its recoverable
 buffer count. The SQL route emits nonblank SQL and reports an empty SQL
 export on stderr. JSON restore retains the exact editor text and file
 association for cleared drafts. Both formats leave the journal available.
+Status counts recovered prefixes with missing tails. SQL restore names the
+missing tail even after the prefix has been edited and checkpointed again.
 
 ### Scenario 3: Clean Exit Safety
 When the operator exits normally via `q`, `Quit`, or `Ctrl+C`:
