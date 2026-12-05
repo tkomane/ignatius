@@ -1,4 +1,4 @@
-//! Drive guided psql edits and local SQL file removal through a real terminal.
+//! Drive guided psql edits, snippets and local SQL files through a real terminal.
 #![cfg(unix)]
 
 #[path = "support/compact_connection_loss.rs"]
@@ -1125,7 +1125,10 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
     pty.resize("40", "8");
     // The workbench is ready for the first compact key after the editor has
     // been repainted at the left edge of the narrow frame.
-    pty.expect_screen_at(SIZE, &["Connection failed", "| 1 |SELECT 1;"], &[]);
+    pty.expect_screen_matching_at(SIZE, "the compact editor at the left edge", |screen| {
+        screen.contains("Connection failed")
+            && screen.lines().any(|row| row.starts_with("| 1 |SELECT 1;"))
+    });
     pty.choose_action_at(SIZE, "Prepare psql command");
     pty.expect_screen_at(
         SIZE,
@@ -1187,13 +1190,21 @@ fn keyboard_only_compact_guided_edit_shows_the_stage_remove_and_keep_keys() {
     // The short editor can show only the caret line. Verify the surrounding
     // SQL and undo once the editor has room for both lines.
     pty.resize("120", "32");
-    pty.expect_screen(&["psql command removed"], &[EDITOR_WATCH]);
+    pty.expect_screen(
+        &["psql command removed", "Object tree unavailable until"],
+        &[EDITOR_WATCH],
+    );
     pty.send(b"\x1b[1;5H");
     pty.expect_screen(&[r" 1 |SELECT 1; "], &[EDITOR_WATCH]);
     pty.send(b"\x1a");
     pty.expect_screen(&["SELECT 1;", EDITOR_WATCH], &[REMOVE_PREVIEW]);
     pty.resize("40", "8");
-    pty.expect_screen_at(SIZE, &[EDITOR_WATCH], &[REMOVE_PREVIEW]);
+    // The restored command is already visible in the wide frame. Wait for
+    // it at the compact editor's left border before sending Ctrl+Q.
+    pty.expect_screen_matching_at(SIZE, "the restored watch in the compact editor", |screen| {
+        screen.lines().any(|row| row.starts_with(r"| 2 |\watch "))
+            && !screen.contains(REMOVE_PREVIEW)
+    });
     pty.quit_with_mouse(false);
 }
 
@@ -2617,4 +2628,147 @@ fn snippet_removal_uses_the_version_selected_in_the_review() {
         &["SQL SNIPPET & SCRATCHPAD LIBRARY", "File changed."],
     );
     pty.quit();
+}
+
+#[test]
+fn snippet_insertion_saves_exact_bytes_and_one_undo_restores_the_draft_and_caret() {
+    const ORIGINAL: &str = "SELECT 1;  SELECT 2;\n";
+    const INSERTED: &[u8] = b"SELECT 1; SELECT 73 AS snippet_fixture;\r\n SELECT 2;\n";
+    const SNIPPET: &[u8] = b"-- Title: Insert fixture\r\n-- Description: Owned SQL\r\n-- Category: User\r\n\r\nSELECT 73 AS snippet_fixture;\r\n";
+    const LIBRARY: &str = "SQL SNIPPET & SCRATCHPAD LIBRARY";
+    const ACTIVE_TAB: &str = "[1: fixture.sql]";
+    const MODIFIED_TAB: &str = "[1: fixture.sql *]";
+    const ORIGINAL_CARET: &str = "line 1, column 11";
+    const INSERTED_CARET: &str = "line 2, column 1";
+    const SAVE: &str = "Save the buffer as";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), ORIGINAL);
+    let source = root.path().join("fixture.sql");
+    let snippets = root.path().join("config/snippets");
+    let queries = root.path().join("config/queries");
+    fs::create_dir(&snippets).unwrap();
+    let snippet = snippets.join("insert.sql");
+    fs::write(&snippet, SNIPPET).unwrap();
+
+    pty.expect_screen(&["Connection failed", ORIGINAL.trim_end()], &[]);
+    pty.send(b"\x0b="); // Ctrl+K then =, create a second tab.
+    pty.expect_screen(&["[2: buffer-2.sql]"], &[]);
+    pty.send(b"\x0b{"); // Ctrl+K then {, return to the file-backed tab.
+    pty.expect_screen(&[ACTIVE_TAB, ORIGINAL.trim_end()], &["[modified]"]);
+    pty.send(b"\x1b[1;5H"); // Ctrl+Home
+    pty.send(&b"\x1b[C".repeat(10));
+    pty.expect_screen(&[ACTIVE_TAB, ORIGINAL_CARET], &["[modified]"]);
+
+    pty.choose_action("Snippet library");
+    pty.expect_screen(&[LIBRARY, "[Enter] Insert at Cursor"], &[]);
+    pty.send(b"\t\t\t\t");
+    pty.expect_screen(
+        &[LIBRARY, "> [USR] insert", "SELECT 73 AS snippet_fixture"],
+        &[],
+    );
+    pty.send(b"\r");
+    pty.expect_screen(
+        &[
+            MODIFIED_TAB,
+            "buffer-2.sql",
+            INSERTED_CARET,
+            "[modified]",
+            "SELECT 1; SELECT 73 AS snippet_fixture;",
+            "2 | SELECT 2;",
+        ],
+        &[LIBRARY, "buffer-3.sql"],
+    );
+
+    pty.send(b"\x0bw"); // Ctrl+K then w, Save the active buffer.
+    pty.expect_screen(&[SAVE, "Name: |"], &[]);
+    pty.send(b"inserted\r");
+    pty.expect_screen(
+        &[ACTIVE_TAB, INSERTED_CARET, "Save default inserted"],
+        &[SAVE, "[modified]"],
+    );
+    let inserted = queries.join("inserted.sql");
+    assert_eq!(fs::read(&inserted).unwrap(), INSERTED);
+
+    pty.send(b"\x1a"); // One Ctrl+Z undoes the entire insertion.
+    pty.expect_screen(
+        &[
+            MODIFIED_TAB,
+            ORIGINAL_CARET,
+            ORIGINAL.trim_end(),
+            "[modified]",
+        ],
+        &["snippet_fixture", LIBRARY],
+    );
+    pty.send(b"\x0bw");
+    pty.expect_screen(&[SAVE, "Name: inserted|"], &[]);
+    pty.send(b"\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7frestored\r");
+    pty.expect_screen(
+        &[ACTIVE_TAB, ORIGINAL_CARET, "Save default restored"],
+        &[SAVE, "[modified]"],
+    );
+    pty.quit();
+    assert_eq!(
+        fs::read(queries.join("restored.sql")).unwrap(),
+        ORIGINAL.as_bytes()
+    );
+    assert_eq!(fs::read(inserted).unwrap(), INSERTED);
+    assert_eq!(fs::read(source).unwrap(), ORIGINAL.as_bytes());
+    assert_eq!(fs::read(snippet).unwrap(), SNIPPET);
+}
+
+#[test]
+fn compact_snippet_library_keeps_its_selection_on_empty_insert_and_at_tab_capacity() {
+    const COMPACT: (usize, usize) = (40, 8);
+    const LIBRARY: &str = "SQL SNIPPET & SCRATCHPAD LIBRARY";
+    const ACTIVE_TAB: &str = "[16: buffer-16.sql]";
+    const EMPTY: &str = "> [USR] empty";
+    const TABLES: &str = "> [PRF] tab...";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::start(root.path());
+    let snippets = root.path().join("config/snippets");
+    fs::create_dir(&snippets).unwrap();
+    let snippet = snippets.join("empty.sql");
+    fs::write(&snippet, b"").unwrap();
+
+    pty.expect_screen(&["Connection failed", "SELECT current_database()"], &[]);
+    for tab in 2..=16 {
+        pty.send(b"\x0b=");
+        pty.expect_screen(&[&format!("[{tab}: buffer-{tab}.sql]")], &[]);
+    }
+    pty.choose_action("Snippet library");
+    pty.expect_screen(&[LIBRARY, "[Enter] Insert at Cursor"], &[]);
+    pty.send(b"\t\t\t\t");
+    pty.expect_screen(&[LIBRARY, EMPTY], &[]);
+
+    // The wide library starts below the first row. Require the painted
+    // full-width compact library before each subsequent input.
+    let expect_compact = |pty: &mut Workbench, selection: &str, content: &str| {
+        pty.expect_screen_matching_at(COMPACT, content, |screen| {
+            screen.lines().next().is_some_and(|header| {
+                header.starts_with("+ ") && header.contains(LIBRARY) && header.ends_with('+')
+            }) && screen.contains(selection)
+                && screen.contains(content)
+        })
+    };
+    pty.resize("40", "8");
+    expect_compact(&mut pty, EMPTY, "TITLE: empty");
+    pty.send(b"\r");
+    expect_compact(&mut pty, EMPTY, "Snippet has no text");
+
+    // Cycle back to All and select a nonempty snippet beyond the first row.
+    pty.send(b"\t\x1b[B");
+    let nonempty = expect_compact(&mut pty, TABLES, "TITLE: Top 20");
+    assert!(!nonempty.contains("Snippet has no text"), "{nonempty}");
+    pty.send(b"n");
+    expect_compact(&mut pty, TABLES, "Close a tab to open a snippet");
+
+    pty.send(b"\x1b");
+    pty.expect_screen_at(COMPACT, &["[Menu]", "Editor  line 1, column 1"], &[LIBRARY]);
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &["[Palette]", ACTIVE_TAB, "[BUFFERS: 16/16]"],
+        &[LIBRARY, "[modified]", "buffer-17.sql"],
+    );
+    pty.quit();
+    assert!(fs::read(snippet).unwrap().is_empty());
 }

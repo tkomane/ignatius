@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Insert snippets at the caret as one undoable editor change. At the tab
+  limit, keep the snippet selected and explain how to open it in a new tab.
 - Edit Save names and psql arguments at the caret with arrow keys, Home,
   End, Backspace and Delete. With mouse capture on, click the value to move
   the caret.

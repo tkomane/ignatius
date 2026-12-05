@@ -5,9 +5,12 @@
 
 #![allow(clippy::print_stderr)]
 
-use ignatius::app::{Action, Effect, Message, Model, update};
+use ignatius::app::{Action, Direction, Effect, Focus, Message, Model, update};
+use ignatius::buffer::MAX_EDITOR_BUFFERS;
 use ignatius::connection::Environment;
 use ignatius::postgres::{SessionInfo, TlsState};
+use ignatius::snippet::{SnippetCategory, SnippetLibrary};
+use std::path::Path;
 use std::process::{Command, Output};
 
 fn binary(temp_dir: &std::path::Path) -> Command {
@@ -70,7 +73,7 @@ fn connected_model() -> Model {
     model
 }
 
-fn open_snippets(model: &mut Model, library: ignatius::snippet::SnippetLibrary) {
+fn open_snippets(model: &mut Model, library: SnippetLibrary) {
     let effects = update(model, Message::Action(Action::SnippetLibrary));
     let [Effect::ListSnippets(request)] = effects.as_slice() else {
         panic!("expected a snippet listing request: {effects:?}");
@@ -82,6 +85,15 @@ fn open_snippets(model: &mut Model, library: ignatius::snippet::SnippetLibrary) 
             library: Box::new(library),
         },
     );
+}
+
+fn load_user_snippet(directory: &Path, body: &str) -> SnippetLibrary {
+    let header = "-- Title: Fixture\r\n-- Description: Test body\r\n-- Category: User\r\n\r\n";
+    std::fs::write(directory.join("fixture.sql"), format!("{header}{body}")).unwrap();
+    let mut library = SnippetLibrary::new();
+    library.load_user_directory(directory);
+    library.category_filter = SnippetCategory::User;
+    library
 }
 
 #[test]
@@ -239,14 +251,11 @@ fn tui_snippet_overlay_navigation_and_insertion() {
     assert!(model.snippet_library.is_none());
 
     // 1. Open snippet overlay via Action::SnippetLibrary
-    open_snippets(&mut model, ignatius::snippet::SnippetLibrary::new());
+    open_snippets(&mut model, SnippetLibrary::new());
     assert!(model.snippet_library.is_some());
 
     // 2. Navigate down to second snippet
-    update(
-        &mut model,
-        Message::Action(Action::Move(ignatius::app::Direction::Down)),
-    );
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
     let state = model.snippet_library.as_ref().unwrap();
     assert_eq!(state.library.selected_idx, 1);
 
@@ -265,33 +274,160 @@ fn tui_snippet_overlay_navigation_and_insertion() {
 }
 
 #[test]
-fn tui_snippet_overlay_new_tab_action() {
+fn tui_snippet_inserts_large_crlf_body_as_one_edit_in_the_current_file_tab() {
+    const PREFIX: &str = "SELECT 'café";
+    const SUFFIX: &str = "';\r\nSELECT 2;\r\n";
+    let draft = format!("{PREFIX}{SUFFIX}");
+    let body = format!(" \r\n{}\t\r\n", "-- vérifier\r\n".repeat(100_000));
+    assert!(body.len() > ignatius::app::editor::PASTE_LIMIT_BYTES);
+
+    let snippets = temp_config_dir();
+    let files = temp_config_dir();
+    let path = files.path().join("draft.sql");
+    let other_path = files.path().join("other.sql");
+    std::fs::write(&path, &draft).unwrap();
+    std::fs::write(&other_path, "SELECT 3;\r\n").unwrap();
+
     let mut model = connected_model();
-    assert_eq!(model.buffers.count(), 1);
+    model.buffers.load_files(&[path.clone(), other_path]);
+    model.sync_editor_from_active_buffer();
+    model.editor.set_cursor(PREFIX.len());
+    model.sync_active_buffer_from_editor();
+    assert!(!model.editor.is_modified());
+    let tab = model.buffers.active_buffer().clone();
+    let other_tab = model.buffers.buffers[1].clone();
+    let revision = model.editor.revision();
 
-    // Open snippet overlay
-    open_snippets(&mut model, ignatius::snippet::SnippetLibrary::new());
-    assert!(model.snippet_library.is_some());
-
-    // Press 'n' to open in a new buffer tab
-    update(&mut model, Message::Action(Action::Insert('n')));
+    open_snippets(&mut model, load_user_snippet(snippets.path(), &body));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
     assert!(model.snippet_library.is_none());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(model.buffers.active_idx, 0);
+    assert_eq!(model.buffers.buffers[1], other_tab);
+    assert_eq!(model.buffers.active_buffer().id, tab.id);
+    assert_eq!(model.buffers.active_buffer().title, tab.title);
+    assert_eq!(model.buffers.active_buffer().file_path, Some(path.clone()));
+    assert!(model.editor.is_modified());
+    assert_eq!(model.editor.revision(), revision + 1);
+    assert!(model.buffers.active_editor() == &model.editor);
+
+    let inserted = format!("{PREFIX}{body}{SUFFIX}");
+    let end = PREFIX.len() + body.len();
+    assert_eq!(model.editor.cursor(), end);
+    assert!(model.editor.text() == inserted, "inserted bytes changed");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), draft);
+
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(
-        model.buffers.count(),
-        2,
-        "a new buffer tab should be created"
+        (model.editor.text(), model.editor.cursor()),
+        (draft.as_str(), PREFIX.len())
     );
-    assert_eq!(model.buffers.active_idx, 1);
+    assert!(update(&mut model, Message::Action(Action::Redo)).is_empty());
+    assert_eq!(model.editor.cursor(), end);
     assert!(
-        !model.editor.text().is_empty(),
-        "new tab should contain snippet SQL"
+        model.editor.text() == inserted,
+        "redo changed the inserted bytes"
+    );
+}
+
+#[test]
+fn tui_snippet_preserves_whitespace_only_draft_and_body() {
+    let directory = temp_config_dir();
+    let mut model = connected_model();
+    model.editor.set_text(" \r\n ");
+    model.editor.set_cursor(3);
+    model.sync_active_buffer_from_editor();
+    let revision = model.editor.revision();
+
+    open_snippets(&mut model, load_user_snippet(directory.path(), "\t\r\n"));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.snippet_library.is_none());
+    assert_eq!(model.editor.text(), " \r\n\t\r\n ");
+    assert_eq!(model.editor.cursor(), 6);
+    assert_eq!(model.editor.revision(), revision + 1);
+    assert!(model.editor.is_modified());
+    assert_eq!(model.buffers.active_editor(), &model.editor);
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!((model.editor.text(), model.editor.cursor()), (" \r\n ", 3));
+}
+
+#[test]
+fn tui_empty_snippet_keeps_selection_and_editor_without_an_edit() {
+    let directory = temp_config_dir();
+    let mut model = connected_model();
+    model.editor.set_text("SELECT 1;");
+    model.editor.set_cursor(7);
+    model.sync_active_buffer_from_editor();
+    model.focus = Focus::Results;
+    let buffers = model.buffers.clone();
+    let library = load_user_snippet(directory.path(), "");
+    open_snippets(&mut model, library.clone());
+
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let state = model.snippet_library.as_ref().unwrap();
+    assert_eq!(state.library, library);
+    assert_eq!(state.status_message.as_deref(), Some("Snippet has no text"));
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(model.buffers, buffers);
+    assert_eq!(model.editor, *buffers.active_editor());
+}
+
+#[test]
+fn tui_snippet_new_tab_at_capacity_keeps_selection_and_allows_insertion() {
+    let mut model = connected_model();
+    for _ in 1..(MAX_EDITOR_BUFFERS - 1) {
+        assert!(update(&mut model, Message::Action(Action::NewEditorBuffer)).is_empty());
+    }
+    let previous_tabs = model.buffers.buffers.clone();
+    let library = SnippetLibrary::new();
+    let first_snippet = library.selected_snippet().unwrap();
+    open_snippets(&mut model, library.clone());
+    assert!(update(&mut model, Message::Action(Action::Insert('n'))).is_empty());
+    assert!(model.snippet_library.is_none());
+    assert_eq!(model.buffers.count(), MAX_EDITOR_BUFFERS);
+    assert_eq!(model.buffers.active_idx, MAX_EDITOR_BUFFERS - 1);
+    assert_eq!(model.editor.text(), first_snippet.sql);
+    assert_eq!(
+        model.buffers.buffers[..MAX_EDITOR_BUFFERS - 1],
+        previous_tabs
+    );
+
+    model.editor.set_cursor(0);
+    model.sync_active_buffer_from_editor();
+    model.focus = Focus::Results;
+    let buffers = model.buffers.clone();
+    open_snippets(&mut model, library);
+    assert!(update(&mut model, Message::Action(Action::Move(Direction::Down))).is_empty());
+    let selected = model.snippet_library.as_ref().unwrap().library.clone();
+    let second_snippet = selected.selected_snippet().unwrap();
+    assert!(update(&mut model, Message::Action(Action::Insert('n'))).is_empty());
+    let state = model.snippet_library.as_ref().unwrap();
+    assert_eq!(state.library, selected);
+    assert_eq!(
+        state.status_message.as_deref(),
+        Some("Close a tab to open a snippet")
+    );
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(model.buffers, buffers);
+    assert_eq!(model.editor, *buffers.active_editor());
+
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.snippet_library.is_none());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.buffers.count(), MAX_EDITOR_BUFFERS);
+    assert_eq!(model.buffers.active_buffer().id, buffers.active_buffer().id);
+    assert_eq!(model.editor.cursor(), second_snippet.sql.len());
+    assert_eq!(
+        model.editor.text(),
+        format!("{}{}", second_snippet.sql, buffers.active_editor().text())
     );
 }
 
 #[test]
 fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
     use ignatius::diagnostics::{Diagnostic, DiagnosticKind};
-    use ignatius::snippet::{SnippetCategory, SnippetLibrary, capture_editor, remove_reviewed};
+    use ignatius::snippet::{capture_editor, remove_reviewed};
 
     let directory = temp_config_dir();
     let original = capture_editor(directory.path(), "SELECT 7;").unwrap();
@@ -362,8 +498,6 @@ fn tui_snippet_removal_waits_for_confirmation_and_storage_acknowledgement() {
 
 #[test]
 fn tui_snippet_removal_waits_for_a_frame_showing_the_full_filename() {
-    use ignatius::snippet::{SnippetCategory, SnippetLibrary};
-
     let directory = temp_config_dir();
     let id = format!("{}north", "quarterly-financial-reporting-".repeat(6));
     let path = directory.path().join(format!("{id}.sql"));

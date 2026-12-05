@@ -6599,30 +6599,37 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
             state.library.move_selection(-1);
+            state.status_message = None;
         }
         Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
             state.library.move_selection(1);
+            state.status_message = None;
         }
         Action::Insert('\t') | Action::FocusNext => {
             state.library.cycle_category();
+            state.status_message = None;
         }
         Action::Activate | Action::Insert('\n') => {
             if let Some(snippet) = state.library.selected_snippet() {
-                let sql = snippet.sql.clone();
-                edit_editor(model, |editor| {
-                    if editor.text().trim().is_empty() {
-                        editor.set_text(sql);
-                    } else {
-                        editor.insert_paste(&format!("\n\n{sql}"));
-                    }
-                });
-                model.snippet_library = None;
-                model.focus = Focus::Editor;
-                return Vec::new();
+                if snippet.sql.is_empty() {
+                    state.status_message = Some("Snippet has no text".to_owned());
+                } else {
+                    edit_editor(model, |editor| {
+                        let caret = editor.cursor();
+                        editor.replace_range(caret..caret, &snippet.sql);
+                    });
+                    model.focus = Focus::Editor;
+                    return Vec::new();
+                }
             }
         }
         Action::Insert('n' | 'N') => {
             if let Some(snippet) = state.library.selected_snippet() {
+                if model.buffers.count() >= crate::buffer::MAX_EDITOR_BUFFERS {
+                    state.status_message = Some("Close a tab to open a snippet".to_owned());
+                    model.snippet_library = Some(state);
+                    return Vec::new();
+                }
                 let sql = snippet.sql.clone();
                 let title = crate::diagnostics::redact_text(&format!("{}.sql", snippet.name));
                 let previous_count = model.buffers.count();

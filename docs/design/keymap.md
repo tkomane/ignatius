@@ -390,8 +390,10 @@ With the workbench active, buffer chords manage the multi-tab and split SQL edit
 
 With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent
 scratchpad and snippet library:
-- `Enter` inserts the selected snippet directly into the active editor buffer at the cursor.
-- `n` opens the selected snippet into a new editor buffer tab.
+- `Enter` inserts the selected snippet at the caret as one undoable edit.
+  An empty snippet leaves the library open and shows a notice.
+- `n` opens the selected snippet in a new editor tab. At the tab limit,
+  the library keeps the selection and asks you to close a tab first.
 - `Tab` cycles the category filter (`ALL`, `ADMIN`, `PERFORMANCE`, `PATTERNS`, `USER`).
 - `a` captures the current editor buffer under an unused name in the configured snippet library.
 - `d` reviews removal of the selected user snippet. `Enter` moves it to its

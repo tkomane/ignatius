@@ -204,6 +204,12 @@
   more room. Show Move only when the entire target is reviewable, and name
   the `.removed` destination when the filename uses the space for the note.
   Keep clipped workbench text out of the margins around the full-height review.
+- Insert a snippet at the editor caret as one undoable change. Preserve the
+  surrounding draft and the complete SQL body supplied by the library,
+  including line endings. Insertion marks the current tab modified. Attempting
+  to insert an empty snippet keeps the selection and shows a notice. Opening a
+  snippet in a new tab at the tab limit also keeps the selection and explains
+  how to proceed.
 - The snippet library confirms removal by name and keeps a recoverable
   sibling. The review requires room for the full filename and uses the same
   rendered cell widths as the saved-query review. Capturing

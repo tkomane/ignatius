@@ -23,8 +23,12 @@ Feature `042-persistent-scratchpad-and-snippet-library` introduces a persistent 
   - Header capsules: `[SNIPPETS: 14]`, `[CATEGORY: PERFORMANCE]`, `[STORAGE: LOCAL]`.
   - Left pane: Fuzzy-filterable list of snippets with category badge and description.
   - Right pane: Syntax-highlighted live SQL preview with parameter markers.
-- The engineer presses `Enter`: the snippet is inserted directly into the active editor buffer at the current cursor position, and the overlay dismisses.
-- If the engineer presses `Ctrl+O` or `n`, the snippet opens in a brand new editor buffer tab!
+- The engineer presses `Enter` to insert the loaded snippet body at the caret. The
+  overlay dismisses and the tab is modified. One Undo restores the previous
+  draft and caret. An empty body leaves the selection open with a notice.
+- The engineer presses `n` to open the snippet in a new editor tab. At the
+  tab limit, the library keeps the selection and asks the engineer to close
+  a tab first.
 
 ### Scenario 2: Save Active Editor as Reusable Snippet / Scratchpad
 - An engineer drafts a complex reporting query in the editor and wants to save it as a reusable snippet.
@@ -56,7 +60,7 @@ Feature `042-persistent-scratchpad-and-snippet-library` introduces a persistent 
 - Inside Overlay:
   - `Up` / `Down` / `k` / `j`: Navigate snippet list.
   - `Enter`: Insert snippet into currently active editor buffer at cursor.
-  - `n` or `Ctrl+O`: Open snippet in a new editor tab buffer.
+  - `n` opens the selected snippet in a new editor tab.
   - `Tab`: Cycle category filter (`ALL` -> `ADMIN` -> `PERFORMANCE` -> `PATTERNS` -> `USER`).
   - `a`: Add current editor buffer as a new user snippet.
   - `d` reviews the selected user snippet. `Enter` moves it to its
