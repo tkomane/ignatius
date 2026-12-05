@@ -491,12 +491,132 @@ fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
     pty.expect_screen(&[EDITOR_DT], &[REMOVE_PREVIEW]);
     mouse_choose_command(&mut pty, "Editor  Remove psql command");
     let review = pty.expect_screen(&[REMOVE_PREVIEW, "Remove command"], &[]);
-    mouse_accept(&mut pty, &review, "Remove command");
+    mouse_click(&mut pty, &review, "Remove command");
     pty.expect_screen(&["psql command removed"], &[REMOVE_PREVIEW, EDITOR_DT]);
 
     mouse_choose_command(&mut pty, "Editor  Undo");
     pty.expect_screen(&[EDITOR_DT], &[COMMANDS]);
     pty.quit();
+}
+
+#[test]
+fn compact_plain_language_discovery_stages_and_removes_by_pointer() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT 19;";
+    const STAGED: &str = r" 1 |\dv ";
+    const STAGED_CARET: &str = "+=> Editor  line 1, column 4";
+    const EMPTY_CARET: &str = "+=> Editor  line 1, column 1";
+    const REMOVED: &str = "psql command remove";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), SQL);
+    pty.expect_screen(&["Connection failed", SQL], &[]);
+    pty.resize("40", "8");
+    let editor = pty.expect_screen_at(SIZE, &["[Menu]", SQL], &[]);
+    mouse_click(&mut pty, &editor, "[Menu]");
+    pty.expect_screen_at(SIZE, &["Command palette"], &[]);
+    pty.send(b"list views");
+    pty.expect_screen_at(SIZE, &["> list views|", "Prepare psql"], &[STAGED]);
+    pty.send(b"\r");
+    pty.expect_screen_at(
+        SIZE,
+        &["> list views|", r"New scratch tab: \dv ", "Stage"],
+        &[STAGED],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &[STAGED, STAGED_CARET], &["Stage"]);
+
+    for (double_click, gesture) in [(false, "single click"), (true, "double click")] {
+        pty.choose_action_at(SIZE, "Remove psql command");
+        let review = pty.expect_screen_at(
+            SIZE,
+            &[REMOVE_PREVIEW, r"Command  \dv ", "[Enter] Remove command"],
+            &[REMOVED],
+        );
+        if double_click {
+            mouse_accept(&mut pty, &review, "[Enter] Remove command");
+        } else {
+            mouse_click(&mut pty, &review, "[Enter] Remove command");
+        }
+        pty.expect_screen_matching_at(
+            SIZE,
+            &format!("{gesture} removes the reviewed command and leaves Editor focused"),
+            |screen| {
+                screen.contains(EMPTY_CARET)
+                    && screen
+                        .lines()
+                        .last()
+                        .is_some_and(|footer| footer.contains(REMOVED))
+                    && !screen.contains(REMOVE_PREVIEW)
+                    && !screen.contains(r"\dv")
+            },
+        );
+        // Undo is queued after both clicks. A transient successful frame cannot
+        // pass this check if the second click reached the underlying pane.
+        pty.send(b"\x1a");
+        pty.expect_screen_matching_at(
+            SIZE,
+            &format!("one Undo after {gesture} restores the exact command and its caret"),
+            |screen| {
+                screen.contains(STAGED_CARET)
+                    && screen.lines().any(|line| line.starts_with("| 1 |\\dv "))
+                    && !screen.contains(REMOVE_PREVIEW)
+                    && !screen.contains(REMOVED)
+            },
+        );
+    }
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
+fn compact_rejected_watch_paste_requires_a_corrected_value_before_staging() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT 19;";
+    const STAGED: &str = r" 2 |\watch 17 ";
+    const ORIGINAL_CARET: &str = "line 1, column 11";
+    const ERROR: &str = "Use one line without controls";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        SQL,
+        "[ui]\ncompletion = false\nmouse = false\nreduced-motion = true\n",
+    );
+    pty.expect_screen(&["Connection failed", SQL, ORIGINAL_CARET], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["Ctrl+P Palette", SQL], &[]);
+    pty.choose_action_at(SIZE, "Prepare psql command");
+    pty.expect_screen_at(SIZE, &[r"Append \watch to current tab", "Arguments"], &[]);
+    pty.send(b"\t");
+    pty.expect_screen_at(
+        SIZE,
+        &["Prepare arguments", "Value: |", "[Enter] Stage"],
+        &[],
+    );
+    pty.send(b"\x1b[200~15\n\x1b[201~");
+    pty.expect_screen_at(SIZE, &[ERROR, "[Esc] Cancel"], &["[Enter] Stage"]);
+    // The distinct correction frame proves Enter left this prompt open.
+    pty.send(b"\x1b[3~\r1");
+    pty.expect_screen_at(
+        SIZE,
+        &["Prepare arguments", "Value: 1|", "[Enter] Stage"],
+        &[ERROR, STAGED],
+    );
+    pty.send(b"7");
+    pty.expect_screen_at(SIZE, &["Value: 17|"], &[]);
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &[STAGED], &["Prepare arguments"]);
+    pty.resize("120", "32");
+    pty.expect_screen(&[SQL, STAGED, "column 10"], &[]);
+    pty.send(b"\x1a");
+    pty.expect_screen(&[SQL, ORIGINAL_CARET], &[r" 2 |\watch", "2 lines"]);
+    pty.quit_with_mouse(false);
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
 }
 
 #[test]
@@ -1152,9 +1272,9 @@ fn compact_repair_of_invalid_watch_preserves_exact_draft() {
             "Edit arguments",
             "Replace: 3601|",
             CORRECTION,
-            "[Enter] Apply",
+            "[Esc] Cancel",
         ],
-        &[],
+        &["[Enter] Apply"],
     );
     pty.send(b"\r");
     pty.expect_screen_at(SIZE, &["Replace: 3601|", CORRECTION], &[]);

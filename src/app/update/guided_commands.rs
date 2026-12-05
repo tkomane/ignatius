@@ -122,6 +122,9 @@ pub(super) fn input_argument(prompt: &mut NamePrompt, text: &str) {
     let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose else {
         return;
     };
+    if text.is_empty() {
+        return;
+    }
     if text
         .chars()
         .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
@@ -156,12 +159,13 @@ pub(super) fn argument_action(model: &mut Model, action: Action) -> Vec<Effect> 
     match action {
         Action::Insert(ch) => input_argument(prompt, ch.encode_utf8(&mut [0; 4])),
         Action::Backspace | Action::DeleteForward => {
-            prompt.delete_from_field(action == Action::Backspace);
-            if let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose {
+            if prompt.delete_from_field(action == Action::Backspace)
+                && let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose
+            {
                 *error = None;
             }
         }
-        Action::Activate | Action::RunBuffer => apply_argument(model),
+        Action::Activate | Action::RunBuffer if prompt.can_confirm() => apply_argument(model),
         _ => prompt.move_field_caret(&action),
     }
     Vec::new()

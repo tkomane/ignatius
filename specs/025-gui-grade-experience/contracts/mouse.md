@@ -45,6 +45,7 @@ mean two things.
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
 | Workbench header Palette or Menu control | left Down | - | open the command palette | `Ctrl+P` or configured binding |
 | Palette title Close or Keep control | left Down | - | dismiss the palette without accepting | `Esc` or configured binding |
+| Ready psql Remove command action | left Down | - | remove the reviewed directive in one undoable edit | `Enter` or configured binding |
 | Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
 | Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |
@@ -79,6 +80,9 @@ mean two things.
   count, and any non-mouse user input or click on a different region clears
   the tracker. Resizing, dragging, scrolling the popup or refreshing its
   candidates clears a pending completion click.
+- After confirming psql removal with the pointer, follow-up clicks on the
+  painted action area during the same 400 ms interval belong to that
+  confirmation. The editor keeps focus and Undo is available immediately.
 - A wheel event over a palette clears its pending double-click. The psql
   directive removal review uses the wheel to read the directive. The saved
   query removal confirmation changes its selected action with a click or

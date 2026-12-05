@@ -36,7 +36,7 @@ fn name_accept_button(prompt: &NamePrompt) -> &'static str {
     }
 }
 
-/// Painted confirm and dismiss targets. Pending writes have an empty confirm target.
+/// Painted confirm and dismiss targets. An unavailable confirmation has an empty target.
 pub(crate) fn name_prompt_buttons(
     prompt: &NamePrompt,
     presentation: &Presentation,
@@ -62,10 +62,10 @@ pub(crate) fn name_prompt_buttons(
         u16::try_from(name_dismiss_button(prompt).len()).ok()?,
         1,
     );
-    let apply = if prompt.save_request().is_some() {
-        Rect::default()
-    } else {
+    let apply = if prompt.can_confirm() {
         apply
+    } else {
+        Rect::default()
     };
     Some((apply, cancel))
 }
@@ -167,7 +167,12 @@ pub(crate) fn render_name_prompt(
         &mut title,
         keymap,
         presentation,
-        prompt.save_request().is_none().then_some(accept_label),
+        prompt.can_confirm().then_some(accept_label),
+        if prompt.save_request().is_some() {
+            "Close"
+        } else {
+            "Cancel"
+        },
         usize::from(width),
     );
     let mut block = overlay_block_line(title, presentation);
@@ -252,6 +257,7 @@ fn name_prompt_hints(
     keymap: &Keymap,
     presentation: &Presentation,
     accept_label: Option<&str>,
+    dismiss_label: &str,
     width: usize,
 ) -> Option<Line<'static>> {
     let theme = &presentation.theme;
@@ -289,12 +295,12 @@ fn name_prompt_hints(
     };
 
     let Some(accept_label) = accept_label else {
-        return hint(&cancel_action, "Close", width);
+        return hint(&cancel_action, dismiss_label, width);
     };
     let accept = hint(&accept_action, accept_label, width);
     let spare = width.saturating_sub(accept.as_ref().map_or(0, Line::width));
-    let cancel =
-        hint(&cancel_action, "Cancel", spare).or_else(|| hint(&cancel_action, "Cancel", width));
+    let cancel = hint(&cancel_action, dismiss_label, spare)
+        .or_else(|| hint(&cancel_action, dismiss_label, width));
     match (accept, cancel) {
         (Some(mut accept), Some(cancel)) if accept.width() + cancel.width() <= width => {
             accept.spans.extend(cancel.spans);

@@ -12,24 +12,34 @@
   Unsupported names with no match, ambiguous tokens and argument positions
   offer no command edit. SQL completion still applies to ordinary SQL.
 - **Prepare psql command** in the command palette lists supported commands by
-  plain-language intent and syntax. Selection shows the exact command and the
-  editor destination together, including at 40x8 and in a wide terminal with
-  only eight rows. The user can edit the prepared command and choose when to
-  run it. Show the active **Stage** key in the picker when the selected edit
+  plain-language intent and syntax. Recognized intents and supported command
+  spellings also surface Prepare in the main palette, after an exact action
+  name. Choosing Prepare carries that search into the picker. Opening it by
+  name or its direct binding opens the full list. Selection shows the exact
+  command and editor destination together, including at 40x8 and in a wide
+  terminal with only eight rows. The user can edit the prepared command and
+  choose when to run it. Show the active **Stage** key when the selected edit
   is available, including with mouse capture off. A missing match, stale
   review or standalone command that needs a free tab withholds **Stage**.
 - An exact catalogue directive ranks ahead of similar commands in Prepare. Typing
   `\watch` selects Append when the draft can be watched and selects the
   standalone `\watch` otherwise. Typing `\watch stop` selects the stop
-  command. Fuzzy search still finds commands by purpose or syntax.
+  command. Bare `watch` returns the available watch variants, and
+  `repeat query` ranks the standalone command first. Fuzzy search finds
+  commands by purpose or syntax. An explicit leading destination constrains
+  the match when the search starts with `current tab`, `current scratch tab`
+  or `new scratch tab`.
 - When the selected command accepts an optional argument and its destination
   is available, Prepare offers **Arguments**. Use the displayed focus key or
   click the control to open the field. The field shows the same command and
   destination, accepts typed or pasted input, and keeps validation feedback
-  visible until corrected. Stage applies the command and argument together as
-  one undoable draft edit. An empty field stages the default. Cancel returns
-  to the previous filter and selection. Direct Stage, including double-click,
-  still stages the selected default. A changed source or scratch destination
+  visible until the next accepted edit. An outstanding error withholds
+  Stage and Apply. A no-op deletion, caret movement or empty paste leaves
+  the feedback visible and Cancel available. Stage applies the command and
+  argument together as one undoable draft edit. An empty field stages the
+  default. Cancel returns to the previous filter and selection. Direct
+  Stage, including double-click, stages the selected default. A changed
+  source or scratch destination
   needs a new review. A resize that first arrives with an action draws the
   new frame before opening the field or staging its value.
 - After Stage returns to the editor, the notice confirms the draft edit.
@@ -132,6 +142,9 @@
   viewport. It spells out a standalone invisible or too-wide grapheme with
   Unicode escapes so its code points can be reviewed. The active
   **Remove command** key appears with the final rows of a current review.
+  The displayed Remove row also accepts one click when mouse capture is on.
+  Repeat clicks on the same action area during the double-click interval
+  keep the editor focused.
   The **Keep** key follows the active dismissal binding throughout. An
   activation that first detects a resize lets the new frame draw. A caret
   outside the removed text stays with its

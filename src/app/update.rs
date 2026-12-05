@@ -6791,7 +6791,7 @@ fn handle_mouse(
     use crate::ui::layout::{LayoutMode, layout_mode, pane_geometry};
     use crate::ui::widgets::overlays::{name_prompt_buttons, name_prompt_caret_at};
     use crate::ui::widgets::{Region, overlay_blocks_panes, pane_at, region_at};
-    use ratatui::layout::Rect;
+    use ratatui::layout::{Position, Rect};
 
     let area = Rect::new(0, 0, model.size.0, model.size.1);
 
@@ -6859,7 +6859,7 @@ fn handle_mouse(
         .filter(|prompt| prompt.requires_usable_geometry())
     {
         if model.parameter_prompt.is_none() && kind == MouseKind::Down(MouseButton::Left) {
-            let position = ratatui::layout::Position::new(column, row);
+            let position = Position::new(column, row);
             if let Some((apply, cancel)) =
                 name_prompt_buttons(prompt, &model.presentation, area, model.mouse_enabled)
             {
@@ -7040,6 +7040,20 @@ fn handle_mouse(
         model.mouse.last_click = None;
         return Vec::new();
     }
+    let recent = model
+        .mouse
+        .last_click
+        .filter(|click| model.mouse.clock.saturating_sub(click.at) <= DOUBLE_CLICK_WINDOW);
+    if let Some(LastClick {
+        region: Region::ConfirmPsqlRemoval { target },
+        ..
+    }) = recent
+        && target.contains(Position::new(column, row))
+    {
+        // A repeat click belongs to the completed review, even though its
+        // confirmation row has already exposed a different pane.
+        return Vec::new();
+    }
     model.insert_template_notice = None;
 
     let region = region_at(model, area, column, row);
@@ -7053,21 +7067,20 @@ fn handle_mouse(
         )
     };
     let is_double = region.is_some_and(|current| {
-        is_double_clickable(current)
-            && model.mouse.last_click.is_some_and(|previous| {
-                previous.region == current
-                    && model.mouse.clock.saturating_sub(previous.at) <= DOUBLE_CLICK_WINDOW
-            })
+        is_double_clickable(current) && recent.is_some_and(|previous| previous.region == current)
     });
     if is_double {
         model.mouse.last_click = None;
-    } else if let Some(current) = region.filter(|candidate| is_double_clickable(*candidate)) {
-        model.mouse.last_click = Some(LastClick {
-            region: current,
-            at: model.mouse.clock,
-        });
     } else {
-        model.mouse.last_click = None;
+        model.mouse.last_click = region
+            .filter(|current| {
+                is_double_clickable(*current)
+                    || matches!(current, Region::ConfirmPsqlRemoval { .. })
+            })
+            .map(|current| LastClick {
+                region: current,
+                at: model.mouse.clock,
+            });
     }
 
     match region {
@@ -7241,6 +7254,7 @@ fn handle_mouse(
         Some(Region::PaletteOpen) => apply_action(model, Action::OpenPalette),
         Some(Region::PaletteDismiss) => apply_action(model, Action::Dismiss),
         Some(Region::PaletteArguments) => apply_action(model, Action::FocusNext),
+        Some(Region::ConfirmPsqlRemoval { .. }) => apply_action(model, Action::Activate),
         Some(Region::EditorGutter { .. } | Region::ResultsScrollbar) | None => {
             if let Some(pane) = pane_at(model, area, column, row) {
                 model.prefix_pending = false;
@@ -9925,6 +9939,15 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     .and_then(|query| query.version.map(|version| (query.path.clone(), version))),
                 _ => None,
             };
+            let prepare_filter = (palette.purpose == Purpose::Commands
+                && chosen.as_ref().is_some_and(|entry| {
+                    matches!(
+                        &entry.command,
+                        PaletteCommand::Run(Action::PreparePsqlCommand)
+                    )
+                })
+                && crate::app::palette::is_prepare_intent(&palette.query))
+            .then(|| palette.query.trim().to_owned());
             model.palette = None;
             let had_help = model.help_open;
             let had_notice_details = model.notice_details.is_some();
@@ -9936,7 +9959,15 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(crate::app::palette::PaletteCommand::Run(Action::ToggleHelp)) if had_help => {
                     Vec::new()
                 }
-                Some(crate::app::palette::PaletteCommand::Run(next)) => apply_action(model, next),
+                Some(crate::app::palette::PaletteCommand::Run(next)) => {
+                    let effects = apply_action(model, next);
+                    if let Some((picker, filter)) = model.palette.as_mut().zip(prepare_filter)
+                        && picker.purpose == Purpose::PreparePsql
+                    {
+                        picker.query = filter;
+                    }
+                    effects
+                }
                 Some(crate::app::palette::PaletteCommand::SelectTheme(choice)) => {
                     let next = crate::ui::theme::Theme::from_choice(
                         choice,

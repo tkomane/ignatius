@@ -331,11 +331,12 @@ pub(crate) fn hit_region(
             return Some(Region::PaletteDismiss);
         }
         let action = layout.action_row();
-        return (layout.ready()
+        return (model.mouse_enabled
+            && layout.ready()
             && row == action.y
             && (action.x..action.right()).contains(&column)
             && palette.psql_edit_check(model, palette.entries.first()?) == Some(Ok(())))
-        .then_some(Region::OverlayItem { index: 0 });
+        .then_some(Region::ConfirmPsqlRemoval { target: action });
     }
     let (palette_area, note_lines, standing, visible) =
         palette_row_layout(palette, presentation, area);

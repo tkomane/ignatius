@@ -481,6 +481,11 @@ pub enum Region {
     PaletteDismiss,
     /// The optional argument control in Prepare psql command.
     PaletteArguments,
+    /// The visible confirmation row of a current psql command removal review.
+    ConfirmPsqlRemoval {
+        /// The action area as drawn before the review closes.
+        target: Rect,
+    },
     /// One row of the object tree.
     SidebarRow {
         /// Zero-based index within the tree's visible rows.

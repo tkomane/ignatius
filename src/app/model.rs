@@ -3021,6 +3021,17 @@ impl NamePrompt {
         matches!(self.purpose, NamePurpose::EditPsqlArguments { .. })
     }
 
+    pub(crate) fn can_confirm(&self) -> bool {
+        !matches!(
+            self.purpose,
+            NamePurpose::EditPsqlArguments { error: Some(_), .. }
+                | NamePurpose::SaveQuery {
+                    request: Some(_),
+                    ..
+                }
+        )
+    }
+
     pub(crate) fn saves_query(&self) -> bool {
         matches!(self.purpose, NamePurpose::SaveQuery { .. })
     }
@@ -4202,7 +4213,7 @@ pub enum DragTarget {
     },
 }
 
-/// The most recent left `Down` on a double-clickable region.
+/// The most recent left `Down` tracked for repeat clicks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LastClick {
     /// The hit region that received the first click.
@@ -4216,7 +4227,7 @@ pub struct LastClick {
 pub struct MouseState {
     /// Active split or column-edge drag, if any.
     pub drag: Option<DragTarget>,
-    /// Last left `Down` eligible to form a double-click within [`DOUBLE_CLICK_WINDOW`].
+    /// Last left `Down` tracked within [`DOUBLE_CLICK_WINDOW`].
     pub last_click: Option<LastClick>,
     /// Monotonic elapsed time used to evaluate [`DOUBLE_CLICK_WINDOW`] without
     /// reading a system clock inside the reducer.

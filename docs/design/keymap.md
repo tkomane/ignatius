@@ -426,6 +426,11 @@ The default keyboard route is `Ctrl+P`. The command palette keeps the header
 and footer visible. Use **Choose** on the selected match or **Close** to return.
 If either key does not fit in the footer, the palette shows the available key
 inside its frame. Choose **Prepare psql command** from the palette.
+Search from the main palette by command or by intent, such as `list schemas`
+or `repeat query`. The matching Prepare row opens the picker with that
+search. To browse all choices, open Prepare by name. In the picker, start
+the search with `current tab`, `current scratch tab` or `new scratch tab`
+to narrow the destination.
 Search by name, for example `List user tables`, or move through matches with
 the arrow keys or mouse wheel. An exact listed command such as `\dt` ranks first.
 Click a row to select it. Check the exact command and destination above the
@@ -460,8 +465,9 @@ Home and End go to the field's ends, Backspace removes the preceding
 grapheme, and Delete removes the next one. With mouse capture on, click the
 value to place the caret. The same field controls work in Prepare and Save.
 Use the displayed **Apply** and **Cancel** keys or click the corresponding
-buttons. Apply updates the draft as one undoable edit. Run uses the ordinary
-editor action.
+buttons. After a rejected paste, Stage or Apply returns once you edit the
+field. Cancel stays available. An accepted Apply updates the draft as one
+undoable edit. Run uses the ordinary editor action.
 **Remove psql command** previews a standalone directive or trailing `\watch`.
 A directive with one recoverable invalid argument can also be reviewed.
 When the row shows **No psql command to remove**, Enter and double-click
@@ -469,7 +475,7 @@ keep the search open and **Close** remains available. The same controls apply
 when **Remove psql command** or **Edit psql arguments** shows guidance for
 repeated `\watch` tokens on one line. Use the arrow keys, page keys
 or mouse wheel to reach the end of a long review. Press the displayed
-**Remove command** key or double-click the row. Use the displayed **Keep** key
+**Remove command** key or click the row. Use the displayed **Keep** key
 or click **Keep** to close the review with the directive in place.
 The edit keeps the caret with the remaining SQL. `Ctrl+Z` or the palette's
 **Undo** entry restores the directive and caret. Below 40x8, the palette pauses

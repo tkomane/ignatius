@@ -3178,7 +3178,10 @@ fn compact_psql_argument_prompt_shows_selection_and_configured_keys_without_mous
     )]))
     .unwrap();
     let argument = crate::metacommand::editable_argument(r"\watch 15").unwrap();
-    let prompt = NamePrompt::for_psql_argument(&argument, Model::new(10).editor_submission(None));
+    let source = Model::new(10).editor_submission(None);
+    let prompt = NamePrompt::for_psql_argument(&argument, source);
+    let invalid = crate::metacommand::editable_argument(r"\watch 0").unwrap();
+    let invalid_prompt = NamePrompt::for_psql_argument(&invalid, source);
     for (depth, glyphs) in [
         (ColorDepth::TrueColor, GlyphTier::Unicode),
         (ColorDepth::Indexed256, GlyphTier::Unicode),
@@ -3211,6 +3214,19 @@ fn compact_psql_argument_prompt_shows_selection_and_configured_keys_without_mous
         assert!(!frame.contains("[Apply]"), "{depth:?}: {frame}");
         assert!(!frame.contains("[Cancel]"), "{depth:?}: {frame}");
         assert!(name_prompt_buttons(&prompt, &pres, area, false).is_none());
+
+        let mut warning = Buffer::empty(area);
+        render_name_prompt(&invalid_prompt, &keymap, &pres, area, false, &mut warning);
+        let warning = buffer_to_string(&warning);
+        assert!(
+            warning.contains("Enter 1-3600 seconds or clear"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("[Ctrl+Alt+Shift+Backspace] Cancel"),
+            "{warning}"
+        );
+        assert!(!warning.contains("[Enter] Apply"), "{warning}");
         if depth == ColorDepth::None {
             assert!(frame.is_ascii(), "{frame}");
             assert!(
@@ -3245,7 +3261,7 @@ fn compact_psql_argument_prompt_spells_out_an_invisible_literal() {
 }
 
 #[test]
-fn compact_psql_argument_error_keeps_the_field_tail_cursor_and_painted_buttons() {
+fn compact_psql_argument_error_keeps_the_field_tail_cursor_and_cancel_target() {
     let area = Rect::new(0, 0, 40, 8);
     let pres = Presentation::new(
         Theme::new(ThemeChoice::Dark, false),
@@ -3298,14 +3314,16 @@ fn compact_psql_argument_error_keeps_the_field_tail_cursor_and_painted_buttons()
         }
         assert!(lines[field_row + 1].contains(message), "{frame}");
         assert!(!frame.contains(&prompt.note), "{frame}");
-        for (rect, label) in [(apply, "[Apply]"), (cancel, "[Cancel]")] {
-            let painted: String = (rect.x..rect.right())
-                .map(|x| buf[(x, rect.y)].symbol())
-                .collect();
-            assert_eq!(painted, label, "{frame}");
-        }
+        let (unavailable, dismiss) = name_prompt_buttons(&prompt, &pres, area, true).unwrap();
+        assert!(unavailable.is_empty());
+        assert_eq!(dismiss, cancel);
+        let painted: String = (cancel.x..cancel.right())
+            .map(|x| buf[(x, cancel.y)].symbol())
+            .collect();
+        assert_eq!(painted, "[Cancel]", "{frame}");
+        assert!(frame.contains("[Esc] Cancel"), "{frame}");
         assert!(
-            lines[usize::from(modal.bottom() - 1)].contains("[Enter] Apply"),
+            !frame.contains("[Apply]") && !frame.contains("[Enter] Apply"),
             "{frame}"
         );
     }
@@ -3317,13 +3335,13 @@ fn saved_query_buttons_match_the_painted_state_when_ready_or_pending() {
     let pres = presentation(ColorDepth::None);
     let source = Model::new(10).editor_submission(None);
     let mut prompt = NamePrompt::for_query(format!("{}monthly.SQL", "a".repeat(80)), source);
-    for pending in [false, true] {
+    for (pending, error) in [(false, None), (false, Some("Choose a name")), (true, None)] {
+        prompt.purpose = NamePurpose::SaveQuery {
+            source,
+            request: pending.then_some(1),
+            error,
+        };
         if pending {
-            prompt.purpose = NamePurpose::SaveQuery {
-                source,
-                request: Some(1),
-                error: None,
-            };
             prompt.note = "Saving query...".into();
         }
         let mut buf = Buffer::empty(area);
@@ -3341,7 +3359,7 @@ fn saved_query_buttons_match_the_painted_state_when_ready_or_pending() {
                 .collect::<String>()
         };
         assert!(
-            frame.contains("monthly.SQL") && frame.contains(&prompt.note),
+            frame.contains("monthly.SQL") && frame.contains(error.unwrap_or(&prompt.note)),
             "{frame}"
         );
         if pending {

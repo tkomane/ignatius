@@ -4,6 +4,28 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Find and confirm guided psql edits (`076` T061) - 5 December 2026
+
+- On `03051e0`, an owned 40x8 macOS 27.2.1 arm64 PTY showed 30 matches for
+  `watch`, zero for `repeat query` in Prepare, and no action on one click
+  of the completed Remove review. A separate rejected-paste probe staged a
+  bare `\watch` with a two-second default when Enter followed the message.
+- The command palette now offers Prepare from recognized searches and
+  carries the filter into the picker. The same 40x8 terminal displayed
+  three relevant `watch` matches and previewed standalone `\watch` for
+  `repeat query`. It staged `\dv` from `list views`, removed it with one
+  click after review and restored it with Undo. Repeating the old
+  double-click gesture kept focus in the editor and preserved immediate Undo.
+- A refused multiline watch paste kept the argument prompt open with
+  Cancel available. Correcting the value staged `\watch 17` as a draft
+  edit. Reducer checks exercise both keyboard confirmation paths, the old
+  Apply position, the ready/current Remove guards and exact draft history.
+  Both observed PTYs restored the alternate screen on Ctrl+Q.
+- All 51 guided-command terminal contracts passed. The locked verifier
+  passed 2,984 tests across 56 suites with PostgreSQL 18.7 over plain TCP,
+  verified TLS and a private native Unix socket. All eight locked security
+  gates passed, and AGENTS.md matched CLAUDE.md byte for byte.
+
 ## Keep editor status visible at 40x8 (`076` T060) - 5 December 2026
 
 - The previous build clipped the dirty badge at 40x8. The new editor title
