@@ -51,6 +51,94 @@ fn directive_spans_keep_the_companion_and_original_whitespace() {
 }
 
 #[test]
+fn guided_removal_spans_recover_invalid_directives_and_keep_outside_bytes() {
+    let sql = concat!(
+        "SELECT 'é \\watch 4', $$\\watch 5$$, \"\\watch 6\" FROM t; -- \\watch 7\r\n",
+        "/* outer /* \\watch 8 */ comment */\r\n",
+    );
+    let watched = format!("{sql}\t\\watch\t3601 ;  \r\n");
+    let companion = format!("{sql}\t  \r\n");
+    for (input, directive, remaining) in [
+        (" \t\\x\tmaybe ;  \r\n", "\\x\tmaybe ;", " \t  \r\n"),
+        (r"\l tenant.Café", r"\l tenant.Café", ""),
+        (watched.as_str(), "\\watch\t3601 ;", companion.as_str()),
+        (r"SELECT 1;\watch 0;", r"\watch 0;", "SELECT 1;"),
+    ] {
+        let span = removable_command_span(input).expect("recoverable directive");
+        assert_eq!(input.get(span.clone()), Some(directive));
+        let mut edited = input.to_owned();
+        edited.replace_range(span, "");
+        assert_eq!(edited, remaining);
+        assert!(command_span(input).is_none(), "{input:?}");
+        assert!(parse_input(input).unwrap().is_err(), "{input:?}");
+        assert!(!can_run_offline(input, false), "{input:?}");
+        assert!(!can_run_offline(input, true), "{input:?}");
+    }
+}
+
+#[test]
+fn invalid_watch_removal_rejects_an_earlier_live_watch_even_across_sql() {
+    for input in [
+        r"SELECT 1; \watch 2 \watch 3601",
+        "SELECT 1;\r\n\\watch 2\r\nSELECT 2;\r\n\\watch 3601;",
+    ] {
+        let argument = editable_argument(input).expect("last watch has a recoverable argument");
+        assert!(argument.validation_error().is_some());
+        assert!(removable_command_span(input).is_none(), "{input:?}");
+    }
+
+    let valid_last_watch = "SELECT 1;\r\n\\watch 2\r\nSELECT 2;\r\n\\watch 3;";
+    let strict_span = command_span(valid_last_watch).expect("existing strict span");
+    assert_eq!(&valid_last_watch[strict_span.clone()], r"\watch 3;");
+    assert_eq!(removable_command_span(valid_last_watch), Some(strict_span));
+}
+
+#[test]
+fn invalid_removal_rejects_decoys_and_ambiguous_argument_boundaries() {
+    for input in [
+        "",
+        "SELECT 1;",
+        r"SELECT '\watch 0';",
+        r#"SELECT "\watch 0" FROM t;"#,
+        r"SELECT $$\watch 0$$;",
+        r"SELECT 1; -- \watch 0",
+        r"SELECT 1 /* outer /* \watch 0 */ comment */;",
+        r"\unknown maybe",
+        r"\h extra",
+        r"\conninfo extra",
+        r"\timing maybe off",
+        r#"\dt "unfinished"#,
+        r"\x maybe ; trailing",
+        "\\x \"bad\nline\"",
+        "SELECT 1;\n\\watch 3601 2",
+        "SELECT 1;\n\\watch 3601 ; -- trailing",
+        "SELECT 1;\n\\watch 3601\nSELECT 2;",
+    ] {
+        assert!(removable_command_span(input).is_none(), "{input:?}");
+    }
+}
+
+#[test]
+fn guided_removal_preserves_strict_directives_and_stop_intent() {
+    for input in [r"\?", r"\conninfo", r"\timing on", "SELECT 1;\n\\watch 2"] {
+        let strict_span = command_span(input).expect("existing strict span");
+        assert_eq!(removable_command_span(input), Some(strict_span));
+    }
+
+    for stop in [r"\watch stop", r#"\watch "oFf";"#] {
+        let strict_span = command_span(stop).expect("existing strict stop span");
+        assert_eq!(removable_command_span(stop), Some(strict_span));
+        assert!(!can_run_offline(stop, false));
+        assert!(can_run_offline(stop, true));
+
+        let with_sql = format!("SELECT 1;\r\n{stop}");
+        assert!(parse_input(&with_sql).unwrap().is_err());
+        assert!(removable_command_span(&with_sql).is_none());
+        assert!(!can_run_offline(&with_sql, true));
+    }
+}
+
+#[test]
 fn watch_preparation_preserves_line_endings_and_rejects_other_input() {
     assert_eq!(watch_suffix("SELECT 1; -- look"), Some("\n\\watch"));
     assert_eq!(watch_suffix("SELECT\r\n  1;"), Some("\r\n\\watch"));

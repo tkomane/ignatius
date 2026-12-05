@@ -170,7 +170,8 @@ correction. **Apply** makes one undoable edit.
 Choose **Run the whole buffer** to open staged help or change display settings
 even before connecting. SQL, catalogue reads and starting a watch use a
 PostgreSQL connection.
-**Remove psql command** previews a directive or trailing `\watch`.
+**Remove psql command** previews a directive or trailing `\watch`, including
+one with a single invalid argument the argument editor can recover.
 For a draft without a removable directive, the palette keeps the search
 open and shows **No psql command to remove**.
 Scroll to the end of a long review to see the **Remove command** key.

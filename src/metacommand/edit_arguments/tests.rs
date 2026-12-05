@@ -133,7 +133,7 @@ fn watch_interval_edits_target_only_the_recognized_standalone_or_trailing_argume
 }
 
 #[test]
-fn recover_invalid_toggle_without_relaxing_run_or_remove_validation() {
+fn recover_invalid_toggle_without_relaxing_execution_validation() {
     let source = "  \\x\tmaybe ;\r\n";
     let field = editable_argument(source).unwrap();
     assert_eq!(field.command, r"\x");

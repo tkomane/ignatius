@@ -146,7 +146,7 @@ fn offline_run_discovery_follows_the_local_psql_parser() {
 }
 
 #[test]
-fn psql_removal_discovery_requires_a_recognized_command() {
+fn psql_removal_discovery_requires_a_supported_or_recoverable_command() {
     let mut model = Model::new(100);
     let action = Action::RemovePsqlCommand;
     for (sql, available) in [
@@ -157,7 +157,11 @@ fn psql_removal_discovery_requires_a_recognized_command() {
         (r"SELECT 1; /* \watch 2 */", false),
         (r"SELECT 1; -- \watch 2", false),
         (r"\unknown", false),
-        ("SELECT 1;\n\\watch 0", false),
+        ("SELECT 1;\n\\watch 0", true),
+        (r"\x sometimes", true),
+        (r"\x sometime else", false),
+        ("SELECT 1;\n\\watch 2\nSELECT 3;\n\\watch 0", false),
+        (r#"SELECT 1; \watch "OfF""#, false),
         (r"\?", true),
         ("SELECT 1;\r\n\\watch 2\r\n", true),
     ] {

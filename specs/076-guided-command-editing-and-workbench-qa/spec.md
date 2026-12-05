@@ -90,6 +90,11 @@
   source range as one undoable edit and preserves surrounding SQL and line
   endings. Backslashes inside SQL literals, comments, and quoted identifiers
   stay part of the SQL.
+- Remove also reviews a directive when the argument editor can recover its one
+  invalid token. A trailing invalid watch is eligible only when the SQL lexer
+  finds a single live watch candidate. Preview, Keep, exact removal and Undo
+  have the same behavior for both forms. Run still validates the original
+  syntax, and removing a draft directive leaves any active watch running.
 - Keep **Remove psql command** searchable when the editor has no directive
   to review. Show **No psql command to remove** in full at 40x8, retain the
   filter and **Close**, and withhold **Choose** for that row. Enter and

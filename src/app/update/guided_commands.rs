@@ -9,7 +9,8 @@ use crate::app::{Action, Effect};
 use crate::buffer::MAX_EDITOR_BUFFERS;
 use crate::diagnostics::redact_text;
 use crate::metacommand::{
-    COMMAND_TEMPLATES, DEFAULT_WATCH_INTERVAL_SECS, command_span, editable_argument, watch_suffix,
+    COMMAND_TEMPLATES, DEFAULT_WATCH_INTERVAL_SECS, editable_argument, removable_command_span,
+    watch_suffix,
 };
 use crate::query::value::sanitize_for_display;
 use std::ops::Range;
@@ -48,7 +49,7 @@ pub(super) fn prepare(model: &mut Model) {
 }
 
 pub(super) fn review_removal(model: &mut Model) {
-    let Some(span) = command_span(model.editor.text()) else {
+    let Some(span) = removable_command_span(model.editor.text()) else {
         model.buffer_notice =
             Some("The editor has no standalone psql command or trailing watch.".to_owned());
         return;

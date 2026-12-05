@@ -1100,6 +1100,47 @@ fn compact_remove_explains_a_plain_draft_and_reviews_a_real_watch() {
 }
 
 #[test]
+fn compact_remove_reviews_and_undoes_an_invalid_watch() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT '\\watch' AS label;\r\n\\watch   3601;\r\n";
+    const COMPANION: &str = r"SELECT '\watch' AS label;";
+    const DIRECTIVE: &str = r"\watch   3601;";
+    const REVIEW: &[&str] = &[
+        r"Command  \watch   3601;",
+        "[Enter] Remove command",
+        "[Esc] Keep",
+    ];
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        SQL,
+        "[ui]\ncompletion = false\nmouse = false\nreduced-motion = true\n",
+    );
+    pty.expect_screen(&["Connection failed", COMPANION, DIRECTIVE], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["Ctrl+P Palette", "Editor  line 3"], &[]);
+
+    pty.choose_action_at(SIZE, "Remove psql command");
+    pty.expect_screen_at(SIZE, REVIEW, &["No psql command to remove"]);
+    pty.send(b"\x1b");
+    pty.expect_screen_at(SIZE, &["Ctrl+P Palette", "Editor  line 3"], &REVIEW[..1]);
+    pty.choose_action_at(SIZE, "Remove psql command");
+    pty.expect_screen_at(SIZE, REVIEW, &[]);
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &["psql command remove"], &[DIRECTIVE]);
+
+    pty.resize("120", "32");
+    pty.expect_screen(&[COMPANION, "could not reach 127.0.0.1"], &[DIRECTIVE]);
+    pty.send(b"\x1a");
+    pty.expect_screen(&[COMPANION, DIRECTIVE], &[]);
+    pty.quit_with_mouse(false);
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
 fn keyboard_only_compact_prepare_keeps_its_configured_close_available() {
     const SIZE: (usize, usize) = (40, 8);
     const ORIGINAL: &str = "SELECT 1;";
