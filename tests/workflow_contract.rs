@@ -714,6 +714,12 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         platform_tests.contains("- name: Linux\n            runner: ubuntu-24.04"),
         "Linux tests must run on the Ubuntu 24.04 GNU release baseline"
     );
+    assert!(
+        platform_tests.contains(
+            "- name: Require the Unix PTY launcher\n        if: runner.os != 'Windows'\n        shell: bash\n        run: command -v script\n      - name: Run every auto-discovered test target"
+        ),
+        "Unix CI must require script before running the terminal contracts"
+    );
     let steps: Vec<_> = platform_tests.lines().collect();
     let guided = steps
         .iter()

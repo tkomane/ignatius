@@ -146,7 +146,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             apply_action(model, action)
         }
         #[cfg(unix)]
-        Message::TerminalTermination => quit(model),
+        Message::TerminalTermination => {
+            prepare_to_quit(model);
+            vec![Effect::ShutdownAfterSignal]
+        }
         Message::InputAtSize {
             action,
             columns,
@@ -1752,7 +1755,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
     if crate::ui::widgets::overlay_blocks_panes(model) {
         model.mouse.drag = None;
     }
-    if effects.iter().any(|effect| matches!(effect, Effect::Quit)) {
+    if effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Quit | Effect::ShutdownAfterSignal))
+    {
         model
             .notice_state
             .begin_retirement(model.connection_generation);
@@ -2108,11 +2114,15 @@ fn pane_input_owned(model: &Model) -> bool {
 }
 
 fn quit(model: &mut Model) -> Vec<Effect> {
+    prepare_to_quit(model);
+    vec![Effect::Quit]
+}
+
+fn prepare_to_quit(model: &mut Model) {
     model.pinned_result = None;
     model.result_diff = None;
     model.result_diff_notice = None;
     model.should_quit = true;
-    vec![Effect::Quit]
 }
 
 fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {

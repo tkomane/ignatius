@@ -1,8 +1,8 @@
 //! Acceptance contract for Feature 043: session state and crash recovery.
 //!
-//! The headless routes are exercised through the real binary against an
-//! explicit data directory. The interactive banner and reducer are covered by
-//! sidecar tests; a PTY is not required to prove that a journal round-trips.
+//! The headless routes run through the real binary against isolated data.
+//! On Unix, owned PTYs exercise interruption, restart, and the regular
+//! workbench restore and quit actions.
 
 #![allow(clippy::print_stderr)]
 
@@ -479,6 +479,40 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
         }
     }
 
+    fn enter_checkpointed_draft(&mut self, journal_dir: &Path, draft: &str) {
+        self.wait_for_frame("the initial editor", |frame| {
+            frame.contains("Connection failed")
+                && frame.contains("Editor")
+                && frame.contains("SELECT current_database()")
+        });
+
+        // Clear the starter buffer and enter the complete draft on the owned PTY.
+        let mut replacement = b"\x1b[1;5H".to_vec();
+        for _ in 0..160 {
+            replacement.extend_from_slice(b"\x1b[3~");
+        }
+        replacement.extend_from_slice(draft.as_bytes());
+        self.send(&replacement);
+        self.wait_for_frame(
+            "the painted draft and its dirty active checkpoint",
+            |frame| {
+                if !frame.contains(draft) {
+                    return false;
+                }
+                let Some(journal) = RecoveryJournal::load_from_disk(journal_dir)
+                    .expect("read the active checkpoint")
+                else {
+                    return false;
+                };
+                journal.has_recoverable_content()
+                    && journal
+                        .buffers
+                        .get(journal.active_buffer_idx)
+                        .is_some_and(|buffer| buffer.dirty && buffer.sql == draft)
+            },
+        );
+    }
+
     fn exit_within(
         &mut self,
         timeout: Duration,
@@ -520,15 +554,28 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
         (parent == self.child.id()).then_some(pid)
     }
 
-    fn kill_client(&self) -> bool {
+    fn signal_client(&self, signal: &str) -> bool {
         self.owned_client_pid().is_some_and(|pid| {
             Command::new("kill")
-                .args(["-KILL", &pid.to_string()])
+                .args([signal, &pid.to_string()])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
                 .is_ok_and(|status| status.success())
         })
+    }
+
+    fn terminate(&mut self) {
+        assert!(
+            self.signal_client("-TERM"),
+            "SIGTERM must reach the owned client process"
+        );
+        let status = self.wait_for_exit("exit after one SIGTERM");
+        assert!(status.success(), "SIGTERM exited unsuccessfully: {status}");
+        assert!(
+            self.transcript().contains("\x1b[?1049l"),
+            "SIGTERM must restore the alternate screen"
+        );
     }
 }
 
@@ -536,7 +583,7 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
 impl Drop for RecoveryPty {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
-            self.kill_client();
+            self.signal_client("-KILL");
             if !matches!(self.exit_within(Duration::from_millis(500)), Ok(Some(_))) {
                 let _ = self.child.kill();
                 let _ = self.child.wait();
@@ -557,40 +604,10 @@ fn a_killed_interactive_session_is_recoverable_and_a_quit_without_deciding_prese
     let journal_dir = recovery_dir(root.path());
     let journal_path = journal_dir.join(RECOVERY_FILE_NAME);
     let mut pty = RecoveryPty::start(root.path(), "crash");
-    pty.wait_for_frame("the initial editor", |frame| {
-        frame.contains("Connection failed")
-            && frame.contains("Editor")
-            && frame.contains("SELECT current_database()")
-    });
-
-    // Clear the starter buffer and enter the complete draft on the owned PTY.
-    let mut replacement = b"\x1b[1;5H".to_vec();
-    for _ in 0..160 {
-        replacement.extend_from_slice(b"\x1b[3~");
-    }
-    replacement.extend_from_slice(DRAFT.as_bytes());
-    pty.send(&replacement);
-    pty.wait_for_frame(
-        "the painted draft and its dirty active checkpoint",
-        |frame| {
-            if !frame.contains(DRAFT) {
-                return false;
-            }
-            let Some(journal) =
-                RecoveryJournal::load_from_disk(&journal_dir).expect("read the active checkpoint")
-            else {
-                return false;
-            };
-            journal.has_recoverable_content()
-                && journal
-                    .buffers
-                    .get(journal.active_buffer_idx)
-                    .is_some_and(|buffer| buffer.dirty && buffer.sql == DRAFT)
-        },
-    );
+    pty.enter_checkpointed_draft(&journal_dir, DRAFT);
     let checkpoint = std::fs::read(&journal_path).expect("capture the durable draft");
     assert!(
-        pty.kill_client(),
+        pty.signal_client("-KILL"),
         "SIGKILL must reach the owned client process"
     );
     pty.wait_for_exit("script exit after the owned client was killed");
@@ -650,4 +667,60 @@ fn a_killed_interactive_session_is_recoverable_and_a_quit_without_deciding_prese
         .output()
         .expect("discard the synthetic checkpoint");
     assert_eq!(code(&discard), 0, "stderr: {}", stderr(&discard));
+}
+
+#[test]
+#[cfg(unix)]
+fn sigterm_preserves_the_draft_until_an_explicit_restore_and_quit() {
+    if !script_available() {
+        eprintln!("skipping: `script` is not available to allocate a pty");
+        return;
+    }
+    const DRAFT: &str = "SELECT 'preserve on termination';";
+    let root = tempfile::TempDir::new().expect("private recovery state");
+    let journal_dir = recovery_dir(root.path());
+    let journal_path = journal_dir.join(RECOVERY_FILE_NAME);
+    let mut pty = RecoveryPty::start(root.path(), "signal");
+    pty.enter_checkpointed_draft(&journal_dir, DRAFT);
+    pty.terminate();
+
+    let restored = binary(root.path())
+        .args(["recovery", "restore", "--format", "json"])
+        .output()
+        .expect("export after SIGTERM");
+    assert_eq!(code(&restored), 0, "stderr: {}", stderr(&restored));
+    let journal: RecoveryJournal =
+        serde_json::from_slice(&restored.stdout).expect("parse the exported journal");
+    assert!(!journal.clean_exit);
+    let active = &journal.buffers[journal.active_buffer_idx];
+    assert!(active.dirty);
+    assert_eq!(active.sql, DRAFT);
+
+    let checkpoint = std::fs::read(&journal_path).expect("read the interrupted journal");
+    let mut pending = RecoveryPty::start(root.path(), "undecided");
+    pending.wait_for_frame("the recovery capsule", |frame| {
+        frame.contains("CRASH RECOVERY") && frame.contains("Restore")
+    });
+    pending.terminate();
+    assert_eq!(
+        std::fs::read(&journal_path).expect("read the pending journal"),
+        checkpoint
+    );
+
+    let mut accepted = RecoveryPty::start(root.path(), "accept");
+    accepted.wait_for_frame("the recovery capsule", |frame| {
+        frame.contains("CRASH RECOVERY") && frame.contains("Restore")
+    });
+    accepted.send(b"\x0br");
+    accepted.wait_for_frame("the restored draft", |frame| {
+        frame.contains(DRAFT) && !frame.contains("CRASH RECOVERY")
+    });
+    accepted.send(b"\x11");
+    let status = accepted.wait_for_exit("Ctrl+Q after accepting recovery");
+    assert!(status.success(), "Ctrl+Q exited unsuccessfully: {status}");
+    let saved = RecoveryJournal::load_from_disk(&journal_dir)
+        .expect("read final journal")
+        .expect("journal after explicit quit");
+    assert!(saved.clean_exit);
+    assert_eq!(saved.buffers[saved.active_buffer_idx].sql, DRAFT);
 }

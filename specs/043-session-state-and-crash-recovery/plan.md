@@ -125,3 +125,14 @@ that checkpoint. Retain existing headless status and restore checks. On
 restart, wait for the rendered recovery capsule and an acknowledged Ctrl+Q
 exit. Compare the preserved journal bytes. Bound each observation, reap owned
 processes on failure, and exercise the journey with a delayed PTY startup.
+
+## Keep recovery available after an external SIGTERM
+
+Carry the existing Unix termination message through a separate shutdown effect
+that shares quit and terminal cleanup. The runtime stops accepting input and
+forces an unclean checkpoint through the existing recovery session. Its privacy,
+pending decision and damaged journal guards still apply. Deliberate Quit uses
+the clean checkpoint. Exercise the painted draft after an owned SIGTERM, the
+headless restore, interruption while a decision is pending, and explicit Quit
+after accepting recovery. Keep the cooked-terminal contract in the terminal
+restoration suite.

@@ -57,6 +57,12 @@ When the operator exits normally via `q`, `Quit`, or `Ctrl+C`:
 - The recovery journal is cleanly cleared or flagged with `clean_exit: true`.
 - Subsequent launches start fresh without false crash alarms.
 
+An external Unix `SIGTERM` restores the terminal and checkpoints the current
+workspace as interrupted. The draft remains available through headless restore
+and at the next interactive launch. A journal awaiting a recovery decision
+stays byte-for-byte intact. The checkpoint respects the existing recovery
+opt-out and leaves any previous journal intact if publication fails.
+
 ## 3. Non-Functional Requirements & Design Principles
 - **Dieter Rams Field Industrial Design**: Hardware recovery capsule styled with `Token::Focus` (phosphor amber `#FBBF24`) and high-contrast labels.
 - **Strict ASCII Rule**: No Unicode em dashes or en dashes in code, markdown, or stdout.

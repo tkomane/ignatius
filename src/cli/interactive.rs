@@ -960,9 +960,14 @@ async fn event_loop(
         }
         for effect in effects {
             match effect {
-                Effect::Quit => {
+                Effect::Quit | Effect::ShutdownAfterSignal => {
                     input_stop.store(true, std::sync::atomic::Ordering::SeqCst);
-                    if let Err(error) = recovery.finish(&model.buffers)
+                    let recovery_result = if matches!(effect, Effect::ShutdownAfterSignal) {
+                        recovery.checkpoint(&model.buffers, true).map(|_| ())
+                    } else {
+                        recovery.finish(&model.buffers)
+                    };
+                    if let Err(error) = recovery_result
                         && model.error.is_none()
                     {
                         model.error = Some(error);
