@@ -78,6 +78,9 @@
    border. Keep the existing cancellation effect and remove its cue while the
    request is pending. Verify server confirmation, rollback and reuse of the
    same backend in the live PTY.
+   Reuse the editor syntax token slice for matching delimiters. Use the
+   existing SQL lexer for comment-led statement emptiness and count cursor
+   columns on the current line. Compare equal large-draft render samples.
 3. Reuse the saved-query library for both picker modes. Derive list identities
    that round-trip to their paths and bound persisted bytes before creating or
    replacing a file. Bind removal to the reviewed name, path and a fingerprint

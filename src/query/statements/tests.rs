@@ -140,6 +140,23 @@ fn comments_are_not_boundaries_and_comment_only_input_yields_nothing() {
 }
 
 #[test]
+fn statement_emptiness_distinguishes_leading_comments_from_quoted_markers() {
+    for (text, empty) in [
+        ("\u{2003}-- only\n/* outer /* inner */ end */", true),
+        ("\u{2003}/* leading */ '--still SQL'", false),
+        ("\u{2003}'/* literal */'", false),
+    ] {
+        let statement = Statement {
+            text: text.to_owned(),
+            start: 0,
+            end: text.len(),
+            terminated: false,
+        };
+        assert_eq!(statement.is_effectively_empty(), empty, "{text:?}");
+    }
+}
+
+#[test]
 fn nested_block_comments_close_correctly() {
     let sql = "/* outer /* inner */ still comment; */ SELECT 1;";
     assert_eq!(

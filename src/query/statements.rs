@@ -31,10 +31,15 @@ pub struct Statement {
 }
 
 impl Statement {
-    /// Whether the statement contains anything besides whitespace and comments.
+    /// Whether the statement contains only whitespace and comments.
     #[must_use]
     pub fn is_effectively_empty(&self) -> bool {
-        strip_comments(&self.text).trim().is_empty()
+        let text = self.text.trim_start();
+        if text.starts_with("--") || text.starts_with("/*") {
+            strip_comments(text).trim().is_empty()
+        } else {
+            text.is_empty()
+        }
     }
 }
 
