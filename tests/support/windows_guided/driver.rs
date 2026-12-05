@@ -294,13 +294,16 @@ impl Session {
                 r"\x setting",
                 "Replace: maybe|",
                 GUIDANCE,
-                "[Enter] Apply",
                 "[Ctrl+E] Cancel",
+                INVALID_ROW,
             ],
-            &[COMMANDS],
+            &[COMMANDS, "[Enter] Apply", ON_ROW],
         )?;
-        self.send("replace the invalid setting", b"on")?;
-        self.expect(&[PROMPT, "Value: on|"], &["Replace: maybe|", GUIDANCE])?;
+        self.send("try Enter and then correct the invalid setting", b"\ron")?;
+        self.expect(
+            &[PROMPT, "Value: on|", "[Enter] Apply", INVALID_ROW],
+            &["Replace: maybe|", GUIDANCE, ON_ROW],
+        )?;
         self.send("apply the repaired argument without running it", b"\r")?;
         self.expect(
             &[REPAIR_TAB, ON_ROW, "Argument updated.", CONNECT_ATTEMPT],
