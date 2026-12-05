@@ -237,6 +237,16 @@ async fn compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss(
         },
     );
     terminal.resize("120", "32");
+    expect_view(
+        &mut terminal,
+        (120, 32),
+        "wide retained result before Quit",
+        |frame| {
+            frame.contains("batch_prefix")
+                && frame.contains("271828")
+                && frame.contains("types: available")
+        },
+    );
     terminal.quit();
     assert!(fs::read(&draft).unwrap() == sql.as_bytes(), "draft changed");
     let alive = query(&observer, "SELECT 1").await;

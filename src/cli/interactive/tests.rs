@@ -590,6 +590,81 @@ fn runtime_geometry_idle_tick_recovers_a_missed_resize_after_queued_input() {
 }
 
 #[test]
+fn runtime_geometry_keeps_guided_arguments_until_the_restored_frame_is_painted() {
+    use crate::app::Action;
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8))
+        .expect("owned in-memory terminal");
+    let mut model = Model::new(100);
+    model.editor.set_text(r"\watch 3;");
+    let keymap = Keymap::new();
+    draw(&mut terminal, &mut model, &keymap).expect("draw initial editor");
+    reduce_terminal_input(
+        &terminal,
+        &mut model,
+        Message::Action(Action::EditPsqlArguments),
+    )
+    .unwrap();
+    reduce_terminal_input(&terminal, &mut model, Message::Action(Action::Insert('1'))).unwrap();
+    reduce_terminal_input(&terminal, &mut model, Message::Pasted("7".into())).unwrap();
+    let source = model.editor_submission(None);
+    assert_eq!(model.editor.text(), r"\watch 3;");
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "17");
+    draw(&mut terminal, &mut model, &keymap).expect("draw guided field");
+    let field_frame = layout::buffer_to_string(terminal.backend().buffer());
+    assert!(field_frame.contains("Edit arguments"), "{field_frame}");
+    assert!(field_frame.contains("Value: 17"), "{field_frame}");
+
+    terminal.backend_mut().resize(36, 7);
+    for message in [
+        Message::Action(Action::Insert('9')),
+        Message::Pasted("8".into()),
+        Message::Action(Action::Backspace),
+        Message::Action(Action::Activate),
+    ] {
+        assert!(
+            reduce_terminal_input(&terminal, &mut model, message)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(model.size, (36, 7));
+    assert_eq!(model.editor_submission(None), source);
+    assert_eq!(model.editor.text(), r"\watch 3;");
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "17");
+    draw(&mut terminal, &mut model, &keymap).expect("draw compact warning");
+    let compact_frame = layout::buffer_to_string(terminal.backend().buffer());
+    assert!(
+        compact_frame.contains("Terminal too small"),
+        "{compact_frame}"
+    );
+    assert!(!compact_frame.contains("Edit arguments"), "{compact_frame}");
+
+    terminal.backend_mut().resize(40, 8);
+    let effects =
+        reduce_terminal_input(&terminal, &mut model, Message::Action(Action::Activate)).unwrap();
+    assert!(effects.is_empty());
+    assert_eq!(model.editor_submission(None), source);
+    assert_eq!(model.editor.text(), r"\watch 3;");
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "17");
+    draw(&mut terminal, &mut model, &keymap).expect("restore guided field");
+    let restored_frame = layout::buffer_to_string(terminal.backend().buffer());
+    assert!(
+        restored_frame.contains("Edit arguments"),
+        "{restored_frame}"
+    );
+    assert!(restored_frame.contains("Value: 17"), "{restored_frame}");
+    assert!(restored_frame.contains("Apply"), "{restored_frame}");
+
+    let effects =
+        reduce_terminal_input(&terminal, &mut model, Message::Action(Action::Activate)).unwrap();
+    assert!(effects.is_empty());
+    assert_eq!(model.editor.text(), r"\watch 17;");
+    assert_ne!(model.editor_submission(None), source);
+    assert!(model.name_prompt.is_none());
+}
+
+#[test]
 fn runtime_geometry_input_observes_backend_changes_without_a_resize_message() {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 8))
         .expect("owned in-memory terminal");

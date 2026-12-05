@@ -4,6 +4,30 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Compact argument resize verification (`076` T039) - 5 December 2026
+
+- The Linux CI run on `e257b34` showed an extra editor line after the
+  watch-argument prompt closed. The test used a 37x7 resize frame to check
+  input sent separately through the `script` pipe. Delivering Enter after
+  the restored frame reproduced the observed result in a controlled PTY.
+  [Linux failure](https://github.com/tkomane/ignatius/actions/runs/47481258829/job/145552506432)
+- The POSIX PTY now checks the warning, restored field, explicit Apply,
+  Undo, Redo and terminal restoration. The corrected journey passed its
+  focused macOS 27.2.1 arm64 run and 12 consecutive additional replays.
+- The runtime test holds the backend at 36x7 while delivering typing,
+  paste, Backspace and Enter. The field stays intact. At 40x8 the first
+  Enter observing the resize leaves the prompt open for a new frame,
+  and the subsequent Apply updates the draft.
+- The exact Linux rerun passed on `e257b34`.
+  [Linux rerun](https://github.com/tkomane/ignatius/actions/runs/47481258829/job/145555684320)
+- The first full local run timed out on Ctrl+Q in the backend-loss
+  journey. The test now waits for the wider retained Results frame
+  before sending Quit. Timeout diagnostics report the alternate-screen
+  exit and TTY restoration markers. Seven additional live macOS
+  PostgreSQL 18.7 Unix-socket runs passed.
+- The full locked verifier passed 2,834 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket.
+
 ## Guided repair of invalid psql arguments (`076` T038) - 5 December 2026
 
 - At 40x8 on `9fddd47`, `\watch 3601` and an invalid dotted
