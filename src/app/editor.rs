@@ -514,26 +514,11 @@ impl Editor {
         if start == 0 {
             return false;
         }
-        let end = self.line_end();
-        let prev_end = start - 1;
-        let prev_start = self.text[..prev_end]
+        let previous_lf = start - 1;
+        let previous_start = self.text[..previous_lf]
             .rfind('\n')
             .map_or(0, |index| index + 1);
-        let column = self.column();
-        let current = self.text[start..end].to_owned();
-        let previous = self.text[prev_start..prev_end].to_owned();
-
-        let mut swapped = String::with_capacity(current.len() + 1 + previous.len());
-        swapped.push_str(&current);
-        swapped.push('\n');
-        swapped.push_str(&previous);
-
-        self.end_undo_run();
-        self.record(EditKind::Replace, false);
-        self.text.replace_range(prev_start..end, &swapped);
-        self.cursor = self.offset_in_line(prev_start, column);
-        self.end_undo_run();
-        self.after_edit();
+        self.swap_adjacent_line_bodies(previous_start, previous_lf, self.line_end());
         true
     }
 
@@ -542,32 +527,48 @@ impl Editor {
     ///
     /// Returns `false` as a clean no-op when already on the last line.
     pub fn move_line_down(&mut self) -> bool {
-        let end = self.line_end();
-        if end >= self.text.len() {
+        let lf = self.line_end();
+        if lf == self.text.len() {
             return false;
         }
-        let start = self.line_start();
-        let next_start = end + 1;
+        let next_start = lf + 1;
         let next_end = self.text[next_start..]
             .find('\n')
             .map_or(self.text.len(), |index| next_start + index);
-        let column = self.column();
-        let current = self.text[start..end].to_owned();
-        let next = self.text[next_start..next_end].to_owned();
+        self.swap_adjacent_line_bodies(self.line_start(), lf, next_end);
+        true
+    }
 
-        let mut swapped = String::with_capacity(next.len() + 1 + current.len());
-        swapped.push_str(&next);
-        swapped.push('\n');
-        swapped.push_str(&current);
+    fn swap_adjacent_line_bodies(&mut self, upper_start: usize, upper_lf: usize, lower_end: usize) {
+        let lower_start = upper_lf + 1;
+        let upper = &self.text[upper_start..upper_lf];
+        let upper = upper.strip_suffix('\r').unwrap_or(upper);
+        let separator = &self.text[upper_start + upper.len()..lower_start];
+        let lower = &self.text[lower_start..lower_end];
+        // At EOF a trailing CR is content. Before LF it belongs to the separator.
+        let lower = if lower_end < self.text.len() {
+            lower.strip_suffix('\r').unwrap_or(lower)
+        } else {
+            lower
+        };
+        let lower_content_end = lower_start + lower.len();
+        let (moved_start, moved_len) = if self.cursor < lower_start {
+            (upper_start + lower.len() + separator.len(), upper.len())
+        } else {
+            (upper_start, lower.len())
+        };
+        let column = self.column();
+        let swapped = format!("{lower}{separator}{upper}");
 
         self.end_undo_run();
         self.record(EditKind::Replace, false);
-        self.text.replace_range(start..next_end, &swapped);
-        let moved_start = start + next.len() + 1;
-        self.cursor = self.offset_in_line(moved_start, column);
+        self.text
+            .replace_range(upper_start..lower_content_end, &swapped);
+        self.cursor = self
+            .offset_in_line(moved_start, column)
+            .min(moved_start + moved_len);
         self.end_undo_run();
         self.after_edit();
-        true
     }
 
     /// Jumps the caret to the first non-whitespace byte (or line end if
@@ -783,7 +784,7 @@ impl Editor {
             .map_or(0, |index| index + 1)
     }
 
-    /// The byte offset of the end of the line the cursor is on, before the break.
+    /// The byte offset of the current line's LF, or the end of the buffer.
     fn line_end(&self) -> usize {
         self.text[self.cursor..]
             .find('\n')

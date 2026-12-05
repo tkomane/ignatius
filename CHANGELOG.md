@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Preserve LF and CRLF line breaks when moving SQL lines up or down.
 - Insert snippets at the caret as one undoable editor change. At the tab
   limit, keep the snippet selected and explain how to open it in a new tab.
 - Edit Save names and psql arguments at the caret with arrow keys, Home,

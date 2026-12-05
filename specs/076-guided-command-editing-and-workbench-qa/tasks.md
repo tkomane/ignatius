@@ -143,6 +143,9 @@
 - [x] T050 Insert snippets at the current editor caret as one edit. Verify
   exact surrounding bytes, CRLF and large library bodies, tab identity,
   dirty state, Save and Undo. Keep empty and full-tab refusals visible.
+- [x] T051 Preserve the original LF and CRLF separators when moving SQL
+  lines. Verify mixed separators, a final empty or unterminated line, UTF-8
+  caret placement, boundary no-ops, Undo and exact captured bytes in a PTY.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -185,3 +188,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Painted removal review verification](../../docs/status.md#wait-for-painted-file-removal-reviews-076-t048---5-december-2026)
 [Guided prompt caret verification](../../docs/status.md#edit-save-names-and-psql-arguments-at-the-caret-076-t049---5-december-2026)
 [Snippet insertion verification](../../docs/status.md#insert-snippets-at-the-editor-caret-076-t050---5-december-2026)
+[SQL line move verification](../../docs/status.md#preserve-line-separators-when-moving-sql-076-t051---5-december-2026)

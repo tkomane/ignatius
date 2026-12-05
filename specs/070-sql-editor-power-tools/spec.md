@@ -26,7 +26,7 @@ Long multi-statement SQL buffers in Ignatius currently lack everyday editor prod
 While writing or editing SQL in the Editor pane, an operator can:
 - Toggle `-- ` comments on the current line (`Ctrl+/` / `toggle-comment`), preserving leading indentation and collapsing both `-- ` and `--` back to uncommented text as one undoable step.
 - Duplicate the current line immediately below (`Ctrl+Shift+D` / `duplicate-line`), keeping the caret at the same character column as one undoable step.
-- Swap the current line with the line above or below (`Alt+Up` / `move-line-up`, `Alt+Down` / `move-line-down`), preserving character column as one undoable step and returning a clean no-op at buffer boundaries.
+- Swap the current line with the line above or below (`Alt+Up` / `move-line-up`, `Alt+Down` / `move-line-down`). Keep the original LF and CRLF separators between line positions, preserve the caret's character column within the moved text, and make the swap one undoable step. A move past the buffer boundary is a clean no-op.
 - Jump directly to a 1-based line number (`Ctrl+L` / `jump-to-line`) via an in-TUI single-line prompt (`NamePrompt`), clamping `1..=line_count`, placing the caret on the first non-whitespace byte (or line end if whitespace-only), leaving revision/modified/undo history untouched, and reporting a clear notice on invalid input (`0` or non-integer).
 
 ### User Story 2 - In-Buffer Find and Replace (Priority: P1, Slice 2 / PR 2B)

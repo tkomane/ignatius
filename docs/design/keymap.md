@@ -690,7 +690,8 @@ With the editor focused, `Ctrl+/` (`toggle-comment`) toggles a `-- ` line
 comment while preserving leading indentation, `Ctrl+Shift+D` (`duplicate-line`)
 duplicates the current line below at the same column, and `Alt+Up` /
 `Alt+Down` (`move-line-up` / `move-line-down`) swap the current line with the
-adjacent line; each edit is one undo step (`Ctrl+Z`). `Ctrl+L` (`jump-to-line`)
+adjacent line. Line moves preserve the original LF and CRLF separators.
+Each edit is one undo step (`Ctrl+Z`). `Ctrl+L` (`jump-to-line`)
 opens a single-line prompt (`Jump to line`) that moves the caret to the first
 non-whitespace character of the target line (clamping `1..=line_count`) without
 modifying buffer text, undo history, disk state, or database state.
