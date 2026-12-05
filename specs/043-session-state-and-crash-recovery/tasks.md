@@ -43,3 +43,9 @@ clean quit. [Wave 79](../../docs/status.md#wave-79---recover-cleared-file-backed
   previous checkpoint until an atomic replacement succeeds.
 
 [Focused tests and macOS PTY evidence](../../docs/status.md#wave-111---restore-both-editor-panes-after-a-crash---26-november-2026)
+
+- [x] T015 Wait for the painted crash-recovery journey and exact journal
+  checkpoint before termination. Verify the capsule, clean Ctrl+Q and
+  preserved journal bytes, including with delayed PTY startup.
+
+[Crash checkpoint verification](../../docs/status.md#crash-recovery-after-a-confirmed-checkpoint-043-t015---5-december-2026)

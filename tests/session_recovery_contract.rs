@@ -9,11 +9,17 @@
 use ignatius::buffer::{BufferManager, EditorSplitMode};
 use ignatius::recovery::{RECOVERY_DIR_NAME, RECOVERY_FILE_NAME, RecoveryJournal};
 #[cfg(unix)]
-use std::io::Write as _;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Child, Stdio};
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+#[path = "support/pty_screen.rs"]
+mod pty_screen;
 
 fn binary(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
@@ -374,77 +380,168 @@ fn script_available() -> bool {
         || Command::new("script").arg("-h").output().is_ok()
 }
 
-/// Runs the real client under a pty with isolated state.
 #[cfg(unix)]
-fn spawn_interactive(root: &Path) -> (Child, std::fs::File, std::fs::File) {
-    use std::os::unix::process::CommandExt as _;
+const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
 
-    let binary = env!("CARGO_BIN_EXE_ignatius");
-    let inner = format!("stty rows 30 cols 100; exec {binary} connect '{UNREACHABLE}'");
-    let mut command = Command::new("script");
-    if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
-    } else {
-        command.args(["-q", "/dev/null", "sh", "-c", &inner]);
-    }
-    command
-        .env("IGNATIUS_CONFIG_DIR", root)
-        .env("IGNATIUS_DATA_DIR", root.join("data"))
-        .env("IGNATIUS_NO_SETUP", "1")
-        .env_remove("IGNATIUS_LOG")
-        .stdin(Stdio::piped());
-    for key in [
-        "PGHOST",
-        "PGPORT",
-        "PGDATABASE",
-        "PGUSER",
-        "PGPASSWORD",
-        "PGSERVICE",
-        "PGSSLMODE",
-        "PGPASSFILE",
-    ] {
-        command.env_remove(key);
-    }
-    command.env("PGPASSFILE", root.join("missing.pgpass"));
-    // Own the whole process group so a kill cannot leave a detached client
-    // holding the pty or the recovery journal.
-    command.process_group(0);
-
-    let stdout = tempfile::tempfile().expect("private pty stdout");
-    let stderr = tempfile::tempfile().expect("private pty stderr");
-    let child = command
-        .stdout(Stdio::from(
-            stdout.try_clone().expect("clone private stdout"),
-        ))
-        .stderr(Stdio::from(
-            stderr.try_clone().expect("clone private stderr"),
-        ))
-        .spawn()
-        .expect("spawn under a pty");
-    (child, stdout, stderr)
+/// A script process and the real client it launched in a separate PTY group.
+#[cfg(unix)]
+struct RecoveryPty {
+    child: Child,
+    stdout: std::fs::File,
+    client_pid: PathBuf,
 }
 
 #[cfg(unix)]
-fn kill_group(child: &mut Child) {
-    if child.try_wait().ok().flatten().is_none() {
-        let pid = child.id();
-        let _ = Command::new("sh")
-            .args(["-c", &format!("kill -9 -{pid}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        let _ = child.kill();
+impl RecoveryPty {
+    fn start(root: &Path, stage: &str) -> Self {
+        use std::os::unix::process::CommandExt as _;
+
+        const INNER: &str = r#"stty sane rows 30 cols 100 &&
+(set -C; printf '%s\n' "$$" > "$IGNATIUS_TEST_CLIENT_PID") &&
+exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGET""#;
+        let client_pid = root.join(format!("{stage}.pid"));
+        let stdout = tempfile::tempfile().expect("private PTY capture");
+        let mut command = Command::new("script");
+        if cfg!(target_os = "linux") {
+            command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+        } else {
+            command.args(["-q", "/dev/null", "sh", "-c", INNER]);
+        }
+        let child = command
+            .env_clear()
+            .env(
+                "PATH",
+                std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+            )
+            .env("SHELL", "/bin/sh")
+            .env("TERM", "xterm-256color")
+            .env("HOME", root)
+            .env("IGNATIUS_CONFIG_DIR", root)
+            .env("IGNATIUS_DATA_DIR", root.join("data"))
+            .env("IGNATIUS_NO_SETUP", "1")
+            .env("IGNATIUS_TEST_BINARY", env!("CARGO_BIN_EXE_ignatius"))
+            .env("IGNATIUS_TEST_CLIENT_PID", &client_pid)
+            .env("IGNATIUS_TEST_TARGET", UNREACHABLE)
+            .env("PGPASSFILE", root.join("missing.pgpass"))
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(stdout.try_clone().expect("clone PTY capture")))
+            .spawn()
+            .expect("spawn an owned recovery PTY");
+        Self {
+            child,
+            stdout,
+            client_pid,
+        }
     }
-    let _ = child.wait();
+
+    fn send(&mut self, bytes: &[u8]) {
+        self.child
+            .stdin
+            .as_mut()
+            .expect("open PTY stdin")
+            .write_all(bytes)
+            .expect("send to recovery PTY");
+    }
+
+    fn transcript(&mut self) -> String {
+        self.stdout
+            .seek(SeekFrom::Start(0))
+            .expect("rewind PTY capture");
+        let mut bytes = Vec::new();
+        self.stdout
+            .read_to_end(&mut bytes)
+            .expect("read PTY capture");
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn wait_for_frame(&mut self, description: &str, ready: impl Fn(&str) -> bool) {
+        let deadline = Instant::now() + PTY_STEP_LIMIT;
+        loop {
+            let transcript = self.transcript();
+            let painted = transcript
+                .rsplit_once("\x1b[?25l")
+                .map_or("", |(frame, _)| frame);
+            let frame = pty_screen::rendered_screen(painted, 100, 30, false).join("\n");
+            assert!(
+                self.child.try_wait().expect("poll recovery PTY").is_none(),
+                "PTY exited before {description}: {frame}"
+            );
+            if ready(&frame) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {description}: {frame}"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn exit_within(
+        &mut self,
+        timeout: Duration,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let status = self.child.try_wait()?;
+            if status.is_some() || Instant::now() >= deadline {
+                return Ok(status);
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn wait_for_exit(&mut self, description: &str) -> std::process::ExitStatus {
+        self.exit_within(PTY_STEP_LIMIT)
+            .expect("poll recovery PTY exit")
+            .unwrap_or_else(|| panic!("timed out waiting for {description}"))
+    }
+
+    fn owned_client_pid(&self) -> Option<i32> {
+        let pid: i32 = std::fs::read_to_string(&self.client_pid)
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        if pid <= 1 {
+            return None;
+        }
+        let parent = Command::new("ps")
+            .args(["-o", "ppid=", "-p", &pid.to_string()])
+            .output()
+            .ok()?;
+        let parent = std::str::from_utf8(&parent.stdout)
+            .ok()?
+            .trim()
+            .parse::<u32>()
+            .ok()?;
+        (parent == self.child.id()).then_some(pid)
+    }
+
+    fn kill_client(&self) -> bool {
+        self.owned_client_pid().is_some_and(|pid| {
+            Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+    }
 }
 
 #[cfg(unix)]
-fn pty_text(file: &mut std::fs::File) -> String {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-    file.seek(SeekFrom::Start(0)).expect("rewind capture");
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).expect("read capture");
-    String::from_utf8_lossy(&bytes).into_owned()
+impl Drop for RecoveryPty {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.kill_client();
+            if !matches!(self.exit_within(Duration::from_millis(500)), Ok(Some(_))) {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+        }
+    }
 }
 
 #[test]
@@ -454,38 +551,50 @@ fn a_killed_interactive_session_is_recoverable_and_a_quit_without_deciding_prese
         eprintln!("skipping: `script` is not available to allocate a pty");
         return;
     }
-    let root = temp_root();
-    let (mut child, mut screen_file, _stderr) = spawn_interactive(&root);
+    const DRAFT: &str = "SELECT 'survives a kill';";
+    let root = tempfile::TempDir::new().expect("private recovery state");
+    let journal_dir = recovery_dir(root.path());
+    let journal_path = journal_dir.join(RECOVERY_FILE_NAME);
+    let mut pty = RecoveryPty::start(root.path(), "crash");
+    pty.wait_for_frame("the initial editor", |frame| {
+        frame.contains("Connection failed")
+            && frame.contains("Editor")
+            && frame.contains("SELECT current_database()")
+    });
 
-    // The editor has focus on the first frame. Typing then waiting past the
-    // checkpoint interval proves the journal is written without any quit path.
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    child
-        .stdin
-        .as_mut()
-        .expect("pty stdin")
-        .write_all(b"SELECT 'survives a kill';")
-        .expect("type into the editor");
-    std::thread::sleep(std::time::Duration::from_millis(2600));
-
-    let rendered = {
-        // Read a snapshot before killing; the file is still owned by the child.
-        use std::io::{Read as _, Seek as _, SeekFrom};
-        screen_file.seek(SeekFrom::Start(0)).expect("rewind");
-        let mut bytes = Vec::new();
-        screen_file
-            .read_to_end(&mut bytes)
-            .expect("read live capture");
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    assert!(
-        rendered.contains("Ignatius") || rendered.contains("Editor"),
-        "the real client rendered before the crash: {rendered}"
+    // Clear the starter buffer and enter the complete draft on the owned PTY.
+    let mut replacement = b"\x1b[1;5H".to_vec();
+    for _ in 0..160 {
+        replacement.extend_from_slice(b"\x1b[3~");
+    }
+    replacement.extend_from_slice(DRAFT.as_bytes());
+    pty.send(&replacement);
+    pty.wait_for_frame(
+        "the painted draft and its dirty active checkpoint",
+        |frame| {
+            if !frame.contains(DRAFT) {
+                return false;
+            }
+            let Some(journal) =
+                RecoveryJournal::load_from_disk(&journal_dir).expect("read the active checkpoint")
+            else {
+                return false;
+            };
+            journal.has_recoverable_content()
+                && journal
+                    .buffers
+                    .get(journal.active_buffer_idx)
+                    .is_some_and(|buffer| buffer.dirty && buffer.sql == DRAFT)
+        },
     );
+    let checkpoint = std::fs::read(&journal_path).expect("capture the durable draft");
+    assert!(
+        pty.kill_client(),
+        "SIGKILL must reach the owned client process"
+    );
+    pty.wait_for_exit("script exit after the owned client was killed");
 
-    kill_group(&mut child);
-
-    let status = binary(&root)
+    let status = binary(root.path())
         .args(["recovery", "status"])
         .output()
         .expect("run recovery status after a kill");
@@ -496,48 +605,48 @@ fn a_killed_interactive_session_is_recoverable_and_a_quit_without_deciding_prese
         stdout(&status)
     );
 
-    let restored = binary(&root)
+    let restored = binary(root.path())
         .args(["recovery", "restore"])
         .output()
         .expect("run recovery restore after a kill");
     assert_eq!(code(&restored), 0, "stderr: {}", stderr(&restored));
     assert!(
-        stdout(&restored).contains("survives a kill"),
-        "the typed buffer survived the kill: {}",
+        stdout(&restored).contains(DRAFT),
+        "the exact draft survived: {}",
         stdout(&restored)
     );
 
-    // Relaunch: the capsule must be visible, and quitting without choosing
-    // must not replace the crashed journal.
-    let (mut child, mut screen_file, _stderr) = spawn_interactive(&root);
-    std::thread::sleep(std::time::Duration::from_millis(1600));
-    child
-        .stdin
-        .as_mut()
-        .expect("pty stdin")
-        .write_all(b"\x11")
-        .expect("quit with Ctrl+Q");
-    std::thread::sleep(std::time::Duration::from_millis(800));
-    kill_group(&mut child);
-    let screen = pty_text(&mut screen_file);
+    // Observe the capsule before sending Quit and leave stdin open through exit.
+    let mut pty = RecoveryPty::start(root.path(), "restart");
+    pty.wait_for_frame("the recovery capsule", |frame| {
+        frame.contains("CRASH RECOVERY") && frame.contains("Restore")
+    });
+    pty.send(b"\x11");
+    let status = pty.wait_for_exit("Ctrl+Q after the painted recovery capsule");
+    assert!(status.success(), "Ctrl+Q exited unsuccessfully: {status}");
     assert!(
-        screen.contains("CRASH RECOVERY"),
-        "the startup capsule is visible: {screen}"
+        pty.transcript().contains("\x1b[?1049l"),
+        "Ctrl+Q restored the alternate screen"
+    );
+    assert_eq!(
+        std::fs::read(&journal_path).expect("read the undecided journal"),
+        checkpoint
     );
 
-    let status = binary(&root)
+    let status = binary(root.path())
         .args(["recovery", "status"])
         .output()
         .expect("run recovery status after quitting without deciding");
+    assert_eq!(code(&status), 0, "stderr: {}", stderr(&status));
     assert!(
         stdout(&status).contains("Unrecovered session"),
         "quitting without deciding preserves the crash journal: {}",
         stdout(&status)
     );
 
-    let discard = binary(&root)
+    let discard = binary(root.path())
         .args(["recovery", "discard"])
         .output()
-        .expect("discard after the test");
+        .expect("discard the synthetic checkpoint");
     assert_eq!(code(&discard), 0, "stderr: {}", stderr(&discard));
 }

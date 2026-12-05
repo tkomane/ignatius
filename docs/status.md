@@ -4,6 +4,23 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Crash recovery after a confirmed checkpoint (`043` T015) - 5 December 2026
+
+- A busy macOS run of the previous contract found the untouched starter
+  journal after the test's fixed-delay crash. Delaying the old fixture's
+  startup by 2.25 seconds reproduced the same result.
+- The owned PTY now waits for the complete editor frame and the exact
+  dirty draft to be painted and persisted. It checks the recorded client
+  PID against the owned `script` parent before sending SIGKILL. On restart,
+  it confirms the painted capsule, Ctrl+Q exit, terminal restoration and
+  the exact journal bytes.
+- Nine recovery contracts passed on macOS 27.2.1 arm64. The integrated
+  journey also passed with an independently recorded 2.25-second delay
+  before each of its two PTY launches.
+- The full locked verifier passed 2,846 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and Unix socket. All eight locked security
+  gates passed.
+
 ## Arguments directly in Prepare (`076` T041) - 5 December 2026
 
 - At 40x8 on `48c76de`, adding a table pattern required staging the bare
