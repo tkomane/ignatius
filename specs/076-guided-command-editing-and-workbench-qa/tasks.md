@@ -162,6 +162,9 @@
 - [x] T056 Preserve exact quick SQL and palette bytes at the editor caret.
   Verify quoted CR and CRLF names, all four generators, existing insertion
   bounds, an owned socket SELECT, preserved source and one Undo.
+- [x] T057 Leave server-generated columns to PostgreSQL when staging INSERT.
+  Verify the writable-only prompt, both identity modes, generated expression
+  columns, the default-only form, explicit Run and the resulting rows.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -210,3 +213,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Production watch review verification](../../docs/status.md#keep-a-watch-separate-from-one-time-production-review-076-t054---5-december-2026)
 [Statement watch verification](../../docs/status.md#run-the-watch-selected-in-the-editor-076-t055---5-december-2026)
 [Catalogue SQL verification](../../docs/status.md#preserve-exact-catalogue-sql-in-the-editor-076-t056---5-december-2026)
+[Generated INSERT verification](../../docs/status.md#generate-insert-templates-with-server-defaults-076-t057---5-december-2026)

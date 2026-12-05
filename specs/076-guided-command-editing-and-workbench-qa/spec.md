@@ -254,7 +254,9 @@
 - Insert an activated catalogue name at the caret as one undoable edit.
   Apply the same literal insertion to quick SQL and palette choices so CR
   and CRLF inside a quoted identifier survive as part of the name.
-  Keep the exact quoted name, including any literal CR before a line break.
+- Stage an INSERT template with placeholders only for loaded columns that
+  accept explicit values. When all known columns require a generated value,
+  stage `DEFAULT VALUES`. The editor waits for the separate Run action.
 - In Save and psql argument fields, move by grapheme with Left and Right,
   reach the ends with Home and End, and delete on either side of the caret.
   Typing into the initially selected argument can still replace the value in

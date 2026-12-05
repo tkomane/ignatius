@@ -744,7 +744,11 @@ single undoable edit without executing anything against PostgreSQL:
   (using loaded columns or `*`) for the selected relation and focuses Editor.
 - `object-count-rows` inserts `SELECT count(*) AS row_count FROM "schema"."name";`.
 - `object-insert-template` inserts `INSERT INTO "schema"."name" (...) VALUES (:...);`
-  for a table/partitioned/foreign table whose columns are loaded.
+  for a table/partitioned/foreign table whose columns are loaded. Only columns
+  that accept explicit values get placeholders. PostgreSQL fills stored and
+  virtual generated columns and `GENERATED ALWAYS` identity columns. The
+  template uses `DEFAULT VALUES` when all loaded columns need PostgreSQL
+  to fill them.
 - `object-column-list` inserts `"col1", "col2", ...` for an object whose columns
   are loaded.
 

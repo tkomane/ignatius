@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Generate INSERT templates with server defaults (`076` T057) - 5 December 2026
+
+- The workbench previously prompted for an always-generated identity and a
+  generated expression column. PostgreSQL 18.7 rejected the bound INSERT
+  with SQLSTATE `428C9`. Generated templates now leave those values to
+  PostgreSQL and prompt for columns that accept explicit values.
+- A known nonempty set made entirely of server-generated columns uses
+  `DEFAULT VALUES`. Missing or failed metadata asks for loaded columns.
+  SELECT previews and column lists still include every loaded column.
+- All 13 focused checks passed. Owned macOS 27.2.1 arm64 PTYs with PostgreSQL
+  18.7 observed one writable prompt and a generated identity and stored
+  expression in the inserted row. An identity-only table inserted one row
+  with no prompt. The maintained socket check also verified one Undo,
+  source-file preservation and terminal restoration.
+- The real metadata and binding test passed with PostgreSQL 18.7 over a
+  Unix socket and verify-full TLS. The full locked verifier passed 2,941
+  tests with plain TCP, verified TLS and a native Unix socket. The delivery
+  PR records the hosted PostgreSQL 14 through 18 matrix and CodeQL evidence.
+
 ## Preserve exact catalogue SQL in the editor (`076` T056) - 5 December 2026
 
 - Quick SELECT previously converted a literal CR in a relation name and

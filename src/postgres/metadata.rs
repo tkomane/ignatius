@@ -190,6 +190,8 @@ pub struct ColumnInfo {
     pub primary_key: bool,
     /// Column default, when one is defined.
     pub default: Option<String>,
+    /// Whether an ordinary INSERT must let PostgreSQL generate this value.
+    pub requires_default_on_insert: bool,
 }
 
 /// The live relation facts required before a result-cell update can be planned.
@@ -362,7 +364,8 @@ pub async fn columns(
          format_type(a.atttypid, a.atttypmod)::text AS data_type, \
          a.attnotnull AS not_null, \
          coalesce(bool_or(i.indisprimary), false) AS primary_key, \
-         pg_get_expr(d.adbin, d.adrelid)::text AS default_expression \
+         pg_get_expr(d.adbin, d.adrelid)::text AS default_expression, \
+         (a.attgenerated <> '' OR a.attidentity = 'a') AS requires_default_on_insert \
          FROM pg_catalog.pg_attribute a \
          JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
@@ -373,7 +376,8 @@ pub async fn columns(
               ON d.adrelid = c.oid AND d.adnum = a.attnum \
          WHERE n.nspname = $1 AND c.relname = $2 \
            AND a.attnum > 0 AND NOT a.attisdropped \
-         GROUP BY a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attnum, d.adbin, d.adrelid \
+         GROUP BY a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attnum, d.adbin, d.adrelid, \
+                  a.attgenerated, a.attidentity \
          ORDER BY a.attnum";
 
     let rows = client
@@ -389,6 +393,7 @@ pub async fn columns(
             nullable: !row.get::<_, bool>("not_null"),
             primary_key: row.get::<_, bool>("primary_key"),
             default: row.get::<_, Option<String>>("default_expression"),
+            requires_default_on_insert: row.get::<_, bool>("requires_default_on_insert"),
         })
         .collect())
 }

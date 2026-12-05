@@ -784,6 +784,7 @@ fn update_relation() -> crate::postgres::metadata::UpdateRelation {
                 nullable: false,
                 primary_key: true,
                 default: None,
+                requires_default_on_insert: false,
             },
             crate::postgres::metadata::ColumnInfo {
                 name: "note".into(),
@@ -791,6 +792,7 @@ fn update_relation() -> crate::postgres::metadata::UpdateRelation {
                 nullable: true,
                 primary_key: false,
                 default: None,
+                requires_default_on_insert: false,
             },
         ],
     }

@@ -331,3 +331,7 @@
     Keep the builder and palette byte bounds and existing Undo behaviour.
     Verify each generator and real palette producers in the reducer. Capture
     a generated SELECT and its Undo through an owned PostgreSQL socket PTY.
+16. Keep the PostgreSQL generation flag with each loaded column in Objects.
+    Use the writable names for INSERT placeholders and the full set for
+    inspection. Verify `DEFAULT VALUES` versus unavailable metadata, the
+    exact prompted values, explicit Run and actual rows in PostgreSQL.

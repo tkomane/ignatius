@@ -633,6 +633,7 @@ fn object_quick_sql_actions_reflect_relation_kind_and_loaded_columns() {
         nullable: false,
         primary_key: true,
         default: None,
+        requires_default_on_insert: false,
     }))];
     model.tree.roots = vec![table];
     assert!(action_is_available(&model, &Action::ObjectInsertTemplate));
@@ -653,6 +654,7 @@ fn object_quick_sql_actions_reflect_relation_kind_and_loaded_columns() {
         nullable: false,
         primary_key: false,
         default: None,
+        requires_default_on_insert: false,
     }))];
     model.tree.roots = vec![view];
     assert!(action_is_available(&model, &Action::ObjectSelectPreview));

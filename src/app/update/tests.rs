@@ -2225,6 +2225,7 @@ fn update_relation() -> crate::postgres::metadata::UpdateRelation {
                 nullable: false,
                 primary_key: true,
                 default: None,
+                requires_default_on_insert: false,
             },
             crate::postgres::metadata::ColumnInfo {
                 name: "note".into(),
@@ -2232,6 +2233,7 @@ fn update_relation() -> crate::postgres::metadata::UpdateRelation {
                 nullable: true,
                 primary_key: false,
                 default: None,
+                requires_default_on_insert: false,
             },
         ],
     }
@@ -19294,6 +19296,7 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
             nullable: false,
             primary_key: true,
             default: None,
+            requires_default_on_insert: true,
         })),
         Node::new(NodeKind::Column(ColumnInfo {
             name: "unit\rper\r\n\"price".to_owned(),
@@ -19301,6 +19304,7 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
             nullable: false,
             primary_key: false,
             default: None,
+            requires_default_on_insert: false,
         })),
     ];
     model.tree.roots = vec![table];
@@ -19330,11 +19334,11 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
         ),
         (
             Action::ObjectInsertTemplate,
-            2,
+            1,
             "INSERT template",
             concat!(
-                "INSERT INTO \"Sales\".\"Order\rB\r\n\"\"Items\" (\"id\", \"unit\rper\r\n\"\"price\")\n",
-                "VALUES (:id, :unit_per___price);"
+                "INSERT INTO \"Sales\".\"Order\rB\r\n\"\"Items\" (\"unit\rper\r\n\"\"price\")\n",
+                "VALUES (:unit_per___price);"
             ),
         ),
         (
@@ -19375,6 +19379,58 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
         assert_eq!(model.buffers.active_editor(), &model.editor);
         assert_eq!(model.buffers.buffers[0], other_tab);
     }
+}
+
+#[test]
+fn object_insert_template_distinguishes_missing_columns_from_known_defaults() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    const ORIGINAL: &str = "-- review\n";
+    const MISSING: &str =
+        "Cannot insert INSERT template: no loaded columns are available for this object.";
+    let mut model = connected();
+    model.editor = crate::app::editor::Editor::with_text(ORIGINAL);
+    model.sync_active_buffer_from_editor();
+    model.focus = Focus::Objects;
+    model.tree.roots = vec![Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".into(),
+        name: "identity_only".into(),
+        readable: true,
+        detail: None,
+    }))];
+
+    let insert = || Message::Action(Action::ObjectInsertTemplate);
+    assert!(update(&mut model, insert()).is_empty());
+    assert_eq!(model.buffer_notice.as_deref(), Some(MISSING));
+    assert_eq!(model.editor.text(), ORIGINAL);
+
+    let table = &mut model.tree.roots[0];
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Message("metadata unavailable".into()))];
+    assert!(update(&mut model, insert()).is_empty());
+    assert_eq!(model.buffer_notice.as_deref(), Some(MISSING));
+    assert!(!model.editor.can_undo());
+
+    model.tree.roots[0].children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "id".to_owned(),
+        data_type: "bigint".to_owned(),
+        nullable: false,
+        primary_key: true,
+        default: None,
+        requires_default_on_insert: true,
+    }))];
+    assert!(update(&mut model, insert()).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "-- review\nINSERT INTO \"public\".\"identity_only\" DEFAULT VALUES;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), ORIGINAL);
+    assert_eq!(model.editor.cursor(), ORIGINAL.len());
+    assert!(!model.editor.can_undo());
 }
 
 #[test]

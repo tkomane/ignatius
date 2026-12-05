@@ -2869,98 +2869,39 @@ async fn execute_catalogue_fixture(session: &ignatius::postgres::session::Sessio
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[allow(clippy::print_stderr)]
-async fn a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo() {
+async fn with_catalogue_table(
+    mut target: ignatius::connection::ConnectionTarget,
+    relation: &str,
+    prepare: impl FnOnce(&str) -> String,
+    check: impl FnOnce(&Path, &str, &str, &ignatius::connection::ConnectionTarget)
+    + std::panic::UnwindSafe,
+) {
     use ignatius::postgres::session;
     use ignatius::query::quote_identifier;
 
-    const SQL: &str = "-- quick_sql_fixture\n";
-    const RELATION: &str = "\"orders\r2026\"";
-    const COLUMN: &str = "\"line\r\nqty\"";
-    const VALUE: &str = "731204";
-    const ACTION: &str = "Insert SELECT ... LIMIT 100";
-    const ACTION_ROW: &str =
-        "Objects Insert SELECT ... LIMIT 100 preview SQL for the selected object";
-    const NO_QUERY: &str = "No query has run yet.";
-    const ORIGINAL_FRAME: [&str; 2] = [" 1 |-- quick_sql_fixture", "line 2, column 1,"];
-    const INSERTED_FRAME: [&str; 3] = ["LIMIT 100;", "[modified]", NO_QUERY];
-    let Some(mut target) = disposable_socket_target() else {
-        eprintln!(
-            "skipping catalogue quick SELECT PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
-        );
-        return;
-    };
-
     let root = tempfile::Builder::new()
-        .prefix("qa_bytes_")
+        .prefix("qa_catalogue_")
         .rand_bytes(12)
         .tempdir()
         .unwrap();
     let schema = root.path().file_name().unwrap().to_str().unwrap();
     let quoted_schema = quote_identifier(schema);
-    let qualified = format!("{quoted_schema}.{RELATION}");
-    let draft = root.path().join("fixture.sql");
-    let snippets = root.path().join("config/snippets");
-    fs::write(&draft, SQL).unwrap();
-
+    let qualified = format!("{quoted_schema}.{}", quote_identifier(relation));
     target.statement_timeout = Some(Duration::from_secs(4));
     let fixture = tokio::time::timeout(STEP_LIMIT, session::connect(&target, Duration::ZERO))
         .await
         .expect("catalogue fixture connection timed out")
         .unwrap_or_else(|_| panic!("catalogue fixture could not connect to the disposable socket"));
     // Commit the regular table before loading it from the Object Tree's separate connection.
+    let setup = prepare(&qualified);
     execute_catalogue_fixture(
         &fixture,
-        &format!(
-            "BEGIN; CREATE SCHEMA {quoted_schema}; \
-             CREATE TABLE {qualified} ({COLUMN} integer); \
-             INSERT INTO {qualified} VALUES ({VALUE}); COMMIT;"
-        ),
+        &format!("BEGIN; CREATE SCHEMA {quoted_schema}; {setup} COMMIT;"),
     )
     .await;
 
     // Drop the committed fixture even when a PTY assertion panics.
-    let result = std::panic::catch_unwind(|| {
-        let mut pty = workbench_on_socket(root.path(), &draft, "ignatius_catalogue_bytes", &target);
-        pty.expect_screen(
-            &["Ctrl+R Run the buffer.", NO_QUERY],
-            &["Connection failed"],
-        );
-        let original = capture_sql_in_snippet(&mut pty, &snippets, 1, &ORIGINAL_FRAME);
-        assert_eq!(original.as_bytes(), SQL.as_bytes());
-
-        let frame = pty.expect_screen(&[schema], &[]);
-        mouse_accept(&mut pty, &frame, schema);
-        let frame = pty.expect_screen(&[schema, "tables (1)"], &[]);
-        mouse_accept(&mut pty, &frame, "tables (1)");
-        let frame = pty.expect_screen(&[r"orders\r2026"], &[]);
-        mouse_click(&mut pty, &frame, r"orders\r2026");
-        pty.send(b"\x1b[C"); // Right arrow expands the selected table.
-        let frame = pty.expect_screen(&[r"line\r\nqty"], &[]);
-        mouse_click(&mut pty, &frame, r"line\r\nqty");
-
-        pty.send(b"\x10"); // Ctrl+P
-        pty.expect_screen(&[COMMANDS], &[]);
-        pty.send(ACTION.as_bytes());
-        pty.expect_screen(&[COMMANDS, "1 match", ACTION_ROW], &[]);
-        pty.send(b"\r");
-        pty.expect_screen(&INSERTED_FRAME, &[COMMANDS, VALUE]);
-        let inserted = capture_sql_in_snippet(&mut pty, &snippets, 2, &INSERTED_FRAME);
-        let expected = format!("{SQL}SELECT {COLUMN}\nFROM {qualified}\nLIMIT 100;");
-        assert_eq!(inserted.as_bytes(), expected.as_bytes());
-        pty.expect_screen(&["line 5, column 11,", NO_QUERY], &[VALUE]);
-
-        pty.send(b"\x12"); // Ctrl+R explicitly executes the generated SELECT.
-        pty.expect_screen(&["1 row", VALUE], &[NO_QUERY]);
-
-        pty.send(b"\x1a"); // Ctrl+Z restores the original buffer and caret in one edit.
-        pty.expect_screen(&ORIGINAL_FRAME, &["LIMIT 100;"]);
-        let undone = capture_sql_in_snippet(&mut pty, &snippets, 3, &ORIGINAL_FRAME);
-        pty.quit();
-        assert_eq!(undone.as_bytes(), SQL.as_bytes());
-        assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
-    });
+    let result = std::panic::catch_unwind(|| check(root.path(), schema, &qualified, &target));
     execute_catalogue_fixture(
         &fixture,
         &format!("BEGIN; DROP TABLE {qualified}; DROP SCHEMA {quoted_schema}; COMMIT;"),
@@ -2969,6 +2910,143 @@ async fn a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo() {
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+}
+
+fn expand_catalogue_table(pty: &mut Workbench, schema: &str, relation_label: &str) {
+    let frame = pty.expect_screen(&[schema], &[]);
+    mouse_accept(pty, &frame, schema);
+    let frame = pty.expect_screen(&[schema, "tables (1)"], &[]);
+    mouse_accept(pty, &frame, "tables (1)");
+    let frame = pty.expect_screen(&[relation_label], &[]);
+    mouse_click(pty, &frame, relation_label);
+    pty.send(b"\x1b[C"); // Right arrow expands the selected table.
+}
+
+fn choose_catalogue_command(pty: &mut Workbench, action: &str, row: &str) {
+    pty.send(b"\x10"); // Ctrl+P
+    pty.expect_screen(&[COMMANDS], &[]);
+    pty.send(action.as_bytes());
+    pty.expect_screen(&[COMMANDS, "1 match", row], &[]);
+    pty.send(b"\r");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::print_stderr)]
+async fn a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo() {
+    const SQL: &str = "-- quick_sql_fixture\n";
+    const RELATION: &str = "orders\r2026";
+    const COLUMN: &str = "\"line\r\nqty\"";
+    const VALUE: &str = "731204";
+    const ACTION: &str = "Insert SELECT ... LIMIT 100";
+    const ACTION_ROW: &str =
+        "Objects Insert SELECT ... LIMIT 100 preview SQL for the selected object";
+    const NO_QUERY: &str = "No query has run yet.";
+    const ORIGINAL_FRAME: [&str; 2] = [" 1 |-- quick_sql_fixture", "line 2, column 1,"];
+    const INSERTED_FRAME: [&str; 3] = ["LIMIT 100;", "[modified]", NO_QUERY];
+    let Some(target) = disposable_socket_target() else {
+        eprintln!(
+            "skipping catalogue quick SELECT PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
+
+    with_catalogue_table(
+        target,
+        RELATION,
+        |qualified| {
+            format!("CREATE TABLE {qualified} ({COLUMN} integer); INSERT INTO {qualified} VALUES ({VALUE});")
+        },
+        |root, schema, qualified, target| {
+            let draft = root.join("fixture.sql");
+            let snippets = root.join("config/snippets");
+            fs::write(&draft, SQL).unwrap();
+            let mut pty = workbench_on_socket(root, &draft, "ignatius_catalogue_bytes", target);
+            pty.expect_screen(&["Ctrl+R Run the buffer.", NO_QUERY], &["Connection failed"]);
+            let original = capture_sql_in_snippet(&mut pty, &snippets, 1, &ORIGINAL_FRAME);
+            assert_eq!(original.as_bytes(), SQL.as_bytes());
+
+            expand_catalogue_table(&mut pty, schema, r"orders\r2026");
+            let frame = pty.expect_screen(&[r"line\r\nqty"], &[]);
+            mouse_click(&mut pty, &frame, r"line\r\nqty");
+            choose_catalogue_command(&mut pty, ACTION, ACTION_ROW);
+            pty.expect_screen(&INSERTED_FRAME, &[COMMANDS, VALUE]);
+            let inserted = capture_sql_in_snippet(&mut pty, &snippets, 2, &INSERTED_FRAME);
+            let expected = format!("{SQL}SELECT {COLUMN}\nFROM {qualified}\nLIMIT 100;");
+            assert_eq!(inserted.as_bytes(), expected.as_bytes());
+            pty.expect_screen(&["line 5, column 11,", NO_QUERY], &[VALUE]);
+
+            pty.send(b"\x12"); // Ctrl+R explicitly executes the generated SELECT.
+            pty.expect_screen(&["1 row", VALUE], &[NO_QUERY]);
+
+            pty.send(b"\x1a"); // Ctrl+Z restores the original buffer and caret in one edit.
+            pty.expect_screen(&ORIGINAL_FRAME, &["LIMIT 100;"]);
+            let undone = capture_sql_in_snippet(&mut pty, &snippets, 3, &ORIGINAL_FRAME);
+            pty.quit();
+            assert_eq!(undone.as_bytes(), SQL.as_bytes());
+            assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
+        },
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::print_stderr)]
+async fn a_live_object_insert_prompts_only_for_writable_columns() {
+    const SQL: &str = "-- quick_insert_fixture\n";
+    const RELATION: &str = "automatic_cols";
+    const ACTION_ROW: &str =
+        "Objects Insert INSERT INTO ... VALUES template for the selected table";
+    const NO_QUERY: &str = "No query has run yet.";
+    const ORIGINAL_FRAME: [&str; 2] = [" 1 |-- quick_insert_fixture", "line 2, column 1,"];
+    const INSERTED_FRAME: [&str; 3] = ["VALUES (:", "[modified]", NO_QUERY];
+    let Some(target) = disposable_socket_target() else {
+        eprintln!(
+            "skipping object INSERT template PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
+
+    with_catalogue_table(
+        target,
+        RELATION,
+        |qualified| {
+            format!(
+                "CREATE TABLE {qualified} (id bigint GENERATED ALWAYS AS IDENTITY, \
+                 units integer NOT NULL, units_twice integer GENERATED ALWAYS AS (units * 2) STORED);"
+            )
+        },
+        |root, schema, qualified, target| {
+            let draft = root.join("fixture.sql");
+            let snippets = root.join("config/snippets");
+            fs::write(&draft, SQL).unwrap();
+            let mut pty = workbench_on_socket(root, &draft, "ignatius_catalogue_insert", target);
+            pty.expect_screen(&["Ctrl+R Run the buffer.", NO_QUERY], &["Connection failed"]);
+            pty.expect_screen(&ORIGINAL_FRAME, &["[modified]"]);
+            expand_catalogue_table(&mut pty, schema, RELATION);
+            pty.expect_screen(&["units_twice"], &[]);
+            choose_catalogue_command(&mut pty, "Insert INSERT INTO", ACTION_ROW);
+            pty.expect_screen(&INSERTED_FRAME, &[COMMANDS, "Parameter 1 of"]);
+            let inserted = capture_sql_in_snippet(&mut pty, &snippets, 1, &INSERTED_FRAME);
+            let expected = format!("{SQL}INSERT INTO {qualified} (\"units\")\nVALUES (:units);");
+            assert_eq!(inserted.as_bytes(), expected.as_bytes());
+
+            pty.send(b"\x12"); // Ctrl+R explicitly runs the staged INSERT.
+            pty.expect_screen(&["Parameter 1 of 1: :units"], &["Results  Completed"]);
+            pty.send(b"3\r");
+            pty.expect_screen(
+                &["Results  Completed", "1 row affected"],
+                &["Parameter 1 of", NO_QUERY, "Query error"],
+            );
+
+            pty.send(b"\x1a"); // One Ctrl+Z restores the draft and caret.
+            pty.expect_screen(&ORIGINAL_FRAME, &["VALUES (:"]);
+            let undone = capture_sql_in_snippet(&mut pty, &snippets, 2, &ORIGINAL_FRAME);
+            pty.quit();
+            assert_eq!(undone.as_bytes(), SQL.as_bytes());
+            assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
+        },
+    )
+    .await;
 }
 
 #[test]

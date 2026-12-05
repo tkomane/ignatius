@@ -15,3 +15,10 @@
    as object activation. Apply it to accepted palette entries within their
    existing 1 MiB bound. Check the generated name and one Undo through the
    PostgreSQL socket PTY.
+4. **Use catalogue generation rules for INSERT**:
+   Read `attgenerated` and `attidentity` from the same bound column lookup.
+   Preserve the generation fact through the Objects selection. Validate the
+   original column set before limiting INSERT names and parameters to columns
+   that accept explicit input. Keep all names for SELECT previews and column
+   lists. Verify mixed and default-only templates, named binding, and the
+   actual inserted values on disposable PostgreSQL.
