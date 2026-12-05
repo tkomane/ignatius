@@ -801,6 +801,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "a_live_statement_watch_polls_the_sql_before_its_directive -- --exact --nocapture",
         "a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo -- --exact --nocapture",
         "a_live_object_insert_prompts_only_for_writable_columns -- --exact --nocapture",
+        "a_live_wide_insert_template_explains_limit_before_staging -- --exact --nocapture",
         "Start the socket fixture",
         "pg_isready -h 127.0.0.1",
     ] {

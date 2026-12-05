@@ -22,3 +22,9 @@
    that accept explicit input. Keep all names for SELECT previews and column
    lists. Verify mixed and default-only templates, named binding, and the
    actual inserted values on disposable PostgreSQL.
+5. **Share Run's named-parameter limit**:
+   Count writable columns before the builder allocates parameters. Derive the
+   palette's unavailable reason from the same count and keep the action
+   searchable with Close and the filter. Direct bindings use the builder's
+   refusal before applying an editor edit. Verify the 64/65 boundary and
+   the complete count in the compact palette.

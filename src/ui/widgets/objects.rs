@@ -6,7 +6,7 @@ use crate::app::model::{Focus, Model};
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
-use crate::ui::layout::Presentation;
+use crate::ui::layout::{LayoutMode, Presentation, layout_mode, pane_geometry};
 use crate::ui::theme::{Theme, Token};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -568,6 +568,16 @@ fn push_highlighted_label(
     }
 }
 
+/// Compact Objects leaves the footer available for retained-data warnings.
+pub(super) fn compact_insert_template_notice(model: &Model) -> Option<&str> {
+    model.insert_template_notice.as_deref().filter(|_| {
+        let area = Rect::new(0, 0, model.size.0, model.size.1);
+        model.focus == Focus::Objects
+            && layout_mode(area) == LayoutMode::Compact
+            && pane_geometry(model, area).objects.is_some()
+    })
+}
+
 fn objects_title_line(
     model: &Model,
     presentation: &Presentation,
@@ -579,10 +589,13 @@ fn objects_title_line(
     let unicode = !presentation.glyphs.is_ascii();
     let pad = usize::from(presentation.spacing().title_padding) * 2;
     let leader_w = usize::from(focused) * 2;
-    let zoomed = model.splits.zoomed && focused;
-    let zoomed_w = if zoomed { 9 } else { 0 };
     let focused_w = if focused { 10 } else { 0 };
-    let avail = usize::from(area_width).saturating_sub(2 + pad + leader_w + zoomed_w + focused_w);
+    let title_budget = usize::from(area_width).saturating_sub(2 + pad + leader_w + focused_w);
+    let insert_notice = compact_insert_template_notice(model);
+    let zoomed = model.splits.zoomed
+        && focused
+        && insert_notice.is_none_or(|notice| display_width(notice) + 9 <= title_budget);
+    let avail = title_budget.saturating_sub(if zoomed { 9 } else { 0 });
 
     let mut spans = Vec::new();
     if zoomed {
@@ -596,7 +609,12 @@ fn objects_title_line(
     };
     let icon = presentation.icon(Icon::View);
 
-    if let Some(row) = model.tree.selected_row() {
+    if let Some(notice) = insert_notice {
+        spans.push(Span::styled(
+            truncate_to_width(notice, avail, unicode),
+            theme.style(Token::Warning),
+        ));
+    } else if let Some(row) = model.tree.selected_row() {
         let separator = if unicode { " \u{203a} " } else { " > " };
         let mut trail = Vec::new();
         for depth in 0..=row.depth {

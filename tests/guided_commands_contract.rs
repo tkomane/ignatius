@@ -672,36 +672,47 @@ fn workbench_on_socket(
     application: &str,
     target: &ignatius::connection::ConnectionTarget,
 ) -> Workbench {
+    workbench_on_socket_with_config(
+        root,
+        draft,
+        application,
+        target,
+        "[ui]\ncompletion = false\nreduced-motion = true\n",
+    )
+}
+
+fn workbench_on_socket_with_config(
+    root: &Path,
+    draft: &Path,
+    application: &str,
+    target: &ignatius::connection::ConnectionTarget,
+    config: &str,
+) -> Workbench {
     use ignatius::connection::Host;
     use secrecy::ExposeSecret;
 
     let Host::Socket(socket) = &target.host else {
         unreachable!()
     };
-    Workbench::start_with_environment(
-        root,
-        Some(draft),
-        "[ui]\ncompletion = false\nreduced-motion = true\n",
-        |command| {
-            // Resolve the configured disposable URI once, then pass the
-            // resulting socket fields through the same environment route as
-            // the existing live socket PTY checks. The URI never enters argv.
-            command
-                .current_dir(root)
-                .env(
-                    "CONNECTION_TARGET",
-                    format!("application_name={application}"),
-                )
-                .env("PGHOST", socket)
-                .env("PGPORT", target.port.to_string())
-                .env("PGDATABASE", &target.database)
-                .env("PGUSER", &target.user)
-                .env("PGSSLMODE", target.sslmode.as_str());
-            if let Some(password) = &target.password {
-                command.env("PGPASSWORD", password.expose_secret());
-            }
-        },
-    )
+    Workbench::start_with_environment(root, Some(draft), config, |command| {
+        // Resolve the configured disposable URI once, then pass the
+        // resulting socket fields through the same environment route as
+        // the existing live socket PTY checks. The URI never enters argv.
+        command
+            .current_dir(root)
+            .env(
+                "CONNECTION_TARGET",
+                format!("application_name={application}"),
+            )
+            .env("PGHOST", socket)
+            .env("PGPORT", target.port.to_string())
+            .env("PGDATABASE", &target.database)
+            .env("PGUSER", &target.user)
+            .env("PGSSLMODE", target.sslmode.as_str());
+        if let Some(password) = &target.password {
+            command.env("PGPASSWORD", password.expose_secret());
+        }
+    })
 }
 
 #[test]
@@ -3043,6 +3054,112 @@ async fn a_live_object_insert_prompts_only_for_writable_columns() {
             let undone = capture_sql_in_snippet(&mut pty, &snippets, 2, &ORIGINAL_FRAME);
             pty.quit();
             assert_eq!(undone.as_bytes(), SQL.as_bytes());
+            assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
+        },
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::print_stderr)]
+async fn a_live_wide_insert_template_explains_limit_before_staging() {
+    const CONFIG: &str = concat!(
+        "[ui]\ncompletion = false\nreduced-motion = true\n",
+        "[query]\nmax-buffered-rows = 1\n",
+        "[keys]\nobject-insert-template = \"f2\"\n"
+    );
+    const SQL: &str = "-- wide_insert_fixture\nSELECT generate_series(1, 2) AS prior_row;\n";
+    const RELATION: &str = "wide_65";
+    const COMPACT: (usize, usize) = (40, 8);
+    const PALETTE: &str = "Command palette";
+    const LIMIT: &str = "65 values, max 64";
+    const GUIDANCE: &str = "65 values, max 64. Column list.";
+    const ACTION_ROW: &str = "Objects Insert INSERT INTO";
+    const NO_QUERY: &str = "No query has run yet.";
+    const RETAINED: &str = "Limited sets: 1";
+    const ORIGINAL_FRAME: [&str; 2] = [" 1 |-- wide_insert_fixture", "line 3, column 1,"];
+    const REFUSAL_FRAME: [&str; 6] = [
+        PALETTE,
+        "1 match",
+        ACTION_ROW,
+        GUIDANCE,
+        "[Close]",
+        "Esc Close",
+    ];
+    let Some(target) = disposable_socket_target() else {
+        eprintln!(
+            "skipping wide INSERT template PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
+
+    with_catalogue_table(
+        target,
+        RELATION,
+        |qualified| {
+            let columns = (1..=65)
+                .map(|index| format!("v{index:02} integer"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("CREATE TABLE {qualified} ({columns});")
+        },
+        |root, schema, _, target| {
+            let draft = root.join("fixture.sql");
+            let snippets = root.join("config/snippets");
+            fs::write(&draft, SQL).unwrap();
+            let mut pty = workbench_on_socket_with_config(
+                root,
+                &draft,
+                "ignatius_wide_insert",
+                target,
+                CONFIG,
+            );
+            pty.expect_screen(
+                &["Ctrl+R Run the buffer.", NO_QUERY],
+                &["Connection failed"],
+            );
+            pty.expect_screen(&ORIGINAL_FRAME, &["[modified]"]);
+            pty.send(b"\x12"); // Retain a limited SELECT result before using Objects.
+            pty.expect_screen(&[RETAINED], &[NO_QUERY, "[modified]"]);
+            expand_catalogue_table(&mut pty, schema, RELATION);
+            pty.expect_screen(&["v01"], &[]);
+            pty.resize("40", "8");
+            pty.expect_screen_at(COMPACT, &[RELATION], &["Ctrl+R Run the buffer.", LIMIT]);
+
+            pty.send(b"\x1bOQ"); // F2, the configured Object INSERT shortcut.
+            pty.expect_screen_at(
+                COMPACT,
+                &[RELATION, LIMIT, RETAINED],
+                &[PALETTE, "[modified]"],
+            );
+
+            pty.send(b"\x10"); // Ctrl+P
+            pty.expect_screen_at(COMPACT, &[PALETTE], &[]);
+            pty.send(b"Insert INSERT INTO");
+            pty.expect_screen_at(COMPACT, &REFUSAL_FRAME, &["matches", "[Enter] Choose"]);
+
+            // An observed filter change acknowledges each attempted activation,
+            // so a stale frame cannot satisfy the no-action assertion.
+            pty.send(b"\rzz");
+            pty.expect_screen_at(COMPACT, &[PALETTE, "0 matches", "Esc Close"], &[]);
+            pty.send(b"\x7f\x7f");
+            let filtered =
+                pty.expect_screen_at(COMPACT, &REFUSAL_FRAME, &["matches", "[Enter] Choose"]);
+            mouse_accept(&mut pty, &filtered, ACTION_ROW);
+            pty.send(b"zz");
+            pty.expect_screen_at(COMPACT, &[PALETTE, "0 matches", "Esc Close"], &[]);
+            pty.send(b"\x7f\x7f");
+            let filtered =
+                pty.expect_screen_at(COMPACT, &REFUSAL_FRAME, &["matches", "[Enter] Choose"]);
+            mouse_click(&mut pty, &filtered, "[Close]");
+            pty.expect_screen_at(COMPACT, &[RELATION, RETAINED], &[PALETTE]);
+
+            pty.resize("120", "32");
+            pty.expect_screen(&ORIGINAL_FRAME, &[COMMANDS, "[modified]", "VALUES (:"]);
+            pty.expect_screen(&[RETAINED], &[NO_QUERY]);
+            let captured = capture_sql_in_snippet(&mut pty, &snippets, 1, &ORIGINAL_FRAME);
+            pty.quit();
+            assert_eq!(captured.as_bytes(), SQL.as_bytes());
             assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
         },
     )

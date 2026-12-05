@@ -8,6 +8,7 @@ use crate::app::message::{Action, Direction};
 use crate::app::model::{ConnectionState, Focus, Model};
 use crate::app::palette::Purpose;
 use crate::query::classify::{Impact, classify};
+use crate::query::object_sql::{self, ObjectSqlError};
 use crate::query::result::TransactionState;
 use crate::query::statements;
 
@@ -355,7 +356,7 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
                     close
                 }
             }
-            Purpose::Commands if palette.selected_psql_removal_is_unavailable() => vec![
+            Purpose::Commands if palette.selected_command_is_unavailable() => vec![
                 (Action::Move(Direction::Down), "Move"),
                 (Action::Dismiss, "Close"),
             ],
@@ -752,15 +753,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     })
         }
         Action::ObjectInsertTemplate => {
-            ctx.focus == Focus::Objects
-                && !model.phase.is_busy()
-                && model
-                    .tree
-                    .selected_object_with_columns()
-                    .is_some_and(|(obj, cols)| {
-                        crate::query::object_sql::is_insertable_relation(obj.kind)
-                            && !cols.is_empty()
-                    })
+            insert_template_availability(model).is_some_and(|available| available.is_ok())
         }
         Action::ObjectColumnList => {
             ctx.focus == Focus::Objects
@@ -821,6 +814,22 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::MoveBufferEnd
         | Action::MovePage(_) => false,
     }
+}
+
+/// The INSERT parameter limit for a selected table with loaded columns.
+pub(crate) fn insert_template_availability(model: &Model) -> Option<Result<(), ObjectSqlError>> {
+    if model.focus != Focus::Objects || model.phase.is_busy() {
+        return None;
+    }
+    let (object, columns) = model.tree.selected_object_with_columns()?;
+    if !object_sql::is_insertable_relation(object.kind) || columns.is_empty() {
+        return None;
+    }
+    // Keep the builder's raw catalogue limit ahead of the prompt limit.
+    if columns.len() > object_sql::MAX_OBJECT_SQL_COLUMNS {
+        return Some(Ok(()));
+    }
+    Some(object_sql::insert_template_parameter_count(&columns).map(|_| ()))
 }
 
 /// Explains why a currently unavailable action is not listed as immediately
@@ -979,6 +988,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "focus Objects on an expanded table".to_owned()
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
+            } else if let Some(Err(reason)) = insert_template_availability(model) {
+                format!("{reason}.")
             } else {
                 "select an insertable table with loaded columns".to_owned()
             }

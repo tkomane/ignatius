@@ -19382,6 +19382,128 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
 }
 
 #[test]
+fn wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal() {
+    use crate::app::discovery::{KeyChordSnapshot, action_is_available, action_prerequisite};
+    use crate::app::model::{FormatNotice, PasteNotice};
+    use crate::app::palette::PaletteCommand;
+    use crate::app::tree::{Node, NodeKind};
+    use crate::config::schema::KeySpec;
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    const REASON: &str = "65 values, max 64. Column list.";
+    const SHORT_REASON: &str = "65 values, max 64";
+    const SEARCH: &str = "Insert INSERT INTO";
+    let mut model = connected();
+    model.size = (40, 8);
+    model.focus = Focus::Objects;
+    model.editor = crate::app::editor::Editor::with_text("SELECT 'café';\r\n");
+    model.sync_active_buffer_from_editor();
+    let original = model.editor.clone();
+    let keys = BTreeMap::from([("object-insert-template".into(), KeySpec::One("f2".into()))]);
+    model.keymap_snapshot = crate::ui::keymap::Keymap::from_config(&keys)
+        .unwrap()
+        .snapshot();
+    model.keymap_snapshot.chords.push(KeyChordSnapshot {
+        action: Action::ObjectInsertTemplate,
+        key: 'j',
+        description: SEARCH.into(),
+    });
+
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".into(),
+        name: "wide_orders".into(),
+        readable: true,
+        detail: None,
+    }));
+    table.loaded = true;
+    table.children = (1..=65)
+        .map(|index| {
+            Node::new(NodeKind::Column(ColumnInfo {
+                name: format!("value_{index}"),
+                data_type: "bigint".into(),
+                nullable: true,
+                primary_key: false,
+                default: None,
+                requires_default_on_insert: false,
+            }))
+        })
+        .collect();
+    model.tree.roots = vec![table];
+
+    let action = Action::ObjectInsertTemplate;
+    assert!(!action_is_available(&model, &action));
+    assert_eq!(
+        action_prerequisite(&model, &action).as_deref(),
+        Some(REASON)
+    );
+    model.format_notice = Some(FormatNotice::Empty);
+    model.paste_notice = Some(PasteNotice::Refused);
+    assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+    assert_eq!(model.insert_template_notice.as_deref(), Some(SHORT_REASON));
+    assert_eq!(model.editor, original);
+    assert_eq!(model.buffers.active_editor(), &original);
+    assert!(model.format_notice.is_none() && model.paste_notice.is_none());
+    let (column, row) = find_region(&model, |region| region == Region::SidebarRow { index: 0 });
+    assert!(
+        update(
+            &mut model,
+            mouse_wheel(MouseKind::ScrollUp, column, row, false)
+        )
+        .is_empty()
+    );
+    assert!(model.insert_template_notice.is_none());
+
+    assert!(update(&mut model, Message::Action(Action::OpenPalette)).is_empty());
+    model.palette.as_mut().unwrap().query = SEARCH.into();
+    let matches = model.palette.as_ref().unwrap().matches();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(
+        matches[0].command,
+        PaletteCommand::UnavailableInsertTemplate(REASON.into())
+    );
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let (column, row) = find_region(&model, |region| region == Region::OverlayItem { index: 0 });
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    model.advance_mouse_clock(Duration::from_millis(150));
+    assert!(update(&mut model, mouse_down(column, row)).is_empty());
+    assert_eq!(model.palette.as_ref().unwrap().query, SEARCH);
+    let hints = crate::app::discovery::overlay_hint_actions(&model).unwrap();
+    assert!(hints.contains(&(Action::Dismiss, "Close")));
+    assert!(!hints.iter().any(|(action, _)| *action == Action::Activate));
+    assert_eq!(model.editor, original);
+
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    let last = model.tree.roots[0].children.pop().unwrap();
+    assert!(action_is_available(&model, &action));
+    assert!(update(&mut model, Message::Action(Action::OpenPalette)).is_empty());
+    model.palette.as_mut().unwrap().query = SEARCH.into();
+    assert_eq!(
+        model
+            .palette
+            .as_ref()
+            .unwrap()
+            .selected_entry()
+            .unwrap()
+            .command,
+        PaletteCommand::Run(action.clone())
+    );
+    model.tree.roots[0].children.push(last);
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.insert_template_notice.as_deref(), Some(SHORT_REASON));
+    assert_eq!(model.editor, original);
+
+    model.tree.roots[0].children.pop();
+    assert!(update(&mut model, Message::Action(action)).is_empty());
+    let template = crate::query::discover_parameters(model.editor.text()).unwrap();
+    assert_eq!(template.names().len(), 64);
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), original.text());
+    assert_eq!(model.editor.cursor(), original.cursor());
+    assert!(!model.editor.can_undo());
+}
+
+#[test]
 fn object_insert_template_distinguishes_missing_columns_from_known_defaults() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};

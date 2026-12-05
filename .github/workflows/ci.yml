@@ -389,6 +389,8 @@ jobs:
             a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo -- --exact --nocapture
           cargo test --locked --test guided_commands_contract \
             a_live_object_insert_prompts_only_for_writable_columns -- --exact --nocapture
+          cargo test --locked --test guided_commands_contract \
+            a_live_wide_insert_template_explains_limit_before_staging -- --exact --nocapture
       - name: Show socket fixture diagnostics after a failure
         if: failure()
         shell: bash

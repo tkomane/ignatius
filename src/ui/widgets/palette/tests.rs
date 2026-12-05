@@ -1547,6 +1547,45 @@ fn command_palette_explains_unavailable_psql_removal_and_restores_choose_on_navi
 }
 
 #[test]
+fn command_palette_explains_unavailable_insert_template_at_compact_and_wide_sizes() {
+    const REASON: &str = "65 values, max 64. Column list.";
+    let mut palette = Palette::over_commands(
+        vec![
+            PaletteEntry {
+                group: "Editor",
+                label: "Remove psql command".into(),
+                detail: String::new(),
+                command: PaletteCommand::UnavailablePsqlRemoval,
+            },
+            PaletteEntry {
+                group: "Objects",
+                label: "Insert template".into(),
+                detail: String::new(),
+                command: PaletteCommand::UnavailableInsertTemplate(REASON.into()),
+            },
+        ],
+        "Focus: Objects.",
+    );
+    palette.query = "insert".into();
+    assert!(palette.selected_command_is_unavailable());
+    let presentation = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        true,
+    );
+    for area in [Rect::new(0, 0, 40, 8), Rect::new(0, 0, 120, 32)] {
+        let mut buf = Buffer::empty(area);
+        render_palette(&palette, &presentation, area, &mut buf);
+        let text = buffer_to_string(&buf);
+        assert!(text.contains(REASON), "{text}");
+        assert!(text.contains("Insert template"), "{text}");
+        assert!(text.contains("> insert|"), "{text}");
+        assert!(text.contains("[Esc] Close"), "{text}");
+        assert!(!text.contains("[Enter] Choose"), "{text}");
+    }
+}
+
+#[test]
 fn saved_query_close_strip_uses_the_active_key_and_pointer_geometry() {
     use crate::app::model::Model;
     use crate::app::palette::Purpose;

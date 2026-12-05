@@ -4197,6 +4197,54 @@ fn retained_result_footer_survives_zoom_and_plan_without_losing_pending_notice_f
 }
 
 #[test]
+fn compact_objects_show_insert_limit_alongside_retained_result_warning() {
+    for density in [
+        crate::config::Density::Comfortable,
+        crate::config::Density::Compact,
+    ] {
+        let mut model = connected_model(Environment::Local);
+        model.size = (40, 8);
+        model.focus = Focus::Objects;
+        model.splits.zoomed = true;
+        model.insert_template_notice = Some("65 values, max 64".into());
+        model.retained_data_loss.limited_sets = 1;
+        let presentation =
+            presentation(ThemeChoice::Dark, false, GlyphTier::Ascii).with_density(density);
+        let text = render_to_string(&model, &Keymap::new(), &presentation, 40, 8);
+        assert!(
+            text.lines()
+                .any(|line| { line.contains("65 values, max 64") && line.contains("[focused]") }),
+            "{text}"
+        );
+        assert!(
+            text.lines().last().unwrap().contains("Limited sets: 1"),
+            "{text}"
+        );
+        assert_eq!(text.matches("65 values, max 64").count(), 1);
+    }
+}
+
+#[test]
+fn compact_insert_limit_uses_footer_when_a_query_error_owns_the_body() {
+    let mut model = connected_model(Environment::Local);
+    model.size = (40, 8);
+    model.focus = Focus::Objects;
+    model.insert_template_notice = Some("65 values, max 64".into());
+    model.error = Some(crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Query,
+        "synthetic query error",
+        "running a query",
+    ));
+    let presentation = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let text = render_to_string(&model, &Keymap::new(), &presentation, 40, 8);
+    assert!(text.contains("synthetic query error"), "{text}");
+    assert!(
+        text.lines().last().unwrap().contains("65 values, max 64"),
+        "{text}"
+    );
+}
+
+#[test]
 fn retention_edge_unavailable_large_counts_are_whole_or_deferred_at_40x8() {
     use crate::query::result::NoticeCount;
     for density in [
