@@ -19273,11 +19273,15 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
 
+    const PREFIX: &str = "SELECT 'café';\r\n";
+    const SUFFIX: &str = "\nSELECT '終';\r\n";
+    const DISPLAYED_OBJECT: &str = r#""Sales"."Order\rB\r\n""Items""#;
+    let original = format!("{PREFIX}{SUFFIX}");
     let mut model = connected();
     let mut table = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::Table,
         schema: "Sales".to_owned(),
-        name: "Order Items".to_owned(),
+        name: "Order\rB\r\n\"Items".to_owned(),
         readable: true,
         detail: None,
     }));
@@ -19292,7 +19296,7 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
             default: None,
         })),
         Node::new(NodeKind::Column(ColumnInfo {
-            name: "unit price".to_owned(),
+            name: "unit\rper\r\n\"price".to_owned(),
             data_type: "numeric".to_owned(),
             nullable: false,
             primary_key: false,
@@ -19301,45 +19305,219 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
     ];
     model.tree.roots = vec![table];
 
-    // Preview SELECT
-    model.focus = Focus::Objects;
-    model.tree.selected = 0;
-    model.editor.set_text("");
-    assert!(update(&mut model, Message::Action(Action::ObjectSelectPreview)).is_empty());
-    assert_eq!(model.focus, Focus::Editor);
-    assert_eq!(
-        model.editor.text(),
-        "SELECT \"id\", \"unit price\"\nFROM \"Sales\".\"Order Items\"\nLIMIT 100;"
+    let other_tab = model.buffers.active_buffer().clone();
+    model.buffers.new_buffer(None, Some(original.clone()));
+    model.sync_editor_from_active_buffer();
+    model.editor.set_cursor(PREFIX.len());
+    model.sync_active_buffer_from_editor();
+    let active_id = model.buffers.active_buffer().id;
+
+    for (action, selected, label, sql) in [
+        (
+            Action::ObjectSelectPreview,
+            0,
+            "SELECT preview",
+            concat!(
+                "SELECT \"id\", \"unit\rper\r\n\"\"price\"\n",
+                "FROM \"Sales\".\"Order\rB\r\n\"\"Items\"\nLIMIT 100;"
+            ),
+        ),
+        (
+            Action::ObjectCountRows,
+            0,
+            "SELECT count(*)",
+            "SELECT count(*) AS row_count\nFROM \"Sales\".\"Order\rB\r\n\"\"Items\";",
+        ),
+        (
+            Action::ObjectInsertTemplate,
+            2,
+            "INSERT template",
+            concat!(
+                "INSERT INTO \"Sales\".\"Order\rB\r\n\"\"Items\" (\"id\", \"unit\rper\r\n\"\"price\")\n",
+                "VALUES (:id, :unit_per___price);"
+            ),
+        ),
+        (
+            Action::ObjectColumnList,
+            2,
+            "column list",
+            "\"id\", \"unit\rper\r\n\"\"price\"",
+        ),
+    ] {
+        model.focus = Focus::Objects;
+        model.tree.selected = selected;
+        let revision = model.editor.revision();
+
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.phase, QueryPhase::Idle);
+        assert_eq!(model.focus, Focus::Editor);
+        assert_eq!(
+            model.editor.text(),
+            format!("{PREFIX}{sql}{SUFFIX}"),
+            "{label}"
+        );
+        assert_eq!(model.editor.cursor(), PREFIX.len() + sql.len());
+        assert_eq!(model.editor.revision(), revision + 1);
+        assert!(model.editor.is_modified());
+        let notice =
+            format!("Inserted {label} for {DISPLAYED_OBJECT} into SQL editor (not executed).");
+        assert_eq!(model.buffer_notice.as_deref(), Some(notice.as_str()));
+        assert_eq!(model.buffers.count(), 2);
+        assert_eq!(model.buffers.active_buffer().id, active_id);
+        assert_eq!(model.buffers.active_editor(), &model.editor);
+        assert_eq!(model.buffers.buffers[0], other_tab);
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert_eq!(model.editor.text(), original);
+        assert_eq!(model.editor.cursor(), PREFIX.len());
+        assert!(!model.editor.can_undo());
+        assert_eq!(model.buffers.active_buffer().id, active_id);
+        assert_eq!(model.buffers.active_editor(), &model.editor);
+        assert_eq!(model.buffers.buffers[0], other_tab);
+    }
+}
+
+#[test]
+fn catalogue_and_history_palette_entries_insert_exact_bytes_at_the_caret() {
+    use crate::app::palette::PaletteCommand;
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{Dependencies, ObjectKind, ObjectSummary};
+
+    const QUALIFIED: &str = "\"public\".\"t056catalogue\rname\r\n\"\"part\"";
+    const HISTORY: &str = "SELECT 'left\rright', $$top\r\nbottom$$";
+    const PREFIX: &str = "SELECT 'café';\r\n";
+    const SUFFIX: &str = "\nSELECT 2;";
+    let related = ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".to_owned(),
+        name: "t056catalogue\rname\r\n\"part".to_owned(),
+        readable: true,
+        detail: None,
+    };
+
+    let mut objects = connected();
+    objects.tree.roots = vec![Node::new(NodeKind::Object(related.clone()))];
+    assert!(update(&mut objects, Message::Action(Action::OpenPalette)).is_empty());
+    for ch in "t056catalogue".chars() {
+        assert!(update(&mut objects, Message::Action(Action::Insert(ch))).is_empty());
+    }
+
+    let mut dependencies = with_selected_table();
+    let effects = update(&mut dependencies, Message::Action(Action::ShowDependencies));
+    let [Effect::LoadDependencies { request, .. }] = effects.as_slice() else {
+        panic!("expected one dependency lookup, got {effects:?}");
+    };
+    assert!(
+        update(
+            &mut dependencies,
+            Message::DependenciesLoaded {
+                request: *request,
+                result: Box::new(Ok(Dependencies {
+                    depends_on: vec![related],
+                    ..Dependencies::default()
+                })),
+            }
+        )
+        .is_empty()
     );
 
-    // Undo clears the inserted template in one step.
-    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
-    assert_eq!(model.editor.text(), "");
-
-    // SELECT count(*)
-    model.focus = Focus::Objects;
-    assert!(update(&mut model, Message::Action(Action::ObjectCountRows)).is_empty());
-    assert_eq!(model.focus, Focus::Editor);
-    assert_eq!(
-        model.editor.text(),
-        "SELECT count(*) AS row_count\nFROM \"Sales\".\"Order Items\";"
+    let mut history = connected();
+    assert!(
+        update(
+            &mut history,
+            Message::HistoryLoaded(vec![
+                history_entry("SELECT synthetic_password_marker"),
+                history_entry(HISTORY),
+            ])
+        )
+        .is_empty()
     );
+    assert!(update(&mut history, Message::Action(Action::OpenHistory)).is_empty());
 
-    // Selecting a child column row still resolves the parent relation for INSERT and columns.
-    model.editor.set_text("");
-    model.focus = Focus::Objects;
-    model.tree.selected = 1;
-    assert!(update(&mut model, Message::Action(Action::ObjectInsertTemplate)).is_empty());
-    assert_eq!(
-        model.editor.text(),
-        "INSERT INTO \"Sales\".\"Order Items\" (\"id\", \"unit price\")\nVALUES (:id, :unit_price);"
-    );
+    let original = format!("{PREFIX}{SUFFIX}");
+    for (mut model, purpose, sql) in [
+        (objects, Purpose::Commands, QUALIFIED),
+        (dependencies, Purpose::Dependencies, QUALIFIED),
+        (history, Purpose::History, HISTORY),
+    ] {
+        let palette = model.palette.as_ref().expect("palette opened");
+        assert_eq!(palette.purpose, purpose);
+        assert_eq!(
+            palette
+                .selected_entry()
+                .expect("selected insertion")
+                .command,
+            PaletteCommand::Insert(sql.to_owned())
+        );
+        model.editor = crate::app::editor::Editor::with_text(&original);
+        model.editor.set_cursor(PREFIX.len());
+        model.sync_active_buffer_from_editor();
 
-    model.editor.set_text("SELECT ");
-    model.editor.move_buffer_end();
-    model.focus = Focus::Objects;
-    assert!(update(&mut model, Message::Action(Action::ObjectColumnList)).is_empty());
-    assert_eq!(model.editor.text(), "SELECT \"id\", \"unit price\"");
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.palette.is_none());
+        assert_eq!(model.focus, Focus::Editor);
+        assert_eq!(
+            model.editor.text(),
+            format!("{PREFIX}{sql}{SUFFIX}"),
+            "{purpose:?}"
+        );
+        assert_eq!(model.editor.cursor(), PREFIX.len() + sql.len());
+        assert_eq!(model.buffers.active_editor(), &model.editor);
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert_eq!(model.editor.text(), original);
+        assert_eq!(model.editor.cursor(), PREFIX.len());
+        assert!(!model.editor.can_undo());
+        assert_eq!(model.buffers.active_editor(), &model.editor);
+    }
+}
+
+#[test]
+fn palette_insert_applies_the_raw_byte_limit_without_normalizing_sql() {
+    use crate::app::editor::PASTE_LIMIT_BYTES;
+    use crate::app::palette::{Palette, PaletteCommand, PaletteEntry};
+
+    const PREFIX: &str = "SEL";
+    const SUFFIX: &str = "ECT 1;\r\nSELECT 2;";
+    let draft = format!("{PREFIX}{SUFFIX}");
+    for (payload, accepted) in [
+        (String::new(), false),
+        (format!("{}\r\n", "x".repeat(PASTE_LIMIT_BYTES - 2)), true),
+        (format!("{}\r\n", "x".repeat(PASTE_LIMIT_BYTES - 1)), false),
+    ] {
+        let expected = accepted.then(|| format!("{PREFIX}{payload}{SUFFIX}"));
+        let mut model = connected();
+        model.editor = crate::app::editor::Editor::with_text(&draft);
+        model.editor.set_cursor(PREFIX.len());
+        model.sync_active_buffer_from_editor();
+        let original = model.editor.clone();
+        model.palette = Some(Palette::over_commands(
+            vec![PaletteEntry {
+                label: "Insert SQL".to_owned(),
+                detail: String::new(),
+                group: "History",
+                command: PaletteCommand::Insert(payload),
+            }],
+            "Focus: Editor.",
+        ));
+
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        if let Some(expected) = expected {
+            assert!(
+                model.editor.text() == expected,
+                "SQL bytes changed at the limit"
+            );
+            assert_eq!(model.editor.cursor(), PREFIX.len() + PASTE_LIMIT_BYTES);
+            assert_eq!(model.buffers.active_editor(), &model.editor);
+            assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+            assert_eq!(model.editor.text(), draft);
+            assert_eq!(model.editor.cursor(), PREFIX.len());
+            assert!(!model.editor.can_undo());
+        } else {
+            assert_eq!(model.editor, original);
+        }
+        assert_eq!(model.buffers.active_editor(), &model.editor);
+    }
 }
 
 #[test]

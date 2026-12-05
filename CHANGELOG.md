@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Preserve quoted catalogue names exactly when inserting quick SQL or a
+  palette selection. A carriage return inside a name stays part of that name.
 - Run Statement on a trailing `\watch` polls the SQL immediately before it.
   Run Buffer watches the full SQL prefix.
 - Explain when a PROD watch needs a read query before opening a review

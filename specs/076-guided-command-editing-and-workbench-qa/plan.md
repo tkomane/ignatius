@@ -327,3 +327,7 @@
     preceding statement's original source span for the initial execution.
     Reject a misplaced directive before it can reach retained SQL. Prove
     the selection and the second iteration through the socket PTY.
+15. Splice quick SQL and accepted palette text exactly at the editor caret.
+    Keep the builder and palette byte bounds and existing Undo behaviour.
+    Verify each generator and real palette producers in the reducer. Capture
+    a generated SELECT and its Undo through an owned PostgreSQL socket PTY.

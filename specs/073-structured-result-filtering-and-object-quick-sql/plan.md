@@ -11,3 +11,7 @@
    All four builders validate non-empty identifiers, reject NUL bytes, cap column lists at `MAX_OBJECT_SQL_COLUMNS = 200` and total SQL at `MAX_OBJECT_SQL_BYTES = 1 MiB`, and quote every identifier via `crate::query::identifiers::quote_identifier`. Parameter names for `INSERT INTO ... VALUES (:param, ...)` sanitize non-identifier characters and deduplicate collisions with numeric suffixes (`_2`, `_3`, ...).
 3. **Zero-Execution Editor Integration**:
    All four object actions mutate the active editor buffer through `edit_editor(...)` (recording 1 undo step, syncing `BufferManager`, and retiring stale error markers) and move focus to `Focus::Editor` without emitting any database effect.
+   Splice the builder output exactly at the caret using the same literal edit
+   as object activation. Apply it to accepted palette entries within their
+   existing 1 MiB bound. Check the generated name and one Undo through the
+   PostgreSQL socket PTY.

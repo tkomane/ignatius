@@ -954,6 +954,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   undo step without executing SQL (`DEFAULT_PREVIEW_LIMIT = 100`, capped at
   `200` columns `MAX_OBJECT_SQL_COLUMNS` and `1 MiB` `MAX_OBJECT_SQL_BYTES`,
   rejecting empty identifiers and embedded NUL bytes).
+  Generated SQL preserves exact identifier bytes, including CR and CRLF.
+  Object, dependency and filtered History palette entries insert their SQL
+  text exactly. Terminal paste converts CR and CRLF to LF.
 
 ## Local history search, statistics and export
 

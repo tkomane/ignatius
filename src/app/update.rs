@@ -6618,10 +6618,7 @@ fn snippet_library_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 if snippet.sql.is_empty() {
                     state.status_message = Some("Snippet has no text".to_owned());
                 } else {
-                    edit_editor(model, |editor| {
-                        let caret = editor.cursor();
-                        editor.replace_range(caret..caret, &snippet.sql);
-                    });
+                    edit_editor(model, |editor| editor.insert_literal(&snippet.sql));
                     model.focus = Focus::Editor;
                     return Vec::new();
                 }
@@ -8384,21 +8381,12 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         }
     };
 
-    let mut inserted = false;
-    edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
-    });
-    if inserted {
-        model.focus = Focus::Editor;
-        let obj_display = crate::query::value::sanitize_for_display(&object.qualified_sql());
-        model.buffer_notice = Some(format!(
-            "Inserted {label} for {obj_display} into SQL editor (not executed)."
-        ));
-    } else {
-        model.buffer_notice = Some(format!(
-            "Cannot insert {label}: generated SQL exceeds editor paste limit."
-        ));
-    }
+    edit_editor(model, |editor| editor.insert_literal(&sql));
+    model.focus = Focus::Editor;
+    let obj_display = crate::query::value::sanitize_for_display(&object.qualified_sql());
+    model.buffer_notice = Some(format!(
+        "Inserted {label} for {obj_display} into SQL editor (not executed)."
+    ));
     Vec::new()
 }
 
@@ -10003,10 +9991,12 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(PaletteCommand::KeepSavedQuery | PaletteCommand::UnavailablePsqlRemoval) => {
                     Vec::new()
                 }
-                Some(crate::app::palette::PaletteCommand::Insert(text)) => {
+                Some(PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);
                     edit_editor(model, |editor| {
-                        let _ = editor.insert_paste(&text);
+                        if text.len() <= crate::app::editor::PASTE_LIMIT_BYTES {
+                            editor.insert_literal(&text);
+                        }
                     });
                     Vec::new()
                 }
@@ -10336,10 +10326,7 @@ fn objects_action(model: &mut Model, action: &Action) -> Option<Vec<Effect>> {
             match insertable {
                 Some(name) => {
                     model.focus = Focus::Editor;
-                    let caret = model.editor.cursor();
-                    edit_editor(model, |editor| {
-                        editor.replace_range(caret..caret, &name);
-                    });
+                    edit_editor(model, |editor| editor.insert_literal(&name));
                     Some(Vec::new())
                 }
                 None => Some(expand_selected(model)),

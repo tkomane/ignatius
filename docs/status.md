@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Preserve exact catalogue SQL in the editor (`076` T056) - 5 December 2026
+
+- Quick SELECT previously converted a literal CR in a relation name and
+  CRLF in a column name to LF. The captured SQL referred to a different
+  relation and PostgreSQL rejected it. All four quick SQL generators and
+  the Objects, Dependencies and filtered History palette entries now splice
+  their SQL bytes at the caret as one edit.
+- All 39 focused checks passed. They cover mixed line endings, doubled
+  identifier quotes, active-tab and caret identity, ordinary paste and the
+  palette's raw 1 MiB boundary. One Undo restores the draft and caret.
+- An owned macOS 27.2.1 arm64 PTY with PostgreSQL 18.7 captured the exact
+  generated SQL from a selected column. The editor stayed local until
+  Ctrl+R returned the seeded row. Undo restored the exact draft, and
+  exit restored terminal modes and preserved the fixture file. The same
+  contract runs in the hosted Linux socket job.
+- The full locked verifier passed 2,935 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence.
+
 ## Run the watch selected in the editor (`076` T055) - 5 December 2026
 
 - An owned PTY ran `SELECT 731`, then placed the caret on `\watch` below

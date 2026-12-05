@@ -748,6 +748,9 @@ single undoable edit without executing anything against PostgreSQL:
 - `object-column-list` inserts `"col1", "col2", ...` for an object whose columns
   are loaded.
 
+Quick SQL and catalogue palette selections preserve the exact quoted identifier
+bytes at the caret. Embedded CR and CRLF stay inside their quoted name.
+
 With the editor focused, `Ctrl+K l` asks PostgreSQL for a structured estimated
 plan for the statement under the cursor. `Ctrl+K a` opens a confirmation before
 `EXPLAIN ANALYZE` executes that statement. The plan is read in the Results pane;
