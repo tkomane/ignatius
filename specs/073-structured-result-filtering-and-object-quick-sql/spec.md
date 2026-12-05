@@ -49,6 +49,9 @@ With an object selected in the Objects tree:
 
 - **FR-003**: Implement `src/query/object_sql.rs` (`DEFAULT_PREVIEW_LIMIT = 100`, `MAX_OBJECT_SQL_COLUMNS = 200`, `MAX_OBJECT_SQL_BYTES = 1 MiB`, `build_select_preview_sql`, `build_count_sql`, `build_insert_template_sql`, `build_column_list_sql`) and sidecar `src/query/object_sql/tests.rs`.
 - **FR-004**: Wire `Action::ObjectSelectPreview` (`"object-select-preview"`), `Action::ObjectCountRows` (`"object-count-rows"`), `Action::ObjectInsertTemplate` (`"object-insert-template"`), and `Action::ObjectColumnList` (`"object-column-list"`) across `Action`, `CONFIGURABLE`, `discovery.rs`, `update.rs`, and `docs/design/keymap.md`.
+- **FR-005**: Insert generated quick SQL and catalogue palette entries at the
+  active caret without changing bytes inside a quoted identifier. One Undo
+  restores the source and caret. Terminal paste normalizes line endings.
 
 ## Non-Functional Requirements
 

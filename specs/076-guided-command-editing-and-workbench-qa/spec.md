@@ -252,6 +252,8 @@
   participate in a swap. If a move would join a literal CR to an LF-only
   separator, explain the conflict and keep the draft and caret in place.
 - Insert an activated catalogue name at the caret as one undoable edit.
+  Apply the same literal insertion to quick SQL and palette choices so CR
+  and CRLF inside a quoted identifier survive as part of the name.
   Keep the exact quoted name, including any literal CR before a line break.
 - In Save and psql argument fields, move by grapheme with Left and Right,
   reach the ends with Home and End, and delete on either side of the caret.

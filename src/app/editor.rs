@@ -298,6 +298,11 @@ impl Editor {
         self.after_edit();
     }
 
+    /// Inserts application-provided text unchanged as one undoable edit.
+    pub(super) fn insert_literal(&mut self, text: &str) {
+        self.replace_range(self.cursor..self.cursor, text);
+    }
+
     /// Finds non-overlapping UTF-8-safe literal matches of `needle` in the
     /// buffer, capped at [`MAX_FIND_MATCHES`]. Returns `(matches, capped)`.
     #[must_use]

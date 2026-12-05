@@ -639,10 +639,9 @@ fn a_named_parameter_draft_offers_only_standalone_watch_in_prepare() {
     );
 }
 
-fn open_workbench_on_socket(root: &Path, draft: &Path, application: &str) -> Option<Workbench> {
+fn disposable_socket_target() -> Option<ignatius::connection::ConnectionTarget> {
     use ignatius::config::Config;
     use ignatius::connection::{ConnectionArgs, EnvSnapshot, Host, resolve};
-    use secrecy::ExposeSecret;
 
     let uri = std::env::var("IGNATIUS_TEST_PG_SOCKET_URI")
         .ok()
@@ -659,11 +658,27 @@ fn open_workbench_on_socket(root: &Path, draft: &Path, application: &str) -> Opt
             && target.endpoints.len() == 1,
         "fixture must name exactly one absolute Unix socket"
     );
+    Some(target)
+}
+
+fn open_workbench_on_socket(root: &Path, draft: &Path, application: &str) -> Option<Workbench> {
+    let target = disposable_socket_target()?;
+    Some(workbench_on_socket(root, draft, application, &target))
+}
+
+fn workbench_on_socket(
+    root: &Path,
+    draft: &Path,
+    application: &str,
+    target: &ignatius::connection::ConnectionTarget,
+) -> Workbench {
+    use ignatius::connection::Host;
+    use secrecy::ExposeSecret;
 
     let Host::Socket(socket) = &target.host else {
         unreachable!()
     };
-    Some(Workbench::start_with_environment(
+    Workbench::start_with_environment(
         root,
         Some(draft),
         "[ui]\ncompletion = false\nreduced-motion = true\n",
@@ -686,7 +701,7 @@ fn open_workbench_on_socket(root: &Path, draft: &Path, application: &str) -> Opt
                 command.env("PGPASSWORD", password.expose_secret());
             }
         },
-    ))
+    )
 }
 
 #[test]
@@ -2838,6 +2853,122 @@ fn capture_sql_in_snippet(
         .expect("snippet header")
         .1
         .to_owned()
+}
+
+async fn execute_catalogue_fixture(session: &ignatius::postgres::session::Session, sql: &str) {
+    use ignatius::query::result::{ExecutionStatus, JobId};
+
+    let execution = tokio::time::timeout(STEP_LIMIT, session.execute(sql, 1, JobId(1)))
+        .await
+        .expect("catalogue fixture SQL timed out");
+    assert_eq!(
+        execution.status,
+        ExecutionStatus::Succeeded,
+        "catalogue fixture SQL failed: {:?}",
+        execution.error
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::print_stderr)]
+async fn a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo() {
+    use ignatius::postgres::session;
+    use ignatius::query::quote_identifier;
+
+    const SQL: &str = "-- quick_sql_fixture\n";
+    const RELATION: &str = "\"orders\r2026\"";
+    const COLUMN: &str = "\"line\r\nqty\"";
+    const VALUE: &str = "731204";
+    const ACTION: &str = "Insert SELECT ... LIMIT 100";
+    const ACTION_ROW: &str =
+        "Objects Insert SELECT ... LIMIT 100 preview SQL for the selected object";
+    const NO_QUERY: &str = "No query has run yet.";
+    const ORIGINAL_FRAME: [&str; 2] = [" 1 |-- quick_sql_fixture", "line 2, column 1,"];
+    const INSERTED_FRAME: [&str; 3] = ["LIMIT 100;", "[modified]", NO_QUERY];
+    let Some(mut target) = disposable_socket_target() else {
+        eprintln!(
+            "skipping catalogue quick SELECT PTY: set IGNATIUS_TEST_PG_SOCKET_URI to a disposable PostgreSQL Unix-socket fixture"
+        );
+        return;
+    };
+
+    let root = tempfile::Builder::new()
+        .prefix("qa_bytes_")
+        .rand_bytes(12)
+        .tempdir()
+        .unwrap();
+    let schema = root.path().file_name().unwrap().to_str().unwrap();
+    let quoted_schema = quote_identifier(schema);
+    let qualified = format!("{quoted_schema}.{RELATION}");
+    let draft = root.path().join("fixture.sql");
+    let snippets = root.path().join("config/snippets");
+    fs::write(&draft, SQL).unwrap();
+
+    target.statement_timeout = Some(Duration::from_secs(4));
+    let fixture = tokio::time::timeout(STEP_LIMIT, session::connect(&target, Duration::ZERO))
+        .await
+        .expect("catalogue fixture connection timed out")
+        .unwrap_or_else(|_| panic!("catalogue fixture could not connect to the disposable socket"));
+    // Commit the regular table before loading it from the Object Tree's separate connection.
+    execute_catalogue_fixture(
+        &fixture,
+        &format!(
+            "BEGIN; CREATE SCHEMA {quoted_schema}; \
+             CREATE TABLE {qualified} ({COLUMN} integer); \
+             INSERT INTO {qualified} VALUES ({VALUE}); COMMIT;"
+        ),
+    )
+    .await;
+
+    // Drop the committed fixture even when a PTY assertion panics.
+    let result = std::panic::catch_unwind(|| {
+        let mut pty = workbench_on_socket(root.path(), &draft, "ignatius_catalogue_bytes", &target);
+        pty.expect_screen(
+            &["Ctrl+R Run the buffer.", NO_QUERY],
+            &["Connection failed"],
+        );
+        let original = capture_sql_in_snippet(&mut pty, &snippets, 1, &ORIGINAL_FRAME);
+        assert_eq!(original.as_bytes(), SQL.as_bytes());
+
+        let frame = pty.expect_screen(&[schema], &[]);
+        mouse_accept(&mut pty, &frame, schema);
+        let frame = pty.expect_screen(&[schema, "tables (1)"], &[]);
+        mouse_accept(&mut pty, &frame, "tables (1)");
+        let frame = pty.expect_screen(&[r"orders\r2026"], &[]);
+        mouse_click(&mut pty, &frame, r"orders\r2026");
+        pty.send(b"\x1b[C"); // Right arrow expands the selected table.
+        let frame = pty.expect_screen(&[r"line\r\nqty"], &[]);
+        mouse_click(&mut pty, &frame, r"line\r\nqty");
+
+        pty.send(b"\x10"); // Ctrl+P
+        pty.expect_screen(&[COMMANDS], &[]);
+        pty.send(ACTION.as_bytes());
+        pty.expect_screen(&[COMMANDS, "1 match", ACTION_ROW], &[]);
+        pty.send(b"\r");
+        pty.expect_screen(&INSERTED_FRAME, &[COMMANDS, VALUE]);
+        let inserted = capture_sql_in_snippet(&mut pty, &snippets, 2, &INSERTED_FRAME);
+        let expected = format!("{SQL}SELECT {COLUMN}\nFROM {qualified}\nLIMIT 100;");
+        assert_eq!(inserted.as_bytes(), expected.as_bytes());
+        pty.expect_screen(&["line 5, column 11,", NO_QUERY], &[VALUE]);
+
+        pty.send(b"\x12"); // Ctrl+R explicitly executes the generated SELECT.
+        pty.expect_screen(&["1 row", VALUE], &[NO_QUERY]);
+
+        pty.send(b"\x1a"); // Ctrl+Z restores the original buffer and caret in one edit.
+        pty.expect_screen(&ORIGINAL_FRAME, &["LIMIT 100;"]);
+        let undone = capture_sql_in_snippet(&mut pty, &snippets, 3, &ORIGINAL_FRAME);
+        pty.quit();
+        assert_eq!(undone.as_bytes(), SQL.as_bytes());
+        assert_eq!(fs::read(&draft).unwrap(), SQL.as_bytes());
+    });
+    execute_catalogue_fixture(
+        &fixture,
+        &format!("BEGIN; DROP TABLE {qualified}; DROP SCHEMA {quoted_schema}; COMMIT;"),
+    )
+    .await;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[test]
