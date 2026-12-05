@@ -2879,11 +2879,13 @@ impl LintFindingsState {
 }
 
 /// What a typed name is for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamePurpose {
     /// Saving the buffer as a query.
-    #[default]
-    SaveQuery,
+    SaveQuery {
+        /// Editor tab and revision reviewed when the name prompt opened.
+        source: SubmissionSource,
+    },
     /// Writing the rows on screen to a file.
     ExportRows,
     /// Renaming an editor buffer tab for this session.
@@ -2968,7 +2970,7 @@ impl ExportFormat {
 }
 
 /// A single-field prompt that shows its value as the user edits it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamePrompt {
     /// What has been typed so far.
     pub typed: String,
@@ -3019,11 +3021,11 @@ impl NamePrompt {
 
     /// Opens a prompt for the name of a saved query.
     #[must_use]
-    pub fn for_query(suggestion: impl Into<String>) -> Self {
+    pub fn for_query(suggestion: impl Into<String>, source: SubmissionSource) -> Self {
         Self {
             typed: suggestion.into(),
             subject: "Save the buffer as".to_owned(),
-            purpose: NamePurpose::SaveQuery,
+            purpose: NamePurpose::SaveQuery { source },
             note: "It is saved as an ordinary .sql file you can open in anything.".to_owned(),
             export_format: None,
         }

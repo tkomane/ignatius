@@ -208,7 +208,7 @@ fn density_overlay_models() -> Vec<(&'static str, Model)> {
     m.parameter_prompt = Some(p);
     cases.push(("parameter", m));
     let mut m = base.clone();
-    m.name_prompt = Some(NamePrompt::for_query("demo"));
+    m.name_prompt = Some(NamePrompt::for_query("demo", m.editor_submission(None)));
     cases.push(("name", m));
     let mut m = base.clone();
     m.pending_run = Some(PendingRun {
@@ -1855,7 +1855,10 @@ fn a_long_definition_scrolls_and_says_where_it_is() {
 #[test]
 fn the_save_prompt_shows_the_name_and_says_what_the_file_will_be() {
     let mut model = connected_model(Environment::Local);
-    model.name_prompt = Some(crate::app::model::NamePrompt::for_query("monthly-revenue"));
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_query(
+        "monthly-revenue",
+        model.editor_submission(None),
+    ));
     let text = render_to_string(&model, &Keymap::new(), &rich(), 100, 30);
     assert!(text.contains("monthly-revenue"), "{text}");
     assert!(text.contains("[Enter] Save"), "{text}");

@@ -2455,6 +2455,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     .saved_query_name
                     .clone()
                     .unwrap_or_default(),
+                model.editor_submission(None),
             ));
             Vec::new()
         }
@@ -7649,11 +7650,15 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let export_format = prompt.export_format;
             model.name_prompt = None;
             match purpose {
-                crate::app::model::NamePurpose::SaveQuery => {
+                crate::app::model::NamePurpose::SaveQuery { source } => {
+                    if model.editor_submission(None) != source {
+                        model.buffer_notice = Some("Reopen Save query. Editor changed.".to_owned());
+                        return Vec::new();
+                    }
                     vec![Effect::SaveQuery {
                         name,
                         sql: model.editor.text().to_owned(),
-                        source: model.editor_submission(None),
+                        source,
                     }]
                 }
                 crate::app::model::NamePurpose::ExportRows => {

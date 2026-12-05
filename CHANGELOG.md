@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Bind Save to the reviewed tab and revision. A late Open that changes the
+  editor asks for a fresh Save confirmation.
 - Add guided editing for catalogue patterns, display toggles and watch
   intervals. Apply makes one undoable draft edit.
 - Keep Run available in the command palette for local psql commands while

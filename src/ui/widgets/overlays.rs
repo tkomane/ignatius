@@ -87,7 +87,7 @@ pub(crate) fn render_name_prompt(
     let width = box_area.width.saturating_sub(2);
     let height = box_area.height.saturating_sub(2);
     let (title, input_label, accept_label) = match prompt.purpose {
-        NamePurpose::SaveQuery | NamePurpose::ExportRows => ("Save", "Name: ", "Save"),
+        NamePurpose::SaveQuery { .. } | NamePurpose::ExportRows => ("Save", "Name: ", "Save"),
         NamePurpose::RenameBuffer => ("Rename buffer", "Name: ", "Apply"),
         NamePurpose::JumpToLine => ("Jump to line", "Line: ", "Jump"),
         NamePurpose::SetSearchPath => ("Set search_path", "Schemas: ", "Apply"),
