@@ -77,6 +77,9 @@
   keyboard and mouse acceptance for unavailable and recognized directives.
 - [x] T032 Reduce repeated editor parsing during large-draft repaint. Verify
   syntax, delimiter and statement markings and compare frame timings.
+- [x] T033 Rank the exact prepared directive first. Verify related
+  catalogue matches, both watch destinations and compact staging without
+  execution or changes to the original draft.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -102,3 +105,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Windows guided editing verification](../../docs/status.md#guided-commands-through-windows-conpty-076-t030---5-december-2026)
 [Remove eligibility verification](../../docs/status.md#remove-command-eligibility-in-the-palette-076-t031---5-december-2026)
 [Large-draft rendering verification](../../docs/status.md#large-draft-editor-rendering-076-t032---5-december-2026)
+[Exact Prepare matching verification](../../docs/status.md#exact-psql-command-matches-in-prepare-076-t033---5-december-2026)

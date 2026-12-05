@@ -160,8 +160,9 @@ view. Use the displayed **Choose** and **Close** keys. Choose **Prepare psql
 command** to put a supported directive in the editor for review before you run
 it. Browse with the arrow keys or mouse wheel. The picker shows the exact
 selected command, its destination, and the **Stage** key when the edit is
-available. Press that key or double-click a row to stage the command. Choose
-**Append to editor SQL** to add `\watch` to the current statement.
+available. An exact command such as `\dt` ranks ahead of similar commands.
+Press the displayed key or double-click a row to stage it. Choose **Append to
+editor SQL** to add `\watch` to the current statement.
 **Remove psql command** previews a directive or trailing `\watch`.
 For a draft without a removable directive, the palette keeps the search
 open and shows **No psql command to remove**.

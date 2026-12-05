@@ -5687,6 +5687,65 @@ fn preparing_psql_waits_for_a_new_frame_when_enter_first_observes_resize() {
 }
 
 #[test]
+fn preparing_psql_prioritizes_the_exact_directive_and_keeps_append_first() {
+    use crate::app::palette::{PaletteCommand, PsqlEdit};
+
+    for (query, expected) in [
+        (r"\d", r"\d"),
+        (r"\dt", r"\dt"),
+        (r"\watch", r"\watch"),
+        (r"\watch stop", r"\watch stop"),
+        (r"  \dt  ", r"\dt"),
+    ] {
+        let mut model = connected();
+        model.editor.set_text(r"\d");
+        update(&mut model, Message::Action(Action::PreparePsqlCommand));
+        let palette = model.palette.as_mut().unwrap();
+        palette.query = query.into();
+        let selected = palette.selected_entry().expect("exact command must match");
+        assert!(
+            matches!(selected.command, PaletteCommand::EditPsql { edit: PsqlEdit::Prepare(literal), .. } if literal == expected),
+            "{query:?} selected {selected:?}"
+        );
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert_eq!(model.editor.text(), expected);
+        assert!(model.watch.is_none());
+        assert!(model.last_execution.is_none());
+    }
+
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let palette = model.palette.as_mut().unwrap();
+    palette.query = r"\watch".into();
+    assert!(matches!(
+        palette.selected_entry().unwrap().command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::AppendWatch(_),
+            ..
+        }
+    ));
+    assert!(palette.matches().iter().any(|entry| matches!(
+        entry.command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::Prepare(r"\watch"),
+            ..
+        }
+    )));
+    palette.query = r"\watch stop".into();
+    assert!(matches!(
+        palette.selected_entry().unwrap().command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::Prepare(r"\watch stop"),
+            ..
+        }
+    ));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.editor.text(), r"\watch stop");
+    assert_eq!(model.buffers.buffers[0].editor.text(), "SELECT 1;");
+}
+
+#[test]
 fn preparing_psql_keeps_the_destinations_searchable() {
     use crate::app::palette::{PaletteCommand, PsqlEdit};
 

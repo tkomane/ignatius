@@ -416,12 +416,13 @@ and footer visible. Use **Choose** on the selected match or **Close** to return.
 If either key does not fit in the footer, the palette shows the available key
 inside its frame. Choose **Prepare psql command** from the palette.
 Search by name, for example `List user tables`, or move through matches with
-the arrow keys or mouse wheel. Click a row to select it. Check the exact command
-and destination above the matches, then press the displayed **Stage** key or
-double-click the row. A standalone command uses the current empty scratch tab
-or a new scratch tab. The preview tells you when you need to close a tab. A
-compatible read statement also offers **Append to editor SQL** for `\watch` in
-the current tab.
+the arrow keys or mouse wheel. An exact listed command such as `\dt` ranks first.
+Click a row to select it. Check the exact command and destination above the
+matches, then press the displayed **Stage** key or double-click the row. A
+standalone command uses the current empty scratch tab or a new scratch tab.
+The preview tells you when you need to close a tab. When a read statement can
+be watched, searching for `\watch` puts **Append to editor SQL** first and
+keeps the standalone choice available.
 If Enter first detects a resize, review the new frame and press Enter again.
 At 40x8, find the configured **Close** key in the footer or picker border.
 With no matches, Enter keeps the filter open and Close stays available.

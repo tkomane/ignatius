@@ -7,6 +7,10 @@
    existing lexer for command spans and validate the watch companion before
    offering it. Palette acceptance carries editor identity and revision,
    rechecks the destination, and uses the editor's existing undo transaction.
+   Give exact prepared directives precedence in the shared palette ranking.
+   Read the literal from the edit and retain the catalogue order when both
+   watch destinations match. Keep fuzzy scores for all other queries. Use the
+   sorted choices for preview, keyboard selection and mouse navigation.
    Show a complete primary action in compact ASCII. The reducer performs the
    edit and ordinary Run performs any later execution.
    Derive wrapping, scroll bounds, action visibility and mouse hit testing from

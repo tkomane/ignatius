@@ -9,6 +9,10 @@
   run it. Show the active **Stage** key in the picker when the selected edit
   is available, including with mouse capture off. A missing match, stale
   review or standalone command that needs a free tab withholds **Stage**.
+- An exact catalogue directive ranks ahead of similar commands in Prepare. Typing
+  `\watch` selects Append when the draft can be watched and selects the
+  standalone `\watch` otherwise. Typing `\watch stop` selects the stop
+  command. Fuzzy search still finds commands by purpose or syntax.
 - The command palette and psql picker support arrow or wheel navigation.
   Clicking a visible match selects it in place. A second click on that row
   within the double-click interval stages the same command as Enter. A wheel
