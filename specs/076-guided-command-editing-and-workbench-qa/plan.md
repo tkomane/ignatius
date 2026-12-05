@@ -107,6 +107,9 @@
    activation. Redact picker labels while retaining the raw search and
    file identity, including the reviewed version. Replay Keep on both
    hidden-name reviews and check the original files and sibling paths.
+   Observe each complete wide file removal review before resizing it.
+   Attempt the blocked snippet move in the painted compact frame and wait
+   for Keep to dismiss the review before any further resize.
    Use the same match window for drawing and hit testing regular palettes.
    Retain the window when a visible match receives a click. Move up to three
    matches per wheel notch, limited by the drawn list height. Preserve the

@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Wait for painted file removal reviews (`076` T048) - 5 December 2026
+
+- The first Linux run on `5183cea` passed the new Save correction journey.
+  The redacted-removal fixture sent Enter and immediately resized without
+  observing the wide review. Its last frame was still the compact picker.
+  [First Linux job](https://github.com/tkomane/ignatius/actions/runs/47508394458/job/145637819035)
+- The failed-job rerun passed on the same merge commit, including the
+  redacted-removal fixture.
+  [Linux rerun](https://github.com/tkomane/ignatius/actions/runs/47508394458/attempts/2)
+- The fixture observes each completed wide review before resizing. It
+  attempts Enter and then Keep while the compact snippet review owns
+  input, verifies the exact bytes and recovery paths, and waits for the
+  wide library before opening the snippet in a tab.
+- Ten consecutive replays in owned macOS 27.2.1 arm64 PTYs preserved the
+  original files, showed the redacted tab title and confirmed Ctrl+Q and
+  terminal restoration.
+- The locked verifier passed 2,883 tests with PostgreSQL 18.7 over plain
+  TCP, verified TLS and a native Unix socket.
+
 ## Keep an invalid Save name editable (`076` T047) - 5 December 2026
 
 - On `b09798b`, saving `ops/audit/` at 40x8 closed the field and showed a

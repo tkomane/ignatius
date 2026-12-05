@@ -134,6 +134,9 @@
   shared name parsing, inline feedback, stale-source dismissal, no write
   on invalid input and an exact compact keyboard and mouse Save after
   correction.
+- [x] T048 Observe painted removal reviews before resizing the redacted
+  filename PTY. Verify Keep on the painted compact review and preserve the
+  original files, safe snippet tab and terminal restoration.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -173,3 +176,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Save PTY restoration verification](../../docs/status.md#wait-for-the-wide-save-frame-before-quitting-076-t044---5-december-2026)
 [Completion and file review verification](../../docs/status.md#complete-psql-commands-and-review-file-removals-076-t045-t046---5-december-2026)
 [Save name correction verification](../../docs/status.md#keep-an-invalid-save-name-editable-076-t047---5-december-2026)
+[Painted removal review verification](../../docs/status.md#wait-for-painted-file-removal-reviews-076-t048---5-december-2026)
