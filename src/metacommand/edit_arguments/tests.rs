@@ -1,4 +1,5 @@
 use super::*;
+use crate::metacommand::{can_run_offline, command_span, parse_input};
 
 #[test]
 fn argument_splices_preserve_quoted_patterns_and_surrounding_source_bytes() {
@@ -132,21 +133,157 @@ fn watch_interval_edits_target_only_the_recognized_standalone_or_trailing_argume
 }
 
 #[test]
-fn directives_without_an_editable_argument_do_not_open_a_field() {
+fn recover_invalid_toggle_without_relaxing_run_or_remove_validation() {
+    let source = "  \\x\tmaybe ;\r\n";
+    let field = editable_argument(source).unwrap();
+    assert_eq!(field.command, r"\x");
+    assert_eq!(field.kind, ArgumentKind::Toggle);
+    assert_eq!(field.value, "maybe");
+    let start = source.find("maybe").unwrap();
+    assert_eq!(field.range, start..start + "maybe".len());
+    assert_eq!(
+        field.validation_error(),
+        Some("Enter on, off, or leave empty")
+    );
+    assert!(parse_input(source).unwrap().is_err());
+    assert!(command_span(source).is_none());
+    assert!(!can_run_offline(source, false));
+
+    for value in [field.value, "  maybe  ", "auto", "on off", "off;"] {
+        assert_eq!(
+            field.replacement(value),
+            Err(field.validation_error().unwrap())
+        );
+    }
+
+    for (value, expected, state) in [
+        ("", "  \\x\t ;\r\n", None),
+        ("  on  ", "  \\x\ton ;\r\n", Some(true)),
+    ] {
+        let mut edited = source.to_owned();
+        edited.replace_range(field.range.clone(), &field.replacement(value).unwrap());
+        assert_eq!(edited, expected);
+        assert_eq!(
+            parse_input(&edited).unwrap().unwrap(),
+            MetaCommand::ToggleExpanded(state)
+        );
+        assert_eq!(editable_argument(&edited).unwrap().validation_error(), None);
+        assert!(command_span(&edited).is_some());
+        assert!(can_run_offline(&edited, false));
+    }
+}
+
+#[test]
+fn recover_invalid_catalogue_pattern_with_a_quoted_replacement() {
+    let source = "  \\l tenant.Café  \r\n";
+    let field = editable_argument(source).unwrap();
+    assert_eq!(field.kind, ArgumentKind::Pattern);
+    assert_eq!(field.value, "tenant.Café");
+    assert_eq!(field.validation_error(), Some("Enter one valid pattern"));
+    assert!(field.replacement(field.value).is_err());
+    assert!(field.replacement("tenant.other").is_err());
+
+    let mut edited = source.to_owned();
+    edited.replace_range(
+        field.range.clone(),
+        &field.replacement(r#""tenant.Café""#).unwrap(),
+    );
+    assert_eq!(edited, "  \\l \"tenant.Café\"  \r\n");
+    assert!(matches!(
+        parse_input(&edited),
+        Some(Ok(MetaCommand::CatalogQuery { .. }))
+    ));
+}
+
+#[test]
+fn recover_only_the_real_trailing_watch_interval_and_never_apply_stop() {
+    let standalone = editable_argument(r"\watch 0").unwrap();
+    assert_eq!(standalone.kind, ArgumentKind::WatchInterval);
+    assert_eq!(standalone.value, "0");
+    assert!(standalone.validation_error().is_some());
+
+    let sql = "SELECT 'é \\watch 3601';";
+    let source = format!("{sql}\r\n\t\\watch\t3601 ;\r\n");
+    let field = editable_argument(&source).unwrap();
+    assert_eq!(field.command, r"\watch");
+    assert_eq!(field.kind, ArgumentKind::WatchInterval);
+    assert_eq!(field.value, "3601");
+    assert_eq!(field.range.start, source.rfind("3601").unwrap());
+    assert_eq!(
+        field.validation_error(),
+        Some("Enter 1-3600 seconds or clear")
+    );
+    assert!(parse_input(&source).unwrap().is_err());
+    assert!(command_span(&source).is_none());
+    for value in [field.value, "stop", "OFF", r#""sToP""#, "0", "3 4"] {
+        assert_eq!(
+            field.replacement(value),
+            Err(field.validation_error().unwrap())
+        );
+    }
+
+    for (value, interval_secs) in [("3600", 3600), ("", 2)] {
+        let mut edited = source.clone();
+        edited.replace_range(field.range.clone(), &field.replacement(value).unwrap());
+        assert_eq!(edited, format!("{sql}\r\n\t\\watch\t{value} ;\r\n"));
+        assert_eq!(
+            parse_input(&edited).unwrap().unwrap(),
+            MetaCommand::StartWatch {
+                interval_secs,
+                companion_sql: Some(sql.to_owned()),
+            }
+        );
+    }
+}
+
+#[test]
+fn legacy_valid_argument_with_controls_keeps_its_unchanged_spelling() {
+    let field = editable_argument("\\dt \"a\tb\"").unwrap();
+    assert_eq!(field.validation_error(), None);
+    assert_eq!(field.replacement(field.value).unwrap(), "\"a\tb\"");
+    assert!(field.replacement("\"x\ty\"").is_err());
+}
+
+#[test]
+fn noneditable_or_ambiguous_directives_do_not_open_a_field() {
     for sql in [
         r"\?",
+        r"\? extra",
         r"\h",
+        r"\h extra",
         r"\conninfo",
+        r"\conninfo extra",
         r"\watch stop",
         r"\watch off",
-        r"\watch 0",
+        r#"\watch "OFF";"#,
         r"\dt a b",
+        r#"\dt "unfinished"#,
+        r"\x maybe; later",
+        r"\x ; maybe",
+        r"\x maybe ;;",
+        r"\x maybe -- suffix",
+        r"\x maybe; -- suffix",
+        r"\x maybe \watch 0",
+        "\\x maybe\ron",
+        "\\x maybe\non",
+        "\\x maybe\u{2028}on",
+        "\\x \"bad\nline\"",
+        "\\x may\0be",
         r"\unsupported",
+        r"\unsupported extra",
         "SELECT 1;\n\\watch stop",
+        "SELECT 1;\n\\watch \"sToP\";",
+        "SELECT 1;\n\\watch 0\nSELECT 2;",
+        "SELECT '\\watch 0",
+        "SELECT '\\watch 0';",
         "SELECT '\\watch 5';",
+        "SELECT $$\\watch 0$$;",
         "SELECT $$\\watch 5$$;",
+        r#"SELECT "\watch 0";"#,
         r#"SELECT "\watch 5";"#,
+        "SELECT 1; -- \\watch 0",
         "SELECT 1; -- \\watch 5",
+        "SELECT 1 /* \\watch 0 */;",
         "SELECT 1 /* \\watch 5 */;",
     ] {
         assert!(editable_argument(sql).is_none(), "{sql:?}");

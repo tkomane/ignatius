@@ -3008,7 +3008,7 @@ impl NamePrompt {
             purpose: NamePurpose::EditPsqlArguments {
                 source,
                 replace_on_input: !argument.value.is_empty(),
-                error: None,
+                error: argument.validation_error(),
             },
             note,
             export_format: None,

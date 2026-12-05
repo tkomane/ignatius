@@ -721,6 +721,67 @@ fn compact_watch_interval_survives_validation_and_suspended_input() {
 }
 
 #[test]
+fn compact_repair_of_invalid_watch_preserves_exact_draft() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT 19 + 23 AS total;\r\n\\watch   3601  ;\r\n";
+    const ORIGINAL: &str = r" 2 |\watch   3601  ;";
+    const REPAIRED: &str = r" 2 |\watch   17  ;";
+    const CORRECTION: &str = "Enter 1-3600 seconds or clear";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        SQL,
+        "[ui]\ncompletion = false\nmouse = false\n",
+    );
+    pty.expect_screen(
+        &["Connection failed", "SELECT 19 + 23 AS total;", ORIGINAL],
+        &[],
+    );
+    pty.resize("40", "8");
+    pty.expect_screen_at(
+        SIZE,
+        &["[UNCLASSIFIED] Connection failed", "Ctrl+P Palette"],
+        &[],
+    );
+    pty.choose_action_at(SIZE, "Edit psql arguments");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            "Edit arguments",
+            "Replace: 3601|",
+            CORRECTION,
+            "[Enter] Apply",
+        ],
+        &[],
+    );
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &["Replace: 3601|", CORRECTION], &[]);
+    pty.send(b"stop\r");
+    pty.expect_screen_at(SIZE, &["Value: stop|", CORRECTION], &[]);
+    pty.send(b"\x7f\x7f\x7f\x7f17");
+    pty.expect_screen_at(SIZE, &["Value: 17|"], &[CORRECTION]);
+    pty.send(b"\r");
+    pty.expect_screen_at(SIZE, &["Argument updated"], &["Edit arguments"]);
+
+    pty.resize("120", "32");
+    pty.expect_screen(
+        &[
+            "SELECT 19 + 23 AS total;",
+            REPAIRED,
+            "could not reach 127.0.0.1",
+        ],
+        &[ORIGINAL],
+    );
+    pty.send(b"\x1a");
+    pty.expect_screen(&["SELECT 19 + 23 AS total;", ORIGINAL], &[REPAIRED]);
+    pty.quit_with_mouse(false);
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
 fn compact_mouse_can_cancel_and_apply_a_quoted_catalogue_pattern() {
     const SIZE: (usize, usize) = (40, 8);
     const SQL: &str = r#"\dt   "qa"."old item";"#;

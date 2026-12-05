@@ -93,6 +93,10 @@
 - [x] T037 Bind Save confirmation to its reviewed editor tab and revision.
   Deliver a pending saved-query Open response with Save visible. Verify
   both drafts and associations and reopen Save on the intended tab.
+- [x] T038 Repair one invalid psql argument in the guided field. Verify
+  invalid toggle, pattern and watch values, strict Apply, compact repair and
+  exact Undo. Exercise recovery through Windows ConPTY and preserve explicit
+  Run and Remove eligibility.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -123,3 +127,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Offline Run discovery verification](../../docs/status.md#offline-run-discovery-for-local-psql-commands-076-t035---5-december-2026)
 [Guided argument editing verification](../../docs/status.md#guided-psql-argument-editing-076-t036---5-december-2026)
 [Reviewed Save source verification](../../docs/status.md#save-confirmation-for-the-reviewed-editor-076-t037---5-december-2026)
+[Guided psql argument repair verification](../../docs/status.md#guided-repair-of-invalid-psql-arguments-076-t038---5-december-2026)

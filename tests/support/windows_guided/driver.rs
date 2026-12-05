@@ -27,6 +27,10 @@ const PREPARE: &str = "Prepare psql command";
 const REMOVE: &str = "Remove psql command";
 const HELP: &str = "Show the psql command help table";
 const TAB: &str = "buffer-2.sql";
+const EDIT_ARGUMENTS: &str = "Edit psql arguments";
+const PROMPT: &str = "Edit arguments";
+const OFF_ROW: &str = r" 1 |\x off ";
+const ON_ROW: &str = r" 1 |\x on ";
 
 struct Session {
     child: Child,
@@ -151,16 +155,13 @@ impl Session {
 
     fn edit_display_argument(&mut self) -> Result<()> {
         const ARGUMENT_TAB: &str = "buffer-3.sql";
-        const OFF_ROW: &str = r" 1 |\x off ";
-        const ON_ROW: &str = r" 1 |\x on ";
-        const PROMPT: &str = "Edit arguments";
 
         self.send("new scratch tab for the display setting", b"\x0b=")?;
         self.expect(&[ARGUMENT_TAB, REFUSAL], &[STAGED_ROW])?;
         self.send("enter a local display directive", br"\x off")?;
         self.expect(&[ARGUMENT_TAB, OFF_ROW, REFUSAL], &[ON_ROW])?;
 
-        self.command("Edit psql arguments")?;
+        self.command(EDIT_ARGUMENTS)?;
         self.phase = "review the selected display argument";
         self.expect(
             &[
@@ -182,10 +183,50 @@ impl Session {
         self.send("undo the argument edit", b"\x1a")?;
         self.expect(&[ARGUMENT_TAB, OFF_ROW, REFUSAL], &[PROMPT, ON_ROW])?;
 
+        self.repair_invalid_display_argument()?;
+        self.send("return to the unchanged display draft", b"\x0b{")?;
+        self.expect(
+            &[ARGUMENT_TAB, OFF_ROW, REFUSAL],
+            &[PROMPT, ON_ROW, STAGED_ROW],
+        )?;
+
         // Ctrl+K then { returns to the restored help directive. Its later Run
         // must still produce a grid: undoing text cannot reverse an executed \x on.
         self.send("return to the staged help directive", b"\x0b{")?;
         self.expect(&[TAB, STAGED_ROW, REFUSAL], &[PROMPT, OFF_ROW, SOURCE_ROW])
+    }
+
+    fn repair_invalid_display_argument(&mut self) -> Result<()> {
+        const REPAIR_TAB: &str = "buffer-4.sql";
+        const INVALID_ROW: &str = r" 1 |\x maybe ";
+        const GUIDANCE: &str = "Enter on, off, or leave empty";
+
+        self.send("new scratch tab for the invalid setting", b"\x0b=")?;
+        self.expect(&[REPAIR_TAB, REFUSAL], &[OFF_ROW])?;
+        self.send("enter an invalid display argument", br"\x maybe")?;
+        self.expect(&[REPAIR_TAB, INVALID_ROW, REFUSAL], &[PROMPT])?;
+        self.command(EDIT_ARGUMENTS)?;
+        self.phase = "review the invalid argument and its correction guidance";
+        self.expect(
+            &[
+                PROMPT,
+                r"\x setting",
+                "Replace: maybe|",
+                GUIDANCE,
+                "[Enter] Apply",
+                "[Ctrl+E] Cancel",
+            ],
+            &[COMMANDS],
+        )?;
+        self.send("replace the invalid setting", b"on")?;
+        self.expect(&[PROMPT, "Value: on|"], &["Replace: maybe|", GUIDANCE])?;
+        self.send("apply the repaired argument without running it", b"\r")?;
+        self.expect(
+            &[REPAIR_TAB, ON_ROW, "Argument updated.", REFUSAL],
+            &[PROMPT, INVALID_ROW, GUIDANCE],
+        )?;
+        self.send("undo restores the invalid argument", b"\x1a")?;
+        self.expect(&[REPAIR_TAB, INVALID_ROW, REFUSAL], &[PROMPT, ON_ROW])
     }
 
     fn journey(&mut self) -> Result<()> {

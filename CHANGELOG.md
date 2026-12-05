@@ -12,6 +12,8 @@ source can generate user-facing notes.
   editor asks for a fresh Save confirmation.
 - Add guided editing for catalogue patterns, display toggles and watch
   intervals. Apply makes one undoable draft edit.
+- Show command-specific guidance when a single invalid psql argument can
+  be repaired in the editor prompt.
 - Keep Run available in the command palette for local psql commands while
   disconnected. Report the staged draft when the selected command needs a
   connection.
