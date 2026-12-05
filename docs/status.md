@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Preserve drafts on Unix SIGTERM (`043` T016) - 5 December 2026
+
+- An owned PTY confirmed a dirty unclean draft before SIGTERM. The old client
+  restored the terminal and exited zero but marked the journal clean, so
+  headless restore refused the exact draft. The new PTY regression also
+  failed on that runtime.
+- External termination now forces the current recovery checkpoint and keeps
+  it eligible for restore. Deliberate Quit keeps the clean-exit policy. An
+  undecided or damaged journal is protected by the existing checkpoint
+  guards, and recovery opt-out still applies.
+- The 48 focused checks passed. On macOS 27.2.1 arm64, owned PTYs verified
+  exact headless and in-editor restore, an unchanged pending journal after
+  another SIGTERM, a clean Ctrl+Q after restore, and cooked input and terminal
+  mode restoration. An independent replay recovered the same exact draft.
+- The full locked verifier passed 2,950 tests across 56 suites, with
+  PostgreSQL 18.7 over plain TCP, verified TLS and a native Unix socket. All
+  eight locked security gates passed. Linux and macOS CI now require the
+  Unix PTY launcher before the suite. The delivery PR records hosted evidence.
+
 ## Explain the wide INSERT limit before staging (`076` T058) - 5 December 2026
 
 - An owned PTY staged a 65-value INSERT and only explained the 64-name limit

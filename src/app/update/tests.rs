@@ -8859,7 +8859,7 @@ fn quitting_sets_the_flag_and_asks_the_runtime_to_stop() {
 
 #[cfg(unix)]
 #[test]
-fn terminal_termination_quits_while_a_key_chord_is_pending() {
+fn terminal_termination_requests_recovery_while_a_key_chord_is_pending() {
     let mut model = connected();
     model.editor.set_text("SELECT 42;");
     update(&mut model, Message::Action(Action::ToggleHelp));
@@ -8868,7 +8868,7 @@ fn terminal_termination_quits_while_a_key_chord_is_pending() {
     assert!(model.prefix_pending);
 
     let effects = update(&mut model, Message::TerminalTermination);
-    assert_eq!(effects, vec![Effect::Quit]);
+    assert_eq!(effects, vec![Effect::ShutdownAfterSignal]);
     assert!(model.should_quit);
     assert_eq!(
         model.notice_state.retiring_generation,

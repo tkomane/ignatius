@@ -1129,6 +1129,8 @@ pub enum Effect {
     },
     /// Leave the application.
     Quit,
+    /// Leave after external termination and preserve the recovery checkpoint.
+    ShutdownAfterSignal,
     /// Load the root tree and local completion catalogue together.
     ReloadCatalogue {
         /// Identity used to discard a late response after another reload.

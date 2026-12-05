@@ -49,3 +49,9 @@ clean quit. [Wave 79](../../docs/status.md#wave-79---recover-cleared-file-backed
   preserved journal bytes, including with delayed PTY startup.
 
 [Crash checkpoint verification](../../docs/status.md#crash-recovery-after-a-confirmed-checkpoint-043-t015---5-december-2026)
+
+- [x] T016 Keep a dirty workbench draft available after external Unix SIGTERM.
+  Verify exact headless and interactive restore, preserve an undecided journal,
+  and record a clean exit on deliberate Quit after acceptance.
+
+[SIGTERM recovery results](../../docs/status.md#preserve-drafts-on-unix-sigterm-043-t016---5-december-2026)

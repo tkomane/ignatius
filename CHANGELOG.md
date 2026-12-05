@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Keep unsaved workbench drafts recoverable after an external Unix SIGTERM.
 - Show the 64-parameter limit before staging a wide guided INSERT. The
   palette keeps the draft in place and points to the column-list action.
 - Guided INSERT leaves `GENERATED ALWAYS` identity and generated columns to

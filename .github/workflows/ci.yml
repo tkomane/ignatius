@@ -172,6 +172,10 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: ./scripts/check-windows-gcloud-archive.ps1
+      - name: Require the Unix PTY launcher
+        if: runner.os != 'Windows'
+        shell: bash
+        run: command -v script
       - name: Run every auto-discovered test target
         run: cargo test --locked --workspace --all-targets --all-features
       - name: Run documentation examples

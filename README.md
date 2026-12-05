@@ -462,6 +462,10 @@ recovery decision is pending, the restored workspace keeps the draft beside
 the recovered tabs. If they exceed 16 tabs together, both the current
 workspace and the journal stay available.
 
+On Unix, an external `SIGTERM` closes the workbench and keeps interrupted
+drafts available for recovery. Deliberate Quit records a clean exit after any
+earlier recovery decision has been resolved.
+
 Paths, file permissions, and retention lifetimes are documented in [data handling](docs/security/data-handling.md).
 
 ---
