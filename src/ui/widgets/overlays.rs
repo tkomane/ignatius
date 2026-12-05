@@ -155,7 +155,9 @@ pub(crate) fn render_name_prompt(
     }
     if prompt.requires_usable_geometry() {
         let error = match prompt.purpose {
-            NamePurpose::EditPsqlArguments { error, .. } => error,
+            NamePurpose::SaveQuery { error, .. } | NamePurpose::EditPsqlArguments { error, .. } => {
+                error
+            }
             _ => None,
         };
         let cursor = input_cursor(presentation);

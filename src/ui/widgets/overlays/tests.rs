@@ -3316,6 +3316,7 @@ fn saved_query_buttons_match_the_painted_state_when_ready_or_pending() {
             prompt.purpose = NamePurpose::SaveQuery {
                 source,
                 request: Some(1),
+                error: None,
             };
             prompt.note = "Saving query...".into();
         }

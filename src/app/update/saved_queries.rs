@@ -55,6 +55,16 @@ pub(super) fn submit_save(
     name: String,
     source: SubmissionSource,
 ) -> Vec<Effect> {
+    if !current_save_source(model, source) {
+        model.name_prompt = None;
+        return Vec::new();
+    }
+    if let Some(hint) = crate::queries::save_name_hint(&name) {
+        if let Some(prompt) = &mut model.name_prompt {
+            prompt.set_save_name_error(Some(hint));
+        }
+        return Vec::new();
+    }
     let known = model.buffers.active_buffer().saved_query_revision.clone();
     request_save(model, name, source, SavedQueryWriteIntent::Save(known))
 }
@@ -65,6 +75,9 @@ pub(super) fn replace(
     source: SubmissionSource,
     target: SavedQueryRevision,
 ) -> Vec<Effect> {
+    if !current_save_source(model, source) {
+        return Vec::new();
+    }
     request_save(model, name, source, SavedQueryWriteIntent::Replace(target))
 }
 
@@ -74,15 +87,13 @@ fn request_save(
     source: SubmissionSource,
     intent: SavedQueryWriteIntent,
 ) -> Vec<Effect> {
-    if !current_save_source(model, source) {
-        return Vec::new();
-    }
     model.saved_query_write_request = model.saved_query_write_request.wrapping_add(1);
     let request = model.saved_query_write_request;
     let mut prompt = NamePrompt::for_query(name.clone(), source);
     prompt.purpose = NamePurpose::SaveQuery {
         source,
         request: Some(request),
+        error: None,
     };
     prompt.note = "Saving query...".to_owned();
     model.name_prompt = Some(prompt);

@@ -2192,6 +2192,107 @@ fn compact_save_can_edit_a_colliding_name_then_explicitly_replace() {
 }
 
 #[test]
+fn compact_save_keeps_a_trailing_directory_separator_editable() {
+    const COMPACT: (usize, usize) = (40, 8);
+    const ORIGINAL: &str = "SELECT 1 AS draft;";
+    const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
+    const DRAFT_ROW: &str = "| 1 |/* draft */ SELECT 1 AS draft;";
+    const CARET: &str = "line 1, column 13";
+    const SAVE: &str = "Save the buffer as";
+    const ERROR: &str = "Remove the final /";
+    const WRITTEN: &[u8] = b"/* draft */ SELECT 1 AS draft;\n";
+
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        ORIGINAL,
+        "[ui]\ncompletion = false\nmouse = true\n",
+    );
+    let source = root.path().join("fixture.sql");
+    let invalid_parent = root.path().join("config/queries/ops");
+    let saved = invalid_parent.join("audit.sql");
+
+    pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
+    pty.send(b"\x1b[1;5H/* draft */ "); // Ctrl+Home, then edit the file-backed draft.
+    pty.expect_screen(&[DRAFT, CARET, "[modified]"], &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(COMPACT, &["[Menu]", DRAFT_ROW, CARET], &[]);
+
+    pty.send(b"\x0bw"); // Ctrl+K then w, Save the active buffer.
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: |", "[Save]"], &[]);
+    pty.send(b"ops/audit/");
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/audit/|"], &[ERROR]);
+    pty.send(b"\r");
+    let invalid = pty.expect_screen_at(
+        COMPACT,
+        &[SAVE, "Name: ops/audit/|", ERROR, "[Save]", "[Cancel]"],
+        &["Usage", "Diagnostic"],
+    );
+    assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
+    assert!(
+        !invalid_parent.exists(),
+        "invalid Save must not create {invalid_parent:?}"
+    );
+
+    // Exercise the still-available Save button while invalid. It must retain
+    // the entered name and the inline correction instead of replacing the
+    // prompt with a Usage diagnostic.
+    mouse_click(&mut pty, &invalid, "[Save]");
+    pty.expect_screen_at(
+        COMPACT,
+        &[SAVE, "Name: ops/audit/|", ERROR, "[Save]", "[Cancel]"],
+        &["Usage", "Diagnostic"],
+    );
+    assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
+    assert!(!invalid_parent.exists());
+
+    pty.send(b"\x7f");
+    let corrected = pty.expect_screen_at(
+        COMPACT,
+        &[SAVE, "Name: ops/audit|", "[Save]"],
+        &[ERROR, "Usage", "Diagnostic"],
+    );
+    assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
+    assert!(!invalid_parent.exists());
+    mouse_click(&mut pty, &corrected, "[Save]");
+    pty.expect_screen_matching_at(
+        COMPACT,
+        "the corrected save, original draft and caret",
+        |frame| {
+            frame.contains(DRAFT_ROW)
+                && frame.contains(CARET)
+                && !frame.contains(SAVE)
+                && !frame.contains(ERROR)
+                && !frame.contains("Usage")
+                && !frame.contains("Diagnostic")
+                && fs::read(&saved).is_ok_and(|bytes| bytes == WRITTEN)
+        },
+    );
+    assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
+    assert_eq!(fs::read(&saved).unwrap(), WRITTEN);
+
+    pty.resize("120", "32");
+    pty.expect_screen_matching_at(
+        (120, 32),
+        "the repainted wide header, saved default, draft and caret before Ctrl+Q",
+        |frame| {
+            frame
+                .lines()
+                .next()
+                .is_some_and(|header| header.ends_with("[Palette]"))
+                && frame.contains("Save default ops/audit")
+                && frame.contains(DRAFT)
+                && frame.contains(CARET)
+                && !frame.contains(SAVE)
+                && !frame.contains("[modified]")
+        },
+    );
+    pty.quit();
+    assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
+    assert_eq!(fs::read(&saved).unwrap(), WRITTEN);
+}
+
+#[test]
 fn saved_query_default_follows_the_editor_tab_in_a_real_pty() {
     const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\n[keys]\ndismiss = \"ctrl+e\"\n";
     const COMPACT: (usize, usize) = (40, 8);

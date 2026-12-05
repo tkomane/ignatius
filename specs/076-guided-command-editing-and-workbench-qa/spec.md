@@ -164,6 +164,11 @@
   at 40x8 and show the active confirmation key. Prefer a bound Dismiss key
   for the Cancel hint, or the bound Cancel key when it is the available
   route. Long configured keys can use separate borders.
+- A submitted invalid Save name keeps the original input in the field and
+  shows a correction hint beside the active controls at 40x8. The library's
+  existing saved-query name rules determine the hint. Validation precedes
+  any write request. Edit the value and confirm again, or cancel from the
+  same prompt. A changed editor source asks for a fresh Save.
 - Create a file exclusively when the typed name is absent, including when
   saving under a new name from an associated tab. A direct update to an
   associated query requires the same resolved path and raw version previously

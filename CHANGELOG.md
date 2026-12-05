@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Keep an invalid saved-query name editable and show a correction in the
+  Save prompt before requesting a write.
 - Complete standalone psql command names in the current editor tab with the
   existing completion shortcut. Keep the argument and undo with one step.
 - Offer Keep only when a saved-query or snippet removal review cannot show

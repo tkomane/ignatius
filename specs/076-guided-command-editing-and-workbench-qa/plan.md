@@ -224,6 +224,12 @@
    acknowledgement. On a stale confirmation, close Save and show the
    recovery notice. The reducer contract holds a real picker load effect
    until Save opens, then supplies a second tab with the same revision.
+   Extract the library's lexical filename parser and derive a compact hint
+   from its first validation failure. Reuse the active prompt's hint row
+   before allocating a write request. Clear the hint when the value changes.
+   Preserve the source check, filename normalization and the resolver's
+   final validation. Replay keyboard and mouse rejection at 40x8, one
+   Backspace to repair a trailing slash, exact saved bytes and Ctrl+Q.
    Also exercise a clean tab replaced in place by a late open, and check
    that the recovery action stays visible at 40x8 in ASCII.
    Read the same active-tab default for the Save prompt and editor border. Fit

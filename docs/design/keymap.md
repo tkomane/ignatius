@@ -474,6 +474,8 @@ Dismiss key takes priority, with the bound Cancel key available as a
 fallback. Long keys can use separate borders. If a pending Open changes
 the active editor while Save is open, reopen Save from the intended tab.
 
+An invalid name stays in the Save field with a correction hint. Use
+Backspace to remove a trailing `/`, then confirm again.
 Save can create an unused name or update the exact file version associated
 with the tab. An occupied or changed name opens a review with its complete
 filename. Enter on **Edit name** returns to the field. To overwrite, select

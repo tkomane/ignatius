@@ -4,6 +4,25 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Keep an invalid Save name editable (`076` T047) - 5 December 2026
+
+- On `b09798b`, saving `ops/audit/` at 40x8 closed the field and showed a
+  clipped error. Reopening Save offered an empty field. Typing a valid name
+  again wrote the correct bytes while the previous error stayed visible.
+- Save now uses the library's filename rules before requesting a write.
+  The prompt retains the name and shows the first correction, including
+  `Remove the final /` for this case. An input edit clears the hint.
+  The same parser supplies the existing CLI diagnostics and filename
+  normalization. The reviewed editor source still controls acceptance.
+- Focused tests verified validation order, filename spelling, stale-source
+  dismissal and the request boundary. An owned macOS 27.2.1 arm64 PTY
+  reached the same prompt by keyboard and mouse, removed the slash with one
+  Backspace, checked the exact saved and original file bytes, and observed
+  Ctrl+Q and terminal restoration.
+- The full locked verifier passed 2,883 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery pull
+  request carries the hosted CI and CodeQL evidence.
+
 ## Complete psql commands and review file removals (`076` T045-T046) - 5 December 2026
 
 - On `afe26aa`, editor completion could insert `ADD` after a lone backslash.
