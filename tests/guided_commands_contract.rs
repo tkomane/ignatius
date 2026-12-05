@@ -1988,9 +1988,21 @@ fn compact_save_can_edit_a_colliding_name_then_explicitly_replace() {
     );
 
     pty.resize("120", "32");
-    pty.expect_screen(
-        &["Save default ops/monthly", DRAFT, CARET],
-        &["buffer-2.sql", "[modified]"],
+    pty.expect_screen_matching_at(
+        (120, 32),
+        "the repainted wide header, saved default, draft and caret before Ctrl+Q",
+        |frame| {
+            // The editor and its Save default also fit the old compact frame.
+            frame
+                .lines()
+                .next()
+                .is_some_and(|header| header.ends_with("[Palette]"))
+                && frame.contains("Save default ops/monthly")
+                && frame.contains(DRAFT)
+                && frame.contains(CARET)
+                && !frame.contains("buffer-2.sql")
+                && !frame.contains("[modified]")
+        },
     );
     pty.quit();
     assert_eq!(fs::read(&saved).unwrap(), written.as_bytes());

@@ -120,6 +120,10 @@
   the editor, existing bytes and competing files through confirmation and
   no-clobber publication. Verify compact keyboard and mouse controls, stale
   source and destination, and suspended Save at undersized geometry.
+- [x] T044 Require a painted wide frame before quitting the compact Save PTY.
+  Reproduce the stale-frame match and verify the new predicate, Ctrl+Q,
+  terminal restoration and exact saved and original bytes. Require the common
+  offline diagnostic before ConPTY editing for either refusal or timeout.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -156,3 +160,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Prepare argument verification](../../docs/status.md#arguments-directly-in-prepare-076-t041---5-december-2026)
 [Reviewed Open verification](../../docs/status.md#saved-query-open-checks-the-reviewed-version-076-t042---5-december-2026)
 [Reviewed Save verification](../../docs/status.md#review-occupied-saved-query-destinations-076-t043---5-december-2026)
+[Save PTY restoration verification](../../docs/status.md#wait-for-the-wide-save-frame-before-quitting-076-t044---5-december-2026)

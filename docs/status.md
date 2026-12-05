@@ -4,6 +4,27 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Wait for the wide Save frame before quitting (`076` T044) - 5 December 2026
+
+- The first Linux run on `28eeecc` passed the saved-file and editor checks,
+  then timed out waiting for Ctrl+Q and terminal restoration. The failed-job
+  rerun passed on the same commit.
+  [First Linux job](https://github.com/tkomane/ignatius/actions/runs/47497543994/job/145603942514)
+  [Rerun](https://github.com/tkomane/ignatius/actions/runs/47497543994/attempts/2)
+- The shared VT decoder reproduced the old test accepting a captured 40x8
+  frame when asked for 120x32. The fixture now requires the full-width Palette
+  button on the same completed frame as the Save default, draft and caret
+  before sending Ctrl+Q. It still checks the exact files and terminal modes.
+- The first Windows check on PR #267 reached the offline workbench with a
+  loopback timeout. ConPTY now matches the connection detail shared by timeout
+  and refusal, then requires it to clear when local Help renders. The detail
+  matched both captured Windows frames, and the portable driver completed the
+  journey through a macOS PTY.
+  [Windows startup trace](https://github.com/tkomane/ignatius/actions/runs/47499304683/job/145609486019)
+- The focused contract passed in a macOS 27.2.1 arm64 PTY. The full locked
+  verifier passed 2,866 tests with PostgreSQL 18.7 over plain TCP, verified
+  TLS and Unix socket. All eight locked security gates passed.
+
 ## Review occupied saved-query destinations (`076` T043) - 5 December 2026
 
 - On `a37c84d`, one Save at 40x8 immediately replaced an existing synthetic
