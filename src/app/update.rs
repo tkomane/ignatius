@@ -2121,6 +2121,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     }
     model.layout_notice = None;
     model.buffer_notice = None;
+    model.insert_template_notice = None;
     model.find_notice = None;
     if action == Action::BeginPrefix
         && !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
@@ -6924,6 +6925,7 @@ fn handle_mouse(
         if let Some(target_pane) = pane_at(model, area, column, row) {
             model.layout_notice = None;
             model.buffer_notice = None;
+            model.insert_template_notice = None;
             let saved_focus = model.focus;
             model.focus = target_pane;
             for _ in 0..3 {
@@ -7015,6 +7017,7 @@ fn handle_mouse(
         model.mouse.last_click = None;
         return Vec::new();
     }
+    model.insert_template_notice = None;
 
     let region = region_at(model, area, column, row);
     let is_double_clickable = |candidate: Region| {
@@ -8377,6 +8380,12 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
 
     let sql = match built {
         Ok(sql) => sql,
+        Err(ObjectSqlError::TooManyNamedParameters { count, max }) => {
+            model.format_notice = None;
+            model.paste_notice = None;
+            model.insert_template_notice = Some(format!("{count} values, max {max}"));
+            return Vec::new();
+        }
         Err(reason) => {
             model.buffer_notice = Some(format!("Cannot insert {label}: {reason}."));
             return Vec::new();
@@ -9869,7 +9878,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             if chosen
                 .as_ref()
-                .is_some_and(|entry| entry.command == PaletteCommand::UnavailablePsqlRemoval)
+                .is_some_and(|entry| entry.command.unavailable_reason().is_some())
             {
                 return Vec::new();
             }
@@ -9990,9 +9999,11 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     source,
                     target,
                 }) => saved_queries::replace(model, name, source, target),
-                Some(PaletteCommand::KeepSavedQuery | PaletteCommand::UnavailablePsqlRemoval) => {
-                    Vec::new()
-                }
+                Some(
+                    PaletteCommand::KeepSavedQuery
+                    | PaletteCommand::UnavailablePsqlRemoval
+                    | PaletteCommand::UnavailableInsertTemplate(_),
+                ) => Vec::new(),
                 Some(PaletteCommand::Insert(text)) => {
                     reveal_palette_editor(model);
                     edit_editor(model, |editor| {
@@ -10651,6 +10662,9 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     let available_actions = crate::app::discovery::palette_actions(model);
     let removal_available = available_actions.contains(&Action::RemovePsqlCommand);
     let edit_arguments_available = available_actions.contains(&Action::EditPsqlArguments);
+    let insert_refusal = crate::app::discovery::insert_template_availability(model)
+        .and_then(Result::err)
+        .map(|reason| format!("{reason}."));
     for action in available_actions {
         if matches!(
             action,
@@ -10804,8 +10818,13 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             _ => crate::app::discovery::action_is_available(model, &action),
         };
         let unavailable_removal = action == Action::RemovePsqlCommand && !available;
+        let unavailable_insert = insert_refusal
+            .as_deref()
+            .filter(|_| action == Action::ObjectInsertTemplate);
         let detail = if available {
             key_prefix
+        } else if let Some(reason) = unavailable_insert {
+            format!("{key_prefix} | {reason}")
         } else if unavailable_removal {
             format!(
                 "{key_prefix} | {}",
@@ -10831,7 +10850,9 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             label: label.to_owned(),
             detail,
             group: crate::app::discovery::palette_group(&action),
-            command: if unavailable_removal {
+            command: if let Some(reason) = unavailable_insert {
+                PaletteCommand::UnavailableInsertTemplate(reason.to_owned())
+            } else if unavailable_removal {
                 PaletteCommand::UnavailablePsqlRemoval
             } else {
                 PaletteCommand::Run(action)
@@ -10847,9 +10868,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         if matches!(
             chord.action,
             Action::Complete | Action::EditPsqlArguments | Action::RemovePsqlCommand
-        ) || entries
-            .iter()
-            .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
+        ) || (chord.action == Action::ObjectInsertTemplate && insert_refusal.is_some())
+            || entries
+                .iter()
+                .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
         {
             continue;
         }

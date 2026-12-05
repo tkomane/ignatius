@@ -26,6 +26,8 @@ pub enum PaletteCommand {
     Run(Action),
     /// Explain why the editor has no psql directive to review.
     UnavailablePsqlRemoval,
+    /// Explain why the selected relation needs too many values for an INSERT template.
+    UnavailableInsertTemplate(String),
     /// Switch directly to a built-in theme for this session.
     SelectTheme(ThemeChoice),
     /// Open the read-only connection and authentication details surface.
@@ -81,6 +83,17 @@ pub enum PaletteCommand {
     Grid(GridCommand),
     /// Toggle one result source column by position.
     ResultColumn(usize),
+}
+
+impl PaletteCommand {
+    /// A status message for a row that cannot be activated.
+    pub(crate) fn unavailable_reason(&self) -> Option<&str> {
+        match self {
+            Self::UnavailablePsqlRemoval => Some(PSQL_REMOVAL_UNAVAILABLE),
+            Self::UnavailableInsertTemplate(reason) => Some(reason),
+            _ => None,
+        }
+    }
 }
 
 /// Local edits available from the psql command picker.
@@ -726,25 +739,27 @@ impl Palette {
         scored.into_iter().map(|(_, idx)| idx).collect()
     }
 
-    /// The footer reads the stored removal state. An empty filter uses the
-    /// visible index directly; unrelated searches need no match ranking.
-    pub(crate) fn selected_psql_removal_is_unavailable(&self) -> bool {
-        let unavailable =
-            |entry: &PaletteEntry| entry.command == PaletteCommand::UnavailablePsqlRemoval;
+    /// An empty filter uses the visible index directly. Only rank matches when
+    /// the filter could select an unavailable command.
+    pub(crate) fn selected_command_is_unavailable(&self) -> bool {
+        let unavailable = |entry: &PaletteEntry| entry.command.unavailable_reason().is_some();
         if self.query.trim().is_empty() {
             return self
                 .entries
                 .get(self.selected.min(self.entries.len().saturating_sub(1)))
                 .is_some_and(unavailable);
         }
-        let Some(index) = self.entries.iter().position(unavailable) else {
-            return false;
-        };
-        if self.entries[index].search_score(&self.query).is_none() {
+        if !self
+            .entries
+            .iter()
+            .any(|entry| unavailable(entry) && entry.search_score(&self.query).is_some())
+        {
             return false;
         }
         let matches = self.matched_indices();
-        matches.get(self.selected.min(matches.len().saturating_sub(1))) == Some(&index)
+        matches
+            .get(self.selected.min(matches.len().saturating_sub(1)))
+            .is_some_and(|&index| unavailable(&self.entries[index]))
     }
 
     /// The entry that would be chosen right now.

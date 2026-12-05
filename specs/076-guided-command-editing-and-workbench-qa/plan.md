@@ -335,3 +335,7 @@
     Use the writable names for INSERT placeholders and the full set for
     inspection. Verify `DEFAULT VALUES` versus unavailable metadata, the
     exact prompted values, explicit Run and actual rows in PostgreSQL.
+17. Share the existing named-parameter cap between the INSERT builder and
+    guided command feedback. Keep the wide-table reason readable at 40x8 and
+    preserve the selected row, draft and caret on refused input. Exercise the
+    direct binding and the column-list action on the same fixture.

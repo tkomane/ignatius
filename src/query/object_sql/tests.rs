@@ -162,6 +162,69 @@ fn insert_template_limits_all_loaded_columns_before_filtering() {
 }
 
 #[test]
+fn insert_template_discovers_64_values_even_with_an_extra_generated_column() {
+    let names: Vec<_> = (1..=64).map(|i| format!("c_{i}")).collect();
+    let mut columns: Vec<_> = names.iter().map(|name| column(name, false)).collect();
+    columns.push(column("computed", true));
+    let refs: Vec<_> = columns.iter().collect();
+    for loaded in [&refs[..64], refs.as_slice()] {
+        assert_eq!(insert_template_parameter_count(loaded), Ok(64));
+        let sql = build_insert_template_sql("public", "wide", loaded).unwrap();
+        assert_eq!(
+            parameters::discover(&sql).unwrap().names(),
+            names.as_slice()
+        );
+        assert!(!sql.contains("computed"));
+    }
+}
+
+#[test]
+fn insert_template_refuses_65_writable_columns_and_accepts_65_generated_columns() {
+    let mut columns: Vec<_> = (1..=65).map(|i| column(&format!("c_{i}"), false)).collect();
+    let refs: Vec<_> = columns.iter().collect();
+    let error = insert_template_parameter_count(&refs).unwrap_err();
+    assert_eq!(
+        error,
+        ObjectSqlError::TooManyNamedParameters { count: 65, max: 64 }
+    );
+    assert_eq!(error.to_string(), "65 values, max 64. Column list");
+    assert_eq!(
+        build_insert_template_sql("public", "wide", &refs),
+        Err(error)
+    );
+
+    for col in &mut columns {
+        col.requires_default_on_insert = true;
+    }
+    let refs: Vec<_> = columns.iter().collect();
+    assert_eq!(insert_template_parameter_count(&refs), Ok(0));
+    assert_eq!(
+        build_insert_template_sql("public", "wide", &refs).unwrap(),
+        "INSERT INTO \"public\".\"wide\" DEFAULT VALUES;"
+    );
+}
+
+#[test]
+fn insert_template_validates_raw_column_count_and_names_before_prompt_limit() {
+    let mut columns: Vec<_> = (0..=MAX_OBJECT_SQL_COLUMNS)
+        .map(|i| column(&format!("c_{i}"), false))
+        .collect();
+    columns[65] = column("bad\0name", true);
+    let refs: Vec<_> = columns.iter().collect();
+    assert_eq!(
+        build_insert_template_sql("public", "wide", &refs),
+        Err(ObjectSqlError::TooManyColumns {
+            count: MAX_OBJECT_SQL_COLUMNS + 1,
+            max: MAX_OBJECT_SQL_COLUMNS,
+        })
+    );
+    assert_eq!(
+        build_insert_template_sql("public", "wide", &refs[..66]),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}
+
+#[test]
 fn insert_template_limits_final_sql_bytes_for_both_insert_shapes() {
     for requires_default in [false, true] {
         let col = column("value", requires_default);

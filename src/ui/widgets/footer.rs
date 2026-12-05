@@ -142,11 +142,17 @@ pub(crate) fn render_footer(
         theme.on_stripe(transaction_token),
     ));
 
+    let insert_notice = if super::objects::compact_insert_template_notice(model).is_some() {
+        None
+    } else {
+        model.insert_template_notice.as_deref()
+    };
+    let buffer_notice = insert_notice.or(model.buffer_notice.as_deref());
     let showing_transient_notice = model.retained_data_loss.limited_sets > 0
         || model.notice_state.pending.needs_report()
         || model.format_notice.is_some()
         || model.paste_notice.is_some()
-        || model.buffer_notice.is_some()
+        || buffer_notice.is_some()
         || (model.find_notice.is_some() && model.find_replace.is_none())
         || model.layout_notice.is_some();
     // While an overlay owns input the rail offers that overlay's keys, in its
@@ -375,7 +381,7 @@ pub(crate) fn render_footer(
         return rendered;
     }
 
-    if let Some(notice) = &model.buffer_notice {
+    if let Some(notice) = buffer_notice {
         let remaining = usize::from(area.width).saturating_sub(used + 1);
         let full = sanitize_for_display(notice);
         let fallback = if full.contains("pinned") {

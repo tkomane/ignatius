@@ -748,7 +748,10 @@ single undoable edit without executing anything against PostgreSQL:
   that accept explicit values get placeholders. PostgreSQL fills stored and
   virtual generated columns and `GENERATED ALWAYS` identity columns. The
   template uses `DEFAULT VALUES` when all loaded columns need PostgreSQL
-  to fill them.
+  to fill them. The command palette shows the limit before staging when a
+  template needs more than 64 named values. Use **Insert quoted column list**
+  to draft a custom INSERT for that table. A direct binding shows the limit
+  in the Objects title at compact sizes.
 - `object-column-list` inserts `"col1", "col2", ...` for an object whose columns
   are loaded.
 

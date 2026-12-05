@@ -4416,6 +4416,8 @@ pub struct Model {
     pub paste_notice: Option<PasteNotice>,
     /// Transient buffer-tab feedback shown in the footer (e.g. closing a pinned buffer).
     pub buffer_notice: Option<String>,
+    /// The named-parameter limit reported by the last direct INSERT template action.
+    pub(crate) insert_template_notice: Option<String>,
     /// The in-memory plan view over the Results pane.
     pub plan: PlanView,
     /// The transaction state the server last reported.

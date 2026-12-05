@@ -4,6 +4,27 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Explain the wide INSERT limit before staging (`076` T058) - 5 December 2026
+
+- An owned PTY staged a 65-value INSERT and only explained the 64-name limit
+  on Run. The builder now checks the existing limit against writable columns
+  before staging. The command palette shows the count, limit and Column list
+  route, and keeps the filter and draft in place on keyboard or mouse input.
+- At 40x8, a configured direct binding shows the count in the Objects title
+  beside an independent footer warning for retained results. When a query
+  error owns the compact body, the limit uses the footer. Continued navigation
+  clears the transient notice.
+- All 16 focused checks passed. Owned macOS 27.2.1 arm64 PTYs on PostgreSQL
+  18.7 verified the one-row retention warning, both refusal routes, and exact
+  preservation of the source and caret. The wider replay reached the first
+  prompt at 64 and inserted all 65 names through Column list with one Undo.
+- All four W10 contracts passed. Across 100 measured actions per scenario,
+  the debug-build p95 was 5.78 ms for input, palette and completion and
+  5.51 ms for interaction with a 1,000-row result grid.
+- The full locked verifier passed 2,949 tests with PostgreSQL 18.7 over
+  plain TCP, verified TLS and a native Unix socket. The delivery PR records
+  hosted CI and CodeQL evidence.
+
 ## Generate INSERT templates with server defaults (`076` T057) - 5 December 2026
 
 - The workbench previously prompted for an always-generated identity and a

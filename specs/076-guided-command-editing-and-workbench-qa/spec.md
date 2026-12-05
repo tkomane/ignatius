@@ -257,6 +257,9 @@
 - Stage an INSERT template with placeholders only for loaded columns that
   accept explicit values. When all known columns require a generated value,
   stage `DEFAULT VALUES`. The editor waits for the separate Run action.
+- When a table needs more values than the named-parameter prompt accepts,
+  show the actual count and limit before staging. Keep the compact palette
+  searchable and leave the draft, caret and Undo history in place.
 - In Save and psql argument fields, move by grapheme with Left and Right,
   reach the ends with Home and End, and delete on either side of the caret.
   Typing into the initially selected argument can still replace the value in

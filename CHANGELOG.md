@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Show the 64-parameter limit before staging a wide guided INSERT. The
+  palette keeps the draft in place and points to the column-list action.
 - Guided INSERT leaves `GENERATED ALWAYS` identity and generated columns to
   PostgreSQL. When every loaded column needs that treatment, the template
   uses `DEFAULT VALUES`.

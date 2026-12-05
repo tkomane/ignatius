@@ -5,8 +5,7 @@ use super::{
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
 use crate::app::palette::{
-    PSQL_REMOVAL_UNAVAILABLE, Palette, PaletteCommand, PaletteEntry, PsqlEditBlock, Purpose,
-    theme_family_label,
+    Palette, PaletteCommand, PaletteEntry, PsqlEditBlock, Purpose, theme_family_label,
 };
 use crate::config::ThemeChoice;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
@@ -1081,8 +1080,7 @@ pub(crate) fn render_palette(
     let compact_open = palette.purpose == Purpose::SavedQueries && !show_preview;
 
     let selected = matches.get(palette.selected.min(matches.len().saturating_sub(1)));
-    let removal_unavailable = selected
-        .is_some_and(|entry| matches!(entry.command, PaletteCommand::UnavailablePsqlRemoval));
+    let unavailable_reason = selected.and_then(|entry| entry.command.unavailable_reason());
     let saved_action_key = if saved_close.is_some() {
         let label = selected.and_then(|entry| match &entry.command {
             PaletteCommand::KeepSavedQuery => Some("Keep"),
@@ -1125,9 +1123,11 @@ pub(crate) fn render_palette(
         .into_iter()
         .map(|note| Line::styled(format!(" {}", sanitize_for_display(&note)), note_style))
         .collect();
-    if removal_unavailable && let Some(note) = note_lines.first_mut() {
+    if let Some(reason) = unavailable_reason
+        && let Some(note) = note_lines.first_mut()
+    {
         *note = Line::styled(
-            format!(" {PSQL_REMOVAL_UNAVAILABLE}"),
+            format!(" {}", sanitize_for_display(reason)),
             theme.style(Token::Warning),
         );
     }
@@ -1136,7 +1136,7 @@ pub(crate) fn render_palette(
             command_palette_keys(
                 keymap,
                 footer_keys,
-                selected.is_some() && !removal_unavailable,
+                selected.is_some() && unavailable_reason.is_none(),
                 inner.width,
                 theme,
                 &mut note_lines,
