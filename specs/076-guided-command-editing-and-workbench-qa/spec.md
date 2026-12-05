@@ -166,6 +166,8 @@
   prompt offers the same confirm and cancel actions through keyboard and mouse.
   Paste leaves the confirmation selection intact. If redaction hides any part
   of the filename, offer Edit name and Close.
+- The compact Save terminal journey observes the completed wide viewport
+  after restoring its size, then checks clean Ctrl+Q and terminal restoration.
 - If reviewed replacement fails, restore the previous name only when it is
   free. Preserve competitors and report the retained path when restoration is
   unavailable. Replacement can briefly leave the original path vacant. An
