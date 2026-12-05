@@ -82,3 +82,17 @@ Every resource boundary must state what happened, what was kept or sent, and wha
 | **Connection loss during in-flight write or refresh** | TUI status / CLI diagnostic | Never retries automatically; states that the connection was lost, the server outcome is unknown (`Outcome::Unknown`), and nothing was retried (`"The connection was lost while refreshing; the outcome is unknown and nothing was retried."` / `"The connection was lost; no cell update was retried."`). |
 | **Oversized paste (`US1`) or format buffer (`019`)** | TUI footer notice / CLI refusal | Refuses payloads above `1 MiB` (`1,048,576` bytes) before mutating the buffer and names the `1 MiB` limit. |
 | **Oversized cell update (`023`)** | TUI / CLI refusal | Refuses replacement values above `16 KiB` (`16,384` bytes) before generating or sending `UPDATE`. |
+
+## 5. Verification
+
+The standalone W10 tests exercise the public input and value bounds and run
+configuration Save and Load against private state. The replacement check
+compares the occupied destination and nearby configuration after a failed
+publication and verifies that the staging sibling is gone.
+[Standalone W10 tests](../../../tests/resource_bounds_contract.rs)
+
+The execution-wide 32 MiB allowance is verified in the retention budget's
+production unit tests and the real PostgreSQL session and streaming
+contracts. The fixture-backed suite requires a configured database.
+[Budget tests](../../../src/query/result/retention_budget/tests.rs) ·
+[PostgreSQL retention contracts](../../../tests/retained_result_contract.rs)

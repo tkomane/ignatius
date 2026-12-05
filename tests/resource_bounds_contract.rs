@@ -7,12 +7,13 @@
 //! 2. `w10_local_grid_interaction_at_retained_row_cap_p95_within_100ms_and_preserves_row_identity`:
 //!    p95 grid interaction-to-render latency <= 100 ms at 1,000 retained rows with wide
 //!    Unicode, Cell::Null, empty, and literal "NULL"; row identity preservation across sort/filter.
-//! 3. `w10_all_seven_subsystem_input_and_retention_ceilings_enforce_exact_boundaries`:
+//! 3. `w10_all_six_offline_input_and_value_bounds_enforce_exact_boundaries`:
 //!    Exact pass/refusal boundaries for Formatter, Plan, Clipboard, Named Parameters,
-//!    Single-Cell Update, Notice/Cell Truncation, and Result-Set Retention Budget.
+//!    Single-Cell Update, and Notice/Cell Truncation. Execution-wide retained-result
+//!    accounting is covered by production unit tests and `tests/retained_result_contract.rs`.
 //! 4. `w10_local_state_recovery_preserves_existing_files_and_refuses_unsafe_paths`:
-//!    Config schema recovery, atomic write replacement and permission preservation,
-//!    export file collision and unwritable directory safety, history trimming and clear,
+//!    Config schema recovery, production config save/load replacement and permission
+//!    preservation, export file collision and unwritable directory safety, history trimming and clear,
 //!    and query library path safety.
 
 #![allow(clippy::print_stderr, clippy::print_stdout)]
@@ -22,6 +23,7 @@ use ignatius::app::model::{ClipboardNotice, ConnectionState, Focus, FormatNotice
 use ignatius::app::{Action, Direction, Message, update};
 use ignatius::clipboard::{ClipboardPayload, MAX_OSC52_BYTES, PayloadTooLarge};
 use ignatius::config::Paths;
+use ignatius::config::schema::Config;
 use ignatius::connection::Environment;
 use ignatius::diagnostics::DiagnosticKind;
 use ignatius::exit_code::ExitCode;
@@ -38,9 +40,8 @@ use ignatius::query::format::{FormatError, MAX_FORMAT_BYTES, format_sql};
 use ignatius::query::parameters::{MAX_DISTINCT_PARAMETERS, ParameterError, discover};
 use ignatius::query::plan::{MAX_PLAN_JSON_BYTES, MAX_PLAN_NODES, PlanDocument, PlanParseError};
 use ignatius::query::result::{
-    Execution, ExecutionStatus, JobId, MAX_NOTICE_MESSAGE_BYTES, MAX_RETAINED_RESULT_DATA_BYTES,
-    NoticeReport, ResultRetention, ResultSet, StatementResult, TransactionState,
-    bounded_notice_message,
+    Execution, ExecutionStatus, JobId, MAX_NOTICE_MESSAGE_BYTES, NoticeReport, ResultSet,
+    StatementResult, TransactionState, bounded_notice_message,
 };
 use ignatius::query::update::{
     MAX_UPDATE_SQL_BYTES, RelationReference, UpdateColumn, UpdateRefusal, UpdateSource, plan_update,
@@ -51,9 +52,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::collections::BTreeMap;
 use std::fs;
-use std::mem::size_of;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const RENDER_WIDTH: u16 = 120;
@@ -123,176 +122,6 @@ fn populate_synthetic_catalog() -> CompletionCatalog {
     }
 
     CompletionCatalog { objects, relations }
-}
-
-/// Retention budget pure arithmetic matching `src/query/result/retention_budget.rs`.
-pub mod retention_budget {
-    use super::*;
-
-    pub const RETAINED_RESULT_DATA_BYTES: usize = 32 * 1024 * 1024;
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum DescriptionAdmission {
-        Admitted { charged_bytes: usize },
-        Unavailable,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum RowAdmission {
-        Admitted { charged_bytes: usize },
-        DataLimit,
-        OversizedCell { bytes: usize },
-    }
-
-    #[derive(Debug)]
-    pub struct RetentionBudget {
-        limit: usize,
-        charged: usize,
-        data_closed: bool,
-    }
-
-    impl Default for RetentionBudget {
-        fn default() -> Self {
-            Self::new()
-        }
-    }
-
-    impl RetentionBudget {
-        #[must_use]
-        pub const fn new() -> Self {
-            Self::with_limit(RETAINED_RESULT_DATA_BYTES)
-        }
-
-        pub const fn with_limit(limit: usize) -> Self {
-            Self {
-                limit,
-                charged: 0,
-                data_closed: false,
-            }
-        }
-
-        #[must_use]
-        pub const fn data_is_closed(&self) -> bool {
-            self.data_closed
-        }
-
-        pub fn admit_description<'a>(
-            &mut self,
-            names: impl IntoIterator<Item = &'a str>,
-        ) -> DescriptionAdmission {
-            if self.data_closed {
-                return DescriptionAdmission::Unavailable;
-            }
-            let mut count = 0_usize;
-            let mut text = 0_usize;
-            for name in names {
-                count += 1;
-                text += name.len();
-            }
-            let charge = size_of::<ResultSet>()
-                + count * (size_of::<String>() + size_of::<Option<String>>())
-                + text;
-            if self.charged + charge <= self.limit {
-                self.charged += charge;
-                DescriptionAdmission::Admitted {
-                    charged_bytes: charge,
-                }
-            } else {
-                self.data_closed = true;
-                DescriptionAdmission::Unavailable
-            }
-        }
-
-        pub fn admit_row<'a>(
-            &mut self,
-            cells: impl IntoIterator<Item = Option<&'a str>>,
-        ) -> RowAdmission {
-            if self.data_closed {
-                return RowAdmission::DataLimit;
-            }
-            let mut count = 0_usize;
-            let mut text = 0_usize;
-            for cell in cells {
-                count += 1;
-                if let Some(val) = cell {
-                    if val.len() > MAX_RETAINED_VALUE_BYTES {
-                        return RowAdmission::OversizedCell { bytes: val.len() };
-                    }
-                    text += val.len();
-                }
-            }
-            let charge = size_of::<Vec<Cell>>() + count * size_of::<Cell>() + text;
-            if self.charged + charge <= self.limit {
-                self.charged += charge;
-                RowAdmission::Admitted {
-                    charged_bytes: charge,
-                }
-            } else {
-                self.data_closed = true;
-                RowAdmission::DataLimit
-            }
-        }
-    }
-}
-
-/// Standalone atomic write implementation verifying atomic file replacement.
-pub mod atomic {
-    use super::*;
-
-    static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
-
-    pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        path.file_name().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "the destination needs a file name",
-            )
-        })?;
-        for _ in 0..128 {
-            let temporary_name = format!(
-                ".ignatius-state.tmp.{}.{}",
-                std::process::id(),
-                NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
-            );
-            let temporary = parent.join(temporary_name);
-            let mut file = match create_private_file(&temporary) {
-                Ok(file) => file,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            };
-            let result = (|| {
-                use std::io::Write;
-                file.write_all(contents)?;
-                file.flush()?;
-                file.sync_all()
-            })();
-            drop(file);
-            let result = result.and_then(|()| fs::rename(&temporary, path));
-            if result.is_err() {
-                let _ = fs::remove_file(&temporary);
-            }
-            return result;
-        }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "could not reserve a new temporary file beside the destination",
-        ))
-    }
-
-    pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options.open(path)
-    }
 }
 
 #[test]
@@ -701,7 +530,7 @@ fn w10_local_grid_interaction_at_retained_row_cap_p95_within_100ms_and_preserves
 }
 
 #[test]
-fn w10_all_seven_subsystem_input_and_retention_ceilings_enforce_exact_boundaries() {
+fn w10_all_six_offline_input_and_value_bounds_enforce_exact_boundaries() {
     // 1. SQL Formatter Ceiling: 1_048_576 bytes succeeds; 1_048_577 bytes refuses
     {
         assert_eq!(MAX_FORMAT_BYTES, 1_048_576);
@@ -961,49 +790,6 @@ fn w10_all_seven_subsystem_input_and_retention_ceilings_enforce_exact_boundaries
         let cell_over = Cell::from_option_bounded(Some(&"x".repeat(MAX_RETAINED_VALUE_BYTES + 1)));
         assert_eq!(cell_over, Err(MAX_RETAINED_VALUE_BYTES + 1));
     }
-
-    // 7. Result-Set Retention Byte Budget: enforces byte cap before row cap is reached
-    {
-        assert_eq!(MAX_RETAINED_RESULT_DATA_BYTES, 33_554_432);
-        assert_eq!(retention_budget::RETAINED_RESULT_DATA_BYTES, 33_554_432);
-
-        // Small test budget to prove byte cap enforcement before row cap
-        let mut budget = retention_budget::RetentionBudget::with_limit(1024);
-        let desc = budget.admit_description(["col1", "col2"]);
-        assert!(matches!(
-            desc,
-            retention_budget::DescriptionAdmission::Admitted { .. }
-        ));
-
-        // First row fits
-        let row1 = budget.admit_row([Some("abc"), Some("def")]);
-        assert!(matches!(
-            row1,
-            retention_budget::RowAdmission::Admitted { .. }
-        ));
-
-        // Large row exhausts budget, enforcing byte cap even though row count is only 2
-        let large_text = "x".repeat(2048);
-        let row2 = budget.admit_row([Some(&large_text[..]), Some("data")]);
-        assert_eq!(row2, retention_budget::RowAdmission::DataLimit);
-        assert!(budget.data_is_closed());
-
-        // Verify ResultSet typed retention states: DataLimit and Unavailable
-        let mut set = ResultSet::new(vec!["c1".into()], 1000);
-        set.retention = ResultRetention::DataLimit;
-        assert_eq!(set.retention, ResultRetention::DataLimit);
-        assert!(set.is_available());
-
-        let unavail = ResultSet::unavailable(5, 1000);
-        assert!(!unavail.is_available());
-        assert_eq!(unavail.source_column_count(), 5);
-        assert_eq!(
-            unavail.retention,
-            ResultRetention::Unavailable {
-                source_column_count: 5
-            }
-        );
-    }
 }
 
 #[test]
@@ -1072,42 +858,64 @@ fn w10_local_state_recovery_preserves_existing_files_and_refuses_unsafe_paths() 
         );
     }
 
-    // 2. Atomic write recovery: preserves content, permissions, fails safely without corrupting siblings
+    // 2. Production configuration save/load: replacement and failure recovery.
     {
-        let state_dir = base.join("atomic_test");
-        fs::create_dir_all(&state_dir).unwrap();
-        let file_path = state_dir.join("state.txt");
-        let sibling_path = state_dir.join("sibling.txt");
-        fs::write(&sibling_path, b"sibling untouched").unwrap();
+        let config_dir = base.join("config_save_test");
+        let paths = Paths::rooted_at(&config_dir);
+        let mut first = Config::default();
+        first.ui.mouse = false;
+        ignatius::config::save(&paths, &first).expect("save initial config");
+        assert_eq!(ignatius::config::load(&paths).unwrap().config, first);
 
-        // Initial atomic write
-        atomic::write_atomic(&file_path, b"initial payload").expect("initial write");
-        assert_eq!(fs::read(&file_path).unwrap(), b"initial payload");
-
-        // Atomic replacement preserves content
-        atomic::write_atomic(&file_path, b"replaced payload").expect("atomic replacement");
-        assert_eq!(fs::read(&file_path).unwrap(), b"replaced payload");
-
+        let mut second = first.clone();
+        second.ui.mouse = true;
+        second.ui.reduced_motion = true;
+        ignatius::config::save(&paths, &second).expect("replace config");
+        let loaded = ignatius::config::load(&paths).expect("load replacement");
+        assert_eq!(loaded.config, second);
+        assert_ne!(first, second, "fixture represents two config versions");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let meta = fs::metadata(&file_path).unwrap();
             assert_eq!(
-                meta.permissions().mode() & 0o777,
-                0o600,
-                "atomic write must ensure 0600 permissions on Unix"
+                fs::metadata(&paths.config_file)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
             );
         }
+        assert!(
+            fs::read_dir(&paths.config_dir)
+                .unwrap()
+                .all(|entry| entry.unwrap().file_name() == paths.config_file.file_name().unwrap()),
+            "successful save leaves no staging siblings"
+        );
 
-        // Write to non-existent parent directory fails and preserves siblings
-        let non_existent_dest = state_dir.join("missing_dir").join("file.txt");
-        let write_err = atomic::write_atomic(&non_existent_dest, b"fail");
-        assert!(write_err.is_err(), "missing parent directory must fail");
-        assert!(!non_existent_dest.exists());
+        // A directory at the config destination makes rename fail. The sentinel
+        // and an adjacent saved config must survive, with staging cleaned up.
+        let good_bytes = fs::read(&paths.config_file).unwrap();
+        let mut blocked = paths.clone();
+        blocked.config_file = paths.config_dir.join("blocked.toml");
+        fs::create_dir(&blocked.config_file).unwrap();
+        let sentinel = blocked.config_file.join("sentinel");
+        fs::write(&sentinel, b"occupied destination sentinel").unwrap();
+        let error = ignatius::config::save(&blocked, &first)
+            .expect_err("occupied directory blocks publish");
+        assert_eq!(error.kind, DiagnosticKind::Config);
         assert_eq!(
-            fs::read(&sibling_path).unwrap(),
-            b"sibling untouched",
-            "sibling files must not be corrupted"
+            fs::read(&sentinel).unwrap(),
+            b"occupied destination sentinel"
+        );
+        assert_eq!(fs::read(&paths.config_file).unwrap(), good_bytes);
+        assert!(
+            fs::read_dir(&paths.config_dir).unwrap().all(|entry| {
+                let name = entry.unwrap().file_name();
+                name == paths.config_file.file_name().unwrap()
+                    || name == blocked.config_file.file_name().unwrap()
+            }),
+            "failed save leaves no staging siblings"
         );
     }
 

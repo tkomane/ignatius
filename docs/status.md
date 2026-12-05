@@ -4,6 +4,22 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Verify real resource and file-recovery paths (W10-014) - 5 December 2026
+
+- The standalone resource suite now uses the real configuration Save and Load
+  paths. It checks an atomic replacement, Unix owner-only file permissions,
+  the preserved bytes at an occupied destination and a nearby saved file,
+  and cleanup of a temporary sibling after publication fails.
+- An isolated fault injection omitted that cleanup. The revised test failed
+  on the leftover file. After the source was restored, all four standalone
+  W10 checks passed.
+- The six live result retention and streaming cases passed over plain TCP
+  and again over verified TLS on PostgreSQL 18.7. Each run recorded all 12
+  fixture health checks with the three seeded rows intact.
+- The full locked verifier passed 2,962 tests in 56 suites, including the
+  native PostgreSQL Unix socket gate. All eight locked security gates
+  passed. The delivery PR records hosted acceptance.
+
 ## Keep the missing-tail warning after recovery (`043` T017) - 5 December 2026
 
 - An owned PTY restored a truncated draft and checkpointed its exact
