@@ -10,11 +10,62 @@ use crate::ui::keymap::Keymap;
 use crate::ui::layout::{OverlayAnchor, overlay_box, prompt_box};
 use crate::ui::layout::{Presentation, definition_box, definition_viewport};
 use crate::ui::theme::{Theme, Token};
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
+
+const NAME_PROMPT_SIZE: (u16, u16) = (70, 7);
+const ARGUMENT_APPLY: &str = "[Apply]";
+const ARGUMENT_CANCEL: &str = "[Cancel]";
+
+/// The two painted pointer targets in the argument prompt, in action order.
+pub(crate) fn psql_argument_prompt_buttons(
+    prompt: &NamePrompt,
+    presentation: &Presentation,
+    area: Rect,
+    mouse_enabled: bool,
+) -> Option<(Rect, Rect)> {
+    if !mouse_enabled
+        || !prompt.edits_psql_argument()
+        || !crate::ui::layout::usable_terminal_size(area.width, area.height)
+    {
+        return None;
+    }
+    let modal = prompt_box(area, presentation, NAME_PROMPT_SIZE);
+    let apply = Rect::new(
+        modal.x + 1,
+        modal.bottom() - 2,
+        u16::try_from(ARGUMENT_APPLY.len()).ok()?,
+        1,
+    );
+    let cancel = Rect::new(
+        apply.right() + 1,
+        apply.y,
+        u16::try_from(ARGUMENT_CANCEL.len()).ok()?,
+        1,
+    );
+    Some((apply, cancel))
+}
+
+/// Return a suffix that fits beside the cursor, without splitting painted graphemes.
+fn argument_field_tail(value: &str, width: usize) -> &str {
+    if value.is_ascii() {
+        return &value[value.len().saturating_sub(width)..];
+    }
+    let mut cells_to_skip = super::painted_width(value).saturating_sub(width);
+    let mut start = 0;
+    let span = Span::raw(value);
+    for grapheme in span.styled_graphemes(Style::default()) {
+        if cells_to_skip == 0 {
+            break;
+        }
+        cells_to_skip = cells_to_skip.saturating_sub(usize::from(grapheme.symbol.cell_width()));
+        start += grapheme.symbol.len();
+    }
+    &value[start..]
+}
 
 /// Shows the value being entered and the keys that act on this prompt.
 pub(crate) fn render_name_prompt(
@@ -22,10 +73,16 @@ pub(crate) fn render_name_prompt(
     keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
+    mouse_enabled: bool,
     buf: &mut Buffer,
 ) {
+    if prompt.edits_psql_argument()
+        && !crate::ui::layout::usable_terminal_size(area.width, area.height)
+    {
+        return;
+    }
     let theme = &presentation.theme;
-    let box_area = prompt_box(area, presentation, (70, 7));
+    let box_area = prompt_box(area, presentation, NAME_PROMPT_SIZE);
     ratatui::widgets::Clear.render(box_area, buf);
     let width = box_area.width.saturating_sub(2);
     let height = box_area.height.saturating_sub(2);
@@ -34,7 +91,72 @@ pub(crate) fn render_name_prompt(
         NamePurpose::RenameBuffer => ("Rename buffer", "Name: ", "Apply"),
         NamePurpose::JumpToLine => ("Jump to line", "Line: ", "Jump"),
         NamePurpose::SetSearchPath => ("Set search_path", "Schemas: ", "Apply"),
+        NamePurpose::EditPsqlArguments {
+            replace_on_input, ..
+        } => (
+            "Edit arguments",
+            if replace_on_input {
+                "Replace: "
+            } else {
+                "Value: "
+            },
+            "Apply",
+        ),
     };
+
+    let mut title = Line::from(Span::styled(
+        format!("{}{title}", presentation.icon(Icon::Editor)),
+        theme.style(Token::Focus),
+    ));
+    let hints = name_prompt_hints(
+        &mut title,
+        keymap,
+        presentation,
+        accept_label,
+        usize::from(width),
+    );
+    let mut block = overlay_block_line(title, presentation);
+    if let Some(hints) = hints {
+        block = block.title_bottom(hints);
+    }
+    if let NamePurpose::EditPsqlArguments { error, .. } = prompt.purpose {
+        let cursor = input_cursor(presentation);
+        let budget =
+            usize::from(width).saturating_sub(input_label.len() + super::painted_width(cursor));
+        let value = sanitize_for_display(&crate::diagnostics::redact_text(&prompt.typed));
+        // Spell out standalone invisible graphemes so a literal pattern can
+        // be distinguished from an empty field on the same input line.
+        let value = if value.is_ascii() {
+            value
+        } else {
+            wrap_review_text(&value, usize::MAX)
+                .pop()
+                .unwrap_or_default()
+        };
+        let input = Line::from(vec![
+            Span::styled(input_label, theme.style(Token::Header)),
+            Span::styled(
+                argument_field_tail(&value, budget),
+                theme.style(Token::Focus),
+            ),
+            Span::styled(cursor, theme.style(Token::Focus)),
+        ]);
+        let hint = match error {
+            Some(message) => Span::styled(message, theme.style(Token::Warning)),
+            None => Span::styled(prompt.note.as_str(), theme.style(Token::Muted)),
+        };
+        let subject = Line::styled(prompt.subject.as_str(), theme.style(Token::Text));
+        Paragraph::new(vec![subject, input, Line::from(hint)])
+            .block(block)
+            .render(box_area, buf);
+        if let Some((apply, cancel)) =
+            psql_argument_prompt_buttons(prompt, presentation, area, mouse_enabled)
+        {
+            super::render_pointer_button(ARGUMENT_APPLY, presentation, apply, buf);
+            super::render_pointer_button(ARGUMENT_CANCEL, presentation, cancel, buf);
+        }
+        return;
+    }
 
     let subject = Line::from(Span::styled(
         sanitize_for_display(&prompt.subject),
@@ -73,21 +195,6 @@ pub(crate) fn render_name_prompt(
         lines.insert(3, Line::from(""));
     }
 
-    let mut title = Line::from(Span::styled(
-        format!("{}{title}", presentation.icon(Icon::Editor)),
-        theme.style(Token::Focus),
-    ));
-    let hints = name_prompt_hints(
-        &mut title,
-        keymap,
-        presentation,
-        accept_label,
-        usize::from(width),
-    );
-    let mut block = overlay_block_line(title, presentation);
-    if let Some(hints) = hints {
-        block = block.title_bottom(hints);
-    }
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
         .block(block)

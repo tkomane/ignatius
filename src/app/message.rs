@@ -111,6 +111,8 @@ pub enum Action {
     OpenQuery,
     /// Search supported psql commands and prepare an editor draft.
     PreparePsqlCommand,
+    /// Edit the optional argument of an existing psql directive.
+    EditPsqlArguments,
     /// Preview removing the existing psql directive from the editor.
     RemovePsqlCommand,
     /// Search saved queries to review a recoverable file removal.
@@ -354,6 +356,7 @@ impl Action {
             Self::ExportRows,
             Self::OpenQuery,
             Self::PreparePsqlCommand,
+            Self::EditPsqlArguments,
             Self::RemovePsqlCommand,
             Self::RemoveSavedQuery,
             Self::ShowDefinition,

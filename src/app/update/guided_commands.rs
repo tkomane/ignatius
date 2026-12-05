@@ -1,16 +1,18 @@
 //! Preview and apply local edits for the psql commands the client understands.
 
-use super::{edit_editor, sync_editor_after_buffer_change};
-use crate::app::model::{Focus, Model, SubmissionSource};
+use super::{edit_editor, quit, sync_editor_after_buffer_change};
+use crate::app::model::{Focus, Model, NamePrompt, NamePurpose, SubmissionSource};
 use crate::app::palette::{
     Palette, PaletteCommand, PaletteEntry, PsqlEdit, PsqlEditBlock, PsqlScratchTarget, Purpose,
 };
+use crate::app::{Action, Effect};
 use crate::buffer::MAX_EDITOR_BUFFERS;
 use crate::diagnostics::redact_text;
 use crate::metacommand::{
-    COMMAND_TEMPLATES, DEFAULT_WATCH_INTERVAL_SECS, command_span, watch_suffix,
+    COMMAND_TEMPLATES, DEFAULT_WATCH_INTERVAL_SECS, command_span, editable_argument, watch_suffix,
 };
 use crate::query::value::sanitize_for_display;
+use std::ops::Range;
 
 pub(super) fn prepare(model: &mut Model) {
     let source = model.editor_submission(None);
@@ -67,6 +69,132 @@ pub(super) fn review_removal(model: &mut Model) {
     model.palette = Some(palette);
 }
 
+pub(super) fn open_arguments(model: &mut Model) {
+    if !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1) {
+        return;
+    }
+    let Some(argument) = editable_argument(model.editor.text()) else {
+        model.buffer_notice = Some("No editable psql argument in the draft.".to_owned());
+        return;
+    };
+    model.name_prompt = Some(NamePrompt::for_psql_argument(
+        &argument,
+        model.editor_submission(None),
+    ));
+    model.focus = Focus::Editor;
+}
+
+pub(super) fn input_argument(prompt: &mut NamePrompt, text: &str) {
+    let NamePurpose::EditPsqlArguments {
+        replace_on_input,
+        error,
+        ..
+    } = &mut prompt.purpose
+    else {
+        return;
+    };
+    if text
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        *error = Some("Use one line without controls");
+        return;
+    }
+    if std::mem::take(replace_on_input) {
+        prompt.typed.clear();
+    }
+    prompt.typed.push_str(text);
+    *error = None;
+}
+
+pub(super) fn argument_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    if matches!(action, Action::Dismiss | Action::Cancel) {
+        model.name_prompt = None;
+        return Vec::new();
+    }
+    if action == Action::Quit {
+        return quit(model);
+    }
+    if !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1) {
+        return Vec::new();
+    }
+    let Some(prompt) = model.name_prompt.as_mut() else {
+        return Vec::new();
+    };
+    match action {
+        Action::Insert(ch) => input_argument(prompt, ch.encode_utf8(&mut [0; 4])),
+        Action::Backspace => {
+            if let NamePurpose::EditPsqlArguments {
+                replace_on_input,
+                error,
+                ..
+            } = &mut prompt.purpose
+            {
+                if std::mem::take(replace_on_input) {
+                    prompt.typed.clear();
+                } else {
+                    prompt.typed.pop();
+                }
+                *error = None;
+            }
+        }
+        Action::Activate | Action::RunBuffer => apply_argument(model),
+        _ => {}
+    }
+    Vec::new()
+}
+
+fn apply_argument(model: &mut Model) {
+    let Some(prompt) = model.name_prompt.as_ref() else {
+        return;
+    };
+    let NamePurpose::EditPsqlArguments { source, .. } = prompt.purpose else {
+        return;
+    };
+    let argument = (source == model.editor_submission(None))
+        .then(|| editable_argument(model.editor.text()))
+        .flatten();
+    let Some(argument) = argument else {
+        model.name_prompt = None;
+        model.buffer_notice = Some("Editor changed. Reopen Edit psql arguments.".to_owned());
+        return;
+    };
+    let replacement = match argument.replacement(&prompt.typed) {
+        Ok(replacement) => replacement,
+        Err(message) => {
+            if let Some(prompt) = &mut model.name_prompt
+                && let NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose
+            {
+                *error = Some(message);
+            }
+            return;
+        }
+    };
+    let changed = replacement != argument.value;
+    let range = argument.range;
+    model.name_prompt = None;
+    if changed {
+        replace_directive_range(model, range, &replacement);
+        model.buffer_notice = Some("Argument updated.".to_owned());
+    }
+}
+
+fn replace_directive_range(model: &mut Model, range: Range<usize>, replacement: &str) {
+    edit_editor(model, |editor| {
+        let caret = editor.cursor();
+        let replacement_end = range.start + replacement.len();
+        let caret = if caret >= range.end {
+            replacement_end + (caret - range.end)
+        } else if caret >= range.start {
+            replacement_end
+        } else {
+            caret
+        };
+        editor.replace_range(range, replacement);
+        editor.set_cursor(caret);
+    });
+}
+
 pub(super) fn apply(
     model: &mut Model,
     source: SubmissionSource,
@@ -99,16 +227,7 @@ pub(super) fn apply(
             }
         }
         PsqlEdit::Remove(span) => {
-            edit_editor(model, |editor| {
-                let caret = editor.cursor();
-                let caret = if caret >= span.end {
-                    caret - span.len()
-                } else {
-                    caret.min(span.start)
-                };
-                editor.replace_range(span, "");
-                editor.set_cursor(caret);
-            });
+            replace_directive_range(model, span, "");
             "psql command removed. Undo restores it.".to_owned()
         }
     };

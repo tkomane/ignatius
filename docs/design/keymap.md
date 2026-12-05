@@ -429,6 +429,12 @@ active. Use the active **Run** key or choose the command from the palette.
 If Enter first detects a resize, review the new frame and press Enter again.
 At 40x8, find the configured **Close** key in the footer or picker border.
 With no matches, Enter keeps the filter open and Close stays available.
+Choose **Edit psql arguments** to change the pattern, display setting or
+watch interval in an existing directive. The prompt selects the current
+value. Type or paste one line to replace it, or clear the field to omit the
+argument. Use the displayed **Apply** and **Cancel** keys or click the
+corresponding buttons. Apply updates the draft as one undoable edit. Run
+uses the ordinary editor action.
 **Remove psql command** previews a standalone directive or trailing `\watch`.
 When the row shows **No psql command to remove**, Enter and double-click keep
 the search open and **Close** remains available. Use the arrow keys, page keys
@@ -801,6 +807,7 @@ table changes nothing.
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
 | Workbench header Palette or Menu control | left Down | - | open the command palette | `Ctrl+P` or configured binding |
 | Palette title Close or Keep control | left Down | - | dismiss the palette without accepting | `Esc` or configured binding |
+| Edit psql arguments Apply or Cancel | left Down | - | apply the draft edit or dismiss the prompt | displayed Apply or Cancel key |
 | Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
 | Completion candidate | left double | - | insert the candidate in one undoable edit | `Enter` |
@@ -850,7 +857,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `shrink-pane`, `grow-pane`, `zoom-pane`,
 `begin-prefix`, `start-filter`, `reload-objects`, `complete`, `show-definition`,
 `show-dependencies`, `save-query`, `open-query`, `prepare-psql-command`,
-`remove-psql-command`, `remove-saved-query`, `export-rows`, `open-history`,
+`edit-psql-arguments`, `remove-psql-command`, `remove-saved-query`, `export-rows`, `open-history`,
 `toggle-history-recording`, `schema-diagram`, `server-activity`, `security-audit`,
 `schema-diff`, `import-data`, `routine-runner`, `maintenance-ops`, `query-performance`,
 `index-advisor`, `wal-observability`, `connection-pool`, `data-masking`, `data-sync`, `synthetic-seed`, `new-buffer`, `close-buffer`, `next-buffer`, `prev-buffer`, `split-buffer`, `pin-buffer`, `rename-buffer`, `snippet-library`, `restore-session`, `discard-recovery`, `lint-sql`, `logical-replication`, `cluster-config`, `stop-watch`, `data-browser`, `plan-diff`, `result-analytics`, `query-bench`, `schema-snapshot`, `sql-runbook`, `toggle-expanded-row`, `toggle-inspector`, `undo`, `redo`, `delete-forward`,

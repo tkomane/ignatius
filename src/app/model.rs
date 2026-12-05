@@ -2892,6 +2892,15 @@ pub enum NamePurpose {
     JumpToLine,
     /// Updating the active PostgreSQL session `search_path`.
     SetSearchPath,
+    /// Editing a reviewed directive in the active editor buffer.
+    EditPsqlArguments {
+        /// Identity and revision of the editor when the prompt opened.
+        source: SubmissionSource,
+        /// The first edit replaces the previously selected argument.
+        replace_on_input: bool,
+        /// Display-safe feedback for the most recent invalid input.
+        error: Option<&'static str>,
+    },
 }
 
 /// A shape for an interactive export of retained rows.
@@ -2958,10 +2967,7 @@ impl ExportFormat {
     }
 }
 
-/// A name being typed, for the two things in this client that need one.
-///
-/// Visible, unlike the password prompt: there is nothing here worth hiding, and
-/// seeing what a file will be called is the point of asking.
+/// A single-field prompt that shows its value as the user edits it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NamePrompt {
     /// What has been typed so far.
@@ -2977,6 +2983,40 @@ pub struct NamePrompt {
 }
 
 impl NamePrompt {
+    pub(crate) fn for_psql_argument(
+        argument: &crate::metacommand::EditableArgument<'_>,
+        source: SubmissionSource,
+    ) -> Self {
+        use crate::metacommand::{
+            ArgumentKind, DEFAULT_WATCH_INTERVAL_SECS, MAX_WATCH_INTERVAL_SECS,
+        };
+        let (label, note) = match argument.kind {
+            ArgumentKind::Pattern => ("pattern", "Optional pattern. Quote spaces.".to_owned()),
+            ArgumentKind::Toggle => ("setting", "On or off. Empty toggles.".to_owned()),
+            ArgumentKind::WatchInterval => (
+                "interval",
+                format!(
+                    "1-{MAX_WATCH_INTERVAL_SECS} seconds. Empty uses {DEFAULT_WATCH_INTERVAL_SECS}."
+                ),
+            ),
+        };
+        Self {
+            typed: argument.value.to_owned(),
+            subject: format!("{} {label}", argument.command),
+            purpose: NamePurpose::EditPsqlArguments {
+                source,
+                replace_on_input: !argument.value.is_empty(),
+                error: None,
+            },
+            note,
+            export_format: None,
+        }
+    }
+
+    pub(crate) fn edits_psql_argument(&self) -> bool {
+        matches!(self.purpose, NamePurpose::EditPsqlArguments { .. })
+    }
+
     /// Opens a prompt for the name of a saved query.
     #[must_use]
     pub fn for_query(suggestion: impl Into<String>) -> Self {

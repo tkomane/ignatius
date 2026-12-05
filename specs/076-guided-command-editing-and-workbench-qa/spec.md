@@ -20,6 +20,23 @@
   action is available and the footer has room. SQL, catalogue commands
   and starting a watch require a usable connection. A busy query keeps
   its existing controls.
+- **Edit psql arguments** in the palette opens the existing editor directive's
+  argument. Support catalogue patterns, display toggles and starting-watch
+  intervals, including a trailing watch after SQL. The prompt shows the
+  command and current argument and selects that value for replacement.
+  A standalone invisible character is shown as a Unicode escape. Typing or pasting a single line replaces the selection. Clear the field to
+  omit an optional argument. Show invalid input beside the field and retain
+  it for correction. A help, connection info or stop directive has no editable
+  argument.
+- Apply replaces the exact argument in the reviewed tab. Preserve the command,
+  surrounding SQL, spacing outside the argument, semicolon and line endings.
+  Validate the proposed argument against the existing command syntax. Apply
+  creates one undoable draft edit and leaves the watch and query state alone.
+  Run remains a separate action. An unchanged argument keeps the original
+  caret and history. Cancel leaves the draft intact. When mouse capture is
+  enabled, Apply and Cancel also work by click.
+  Below 40x8, the resize warning replaces the argument prompt and suspends
+  edits. Apply first observing a resize lets the next frame paint.
 - The command palette and psql picker support arrow or wheel navigation.
   Clicking a visible match selects it in place. A second click on that row
   within the double-click interval stages the same command as Enter. A wheel
@@ -147,9 +164,10 @@
 - On pull requests and main pushes, drive guided command editing in the
   Windows CI build through an owned ConPTY. From a synthetic help directive,
   stage the help command by its intent, verify the new scratch destination and
-  the absence of execution during editing, exercise Keep, Remove and Undo,
-  then verify the help result after explicit Run. Observe normal Ctrl+Q exit
-  before closing the pseudoconsole and verify the original fixture bytes.
+  the absence of execution during editing, and exercise Keep, Remove and
+  Undo. Apply and undo a display argument in another scratch tab. The
+  separate Run of help produces its tabular result. Observe normal Ctrl+Q
+  exit before closing the pseudoconsole and verify the original fixture bytes.
 - Exercise repeated editor and command-palette frames with a large SQL
   draft. Preserve delimiter and statement markings across quoted or
   commented regions, and compare model-to-frame rendering timings.

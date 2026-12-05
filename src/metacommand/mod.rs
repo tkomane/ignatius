@@ -8,6 +8,10 @@
 //! Shell escapes (`\!`) and unsupported file-side `psql` commands (`\i`,
 //! `\copy`, `\set`) are refused explicitly with actionable `Usage` diagnostics.
 
+mod edit_arguments;
+
+pub(crate) use edit_arguments::{ArgumentKind, EditableArgument, editable_argument};
+
 use crate::branding::BINARY_NAME;
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};

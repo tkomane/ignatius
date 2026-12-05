@@ -22,6 +22,24 @@
    Replay the POSIX PTY through the last completed Ratatui frame before
    matching rows or calculating pointer targets. The client hides the
    hardware cursor after each draw's terminal cells.
+   Reuse the execution command span and argument lexer to locate the
+   editable token of a recognized directive. Derive the field kind from
+   the parsed intent. Reparse the candidate with its original terminator
+   under the same trimming rules as execution. The optional terminator and original separator
+   remain outside the edit. Add a separating space when an omitted argument
+   is inserted immediately after the command name.
+   Use the existing name prompt's bindings and input ownership. Record the
+   source tab and revision. Select the original argument on open, keep
+   corrections in the field, reject multiline or control input, and show
+   standalone unpaintable graphemes as Unicode escapes. Use
+   the current command text and its source identity before committing with
+   the editor's single range replacement. Preserve the caret before or after
+   the range and map a caret inside it to the end of the edit.
+   Exercise the field at 40x8 across the colour depths and verify typed and
+   bracketed paste input through POSIX PTYs. Extend the existing Windows
+   ConPTY journey with a disposable third tab. Apply and undo an expanded
+   display setting, then use the original tabular help result as the
+   execution boundary. Preserve the existing fixture and teardown checks.
    Derive wrapping, scroll bounds, action visibility and mouse hit testing from
    the same palette geometry. Accept only once the end of the review and its
    action are visible. If activation first observes a resize, draw the new

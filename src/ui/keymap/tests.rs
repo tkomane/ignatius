@@ -309,8 +309,11 @@ fn every_configurable_name_is_unique_and_reaches_a_real_action() {
 
 fn palette_reaches(action: &Action) -> bool {
     let mut model = crate::app::Model::new(100);
-    if *action == Action::RemovePsqlCommand {
-        model.editor.set_text(r"\?");
+    if matches!(
+        action,
+        Action::RemovePsqlCommand | Action::EditPsqlArguments
+    ) {
+        model.editor.set_text(r"\dt");
     }
     crate::app::update(&mut model, crate::app::Message::Action(Action::OpenPalette));
     model

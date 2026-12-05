@@ -163,7 +163,11 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     ) || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
                 });
             let accepting_review = (matches!(action, Action::Activate | Action::RunBuffer)
-                && crate::ui::review::active_kind(model).is_some())
+                && (crate::ui::review::active_kind(model).is_some()
+                    || model
+                        .name_prompt
+                        .as_ref()
+                        .is_some_and(crate::app::model::NamePrompt::edits_psql_argument)))
                 || (action == Action::Activate
                     && model
                         .snippet_library
@@ -2480,6 +2484,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::RemoveSavedQuery => saved_queries::open_picker(model, Purpose::RemoveSavedQueries),
         Action::PreparePsqlCommand => {
             guided_commands::prepare(model);
+            Vec::new()
+        }
+        Action::EditPsqlArguments => {
+            guided_commands::open_arguments(model);
             Vec::new()
         }
         Action::RemovePsqlCommand => {
@@ -6787,6 +6795,31 @@ fn handle_mouse(
     if model.setup.is_some() {
         return handle_setup_mouse(model, kind, column, row, area);
     }
+    if let Some(prompt) = model
+        .name_prompt
+        .as_ref()
+        .filter(|prompt| prompt.edits_psql_argument())
+    {
+        if model.parameter_prompt.is_none()
+            && kind == MouseKind::Down(MouseButton::Left)
+            && let Some((apply, cancel)) =
+                crate::ui::widgets::overlays::psql_argument_prompt_buttons(
+                    prompt,
+                    &model.presentation,
+                    area,
+                    model.mouse_enabled,
+                )
+        {
+            let position = ratatui::layout::Position::new(column, row);
+            if apply.contains(position) {
+                return apply_action(model, Action::Activate);
+            }
+            if cancel.contains(position) {
+                return apply_action(model, Action::Dismiss);
+            }
+        }
+        return Vec::new();
+    }
     if matches!(kind, MouseKind::ScrollDown | MouseKind::ScrollUp) {
         let direction = if kind == MouseKind::ScrollDown {
             Direction::Down
@@ -7566,6 +7599,13 @@ fn parameter_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Handles input while a name is being typed.
 fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    if model
+        .name_prompt
+        .as_ref()
+        .is_some_and(crate::app::model::NamePrompt::edits_psql_argument)
+    {
+        return guided_commands::argument_action(model, action);
+    }
     let Some(prompt) = model.name_prompt.as_mut() else {
         return Vec::new();
     };
@@ -7662,7 +7702,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }
                     }
                 }
-                crate::app::model::NamePurpose::JumpToLine => Vec::new(),
+                crate::app::model::NamePurpose::JumpToLine
+                | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
         }
         Action::Dismiss | Action::Cancel => {
@@ -9885,6 +9926,22 @@ fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
 /// a surface that does not accept text says the paste was ignored instead of
 /// dropping it. No route emits an effect, so a paste can never execute SQL.
 fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
+    if model.password_prompt.is_none()
+        && model.setup.is_none()
+        && model.parameter_prompt.is_none()
+        && let Some(prompt) = &mut model.name_prompt
+        && let crate::app::model::NamePurpose::EditPsqlArguments { error, .. } = &mut prompt.purpose
+    {
+        if crate::ui::layout::usable_terminal_size(model.size.0, model.size.1) && !text.is_empty() {
+            if text.len() > crate::app::editor::PASTE_LIMIT_BYTES {
+                *error = Some("Paste is too large");
+            } else {
+                guided_commands::input_argument(prompt, &text);
+            }
+            model.paste_notice = None;
+        }
+        return Vec::new();
+    }
     if text.len() > crate::app::editor::PASTE_LIMIT_BYTES {
         model.paste_notice = Some(PasteNotice::Refused);
         model.format_notice = None;
@@ -10394,8 +10451,12 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     }
     let available_actions = crate::app::discovery::palette_actions(model);
     let removal_available = available_actions.contains(&Action::RemovePsqlCommand);
+    let edit_arguments_available = available_actions.contains(&Action::EditPsqlArguments);
     for action in available_actions {
-        if matches!(action, Action::SwitchTheme | Action::RemovePsqlCommand) {
+        if matches!(
+            action,
+            Action::SwitchTheme | Action::EditPsqlArguments | Action::RemovePsqlCommand
+        ) {
             continue;
         }
         let bindings: Vec<&crate::app::discovery::KeyBindingSnapshot> = snapshot
@@ -10445,6 +10506,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
 
     for (action, label) in [
         (Action::PreparePsqlCommand, "Prepare psql command"),
+        (Action::EditPsqlArguments, "Edit psql arguments"),
         (Action::RemovePsqlCommand, "Remove psql command"),
         (Action::RemoveSavedQuery, "Remove saved query"),
         (
@@ -10500,6 +10562,9 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert quoted column list for the selected object",
         ),
     ] {
+        if action == Action::EditPsqlArguments && !edit_arguments_available {
+            continue;
+        }
         if entries
             .iter()
             .any(|entry| entry.command == PaletteCommand::Run(action.clone()))
@@ -10516,8 +10581,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
                 keys.push(binding.key.clone());
             }
         }
-        if action == Action::RemovePsqlCommand
-            && let Some(prefix) = &snapshot.prefix
+        if matches!(
+            action,
+            Action::EditPsqlArguments | Action::RemovePsqlCommand
+        ) && let Some(prefix) = &snapshot.prefix
         {
             keys.extend(
                 snapshot
@@ -10532,10 +10599,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         } else {
             keys.join(" / ")
         };
-        let available = if action == Action::RemovePsqlCommand {
-            removal_available
-        } else {
-            crate::app::discovery::action_is_available(model, &action)
+        let available = match action {
+            Action::EditPsqlArguments => edit_arguments_available,
+            Action::RemovePsqlCommand => removal_available,
+            _ => crate::app::discovery::action_is_available(model, &action),
         };
         let unavailable_removal = action == Action::RemovePsqlCommand && !available;
         let detail = if available {
@@ -10554,6 +10621,9 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         };
         let detail = match action {
             Action::PreparePsqlCommand => format!("Generate or insert commands | {detail}"),
+            Action::EditPsqlArguments => {
+                format!("Edit command pattern, state or interval | {detail}")
+            }
             Action::RemovePsqlCommand => format!("Delete a command from the editor | {detail}"),
             Action::RemoveSavedQuery => format!("Delete saved query from the library | {detail}"),
             _ => detail,
@@ -10575,10 +10645,12 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     // actions remain visible with an explicit prerequisite rather than a
     // selectable row that appears to do nothing.
     for chord in &snapshot.chords {
-        if matches!(chord.action, Action::Complete | Action::RemovePsqlCommand)
-            || entries
-                .iter()
-                .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
+        if matches!(
+            chord.action,
+            Action::Complete | Action::EditPsqlArguments | Action::RemovePsqlCommand
+        ) || entries
+            .iter()
+            .any(|entry| entry.command == PaletteCommand::Run(chord.action.clone()))
         {
             continue;
         }
