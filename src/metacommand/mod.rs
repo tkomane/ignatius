@@ -95,6 +95,29 @@ pub fn parse_input(input: &str) -> Option<Result<MetaCommand, Diagnostic>> {
     None
 }
 
+/// Whether Run can perform a local operation without a PostgreSQL connection.
+pub(crate) fn can_run_offline(input: &str, watching: bool) -> bool {
+    let input = input.trim_start();
+    if !input.starts_with('\\') {
+        return false;
+    }
+    // Discovery can run while painting. Reject SQL and catalogue commands
+    // before lexing a batch or constructing a catalogue query. The ordinary
+    // standalone parser decides whether the arguments and terminator are valid.
+    let command = input.trim_end();
+    let head = command.split([' ', '\t', ';']).next();
+    if !matches!(head, Some(r"\?" | r"\h" | r"\x" | r"\timing" | r"\watch")) {
+        return false;
+    }
+    match parse_standalone(command) {
+        Ok(MetaCommand::Help | MetaCommand::ToggleExpanded(_) | MetaCommand::ToggleTiming(_)) => {
+            true
+        }
+        Ok(MetaCommand::StopWatch) => watching,
+        _ => false,
+    }
+}
+
 /// One supported command and its syntax for help and guided editor preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandTemplate {

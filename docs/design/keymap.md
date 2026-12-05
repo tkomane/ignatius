@@ -423,6 +423,9 @@ standalone command uses the current empty scratch tab or a new scratch tab.
 The preview tells you when you need to close a tab. When a read statement can
 be watched, searching for `\watch` puts **Append to editor SQL** first and
 keeps the standalone choice available.
+**Run the whole buffer** remains searchable while disconnected for local help,
+timing and expanded display commands. It also stops a watch while one is
+active. Use the active **Run** key or choose the command from the palette.
 If Enter first detects a resize, review the new frame and press Enter again.
 At 40x8, find the configured **Close** key in the footer or picker border.
 With no matches, Enter keeps the filter open and Close stays available.

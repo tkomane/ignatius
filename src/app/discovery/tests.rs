@@ -86,6 +86,66 @@ fn context_names_an_unusable_fresh_session() {
 }
 
 #[test]
+fn offline_run_discovery_follows_the_local_psql_parser() {
+    let mut model = Model::new(100);
+    for (draft, available) in [
+        (r"\?", true),
+        ("  \\h;\r\n", true),
+        (r"\x", true),
+        (r#"\x "on""#, true),
+        (r"\timing off;", true),
+        (r"\watch stop", false),
+        (r"\watch 1", false),
+        (r"\dt users", false),
+        (r"\conninfo", false),
+        (r"\timing maybe", false),
+        (r"\? extra", false),
+        (r"\help", false),
+        ("\\?\nSELECT 1;", false),
+        ("SELECT 1;\n\\watch", false),
+        (r"SELECT '\?' AS literal", false),
+        (r#"SELECT "\timing" FROM t"#, false),
+        (r"/* \h */", false),
+        ("  ", false),
+    ] {
+        model.editor.set_text(draft);
+        assert_eq!(
+            action_is_available(&model, &Action::RunBuffer),
+            available,
+            "{draft:?}"
+        );
+        assert_eq!(
+            palette_actions(&model).contains(&Action::RunBuffer),
+            available,
+            "{draft:?}"
+        );
+        assert_eq!(
+            hint_actions(&model).first() == Some(&Action::RunBuffer),
+            available,
+            "{draft:?}"
+        );
+        assert!(!action_is_available(&model, &Action::RunStatement));
+    }
+    model.watch = Some(crate::app::model::WatchState {
+        sql: "SELECT 1".to_owned(),
+        interval_secs: 2,
+        iteration: 1,
+    });
+    for draft in [r"\watch stop", r"\watch OFF;"] {
+        model.editor.set_text(draft);
+        assert!(action_is_available(&model, &Action::RunBuffer));
+    }
+
+    model.editor.set_text(r"\?");
+    model.phase = crate::app::model::QueryPhase::Running {
+        job: JobId(35),
+        statements: 1,
+    };
+    assert!(!palette_actions(&model).contains(&Action::RunBuffer));
+    assert_eq!(hint_actions(&model).first(), Some(&Action::Cancel));
+}
+
+#[test]
 fn psql_removal_discovery_requires_a_recognized_command() {
     let mut model = Model::new(100);
     let action = Action::RemovePsqlCommand;
@@ -209,7 +269,7 @@ fn hint_ordering_changes_with_results_and_object_focus() {
 }
 
 #[test]
-fn unusable_connection_postures_never_offer_run() {
+fn unusable_connection_postures_never_offer_to_run_plain_sql() {
     let mut model = Model::new(100);
     model.editor.set_text("SELECT 1;");
     for connection in [

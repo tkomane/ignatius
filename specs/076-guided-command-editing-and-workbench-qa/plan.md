@@ -13,6 +13,15 @@
    sorted choices for preview, keyboard selection and mouse navigation.
    Show a complete primary action in compact ASCII. The reducer performs the
    edit and ordinary Run performs any later execution.
+   Use the execution parser to identify a standalone local directive for Run
+   discovery. Inspect only a leading local command spelling while offline,
+   then check its parsed intent and the current watch or query state.
+   Carry the existing Run action through the palette and ordinary editor
+   hints. Confirm Stage separately from Run. Exercise a remapped direct Run
+   key and the searchable Run route at compact sizes.
+   Replay the POSIX PTY through the last completed Ratatui frame before
+   matching rows or calculating pointer targets. The client hides the
+   hardware cursor after each draw's terminal cells.
    Derive wrapping, scroll bounds, action visibility and mouse hit testing from
    the same palette geometry. Accept only once the end of the review and its
    action are visible. If activation first observes a resize, draw the new

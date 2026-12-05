@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Offline Run discovery for local psql commands (`076` T035) - 5 December 2026
+
+- On `f725de5` at 40x8, selecting Prepare and staging `\?` left
+  **Run the whole buffer** with no palette match. The configured F2 key
+  opened the local help grid in the same disconnected workbench.
+- Discovery now offers Run for accepted standalone help and display
+  commands, and for a stop directive while watching. Offline staging
+  confirms the draft edit. Query and watch starts use the existing
+  connection gates.
+- The 22 discovery checks passed. A macOS 27.2.1 arm64 PTY exercised the
+  palette and F2 in separate sessions. Both waited for an explicit Run,
+  preserved the original dirty tab, caret and file, and restored the
+  terminal on Ctrl+Q.
+- The first full run caught the compact mouse replay reading an unfinished
+  frame and opening the preferences tuner. The POSIX harness now replays
+  through the last completed frame. The full locked verifier then passed
+  2,809 tests with PostgreSQL 18.7 over plain TCP, verified TLS and Unix socket.
+
 ## Compact terminal recovery after connection loss (`076` T034) - 5 December 2026
 
 - The Linux PostgreSQL Unix-socket job now runs the compact backend-loss

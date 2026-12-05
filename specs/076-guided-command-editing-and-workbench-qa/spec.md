@@ -13,6 +13,13 @@
   `\watch` selects Append when the draft can be watched and selects the
   standalone `\watch` otherwise. Typing `\watch stop` selects the stop
   command. Fuzzy search still finds commands by purpose or syntax.
+- After Stage returns to the editor, the notice confirms the draft edit.
+  While disconnected, **Run the whole buffer** stays available for recognized
+  standalone help and display commands, and for a stop directive when a
+  watch is active. The editor offers the configured Run key when the
+  action is available and the footer has room. SQL, catalogue commands
+  and starting a watch require a usable connection. A busy query keeps
+  its existing controls.
 - The command palette and psql picker support arrow or wheel navigation.
   Clicking a visible match selects it in place. A second click on that row
   within the double-click interval stages the same command as Enter. A wheel

@@ -163,6 +163,9 @@ selected command, its destination, and the **Stage** key when the edit is
 available. An exact command such as `\dt` ranks ahead of similar commands.
 Press the displayed key or double-click a row to stage it. Choose **Append to
 editor SQL** to add `\watch` to the current statement.
+Choose **Run the whole buffer** to open staged help or change display settings
+even before connecting. SQL, catalogue reads and starting a watch use a
+PostgreSQL connection.
 **Remove psql command** previews a directive or trailing `\watch`.
 For a draft without a removable directive, the palette keeps the search
 open and shows **No psql command to remove**.
