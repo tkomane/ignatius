@@ -339,3 +339,9 @@
     guided command feedback. Keep the wide-table reason readable at 40x8 and
     preserve the selected row, draft and caret on refused input. Exercise the
     direct binding and the column-list action on the same fixture.
+18. Reuse the watch lexer for Append eligibility and guided target ambiguity.
+    Offer the standalone command when a live watch already exists. Guide the
+    operator to edit a line with repeated watch tokens before asking for
+    removal or argument editing. Verify exact bytes, caret and filter through
+    keyboard and pointer input at 40x8, with protected and separate-line
+    controls.

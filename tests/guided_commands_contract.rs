@@ -600,6 +600,49 @@ fn preparing_psql_stages_the_exact_watch_directive_in_a_compact_pty() {
 }
 
 #[test]
+fn a_nonterminal_watch_offers_only_standalone_watch_in_prepare() {
+    const SQL: &str = "SELECT 1\n\\watch 3\n-- note";
+    const ORIGINAL: &[&str] = &[r" 2 |\watch 3", " 3 |-- note", "line 3, column 8"];
+    const STAGED: &[&str] = &["buffer-2.sql", r" 1 |\watch  ", "line 1, column 7"];
+    let root = TempDir::new().unwrap();
+    let snippets = root.path().join("config/snippets");
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        SQL,
+        "[ui]\ncompletion = false\nreduced-motion = true\n",
+    );
+    pty.expect_screen(ORIGINAL, &[]);
+
+    pty.choose_action("Prepare psql command");
+    pty.expect_screen(&["Choose a command to edit"], &[]);
+    pty.send(br"\watch");
+    let selected = pty.expect_screen(&[r"> \watch|", "[Enter] Stage"], &[]);
+    assert!(
+        selected.contains(r"New scratch tab: \watch  ")
+            && !selected.contains(r"Append \watch to current tab"),
+        "{selected}"
+    );
+    pty.send(b"\r");
+    pty.expect_screen(STAGED, &["Choose a command to edit", "-- note"]);
+    assert_eq!(
+        capture_sql_in_snippet(&mut pty, &snippets, 1, STAGED),
+        r"\watch"
+    );
+
+    pty.send(b"\x0b{"); // Ctrl+K, then { returns to the original tab.
+    pty.expect_screen(ORIGINAL, &[r" 1 |\watch "]);
+    assert_eq!(
+        capture_sql_in_snippet(&mut pty, &snippets, 2, ORIGINAL),
+        SQL
+    );
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
 fn a_named_parameter_draft_offers_only_standalone_watch_in_prepare() {
     const SQL: &str = "SELECT :probe::text;";
     const COMPACT: (usize, usize) = (40, 8);
@@ -1482,6 +1525,82 @@ fn compact_remove_explains_a_plain_draft_and_reviews_a_real_watch() {
     );
     pty.send(b"\x05");
     pty.expect_screen_at(SIZE, &[WATCH_ROW], &[REMOVE_PREVIEW]);
+    pty.quit();
+    assert_eq!(
+        fs::read(root.path().join("fixture.sql")).unwrap(),
+        SQL.as_bytes()
+    );
+}
+
+#[test]
+fn compact_remove_refuses_two_live_watches_on_the_same_line() {
+    const SIZE: (usize, usize) = (40, 8);
+    const SQL: &str = "SELECT 1;\n\\watch \\watch 5;";
+    const ORIGINAL: &[&str] = &[" 1 |SELECT 1;", r" 2 |\watch \watch 5;", "line 1, column 8"];
+    const BLOCKED: &str = r"Repeated \watch. Edit the line.";
+    const FILTERED: &str = "> delete a command|";
+    const SHORTENED: &str = "> delete a comman|";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql_and_config(
+        root.path(),
+        SQL,
+        "[ui]\ncompletion = false\nreduced-motion = true\n",
+    );
+    pty.expect_screen(&["Connection failed", r" 2 |\watch \watch 5;"], &[]);
+    pty.send(b"\x1b[1;5H"); // Ctrl+Home, then place the caret in the companion SQL.
+    pty.send(&b"\x1b[C".repeat(7));
+    pty.expect_screen(ORIGINAL, &[]);
+    pty.resize("40", "8");
+    pty.expect_screen_at(SIZE, &["[Menu]", "| 1 |SELECT 1;"], &[]);
+
+    pty.send(b"\x10");
+    pty.expect_screen_at(SIZE, &["Command palette"], &[]);
+    pty.send(b"delete a command");
+    let selected = pty.expect_screen_at(SIZE, &[FILTERED, REMOVE_PREVIEW], &[]);
+    assert!(
+        selected.contains(BLOCKED) && selected.contains("[Close]") && !selected.contains("Choose"),
+        "{selected}"
+    );
+
+    // The changed filter proves each activation was handled without opening a review.
+    pty.send(b"\r\x7f");
+    pty.expect_screen_at(SIZE, &[SHORTENED, BLOCKED, REMOVE_PREVIEW], &["Choose"]);
+    pty.send(b"d");
+    let selected = pty.expect_screen_at(SIZE, &[FILTERED, BLOCKED, REMOVE_PREVIEW], &["Choose"]);
+    mouse_accept(&mut pty, &selected, REMOVE_PREVIEW);
+    pty.send(b"\x7f");
+    let selected = pty.expect_screen_at(
+        SIZE,
+        &[SHORTENED, BLOCKED, REMOVE_PREVIEW, "[Close]"],
+        &["Choose"],
+    );
+    mouse_click(&mut pty, &selected, "[Close]");
+    pty.expect_screen_at(SIZE, &["[Menu]", "| 1 |SELECT 1;"], &["Command palette"]);
+
+    pty.send(b"\x10");
+    pty.expect_screen_at(SIZE, &["Command palette"], &[]);
+    pty.send(b"Edit psql arguments");
+    pty.expect_screen_at(
+        SIZE,
+        &["> Edit psql arguments|", BLOCKED, "[Close]"],
+        &["Choose"],
+    );
+    pty.send(b"\r\x7f");
+    let selected = pty.expect_screen_at(
+        SIZE,
+        &["> Edit psql argument|", BLOCKED, "[Close]"],
+        &["Choose"],
+    );
+    mouse_click(&mut pty, &selected, "[Close]");
+    pty.expect_screen_at(SIZE, &["[Menu]", "| 1 |SELECT 1;"], &["Command palette"]);
+
+    pty.resize("120", "32");
+    pty.expect_screen(ORIGINAL, &["Command palette", "[modified]"]);
+    let snippets = root.path().join("config/snippets");
+    assert_eq!(
+        capture_sql_in_snippet(&mut pty, &snippets, 1, ORIGINAL),
+        SQL
+    );
     pty.quit();
     assert_eq!(
         fs::read(root.path().join("fixture.sql")).unwrap(),

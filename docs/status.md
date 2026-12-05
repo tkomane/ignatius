@@ -4,6 +4,29 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Guide watch edits for existing directives (`076` T059) - 5 December 2026
+
+- An owned PTY reproduced two guided-watch defects. Prepare offered Append
+  when a comment followed an existing live watch. Remove reviewed only the
+  final token on a repeated-watch line and left a bare watch in the draft.
+  Both new PTY tests failed on the old parser.
+- Prepare now offers the standalone watch in a new scratch tab when a live
+  directive is already present. With repeated live tokens on a target line,
+  Edit arguments and Remove show `Repeated \watch. Edit the line.` in the
+  search and for direct actions. Quoted lookalikes and valid separate-line
+  targets follow their ordinary paths.
+- The 40 focused tests passed, including owned macOS 27.2.1 arm64 PTYs.
+  They verified the staged standalone bytes, exact original draft and caret,
+  compact guidance, keyboard and pointer refusal, and terminal restoration.
+  At 40x8 both searches retain their filter and Close action.
+- Both W10 latency checks passed. Debug p95 was 5.11 ms for input, palette
+  and completion and 5.03 ms for grid interaction at 1,000 retained rows,
+  with 100 measured actions per scenario.
+- The full locked verifier passed 2,957 tests across 56 suites, with
+  PostgreSQL 18.7 over plain TCP, verified TLS and a native Unix socket.
+  All eight locked security gates passed. Hosted checks are recorded on
+  the delivery PR.
+
 ## Preserve drafts on Unix SIGTERM (`043` T016) - 5 December 2026
 
 - An owned PTY confirmed a dirty unclean draft before SIGTERM. The old client

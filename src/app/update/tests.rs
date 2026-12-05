@@ -6859,8 +6859,77 @@ fn preparing_psql_keeps_the_destinations_searchable() {
 }
 
 #[test]
+fn preparing_a_watch_with_an_existing_nonterminal_watch_chooses_a_new_tab() {
+    use crate::app::palette::{PaletteCommand, PsqlEdit};
+
+    let mut model = connected();
+    model.editor.set_text("SELECT 1\n\\watch 3\n-- note");
+    update(&mut model, Message::Action(Action::PreparePsqlCommand));
+    let palette = model.palette.as_mut().unwrap();
+    assert!(palette.entries.iter().all(|entry| !matches!(
+        entry.command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::AppendWatch(_),
+            ..
+        }
+    )));
+
+    palette.query = r"\watch".to_owned();
+    assert!(matches!(
+        palette.selected_entry().unwrap().command,
+        PaletteCommand::EditPsql {
+            edit: PsqlEdit::Prepare(r"\watch"),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn ambiguous_watch_tells_the_user_to_edit_the_line_from_palette_and_direct_actions() {
+    use crate::app::palette::{PSQL_WATCH_AMBIGUOUS, PaletteCommand};
+
+    let mut model = connected();
+    model.size = (40, 8);
+    model.editor.set_text("SELECT 1;\n\\watch \\watch 5;");
+    model.editor.set_cursor(6);
+    let draft = model.editor.clone();
+
+    for action in [Action::RemovePsqlCommand, Action::EditPsqlArguments] {
+        assert_eq!(
+            crate::app::discovery::action_prerequisite(&model, &action).as_deref(),
+            Some(PSQL_WATCH_AMBIGUOUS)
+        );
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.buffer_notice.as_deref(), Some(PSQL_WATCH_AMBIGUOUS));
+        assert!(model.palette.is_none());
+        assert!(model.name_prompt.is_none());
+        assert_eq!(model.editor, draft);
+    }
+
+    update(&mut model, Message::Action(Action::OpenPalette));
+    for (label, action) in [
+        ("Remove psql command", Action::RemovePsqlCommand),
+        ("Edit psql arguments", Action::EditPsqlArguments),
+    ] {
+        let palette = model.palette.as_mut().unwrap();
+        palette.query = label.to_owned();
+        assert_eq!(
+            palette.selected_entry().unwrap().command,
+            PaletteCommand::UnavailablePsqlEdit {
+                action,
+                reason: PSQL_WATCH_AMBIGUOUS,
+            }
+        );
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let palette = model.palette.as_ref().expect("filter stays open");
+        assert_eq!(palette.query, label);
+        assert_eq!(model.editor, draft);
+    }
+}
+
+#[test]
 fn unavailable_psql_removal_keeps_the_filtered_palette_over_help_and_notice_details() {
-    use crate::app::palette::PaletteCommand;
+    use crate::app::palette::{PSQL_REMOVAL_UNAVAILABLE, PaletteCommand};
 
     let mut model = connected();
     model.size = (40, 8);
@@ -6892,7 +6961,10 @@ fn unavailable_psql_removal_keeps_the_filtered_palette_over_help_and_notice_deta
             assert_eq!(palette.selected, 0);
             assert_eq!(
                 palette.selected_entry().unwrap().command,
-                PaletteCommand::UnavailablePsqlRemoval
+                PaletteCommand::UnavailablePsqlEdit {
+                    action: Action::RemovePsqlCommand,
+                    reason: PSQL_REMOVAL_UNAVAILABLE,
+                }
             );
             let hints = crate::app::discovery::overlay_hint_actions(&model).unwrap();
             assert!(hints.contains(&(Action::Dismiss, "Close")));
@@ -6946,7 +7018,10 @@ fn psql_removal_has_one_searchable_row_with_configured_bindings() {
                 matches!(
                     entry.command,
                     PaletteCommand::Run(Action::RemovePsqlCommand)
-                        | PaletteCommand::UnavailablePsqlRemoval
+                        | PaletteCommand::UnavailablePsqlEdit {
+                            action: Action::RemovePsqlCommand,
+                            ..
+                        }
                 )
             })
             .collect();

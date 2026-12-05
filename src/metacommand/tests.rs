@@ -77,20 +77,75 @@ fn guided_removal_spans_recover_invalid_directives_and_keep_outside_bytes() {
 }
 
 #[test]
-fn invalid_watch_removal_rejects_an_earlier_live_watch_even_across_sql() {
-    for input in [
-        r"SELECT 1; \watch 2 \watch 3601",
-        "SELECT 1;\r\n\\watch 2\r\nSELECT 2;\r\n\\watch 3601;",
+fn same_line_watches_have_no_guided_span_but_still_parse_the_last_watch() {
+    for (prefix, suffix, ending) in [
+        ("SELECT 1;\n\\watch ", r"\watch 5;", "\n"),
+        ("SELECT 1;\r\n\\watch 2 \t\\watch 3 ", r"\watch 5;", "\r\n"),
+        ("SELECT 1; \\watch 3\r", r"\watch 5;", ""),
     ] {
-        let argument = editable_argument(input).expect("last watch has a recoverable argument");
-        assert!(argument.validation_error().is_some());
-        assert!(removable_command_span(input).is_none(), "{input:?}");
+        let input = format!("{prefix}{suffix}{ending}");
+        assert!(has_ambiguous_watch_target(&input), "{input:?}");
+        assert!(command_span(&input).is_none(), "{input:?}");
+        assert!(removable_command_span(&input).is_none(), "{input:?}");
+        assert_eq!(watch_start(&input), Some(prefix.len()), "{input:?}");
+        assert_eq!(
+            parse_input(&input).unwrap().unwrap(),
+            MetaCommand::StartWatch {
+                interval_secs: 5,
+                companion_sql: Some(prefix.trim().to_owned()),
+            },
+            "{input:?}"
+        );
     }
 
-    let valid_last_watch = "SELECT 1;\r\n\\watch 2\r\nSELECT 2;\r\n\\watch 3;";
-    let strict_span = command_span(valid_last_watch).expect("existing strict span");
-    assert_eq!(&valid_last_watch[strict_span.clone()], r"\watch 3;");
-    assert_eq!(removable_command_span(valid_last_watch), Some(strict_span));
+    let standalone = " \t\\watch \\watch 5;\r\n";
+    assert!(has_ambiguous_watch_target(standalone));
+    assert!(parse_input(standalone).unwrap().is_err());
+    assert!(command_span(standalone).is_none());
+    assert!(removable_command_span(standalone).is_none());
+    assert!(!has_ambiguous_watch_target(
+        "SELECT 1;\n\\watch \\watch 5;\n-- note"
+    ));
+
+    let invalid = r"SELECT 1; \watch 2 \watch 3601";
+    assert!(has_ambiguous_watch_target(invalid));
+    assert!(parse_input(invalid).unwrap().is_err());
+    assert!(removable_command_span(invalid).is_none());
+}
+
+#[test]
+fn guided_removal_keeps_the_last_valid_watch_on_a_separate_line() {
+    for ending in ["\n", "\r\n"] {
+        let prefix = format!("SELECT 1;{ending}\\watch 1 \\watch 2{ending}SELECT 2;{ending}");
+        let invalid = format!("{prefix}\\watch 3601;{ending}");
+        let argument = editable_argument(&invalid).expect("last watch has a recoverable argument");
+        assert!(argument.validation_error().is_some());
+        assert!(!has_ambiguous_watch_target(&invalid));
+        assert!(removable_command_span(&invalid).is_none(), "{invalid:?}");
+
+        let directive = r"\watch 3;";
+        let valid = format!("{prefix}{directive}{ending}");
+        let span = prefix.len()..prefix.len() + directive.len();
+        assert!(!has_ambiguous_watch_target(&valid));
+        assert_eq!(command_span(&valid), Some(span.clone()));
+        assert_eq!(removable_command_span(&valid), Some(span.clone()));
+        assert_eq!(editable_argument(&valid).unwrap().value, "3");
+        let mut removed = valid;
+        removed.replace_range(span, "");
+        assert_eq!(removed, format!("{prefix}{ending}"));
+    }
+}
+
+#[test]
+fn protected_watch_lookalikes_on_the_target_line_do_not_block_guided_edits() {
+    let sql = r#"SELECT '\watch 2' AS "\watch 3", $tag$\watch 4$tag$ /* \watch 5 */;"#;
+    let input = format!("{sql} \\watch 6;\r\n");
+    let start = sql.len() + 1;
+    let span = start..start + r"\watch 6;".len();
+    assert!(!has_ambiguous_watch_target(&input));
+    assert_eq!(command_span(&input), Some(span.clone()));
+    assert_eq!(removable_command_span(&input), Some(span));
+    assert_eq!(editable_argument(&input).unwrap().value, "6");
 }
 
 #[test]
@@ -159,6 +214,25 @@ fn watch_preparation_preserves_line_endings_and_rejects_other_input() {
     ] {
         assert!(watch_suffix(sql).is_none(), "{sql:?}");
     }
+}
+
+#[test]
+fn watch_preparation_rejects_nonterminal_live_watches_and_preserves_protected_tokens() {
+    for sql in [
+        "SELECT 1\n\\watch 3\n-- note",
+        "SELECT 1\r\n\\watch 3\r\n-- note",
+        "SELECT 1; \\watch 3\nSELECT 2;",
+    ] {
+        assert!(contains_watch_directive(sql), "{sql:?}");
+        assert!(watch_suffix(sql).is_none(), "{sql:?}");
+    }
+
+    let protected = concat!(
+        r#"SELECT '\watch 1' AS "\watch 2", $body$\watch 3$body$;"#,
+        " -- \\watch 4\r\n/* outer /* \\watch 5 */ comment */",
+    );
+    assert!(!contains_watch_directive(protected));
+    assert_eq!(watch_suffix(protected), Some("\r\n\\watch"));
 }
 
 #[test]

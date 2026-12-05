@@ -10011,7 +10011,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }) => saved_queries::replace(model, name, source, target),
                 Some(
                     PaletteCommand::KeepSavedQuery
-                    | PaletteCommand::UnavailablePsqlRemoval
+                    | PaletteCommand::UnavailablePsqlEdit { .. }
                     | PaletteCommand::UnavailableInsertTemplate(_),
                 ) => Vec::new(),
                 Some(PaletteCommand::Insert(text)) => {
@@ -10672,6 +10672,11 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     let available_actions = crate::app::discovery::palette_actions(model);
     let removal_available = available_actions.contains(&Action::RemovePsqlCommand);
     let edit_arguments_available = available_actions.contains(&Action::EditPsqlArguments);
+    let ambiguous_watch = if removal_available || edit_arguments_available {
+        None
+    } else {
+        crate::app::palette::ambiguous_watch_notice(model)
+    };
     let insert_refusal = crate::app::discovery::insert_template_availability(model)
         .and_then(Result::err)
         .map(|reason| format!("{reason}."));
@@ -10785,7 +10790,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert quoted column list for the selected object",
         ),
     ] {
-        if action == Action::EditPsqlArguments && !edit_arguments_available {
+        if action == Action::EditPsqlArguments
+            && !edit_arguments_available
+            && ambiguous_watch.is_none()
+        {
             continue;
         }
         if entries
@@ -10827,7 +10835,13 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             Action::RemovePsqlCommand => removal_available,
             _ => crate::app::discovery::action_is_available(model, &action),
         };
-        let unavailable_removal = action == Action::RemovePsqlCommand && !available;
+        let unavailable_psql = match action {
+            Action::RemovePsqlCommand if !available => {
+                Some(ambiguous_watch.unwrap_or(crate::app::palette::PSQL_REMOVAL_UNAVAILABLE))
+            }
+            Action::EditPsqlArguments if !available => ambiguous_watch,
+            _ => None,
+        };
         let unavailable_insert = insert_refusal
             .as_deref()
             .filter(|_| action == Action::ObjectInsertTemplate);
@@ -10835,11 +10849,8 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             key_prefix
         } else if let Some(reason) = unavailable_insert {
             format!("{key_prefix} | {reason}")
-        } else if unavailable_removal {
-            format!(
-                "{key_prefix} | {}",
-                crate::app::palette::PSQL_REMOVAL_UNAVAILABLE
-            )
+        } else if let Some(reason) = unavailable_psql {
+            format!("{key_prefix} | {reason}")
         } else {
             format!(
                 "{key_prefix}; {}",
@@ -10862,8 +10873,8 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             group: crate::app::discovery::palette_group(&action),
             command: if let Some(reason) = unavailable_insert {
                 PaletteCommand::UnavailableInsertTemplate(reason.to_owned())
-            } else if unavailable_removal {
-                PaletteCommand::UnavailablePsqlRemoval
+            } else if let Some(reason) = unavailable_psql {
+                PaletteCommand::UnavailablePsqlEdit { action, reason }
             } else {
                 PaletteCommand::Run(action)
             },

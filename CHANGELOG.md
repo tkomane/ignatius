@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Guide watch edits when the draft already has a directive. Prepare offers a
+  standalone watch, and Remove asks for an edit when one line has repeated
+  watch tokens.
 - Keep unsaved workbench drafts recoverable after an external Unix SIGTERM.
 - Show the 64-parameter limit before staging a wide guided INSERT. The
   palette keeps the draft in place and points to the column-list action.

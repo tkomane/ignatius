@@ -102,7 +102,8 @@
   needs a free tab.
   Provide an explicit choice to append a watch directive to a compatible
   editor statement in the current tab. The Append choice requires a read
-  statement without named parameters. The standalone choice describes
+  statement without named parameters or an existing live watch directive,
+  including a watch before a trailing comment. The standalone choice describes
   repeating the last query. If the reviewed scratch destination
   changes while the picker is open, require a fresh selection. If Enter first
   detects a resize, draw the new frame before accepting another activation.
@@ -116,6 +117,11 @@
   finds a single live watch candidate. Preview, Keep, exact removal and Undo
   have the same behavior for both forms. Run still validates the original
   syntax, and removing a draft directive leaves any active watch running.
+- Repeated live `\watch` tokens on the target line make guided argument
+  editing and removal unavailable. Show `Repeated \watch. Edit the line.`
+  in the search and for a direct action. Keep the filter, draft and caret
+  intact. A valid trailing watch on a separate line stays eligible.
+  The same lexer protects quoted and commented lookalikes.
 - Keep **Remove psql command** searchable when the editor has no directive
   to review. Show **No psql command to remove** in full at 40x8, retain the
   filter and **Close**, and withhold **Choose** for that row. Enter and

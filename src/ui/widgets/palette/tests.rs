@@ -1454,7 +1454,10 @@ fn command_palette_explains_unavailable_psql_removal_and_restores_choose_on_navi
                 group: "Editor",
                 label: "Remove psql command".into(),
                 detail: "Delete a command from the editor".into(),
-                command: PaletteCommand::UnavailablePsqlRemoval,
+                command: PaletteCommand::UnavailablePsqlEdit {
+                    action: Action::RemovePsqlCommand,
+                    reason: PSQL_REMOVAL_UNAVAILABLE,
+                },
             },
             PaletteEntry {
                 group: "Editor",
@@ -1548,6 +1551,8 @@ fn command_palette_explains_unavailable_psql_removal_and_restores_choose_on_navi
 
 #[test]
 fn command_palette_explains_unavailable_insert_template_at_compact_and_wide_sizes() {
+    use crate::app::palette::PSQL_REMOVAL_UNAVAILABLE;
+
     const REASON: &str = "65 values, max 64. Column list.";
     let mut palette = Palette::over_commands(
         vec![
@@ -1555,7 +1560,10 @@ fn command_palette_explains_unavailable_insert_template_at_compact_and_wide_size
                 group: "Editor",
                 label: "Remove psql command".into(),
                 detail: String::new(),
-                command: PaletteCommand::UnavailablePsqlRemoval,
+                command: PaletteCommand::UnavailablePsqlEdit {
+                    action: Action::RemovePsqlCommand,
+                    reason: PSQL_REMOVAL_UNAVAILABLE,
+                },
             },
             PaletteEntry {
                 group: "Objects",
