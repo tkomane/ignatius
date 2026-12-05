@@ -115,3 +115,13 @@ Prove both empty and whitespace-only file-backed drafts keep their text,
 path and dirty marker without writing the source file. Exercise the tab
 limit and zero-restorable case in the reducer, then confirm the ordinary
 restore shortcut in an owned PTY. Run the local and hosted gates.
+
+## Verify the persisted draft before inducing a crash
+
+Wait for the first complete editor frame before input and the exact rendered
+SQL after it. Observe a dirty, unclean active buffer with the same exact text
+through the ordinary journal loader. Terminate only the owned client after
+that checkpoint. Retain existing headless status and restore checks. On
+restart, wait for the rendered recovery capsule and an acknowledged Ctrl+Q
+exit. Compare the preserved journal bytes. Bound each observation, reap owned
+processes on failure, and exercise the journey with a delayed PTY startup.

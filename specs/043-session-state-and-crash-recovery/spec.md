@@ -62,3 +62,10 @@ When the operator exits normally via `q`, `Quit`, or `Ctrl+C`:
 - **Strict ASCII Rule**: No Unicode em dashes or en dashes in code, markdown, or stdout.
 - **Atomic Journal Writes**: Recovery state is written to a temporary sibling file and atomically renamed to prevent corruption during power cuts or crashes mid-write.
 - **Resource Bounds**: Recovery files are capped in size; individual buffer retention obeys system memory bounds.
+
+### Crash and restart verification
+
+The owned PTY journey confirms the painted editor and the dirty active draft
+in the persisted journal before terminating the client. After restarting,
+observe the recovery capsule and verify that quitting without a decision
+preserves the same journal bytes.
