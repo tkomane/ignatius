@@ -83,12 +83,20 @@ pub(super) fn apply(
                 return;
             }
             edit_editor(model, |editor| editor.replace_range(0..0, literal));
-            format!("Prepared {literal}. Edit it or run the buffer.")
+            if model.connection.is_usable() {
+                format!("Prepared {literal}. Edit it or run the buffer.")
+            } else {
+                format!("Prepared {literal}.")
+            }
         }
         PsqlEdit::AppendWatch(suffix) => {
             let end = model.editor.text().len();
             edit_editor(model, |editor| editor.replace_range(end..end, suffix));
-            "Watch added. Run the buffer to start it.".to_owned()
+            if model.connection.is_usable() {
+                "Watch added. Run the buffer to start it.".to_owned()
+            } else {
+                "Watch added.".to_owned()
+            }
         }
         PsqlEdit::Remove(span) => {
             edit_editor(model, |editor| {

@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Keep Run available in the command palette for local psql commands while
+  disconnected. Report the staged draft when the selected command needs a
+  connection.
 - Fixed exact catalogue commands ranking below similar commands in Prepare.
   Typing `\watch` selects the watch command or the compatible editor append.
 - Recover the idle workbench layout when a terminal resize notification is

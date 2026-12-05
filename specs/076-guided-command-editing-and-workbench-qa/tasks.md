@@ -83,6 +83,9 @@
 - [x] T034 Exercise the compact connection-loss diagnostic and retained
   prefix through an owned PTY and PostgreSQL Unix socket. Wire the exact
   journey into ordinary Linux CI and verify terminal restoration.
+- [x] T035 Discover and run local staged commands while disconnected.
+  Verify the compact palette and remapped Run key, preserve the prior draft,
+  and keep server-dependent commands and busy execution correctly gated.
 
 Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Guided removal verification](../../docs/status.md#guided-command-removal-reviews-the-full-directive-076---4-december-2026)
@@ -110,3 +113,4 @@ Hosted CI and CodeQL acceptance is recorded on the delivery pull request.
 [Large-draft rendering verification](../../docs/status.md#large-draft-editor-rendering-076-t032---5-december-2026)
 [Exact Prepare matching verification](../../docs/status.md#exact-psql-command-matches-in-prepare-076-t033---5-december-2026)
 [Compact connection loss verification](../../docs/status.md#compact-terminal-recovery-after-connection-loss-076-t034---5-december-2026)
+[Offline Run discovery verification](../../docs/status.md#offline-run-discovery-for-local-psql-commands-076-t035---5-december-2026)

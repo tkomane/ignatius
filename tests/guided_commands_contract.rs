@@ -153,8 +153,13 @@ before=$(stty -g) &&
     ) -> Result<String, String> {
         let deadline = Instant::now() + STEP_LIMIT;
         loop {
-            let screen =
-                pty_screen::rendered_screen(&self.transcript(), columns, rows, false).join("\n");
+            // The workbench hides the hardware cursor after Ratatui writes
+            // each frame. Later bytes may have only updated part of a list.
+            let transcript = self.transcript();
+            let painted = transcript
+                .rsplit_once("\x1b[?25l")
+                .map_or("", |(frame, _)| frame);
+            let screen = pty_screen::rendered_screen(painted, columns, rows, false).join("\n");
             if matches(&screen) {
                 return Ok(screen);
             }
@@ -485,6 +490,67 @@ fn mouse_palette_can_cancel_prepare_stage_remove_and_undo() {
     mouse_choose_command(&mut pty, "Editor  Undo");
     pty.expect_screen(&[EDITOR_DT], &[COMMANDS]);
     pty.quit();
+}
+
+#[test]
+fn keyboard_only_offline_help_runs_from_the_palette_or_its_configured_key() {
+    const CONFIG: &str = "[ui]\ncompletion = false\nmouse = false\nreduced-motion = true\n[keys]\nrun-buffer = \"f2\"\n";
+    const COMPACT: (usize, usize) = (40, 8);
+    const STAGED: &str = r" 1 |\? ";
+    const HELP_ROW: &str = r"\d [pattern]";
+
+    // A fresh client for each route proves that its own explicit Run made the
+    // help grid. No retained result from the other route can satisfy the wait.
+    for via_palette in [true, false] {
+        let root = TempDir::new().unwrap();
+        let mut pty = Workbench::with_sql_and_config(root.path(), r"\d", CONFIG);
+        pty.expect_screen(&["Connection failed", r" 1 |\d "], &[]);
+        pty.send(b"\x1b[1;5F+"); // Ctrl+End, then edit the original file-backed draft.
+        pty.expect_screen(&[r" 1 |\d+ ", "column 4", "[modified]"], &[]);
+
+        pty.choose_action("Prepare psql command");
+        pty.expect_screen(&["Choose a command to edit"], &[]);
+        pty.send(br"\?");
+        pty.expect_screen(&[r"New scratch tab: \?"], &[]);
+        pty.resize("40", "8");
+        pty.expect_screen_at(COMPACT, &[r"New scratch tab: \?", "[Enter] Stage"], &[]);
+        pty.send(b"\r");
+        pty.expect_screen_at(
+            COMPACT,
+            &[STAGED, "Connection failed", "column 3"],
+            &["Prepare psql command", HELP_ROW],
+        );
+
+        if via_palette {
+            pty.send(b"\x10");
+            pty.expect_screen_at(COMPACT, &["Command palette"], &[]);
+            pty.send(b"Run the whole buffer");
+            pty.expect_screen_matching_at(
+                COMPACT,
+                "a single Run match in the Editor group",
+                |screen| {
+                    screen.contains("1 match")
+                        && screen
+                            .lines()
+                            .any(|line| line.contains("Editor") && line.contains("Run the whole"))
+                },
+            );
+            pty.send(b"\r");
+        } else {
+            pty.send(b"\x1bOQ"); // F2
+        }
+        pty.expect_screen_at(
+            COMPACT,
+            &["Results  Completed", "Command", HELP_ROW],
+            &[STAGED],
+        );
+        pty.resize("120", "32");
+        pty.expect_screen(&["buffer-2.sql", STAGED, HELP_ROW], &[]);
+        pty.send(b"\x0b{"); // Ctrl+K, then { switches back to the original draft.
+        pty.expect_screen(&[r" 1 |\d+ ", "column 4", "[modified]"], &[STAGED]);
+        pty.quit_with_mouse(false);
+        assert_eq!(fs::read(root.path().join("fixture.sql")).unwrap(), br"\d");
+    }
 }
 
 #[test]

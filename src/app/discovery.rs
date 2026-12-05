@@ -224,6 +224,7 @@ pub fn hint_actions_for(
             Action::Quit,
         ],
         Focus::Editor => vec![
+            Action::RunBuffer,
             Action::OpenConnectionPicker,
             Action::FormatBuffer,
             Action::FocusNext,
@@ -549,9 +550,13 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
     let ctx = context(model);
     match action {
         Action::RunBuffer => {
-            ctx.connection == ConnectionPosture::Connected
-                && !model.phase.is_busy()
+            !model.phase.is_busy()
                 && ctx.editor_has_text
+                && (ctx.connection == ConnectionPosture::Connected
+                    || crate::metacommand::can_run_offline(
+                        model.editor.text(),
+                        model.watch.is_some(),
+                    ))
         }
         Action::RunStatement => {
             ctx.connection == ConnectionPosture::Connected
