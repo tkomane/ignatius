@@ -15,5 +15,9 @@
 - [x] T005 Preserve quoted bytes through quick SQL and catalogue palette
   insertion. Verify literal CR and CRLF, bounds, caret, Undo and execution
   of the generated SELECT against a disposable socket fixture.
+- [x] T006 Use catalogue generation rules in INSERT templates. Verify
+  stored and virtual columns, both identity modes, ordinary defaults,
+  `DEFAULT VALUES`, unavailable metadata and actual named-parameter execution.
 
 [Catalogue SQL verification](../../docs/status.md#preserve-exact-catalogue-sql-in-the-editor-076-t056---5-december-2026)
+[Generated INSERT verification](../../docs/status.md#generate-insert-templates-with-server-defaults-076-t057---5-december-2026)

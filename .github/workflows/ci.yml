@@ -299,6 +299,8 @@ jobs:
           IGNATIUS_TEST_PG_URI: postgres://ignatius_test:not-a-real-password-disposable-container@localhost:55433/ignatius_demo?sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt
         run: |
           cargo test --locked --test parameter_semantics_contract --test runtime_privacy_contract --test notice_retention_contract --test retained_result_contract --test plan_history_contract
+          cargo test --locked --test postgres_integration \
+            generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture
           cargo test --locked --lib postgres::session
           cargo test --locked --lib cli::interactive::tests::notice_
       - name: Show fixture diagnostics after a failure
@@ -385,6 +387,8 @@ jobs:
             a_live_statement_watch_polls_the_sql_before_its_directive -- --exact --nocapture
           cargo test --locked --test guided_commands_contract \
             a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo -- --exact --nocapture
+          cargo test --locked --test guided_commands_contract \
+            a_live_object_insert_prompts_only_for_writable_columns -- --exact --nocapture
       - name: Show socket fixture diagnostics after a failure
         if: failure()
         shell: bash

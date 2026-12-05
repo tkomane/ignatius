@@ -562,9 +562,9 @@ impl ObjectTree {
     }
 
     /// Returns the currently selected object (or parent object when a column is
-    /// selected) together with any loaded child column names in display order.
+    /// selected) together with any loaded child columns in display order.
     #[must_use]
-    pub fn selected_object_with_columns(&self) -> Option<(&ObjectSummary, Vec<String>)> {
+    pub fn selected_object_with_columns(&self) -> Option<(&ObjectSummary, Vec<&ColumnInfo>)> {
         let row = self.selected_row()?;
         let node = self.node(&row.path)?;
         let object_node = match &node.kind {
@@ -581,7 +581,7 @@ impl ObjectTree {
             .children
             .iter()
             .filter_map(|child| match &child.kind {
-                NodeKind::Column(col) => Some(col.name.clone()),
+                NodeKind::Column(column) => Some(column),
                 _ => None,
             })
             .collect();

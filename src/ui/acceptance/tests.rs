@@ -1350,6 +1350,7 @@ fn showcase_order_columns() -> Vec<crate::postgres::ColumnInfo> {
             nullable,
             primary_key: name == "id",
             default: None,
+            requires_default_on_insert: false,
         })
         .collect()
 }

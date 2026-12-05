@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Guided INSERT leaves `GENERATED ALWAYS` identity and generated columns to
+  PostgreSQL. When every loaded column needs that treatment, the template
+  uses `DEFAULT VALUES`.
 - Preserve quoted catalogue names exactly when inserting quick SQL or a
   palette selection. A carriage return inside a name stays part of that name.
 - Run Statement on a trailing `\watch` polls the SQL immediately before it.

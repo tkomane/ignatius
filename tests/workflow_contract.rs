@@ -759,6 +759,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "--test parameter_semantics_contract",
         "--test runtime_privacy_contract",
         "--test notice_retention_contract",
+        "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
         "cargo test --locked --lib postgres::session",
         "sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt",
     ] {
@@ -799,6 +800,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result -- --exact --nocapture",
         "a_live_statement_watch_polls_the_sql_before_its_directive -- --exact --nocapture",
         "a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo -- --exact --nocapture",
+        "a_live_object_insert_prompts_only_for_writable_columns -- --exact --nocapture",
         "Start the socket fixture",
         "pg_isready -h 127.0.0.1",
     ] {

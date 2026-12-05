@@ -4,7 +4,7 @@
 //! SQL editor as a single undoable edit without executing anything against the
 //! database.
 
-use crate::postgres::metadata::ObjectKind;
+use crate::postgres::metadata::{ColumnInfo, ObjectKind};
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
 use std::collections::HashSet;
 use std::fmt;
@@ -12,7 +12,7 @@ use std::fmt;
 /// Default row cap for quick table/view preview queries.
 pub const DEFAULT_PREVIEW_LIMIT: usize = 100;
 
-/// Maximum number of columns rendered in quick SQL templates.
+/// Maximum number of catalogue columns accepted by a quick SQL template.
 pub const MAX_OBJECT_SQL_COLUMNS: usize = 200;
 
 /// Maximum byte size permitted for any generated quick SQL template (1 MiB).
@@ -110,8 +110,11 @@ fn validate_identifier(name: &str, what: &'static str) -> Result<(), ObjectSqlEr
     Ok(())
 }
 
-fn validate_columns(columns: &[String], require_non_empty: bool) -> Result<(), ObjectSqlError> {
-    if require_non_empty && columns.is_empty() {
+fn validate_columns<'a>(
+    columns: impl ExactSizeIterator<Item = &'a str>,
+    require_non_empty: bool,
+) -> Result<(), ObjectSqlError> {
+    if require_non_empty && columns.len() == 0 {
         return Err(ObjectSqlError::NoColumns);
     }
     if columns.len() > MAX_OBJECT_SQL_COLUMNS {
@@ -156,7 +159,7 @@ pub fn build_select_preview_sql(
     limit: usize,
 ) -> Result<String, ObjectSqlError> {
     let target = qualified_table(schema, name)?;
-    validate_columns(columns, false)?;
+    validate_columns(columns.iter().map(String::as_str), false)?;
     let effective_limit = limit.max(1);
     let projection = if columns.is_empty() {
         "*".to_owned()
@@ -178,21 +181,23 @@ pub fn build_count_sql(schema: &str, name: &str) -> Result<String, ObjectSqlErro
     check_byte_cap(format!("SELECT count(*) AS row_count\nFROM {target};"))
 }
 
-/// Builds an `INSERT INTO "schema"."name" (...) VALUES (:...);` template using
-/// safe quoted column names and unique named parameter placeholders.
+/// Builds an INSERT with a unique named placeholder for each column that accepts
+/// an explicit value. A loaded relation containing only server-generated columns
+/// uses `DEFAULT VALUES`.
 pub fn build_insert_template_sql(
     schema: &str,
     name: &str,
-    columns: &[String],
+    columns: &[&ColumnInfo],
 ) -> Result<String, ObjectSqlError> {
     let target = qualified_table(schema, name)?;
-    validate_columns(columns, true)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), true)?;
 
-    let quoted_cols: Vec<String> = columns.iter().map(|c| quote_identifier(c)).collect();
+    let mut quoted_cols = Vec::with_capacity(columns.len());
     let mut used_placeholders = HashSet::with_capacity(columns.len());
     let mut placeholders = Vec::with_capacity(columns.len());
-    for (idx, col) in columns.iter().enumerate() {
-        let base = sanitize_placeholder(col, idx + 1);
+    for col in columns.iter().filter(|col| !col.requires_default_on_insert) {
+        quoted_cols.push(quote_identifier(&col.name));
+        let base = sanitize_placeholder(&col.name, quoted_cols.len());
         let mut candidate = base.clone();
         let mut suffix = 2usize;
         while !used_placeholders.insert(candidate.clone()) {
@@ -202,6 +207,9 @@ pub fn build_insert_template_sql(
         placeholders.push(format!(":{candidate}"));
     }
 
+    if quoted_cols.is_empty() {
+        return check_byte_cap(format!("INSERT INTO {target} DEFAULT VALUES;"));
+    }
     check_byte_cap(format!(
         "INSERT INTO {target} ({})\nVALUES ({});",
         quoted_cols.join(", "),
@@ -211,7 +219,7 @@ pub fn build_insert_template_sql(
 
 /// Builds a comma-separated list of quoted column identifiers.
 pub fn build_column_list_sql(columns: &[String]) -> Result<String, ObjectSqlError> {
-    validate_columns(columns, true)?;
+    validate_columns(columns.iter().map(String::as_str), true)?;
     let list = columns
         .iter()
         .map(|c| quote_identifier(c))

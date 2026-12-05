@@ -7,6 +7,17 @@ fn s(val: &str) -> String {
     val.to_owned()
 }
 
+fn column(name: &str, requires_default_on_insert: bool) -> ColumnInfo {
+    ColumnInfo {
+        name: name.to_owned(),
+        data_type: "integer".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert,
+    }
+}
+
 #[test]
 fn select_preview_uses_loaded_columns_or_falls_back_to_star() {
     let star = build_select_preview_sql("public", "orders", &[], DEFAULT_PREVIEW_LIMIT)
@@ -34,19 +45,48 @@ fn count_sql_quotes_identifiers_safely() {
 }
 
 #[test]
-fn insert_template_quotes_columns_and_generates_unique_valid_placeholders() {
-    let cols = vec![s("id"), s("user name"), s("user-name"), s("1st_col")];
-    let sql = build_insert_template_sql("public", "events", &cols).expect("insert template");
+fn insert_template_numbers_and_deduplicates_only_explicit_values_in_catalogue_order() {
+    let cols = [
+        column("id", true),
+        column("user.name", true),
+        column("user name", false),
+        column("calc", true),
+        column("終", false),
+        column("user-name", false),
+        column("1st_col", false),
+        column("unit\"price", false),
+    ];
+    let sql = build_insert_template_sql("Sales", "events", &cols.each_ref()).expect("template");
     assert_eq!(
         sql,
-        "INSERT INTO \"public\".\"events\" (\"id\", \"user name\", \"user-name\", \"1st_col\")\nVALUES (:id, :user_name, :user_name_2, :p_1st_col);"
+        concat!(
+            "INSERT INTO \"Sales\".\"events\" (\"user name\", \"終\", \"user-name\", \"1st_col\", \"unit\"\"price\")\n",
+            "VALUES (:user_name, :param_2, :user_name_2, :p_1st_col, :unit_price);"
+        )
     );
 
     let discovered = parameters::discover(&sql).expect("valid placeholders");
     assert_eq!(
         discovered.names(),
-        &["id", "user_name", "user_name_2", "p_1st_col"]
+        &[
+            "user_name",
+            "param_2",
+            "user_name_2",
+            "p_1st_col",
+            "unit_price"
+        ]
     );
+}
+
+#[test]
+fn insert_template_uses_default_values_when_all_known_columns_require_them() {
+    let cols = [column("identity", true), column("generated", true)];
+    let sql = build_insert_template_sql("my-schema", "ord\"ers", &cols.each_ref()).unwrap();
+    assert_eq!(
+        sql,
+        "INSERT INTO \"my-schema\".\"ord\"\"ers\" DEFAULT VALUES;"
+    );
+    assert!(parameters::discover(&sql).unwrap().is_empty());
 }
 
 #[test]
@@ -89,6 +129,55 @@ fn builders_reject_empty_identifiers_and_nul_bytes() {
         build_select_preview_sql("public", "orders", &[s("a\0b")], 10),
         Err(ObjectSqlError::EmbeddedNul { what: "column" })
     );
+    for (name, expected) in [
+        ("", ObjectSqlError::EmptyIdentifier { what: "column" }),
+        ("a\0b", ObjectSqlError::EmbeddedNul { what: "column" }),
+    ] {
+        let cols = [column("user_value", false), column(name, true)];
+        assert_eq!(
+            build_insert_template_sql("public", "orders", &cols.each_ref()),
+            Err(expected)
+        );
+    }
+}
+
+#[test]
+fn insert_template_limits_all_loaded_columns_before_filtering() {
+    let columns: Vec<_> = (0..=MAX_OBJECT_SQL_COLUMNS)
+        .map(|i| column(&format!("c_{i}"), i != 0))
+        .collect();
+    let refs: Vec<_> = columns.iter().collect();
+    let sql = build_insert_template_sql("public", "wide", &refs[..MAX_OBJECT_SQL_COLUMNS]).unwrap();
+    assert_eq!(
+        sql,
+        "INSERT INTO \"public\".\"wide\" (\"c_0\")\nVALUES (:c_0);"
+    );
+    assert_eq!(
+        build_insert_template_sql("public", "wide", &refs),
+        Err(ObjectSqlError::TooManyColumns {
+            count: MAX_OBJECT_SQL_COLUMNS + 1,
+            max: MAX_OBJECT_SQL_COLUMNS,
+        })
+    );
+}
+
+#[test]
+fn insert_template_limits_final_sql_bytes_for_both_insert_shapes() {
+    for requires_default in [false, true] {
+        let col = column("value", requires_default);
+        let shortest = build_insert_template_sql("s", "t", &[&col]).unwrap();
+        let mut schema = "s".repeat(MAX_OBJECT_SQL_BYTES - shortest.len() + 1);
+        let at_limit = build_insert_template_sql(&schema, "t", &[&col]).unwrap();
+        assert_eq!(at_limit.len(), MAX_OBJECT_SQL_BYTES);
+        schema.push('s');
+        assert_eq!(
+            build_insert_template_sql(&schema, "t", &[&col]),
+            Err(ObjectSqlError::ExceedsByteCap {
+                bytes: MAX_OBJECT_SQL_BYTES + 1,
+                max: MAX_OBJECT_SQL_BYTES,
+            })
+        );
+    }
 }
 
 #[test]

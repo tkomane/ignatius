@@ -253,6 +253,7 @@ fn a_relation_shows_its_columns_and_then_its_indexes() {
                 nullable: false,
                 primary_key: true,
                 default: None,
+                requires_default_on_insert: false,
             }],
             indexes: vec![ObjectSummary {
                 kind: ObjectKind::Index,
@@ -382,6 +383,7 @@ fn columns_report_their_type_and_key_membership_in_words() {
         nullable: false,
         primary_key: true,
         default: None,
+        requires_default_on_insert: false,
     }));
     assert_eq!(node.label(), "order_id");
     assert_eq!(node.detail().as_deref(), Some("bigint, primary key"));

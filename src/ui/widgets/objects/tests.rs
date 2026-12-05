@@ -458,6 +458,7 @@ fn objects_title_breadcrumbs_and_column_details_truncate_cleanly_at_narrow_width
                     nullable: false,
                     primary_key: true,
                     default: None,
+                    requires_default_on_insert: false,
                 },
                 ColumnInfo {
                     name: "customer_comment".into(),
@@ -465,6 +466,7 @@ fn objects_title_breadcrumbs_and_column_details_truncate_cleanly_at_narrow_width
                     nullable: false,
                     primary_key: false,
                     default: None,
+                    requires_default_on_insert: false,
                 },
             ],
             indexes: Vec::new(),

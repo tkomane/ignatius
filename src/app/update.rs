@@ -8326,17 +8326,19 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         ));
         return Vec::new();
     }
-    let Some((object, columns)) = model
-        .tree
-        .selected_object_with_columns()
-        .map(|(obj, cols)| (obj.clone(), cols))
-    else {
+    let Some((object, columns)) = model.tree.selected_object_with_columns() else {
         model.buffer_notice = Some(format!(
             "Select an object or column in Objects to insert a {label}."
         ));
         return Vec::new();
     };
 
+    let column_names = || {
+        columns
+            .iter()
+            .map(|column| column.name.clone())
+            .collect::<Vec<_>>()
+    };
     let built = match kind {
         ObjectQuickSqlKind::SelectPreview => {
             if !is_queryable_relation(object.kind) {
@@ -8347,7 +8349,7 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 build_select_preview_sql(
                     &object.schema,
                     &object.name,
-                    &columns,
+                    &column_names(),
                     DEFAULT_PREVIEW_LIMIT,
                 )
             }
@@ -8370,7 +8372,7 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 build_insert_template_sql(&object.schema, &object.name, &columns)
             }
         }
-        ObjectQuickSqlKind::ColumnList => build_column_list_sql(&columns),
+        ObjectQuickSqlKind::ColumnList => build_column_list_sql(&column_names()),
     };
 
     let sql = match built {
@@ -8381,9 +8383,9 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         }
     };
 
+    let obj_display = crate::query::value::sanitize_for_display(&object.qualified_sql());
     edit_editor(model, |editor| editor.insert_literal(&sql));
     model.focus = Focus::Editor;
-    let obj_display = crate::query::value::sanitize_for_display(&object.qualified_sql());
     model.buffer_notice = Some(format!(
         "Inserted {label} for {obj_display} into SQL editor (not executed)."
     ));

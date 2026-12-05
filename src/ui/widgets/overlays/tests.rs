@@ -83,6 +83,7 @@ fn test_update_prompt() -> UpdatePrompt {
                 nullable: false,
                 primary_key: true,
                 default: None,
+                requires_default_on_insert: false,
             },
             ColumnInfo {
                 name: "note".into(),
@@ -90,6 +91,7 @@ fn test_update_prompt() -> UpdatePrompt {
                 nullable: true,
                 primary_key: false,
                 default: None,
+                requires_default_on_insert: false,
             },
         ],
     };
@@ -1430,6 +1432,7 @@ fn plan_header_detail_strip_and_review_modal_craft_across_depths() {
                 nullable: false,
                 primary_key: true,
                 default: None,
+                requires_default_on_insert: false,
             },
             ColumnInfo {
                 name: "status".into(),
@@ -1437,6 +1440,7 @@ fn plan_header_detail_strip_and_review_modal_craft_across_depths() {
                 nullable: false,
                 primary_key: false,
                 default: None,
+                requires_default_on_insert: false,
             },
         ],
     };
@@ -2344,6 +2348,7 @@ fn unified_modal_chrome_styles_titles_tables_chords_bench_deltas_and_review_rail
                 nullable: false,
                 primary_key: true,
                 default: None,
+                requires_default_on_insert: false,
             },
             ColumnInfo {
                 name: "status".into(),
@@ -2351,6 +2356,7 @@ fn unified_modal_chrome_styles_titles_tables_chords_bench_deltas_and_review_rail
                 nullable: false,
                 primary_key: false,
                 default: None,
+                requires_default_on_insert: false,
             },
         ],
     };
