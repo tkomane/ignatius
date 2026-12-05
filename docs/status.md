@@ -4,6 +4,29 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Edit Save names and psql arguments at the caret (`076` T049) - 5 December 2026
+
+- At 40x8 on `1c51271`, Left followed by typing replaced the selected psql
+  argument and appended to the Save name. Left, Right, Home and End now
+  move the caret. Clicking the value places it at a painted boundary.
+  Typing still replaces an initial argument selection in one step.
+- The field keeps complete graphemes together when editing and clipping.
+  Redaction runs over the entire value before painting. A masked span has
+  one pointer target. The first click that detects a resize waits for the
+  new frame. Apply, Stage and Save keep their existing confirmation checks.
+- Focused checks covered Unicode edits, redaction, compact layout and
+  resize. Two owned macOS 27.2.1 arm64 PTYs verified the exact saved bytes,
+  one-step argument Undo and terminal restoration. The portable Windows
+  journey driver replayed selection, movement, deletion and insertion
+  through a macOS PTY. Hosted ConPTY evidence belongs to the delivery PR.
+- In a 40x8 debug PTY, 1 MiB of synthetic paste took 39 seconds during PTY
+  writes and another 45 ms to a complete frame. Home and End measured
+  40.3 ms p95 over 24 frames with that field populated. Paste timing in
+  installed terminals remains open.
+- The full locked verifier passed 2,892 tests, including PostgreSQL 18.7
+  plain TCP, verified TLS and the native Unix socket. The delivery PR
+  records hosted CI and CodeQL evidence.
+
 ## Wait for painted file removal reviews (`076` T048) - 5 December 2026
 
 - The first Linux run on `5183cea` passed the new Save correction journey.

@@ -222,6 +222,12 @@
 
 ## QA acceptance
 
+- In Save and psql argument fields, move by grapheme with Left and Right,
+  reach the ends with Home and End, and delete on either side of the caret.
+  Typing into the initially selected argument can still replace the value in
+  one step. A click in the field places the caret on the painted text without
+  applying the argument or saving the file. The compact viewport keeps the
+  caret visible and masks redacted text across the full field.
 - Exercise the editor and saved-query journeys through normal TUI input,
   including cancellation, undo, keyboard and mouse, compact ASCII and colour
   degradation, and clean exit. Run workbench viewport and resource tests.

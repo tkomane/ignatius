@@ -910,6 +910,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "unicode-segmentation",
  "unicode-width",
  "windows-sys 0.61.2",
  "zeroize",

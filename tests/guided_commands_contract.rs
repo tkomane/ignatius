@@ -930,18 +930,31 @@ fn compact_repair_of_invalid_watch_preserves_exact_draft() {
 }
 
 #[test]
-fn compact_mouse_can_cancel_and_apply_a_quoted_catalogue_pattern() {
+fn compact_mouse_can_cancel_and_apply_an_in_place_catalogue_pattern_edit() {
     const SIZE: (usize, usize) = (40, 8);
-    const SQL: &str = r#"\dt   "qa"."old item";"#;
-    const ORIGINAL: &str = r#" 1 |\dt   "qa"."old item";"#;
-    const CHANGED: &str = r#" 1 |\dt   "qa"."new item";"#;
+    const SQL: &str = r#"\dt   "qa"."old itme";"#;
+    const ORIGINAL: &str = r#" 1 |\dt   "qa"."old itme";"#;
+    const CHANGED: &str = r#" 1 |\dt   "qa"."old item";"#;
+    const ORIGINAL_CARET: &str = "line 1, column 11";
     let root = TempDir::new().unwrap();
     let mut pty = Workbench::with_sql(root.path(), SQL);
     pty.expect_screen(&["Connection failed", ORIGINAL], &[]);
-    pty.choose_action("Edit psql arguments");
-    pty.expect_screen(&[r"\dt pattern", r#"Replace: "qa"."old item"|"#], &[]);
+    pty.send(b"\x1b[1;5H");
+    pty.send(&b"\x1b[C".repeat(10));
+    pty.expect_screen(&[ORIGINAL, ORIGINAL_CARET], &[]);
     pty.resize("40", "8");
-    pty.expect_screen_at(SIZE, &["Edit arguments", "[Apply]", "[Cancel]"], &[]);
+    pty.expect_screen_at(SIZE, &["[Menu]", &format!("|{ORIGINAL}")], &[]);
+    pty.choose_action_at(SIZE, "Edit psql arguments");
+    pty.expect_screen_at(
+        SIZE,
+        &[
+            r"\dt pattern",
+            r#"Replace: "qa"."old itme"|"#,
+            "[Apply]",
+            "[Cancel]",
+        ],
+        &[],
+    );
     pty.send(b"\x1b[200~\xe2\x80\x8b\x1b[201~");
     let frame = pty.expect_screen_at(SIZE, &[r"Value: \u{200b}|", "[Cancel]", "[Apply]"], &[]);
     assert_eq!(
@@ -956,9 +969,17 @@ fn compact_mouse_can_cancel_and_apply_a_quoted_catalogue_pattern() {
     );
 
     pty.choose_action_at(SIZE, "Edit psql arguments");
-    pty.expect_screen_at(SIZE, &[r#"Replace: "qa"."old item"|"#, r"\dt pattern"], &[]);
-    pty.send(br#""qa"."new item""#);
-    let frame = pty.expect_screen_at(SIZE, &[r#"Value: "qa"."new item"|"#, "[Apply]"], &[]);
+    pty.expect_screen_at(SIZE, &[r#"Replace: "qa"."old itme"|"#, r"\dt pattern"], &[]);
+    pty.send(b"\x1b[H"); // Home collapses the initial selection to the start.
+    pty.expect_screen_at(SIZE, &[r#"Value: |"qa"."old itme""#], &["Replace:"]);
+    pty.send(b"\x1b[F"); // End reaches the far side of the closing quote.
+    pty.expect_screen_at(SIZE, &[r#"Value: "qa"."old itme"|"#], &[]);
+    pty.send(b"\x1b[D\x7f\x1b[De"); // Move inside the quotes and transpose the last two letters.
+    let frame = pty.expect_screen_at(
+        SIZE,
+        &[r#"Value: "qa"."old ite|m""#, "[Apply]"],
+        &[CHANGED, "Argument updated"],
+    );
     mouse_click(&mut pty, &frame, "[Apply]");
     pty.expect_screen_at(
         SIZE,
@@ -967,11 +988,17 @@ fn compact_mouse_can_cancel_and_apply_a_quoted_catalogue_pattern() {
     );
     pty.resize("120", "32");
     pty.expect_screen(
-        &[CHANGED, "[modified]", "could not reach 127.0.0.1"],
+        &[
+            "[Palette]",
+            CHANGED,
+            "[modified]",
+            "line 1, column 22",
+            "could not reach 127.0.0.1",
+        ],
         &[ORIGINAL],
     );
     pty.send(b"\x1a");
-    pty.expect_screen(&[ORIGINAL], &[CHANGED]);
+    pty.expect_screen(&[ORIGINAL, ORIGINAL_CARET], &[CHANGED]);
     pty.quit();
     assert_eq!(
         fs::read(root.path().join("fixture.sql")).unwrap(),
@@ -2235,7 +2262,7 @@ fn compact_save_can_edit_a_colliding_name_then_explicitly_replace() {
 }
 
 #[test]
-fn compact_save_keeps_a_trailing_directory_separator_editable() {
+fn compact_save_keeps_an_invalid_name_editable_at_the_caret() {
     const COMPACT: (usize, usize) = (40, 8);
     const ORIGINAL: &str = "SELECT 1 AS draft;";
     const DRAFT: &str = "/* draft */ SELECT 1 AS draft;";
@@ -2263,12 +2290,12 @@ fn compact_save_keeps_a_trailing_directory_separator_editable() {
 
     pty.send(b"\x0bw"); // Ctrl+K then w, Save the active buffer.
     pty.expect_screen_at(COMPACT, &[SAVE, "Name: |", "[Save]"], &[]);
-    pty.send(b"ops/audit/");
-    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/audit/|"], &[ERROR]);
+    pty.send(b"ops/audti/");
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/audti/|"], &[ERROR]);
     pty.send(b"\r");
     let invalid = pty.expect_screen_at(
         COMPACT,
-        &[SAVE, "Name: ops/audit/|", ERROR, "[Save]", "[Cancel]"],
+        &[SAVE, "Name: ops/audti/|", ERROR, "[Save]", "[Cancel]"],
         &["Usage", "Diagnostic"],
     );
     assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
@@ -2283,16 +2310,25 @@ fn compact_save_keeps_a_trailing_directory_separator_editable() {
     mouse_click(&mut pty, &invalid, "[Save]");
     pty.expect_screen_at(
         COMPACT,
-        &[SAVE, "Name: ops/audit/|", ERROR, "[Save]", "[Cancel]"],
+        &[SAVE, "Name: ops/audti/|", ERROR, "[Save]", "[Cancel]"],
         &["Usage", "Diagnostic"],
     );
     assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());
     assert!(!invalid_parent.exists());
 
     pty.send(b"\x7f");
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/audti|", "[Save]"], &[ERROR]);
+    pty.send(b"\x7f");
+    let mistyped = pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/audt|"], &[ERROR]);
+    let (column, row) = cell_for(&mistyped, "Name: ops/audt|");
+    pty.send(sgr_click(column + "Name: ops/aud".len(), row).as_bytes());
+    pty.expect_screen_at(COMPACT, &[SAVE, "Name: ops/aud|t"], &[ERROR]);
+    assert!(!invalid_parent.exists());
+
+    pty.send(b"i");
     let corrected = pty.expect_screen_at(
         COMPACT,
-        &[SAVE, "Name: ops/audit|", "[Save]"],
+        &[SAVE, "Name: ops/audi|t", "[Save]"],
         &[ERROR, "Usage", "Diagnostic"],
     );
     assert_eq!(fs::read(&source).unwrap(), ORIGINAL.as_bytes());

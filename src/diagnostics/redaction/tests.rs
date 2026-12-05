@@ -183,3 +183,39 @@ fn redaction_is_idempotent() {
     let once = redact_text(&input);
     assert_eq!(redact_text(&once), once);
 }
+
+#[test]
+fn mapped_parts_expose_only_safe_slices_and_merged_mask_extents() {
+    let input = "表 [redacted] password=test_fixture\nAuthorization: Bearer aaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbb";
+    let mut cursor = 0;
+    let mut safe = String::new();
+    let mut masks = Vec::new();
+    for part in redacted_parts(input) {
+        match part {
+            RedactedPart::Visible { start, text } => {
+                assert_eq!(start, cursor);
+                assert_eq!(text, &input[start..start + text.len()]);
+                safe.push_str(text);
+                cursor += text.len();
+            }
+            RedactedPart::Mask(range) => {
+                assert_eq!(range.start, cursor);
+                cursor = range.end;
+                masks.push(range);
+                safe.push_str(REDACTED);
+            }
+        }
+    }
+    let first = input.find("test_fixture").unwrap();
+    let second = input.find("aaaaaaaa").unwrap();
+    assert_eq!(
+        masks,
+        [first..first + "test_fixture".len(), second..input.len()]
+    );
+    assert_eq!(cursor, input.len());
+    assert_eq!(
+        safe,
+        "表 [redacted] password=[redacted]\nAuthorization: Bearer [redacted]"
+    );
+    assert_eq!(redact_text(input), safe);
+}

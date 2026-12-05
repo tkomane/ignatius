@@ -2035,7 +2035,7 @@ fn reduce_input_with_size(
                         | MouseKind::ScrollUp
                         | MouseKind::ScrollDown
                 );
-            let name_prompt_buttons_moved = resized
+            let name_prompt_moved = resized
                 && kind == MouseKind::Down(MouseButton::Left)
                 && model
                     .name_prompt
@@ -2047,7 +2047,7 @@ fn reduce_input_with_size(
                 resized && palette_open_at_pointer(model, &message);
             synchronize_model_size(model, size.width, size.height);
             if palette_position_changed
-                || name_prompt_buttons_moved
+                || name_prompt_moved
                 || resized
                     && (previously_hit_palette_control
                         || palette_open_at_pointer(model, &message)

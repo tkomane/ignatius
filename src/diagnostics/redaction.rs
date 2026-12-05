@@ -30,12 +30,14 @@ const SECRET_KEYWORDS: &[&str] = &[
 /// diagnostic bundle.
 #[must_use]
 pub fn redact_text(input: &str) -> String {
-    let mut spans = Vec::new();
-    collect_uri_password_spans(input, &mut spans);
-    collect_keyword_value_spans(input, &mut spans);
-    collect_authorization_spans(input, &mut spans);
-    collect_bearer_spans(input, &mut spans);
-    apply(input, spans)
+    let mut out = String::with_capacity(input.len());
+    for part in redacted_parts(input) {
+        out.push_str(match part {
+            RedactedPart::Visible { text, .. } => text,
+            RedactedPart::Mask(_) => REDACTED,
+        });
+    }
+    out
 }
 
 /// Redacts a connection string for display. Alias of [`redact_text`] with a name
@@ -103,7 +105,7 @@ fn collect_keyword_value_spans(input: &str, spans: &mut Vec<(usize, usize)>) {
         let Some(key) = keyword_before(input, idx) else {
             continue;
         };
-        if !SECRET_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
+        if !SECRET_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(key)) {
             continue;
         }
         let mut value_start = idx + 1;
@@ -285,7 +287,7 @@ fn line_end(bytes: &[u8], start: usize) -> usize {
 }
 
 /// Reads the identifier immediately to the left of an `=`, skipping spaces.
-fn keyword_before(input: &str, equals_idx: usize) -> Option<String> {
+fn keyword_before(input: &str, equals_idx: usize) -> Option<&str> {
     let bytes = input.as_bytes();
     let mut end = equals_idx;
     while end > 0 && matches!(bytes[end - 1], b' ' | b'\t') {
@@ -298,40 +300,50 @@ fn keyword_before(input: &str, equals_idx: usize) -> Option<String> {
     if start == end {
         return None;
     }
-    Some(input[start..end].to_owned())
+    Some(&input[start..end])
 }
 
-/// Merges overlapping spans and replaces each region with [`REDACTED`], from
-/// left to right. Merging matters because one credential can match two shapes,
-/// and replacing only the shorter match would leave its tail behind.
-fn apply(input: &str, spans: Vec<(usize, usize)>) -> String {
-    let mut sorted: Vec<(usize, usize)> = spans
-        .into_iter()
-        .filter(|(start, end)| start < end && *end <= input.len())
-        .collect();
-    if sorted.is_empty() {
-        return input.to_owned();
-    }
-    sorted.sort_unstable();
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
-    for (start, end) in sorted {
-        if let Some(last) = merged.last_mut()
-            && start <= last.1
-        {
-            last.1 = last.1.max(end);
-            continue;
+/// Safe display fragments with byte offsets into the original text. A mask
+/// carries only its extent, never the bytes it replaced.
+pub(crate) enum RedactedPart<'a> {
+    Visible { start: usize, text: &'a str },
+    Mask(std::ops::Range<usize>),
+}
+
+/// Classify the complete value before yielding any fragment for display.
+pub(crate) fn redacted_parts(input: &str) -> impl Iterator<Item = RedactedPart<'_>> {
+    let mut spans = Vec::new();
+    collect_uri_password_spans(input, &mut spans);
+    collect_keyword_value_spans(input, &mut spans);
+    collect_authorization_spans(input, &mut spans);
+    collect_bearer_spans(input, &mut spans);
+    spans.retain(|&(start, end)| start < end && end <= input.len());
+    spans.sort_unstable();
+    // One credential can match multiple shapes. Keep the longest extent
+    // across adjacent and overlapping matches before exposing the gaps.
+    spans.dedup_by(|next, previous| {
+        if next.0 <= previous.1 {
+            previous.1 = previous.1.max(next.1);
+            true
+        } else {
+            false
         }
-        merged.push((start, end));
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut cursor = 0usize;
-    for (start, end) in merged {
-        out.push_str(&input[cursor..start]);
-        out.push_str(REDACTED);
-        cursor = end;
-    }
-    out.push_str(&input[cursor..]);
-    out
+    });
+
+    let mut cursor = 0;
+    spans
+        .into_iter()
+        .chain(std::iter::once((input.len(), input.len())))
+        .flat_map(move |(start, end)| {
+            let gap = (cursor < start).then(|| RedactedPart::Visible {
+                start: cursor,
+                text: &input[cursor..start],
+            });
+            cursor = end;
+            [gap, (start < end).then_some(RedactedPart::Mask(start..end))]
+                .into_iter()
+                .flatten()
+        })
 }
 
 #[cfg(test)]

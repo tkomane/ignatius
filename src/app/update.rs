@@ -6757,6 +6757,7 @@ fn handle_mouse(
     use crate::app::message::{MouseButton, MouseKind};
     use crate::app::model::{DOUBLE_CLICK_WINDOW, DragTarget, LastClick};
     use crate::ui::layout::{LayoutMode, layout_mode, pane_geometry};
+    use crate::ui::widgets::overlays::{name_prompt_buttons, name_prompt_caret_at};
     use crate::ui::widgets::{Region, overlay_blocks_panes, pane_at, region_at};
     use ratatui::layout::Rect;
 
@@ -6822,24 +6823,29 @@ fn handle_mouse(
     }
     if let Some(prompt) = model
         .name_prompt
-        .as_ref()
+        .as_mut()
         .filter(|prompt| prompt.requires_usable_geometry())
     {
-        if model.parameter_prompt.is_none()
-            && kind == MouseKind::Down(MouseButton::Left)
-            && let Some((apply, cancel)) = crate::ui::widgets::overlays::name_prompt_buttons(
+        if model.parameter_prompt.is_none() && kind == MouseKind::Down(MouseButton::Left) {
+            let position = ratatui::layout::Position::new(column, row);
+            if let Some((apply, cancel)) =
+                name_prompt_buttons(prompt, &model.presentation, area, model.mouse_enabled)
+            {
+                if apply.contains(position) {
+                    return apply_action(model, Action::Activate);
+                }
+                if cancel.contains(position) {
+                    return apply_action(model, Action::Dismiss);
+                }
+            }
+            if let Some(offset) = name_prompt_caret_at(
                 prompt,
                 &model.presentation,
                 area,
                 model.mouse_enabled,
-            )
-        {
-            let position = ratatui::layout::Position::new(column, row);
-            if apply.contains(position) {
-                return apply_action(model, Action::Activate);
-            }
-            if cancel.contains(position) {
-                return apply_action(model, Action::Dismiss);
+                position,
+            ) {
+                prompt.place_field_caret(offset);
             }
         }
         return Vec::new();
@@ -7642,15 +7648,23 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
         return Vec::new();
     }
     match action {
-        Action::Insert(ch) => {
-            prompt.typed.push(ch);
+        Action::Insert(ch) if prompt.saves_query() => {
+            prompt.insert_field_text(ch.encode_utf8(&mut [0; 4]));
             prompt.set_save_name_error(None);
             Vec::new()
         }
-        Action::Backspace => {
-            if prompt.typed.pop().is_some() {
+        Action::Insert(ch) => {
+            prompt.typed.push(ch);
+            Vec::new()
+        }
+        Action::Backspace | Action::DeleteForward if prompt.saves_query() => {
+            if prompt.delete_from_field(action == Action::Backspace) {
                 prompt.set_save_name_error(None);
             }
+            Vec::new()
+        }
+        Action::Backspace => {
+            prompt.typed.pop();
             Vec::new()
         }
         Action::Activate | Action::RunBuffer => {
@@ -7745,6 +7759,10 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Quit => {
             model.should_quit = true;
             vec![Effect::Quit]
+        }
+        _ if prompt.saves_query() => {
+            prompt.move_field_caret(&action);
+            Vec::new()
         }
         _ => Vec::new(),
     }
@@ -10039,15 +10057,16 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         return Vec::new();
     }
     if let Some(prompt) = model.name_prompt.as_mut() {
-        if prompt.saves_query()
-            && (prompt.save_request().is_some()
-                || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1))
-        {
-            return Vec::new();
-        }
-        if !text.is_empty() {
-            prompt.typed.push_str(&text);
+        if prompt.saves_query() {
+            if prompt.save_request().is_some()
+                || !crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+            {
+                return Vec::new();
+            }
+            prompt.insert_field_text(&text);
             prompt.set_save_name_error(None);
+        } else {
+            prompt.typed.push_str(&text);
         }
         model.paste_notice = None;
         return Vec::new();

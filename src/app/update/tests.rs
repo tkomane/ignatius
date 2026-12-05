@@ -5018,6 +5018,77 @@ fn saving_the_buffer_asks_for_a_name_and_writes_what_is_in_it() {
 }
 
 #[test]
+fn save_name_edits_complete_graphemes_and_pastes_at_the_caret() {
+    const SQL: &str = "SELECT 1;";
+    let mut model = Model::new(100);
+    model.editor.set_text(SQL);
+    let source = model.editor_submission(None);
+    assert!(update(&mut model, Message::Action(Action::SaveQuery)).is_empty());
+    let mut edit = |message, text: &str, before_caret: &str| {
+        assert!(update(&mut model, message).is_empty());
+        let field = model.name_prompt.as_ref().unwrap();
+        assert_eq!(field.typed, text);
+        assert_eq!(field.field_caret(), before_caret.len());
+        assert_eq!(model.editor_submission(None), source);
+    };
+    edit(
+        Message::Pasted("ops/e\u{301}ｶﾞ👩💻t".into()),
+        "ops/e\u{301}ｶﾞ👩💻t",
+        "ops/e\u{301}ｶﾞ👩💻t",
+    );
+    edit(
+        Message::Action(Action::Move(Direction::Left)),
+        "ops/e\u{301}ｶﾞ👩💻t",
+        "ops/e\u{301}ｶﾞ👩💻",
+    );
+    edit(
+        Message::Action(Action::Move(Direction::Left)),
+        "ops/e\u{301}ｶﾞ👩💻t",
+        "ops/e\u{301}ｶﾞ👩",
+    );
+    edit(
+        Message::Action(Action::Insert('\u{200d}')),
+        "ops/e\u{301}ｶﾞ👩‍💻t",
+        "ops/e\u{301}ｶﾞ👩‍💻",
+    );
+    edit(
+        Message::Action(Action::Backspace),
+        "ops/e\u{301}ｶﾞt",
+        "ops/e\u{301}ｶﾞ",
+    );
+    edit(
+        Message::Action(Action::Backspace),
+        "ops/e\u{301}t",
+        "ops/e\u{301}",
+    );
+    edit(
+        Message::Action(Action::Move(Direction::Left)),
+        "ops/e\u{301}t",
+        "ops/",
+    );
+    edit(Message::Action(Action::DeleteForward), "ops/t", "ops/");
+    edit(Message::Pasted("audi".into()), "ops/audit", "ops/audi");
+    edit(Message::Action(Action::MoveBufferStart), "ops/audit", "");
+    edit(Message::Action(Action::Backspace), "ops/audit", "");
+    edit(
+        Message::Action(Action::MoveBufferEnd),
+        "ops/audit",
+        "ops/audit",
+    );
+    edit(
+        Message::Action(Action::DeleteForward),
+        "ops/audit",
+        "ops/audit",
+    );
+
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Activate)).as_slice(),
+        [Effect::SaveQuery { name, sql, source: reviewed, .. }]
+            if name == "ops/audit" && sql == SQL && *reviewed == source
+    ));
+}
+
+#[test]
 fn invalid_saved_query_name_keeps_the_reviewed_source_and_allows_correction() {
     const INVALID: &str = "ops/audit/";
     const HINT: &str = "Remove the final /";
@@ -6537,6 +6608,51 @@ fn guided_argument_edit_preserves_the_watch_and_exact_draft_history() {
         update(&mut model, Message::Action(Action::Redo));
         assert_eq!(model.editor.text(), edited);
         assert_eq!(model.editor.cursor(), updated_caret);
+    }
+}
+
+#[test]
+fn guided_argument_selection_can_collapse_without_replacing_the_value() {
+    use crate::app::model::NamePurpose;
+
+    const BEFORE: &str = r"\x of;";
+    for (direction, expected_caret) in [(Direction::Left, 0), (Direction::Right, 2)] {
+        let mut model = connected();
+        model.editor.set_text(BEFORE);
+        model.editor.set_cursor(3);
+        model.sync_active_buffer_from_editor();
+        assert!(update(&mut model, Message::Action(Action::EditPsqlArguments)).is_empty());
+        assert!(update(&mut model, Message::Pasted("off\n".into())).is_empty());
+        assert!(matches!(
+            model.name_prompt.as_ref().unwrap().purpose,
+            NamePurpose::EditPsqlArguments {
+                replace_on_input: true,
+                error: Some("Use one line without controls"),
+                ..
+            }
+        ));
+        assert!(update(&mut model, Message::Action(Action::Move(direction))).is_empty());
+        let field = model.name_prompt.as_ref().unwrap();
+        assert_eq!(field.typed, "of");
+        assert_eq!(field.field_caret(), expected_caret);
+        assert!(matches!(
+            field.purpose,
+            NamePurpose::EditPsqlArguments {
+                replace_on_input: false,
+                error: Some("Use one line without controls"),
+                ..
+            }
+        ));
+        assert!(update(&mut model, Message::Action(Action::MoveLineEnd)).is_empty());
+        assert!(update(&mut model, Message::Pasted("f".into())).is_empty());
+        assert_eq!(model.name_prompt.as_ref().unwrap().typed, "off");
+        assert_eq!(model.editor.text(), BEFORE);
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.name_prompt.is_none());
+        assert_eq!(model.editor.text(), r"\x off;");
+        assert!(model.last_execution.is_none());
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert_eq!((model.editor.text(), model.editor.cursor()), (BEFORE, 3));
     }
 }
 

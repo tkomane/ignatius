@@ -438,9 +438,14 @@ Choose **Edit psql arguments** to change the pattern, display setting or
 watch interval in an existing directive. The prompt selects the current
 value. Type or paste one line to replace it, or clear the field to omit the
 argument. A single invalid argument is selected with its correction
-guidance. Use the displayed **Apply** and **Cancel** keys or click the
-corresponding buttons. Apply updates the draft as one undoable edit. Run
-uses the ordinary editor action.
+guidance. Use Left or Right to move to the start or end of a selection.
+With the selection cleared, Left and Right move one grapheme at a time.
+Home and End go to the field's ends, Backspace removes the preceding
+grapheme, and Delete removes the next one. With mouse capture on, click the
+value to place the caret. The same field controls work in Prepare and Save.
+Use the displayed **Apply** and **Cancel** keys or click the corresponding
+buttons. Apply updates the draft as one undoable edit. Run uses the ordinary
+editor action.
 **Remove psql command** previews a standalone directive or trailing `\watch`.
 A directive with one recoverable invalid argument can also be reviewed.
 When the row shows **No psql command to remove**, Enter and double-click keep
@@ -831,6 +836,7 @@ table changes nothing.
 | Overlay item | left double | - | accept that item, exactly as Enter | `Enter` |
 | Workbench header Palette or Menu control | left Down | - | open the command palette | `Ctrl+P` or configured binding |
 | Palette title Close or Keep control | left Down | - | dismiss the palette without accepting | `Esc` or configured binding |
+| Save name or psql argument value | left Down | - | place the caret in the value | `Left`, `Right`, `Home`, `End` |
 | Edit psql arguments Apply or Cancel | left Down | - | apply the draft edit or dismiss the prompt | displayed Apply or Cancel key |
 | Palette match row | ScrollDown / ScrollUp | - | move selection up to three visible matches per notch | arrows |
 | Completion candidate | left Down | - | select the visible candidate | arrows |
