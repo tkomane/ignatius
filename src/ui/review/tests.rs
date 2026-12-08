@@ -414,3 +414,81 @@ fn very_long_review_tail_remains_reachable_past_u16_offsets() {
     );
     assert_eq!(last.navigate(&Action::MoveBufferStart), Some(0));
 }
+
+#[test]
+fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
+    use crate::query::result::{
+        Execution, ExecutionStatus, JobId, NoticeReport, ResultSet, StatementResult,
+        TransactionState,
+    };
+    use crate::query::value::Cell;
+    use std::time::Duration;
+
+    let mut model = Model::new(100);
+    model.focus = crate::app::model::Focus::Results;
+    model.clipboard_osc52 = true;
+    let job = JobId(1);
+    let mut set = ResultSet::new(vec!["id".to_owned(), "secret".to_owned()], 300);
+    for i in 0..205 {
+        set.push(vec![
+            Cell::Text(i.to_string()),
+            Cell::Text(format!("top_secret_val_{i}")),
+        ]);
+    }
+    model.last_execution = Some(Execution {
+        notice_report: NoticeReport::default(),
+        job,
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(205),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: TransactionState::Autocommit,
+    });
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: job,
+        source_row: 0,
+        column: 0,
+        bytes: 42,
+        characters: 42,
+    });
+
+    for (kind, expected_title, expected_snippet) in [
+        (
+            crate::app::model::CopyKind::RowCsv,
+            "Confirm copy row CSV",
+            "CSV through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::RowMarkdown,
+            "Confirm copy row Markdown",
+            "Markdown through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableMarkdown,
+            "Confirm copy table Markdown",
+            "capped at 200",
+        ),
+    ] {
+        model.pending_copy_kind = kind;
+        let wide = view(&model, Kind::Copy, 80, 24);
+        assert!(wide.ready);
+        assert_eq!(wide.title, expected_title);
+        let text: String = wide
+            .rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains(expected_snippet), "{text}");
+        assert!(!text.contains("top_secret_val"), "{text}");
+
+        let compact = view(&model, Kind::Copy, 40, 8);
+        assert!(compact.outer.width <= 40);
+        assert!(compact.outer.height <= 8);
+    }
+}

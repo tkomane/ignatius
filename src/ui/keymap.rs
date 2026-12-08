@@ -168,6 +168,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("insert-where-clause", Action::InsertCellWhereClause),
     ("insert-in-list", Action::InsertColumnInList),
     ("copy-row-json", Action::CopyRowAsJson),
+    ("insert-row-sql", Action::InsertRowSql),
+    ("copy-row-csv", Action::CopyRowAsCsv),
+    ("copy-row-markdown", Action::CopyRowAsMarkdown),
+    ("copy-table-markdown", Action::CopyTableAsMarkdown),
     ("set-search-path", Action::SetSearchPath),
     ("begin-transaction", Action::BeginTransaction),
     ("commit-transaction", Action::CommitTransaction),
@@ -1199,6 +1203,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyRowAsJson) {
         return "Copy selected result row as JSON";
     }
+    if matches!(action, Action::InsertRowSql) {
+        return "Stage SQL INSERT for the selected result row";
+    }
+    if matches!(action, Action::CopyRowAsCsv) {
+        return "Copy selected result row as CSV via OSC 52 review";
+    }
+    if matches!(action, Action::CopyRowAsMarkdown) {
+        return "Copy selected result row as Markdown table via OSC 52 review";
+    }
+    if matches!(action, Action::CopyTableAsMarkdown) {
+        return "Copy visible retained result rows as Markdown table via OSC 52 review";
+    }
     if matches!(action, Action::SetSearchPath) {
         return "Set PostgreSQL session search_path";
     }
@@ -1382,6 +1398,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertColumnInList => "Insert IN list",
         Action::CopyRowAsJson => "Copy row JSON",
+        Action::InsertRowSql => "Insert row SQL",
+        Action::CopyRowAsCsv => "Copy row CSV",
+        Action::CopyRowAsMarkdown => "Copy row Markdown",
+        Action::CopyTableAsMarkdown => "Copy table Markdown",
         Action::SetSearchPath => "Search path",
         Action::BeginTransaction => "Begin tx",
         Action::CommitTransaction => "Commit tx",

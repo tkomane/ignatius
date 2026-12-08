@@ -2694,7 +2694,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ExplainPlan => begin_plan(model, false),
         Action::AnalyzePlan => begin_plan(model, true),
         Action::CopyValue => begin_copy(model),
-        Action::CopyRowAsJson => begin_copy_row_json(model),
+        Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
+        Action::InsertRowSql => insert_row_sql(model),
+        Action::CopyRowAsCsv => begin_copy_retained(model, crate::app::model::CopyKind::RowCsv),
+        Action::CopyRowAsMarkdown => {
+            begin_copy_retained(model, crate::app::model::CopyKind::RowMarkdown)
+        }
+        Action::CopyTableAsMarkdown => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableMarkdown)
+        }
         Action::FilterBySelectedCell => filter_by_selected_cell(model),
         Action::InsertCellWhereClause => insert_cell_where_clause(model),
         Action::InsertColumnInList => insert_column_in_list(model),
@@ -8102,33 +8110,37 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Opens a value-free copy confirmation for the selected retained row as compact JSON.
-fn begin_copy_row_json(model: &mut Model) -> Vec<Effect> {
+/// Opens a value-free copy confirmation for retained result data (JSON, CSV, or Markdown).
+fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> Vec<Effect> {
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
-    if model.focus != Focus::Results
-        || model.phase.is_busy()
-        || model.plan.is_visible()
-        || model.visible_result().is_none()
-    {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
-        return Vec::new();
-    }
-
     let Some(result_job) = model.last_execution.as_ref().map(|execution| execution.job) else {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
         return Vec::new();
     };
-    let Some(source_row) = model.selected_source_row() else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
-        return Vec::new();
+    let is_table = kind == crate::app::model::CopyKind::TableMarkdown;
+    let source_row = if is_table {
+        let Some(first) = model.displayed_rows().first().copied() else {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+            return Vec::new();
+        };
+        model.selected_source_row().unwrap_or(first)
+    } else {
+        let Some(row_idx) = model.selected_source_row() else {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+            return Vec::new();
+        };
+        row_idx
     };
-    let Some(set) = model.visible_result().filter(|set| set.is_available()) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
-        return Vec::new();
-    };
-    if set.columns.is_empty() || set.rows.get(source_row).is_none() {
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model
+            .visible_result()
+            .filter(|set| set.is_available())
+            .is_none()
+    {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
         return Vec::new();
     }
@@ -8137,21 +8149,25 @@ fn begin_copy_row_json(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
 
-    let row = &set.rows[source_row];
-    let json = match crate::query::copy_sql::build_row_json(&set.columns, row) {
-        Ok(json) => json,
-        Err(_) => {
-            let estimated = row
-                .iter()
-                .map(|cell| cell.raw().map_or(4, str::len))
-                .sum::<usize>()
-                .max(crate::clipboard::MAX_OSC52_BYTES + 1);
+    let Some(set) = model.visible_result().filter(|set| set.is_available()) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let built = build_retained_copy_text(model, kind, set, source_row);
+    let text = match built {
+        Ok(text) => text,
+        Err(CopyBuildError::Unavailable) => {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+            return Vec::new();
+        }
+        Err(CopyBuildError::TooLarge(estimated)) => {
             model.clipboard_notice =
                 Some(crate::app::model::ClipboardNotice::TooLarge { bytes: estimated });
             return Vec::new();
         }
     };
-    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(json) else {
+
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(text) else {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
             bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
         });
@@ -8163,7 +8179,7 @@ fn begin_copy_row_json(model: &mut Model) -> Vec<Effect> {
 
     model.clipboard_notice = None;
     model.review_scroll = 0;
-    model.pending_copy_kind = crate::app::model::CopyKind::RowJson;
+    model.pending_copy_kind = kind;
     model.pending_copy = Some(crate::app::model::PendingCopy {
         result_job,
         source_row,
@@ -8172,6 +8188,83 @@ fn begin_copy_row_json(model: &mut Model) -> Vec<Effect> {
         characters,
     });
     Vec::new()
+}
+
+enum CopyBuildError {
+    Unavailable,
+    TooLarge(usize),
+}
+
+fn build_retained_copy_text(
+    model: &Model,
+    kind: crate::app::model::CopyKind,
+    set: &crate::query::ResultSet,
+    source_row: usize,
+) -> Result<String, CopyBuildError> {
+    if set.columns.is_empty() {
+        return Err(CopyBuildError::Unavailable);
+    }
+    if kind == crate::app::model::CopyKind::TableMarkdown {
+        let visible_cols = model.result_grid.visible_columns(set.columns.len());
+        let displayed = model.displayed_rows();
+        if visible_cols.is_empty() || displayed.is_empty() {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let cols: Vec<String> = visible_cols
+            .iter()
+            .filter_map(|&idx| set.columns.get(idx).cloned())
+            .collect();
+        let projected_rows: Vec<Vec<crate::query::value::Cell>> = displayed
+            .iter()
+            .take(crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS)
+            .filter_map(|&row_idx| set.rows.get(row_idx))
+            .map(|row| {
+                visible_cols
+                    .iter()
+                    .map(|&col_idx| {
+                        row.get(col_idx)
+                            .cloned()
+                            .unwrap_or(crate::query::value::Cell::Null)
+                    })
+                    .collect()
+            })
+            .collect();
+        let row_refs: Vec<&[crate::query::value::Cell]> =
+            projected_rows.iter().map(Vec::as_slice).collect();
+        return crate::query::copy_sql::build_markdown_table(
+            &cols,
+            &row_refs,
+            crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS,
+        )
+        .map(|(md, _, _)| md)
+        .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
+    }
+
+    let row = set
+        .rows
+        .get(source_row)
+        .ok_or(CopyBuildError::Unavailable)?;
+    let estimated = row
+        .iter()
+        .map(|cell| cell.raw().map_or(4, str::len))
+        .sum::<usize>()
+        .max(crate::clipboard::MAX_OSC52_BYTES + 1);
+    let result = match kind {
+        crate::app::model::CopyKind::RowJson => {
+            crate::query::copy_sql::build_row_json(&set.columns, row)
+        }
+        crate::app::model::CopyKind::RowCsv => {
+            crate::query::copy_sql::build_row_csv(&set.columns, row)
+        }
+        crate::app::model::CopyKind::RowMarkdown => {
+            crate::query::copy_sql::build_markdown_table(&set.columns, &[row.as_slice()], 1)
+                .map(|(md, _, _)| md)
+        }
+        crate::app::model::CopyKind::Cell | crate::app::model::CopyKind::TableMarkdown => {
+            unreachable!("handled before row serializer")
+        }
+    };
+    result.map_err(|_| CopyBuildError::TooLarge(estimated))
 }
 
 /// Applies a structured equality/null filter in Results matching the selected
@@ -8365,6 +8458,77 @@ fn insert_column_in_list(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+/// Inserts a query-ready `INSERT INTO ... VALUES (...);` statement for the selected
+/// retained row into the active SQL editor as a single undoable edit without running SQL.
+fn insert_row_sql(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on a retained row to insert an INSERT statement.".to_owned());
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice =
+            Some("Select a retained result row to insert an INSERT statement.".to_owned());
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() || set.columns.is_empty() {
+            return None;
+        }
+        let row = set.rows.get(source_row)?;
+        let inferred = model
+            .last_sql
+            .as_deref()
+            .and_then(|sql| crate::query::parse_update_source(sql, &set.columns, 0).ok());
+        let target = inferred.as_ref().map(|src| {
+            (
+                src.relation.schema.as_deref(),
+                src.relation.relation.as_str(),
+            )
+        });
+        Some((
+            target.is_some(),
+            crate::query::copy_sql::build_row_insert(target, &set.columns, row),
+        ))
+    });
+    let Some((inferred_table, result)) = built else {
+        model.buffer_notice =
+            Some("Select a retained result row to insert an INSERT statement.".to_owned());
+        return Vec::new();
+    };
+    let sql = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot insert INSERT statement: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.buffer_notice = Some(if inferred_table {
+            "Inserted row INSERT statement into SQL editor (not executed).".to_owned()
+        } else {
+            "Inserted row INSERT using \"table_name\" placeholder into SQL editor (not executed)."
+                .to_owned()
+        });
+    } else {
+        model.buffer_notice = Some(
+            "Cannot insert INSERT statement: generated SQL exceeds editor paste limit.".to_owned(),
+        );
+    }
+    Vec::new()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectQuickSqlKind {
     SelectPreview,
@@ -8482,14 +8646,14 @@ fn copy_payload_for_candidate(
         || model.phase.is_busy()
         || model.plan.is_visible()
         || model.last_execution.as_ref()?.job != candidate.result_job
-        || model.selected_source_row() != Some(candidate.source_row)
     {
         return None;
     }
     let set = model.visible_result().filter(|set| set.is_available())?;
-    match model.pending_copy_kind {
+    let payload = match model.pending_copy_kind {
         crate::app::model::CopyKind::Cell => {
-            if model.selected_column != candidate.column
+            if model.selected_source_row() != Some(candidate.source_row)
+                || model.selected_column != candidate.column
                 || !model
                     .result_grid
                     .visible_columns(set.columns.len())
@@ -8497,25 +8661,32 @@ fn copy_payload_for_candidate(
             {
                 return None;
             }
-            let value = set
-                .rows
+            set.rows
                 .get(candidate.source_row)?
                 .get(candidate.column)?
-                .raw()?;
-            if value.len() != candidate.bytes || value.chars().count() != candidate.characters {
+                .raw()?
+                .to_owned()
+        }
+        kind @ (crate::app::model::CopyKind::RowJson
+        | crate::app::model::CopyKind::RowCsv
+        | crate::app::model::CopyKind::RowMarkdown) => {
+            if model.selected_source_row() != Some(candidate.source_row) {
                 return None;
             }
-            crate::clipboard::ClipboardPayload::try_new(value.to_owned()).ok()
+            build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
         }
-        crate::app::model::CopyKind::RowJson => {
-            let row = set.rows.get(candidate.source_row)?;
-            let json = crate::query::copy_sql::build_row_json(&set.columns, row).ok()?;
-            if json.len() != candidate.bytes || json.chars().count() != candidate.characters {
-                return None;
-            }
-            crate::clipboard::ClipboardPayload::try_new(json).ok()
-        }
+        crate::app::model::CopyKind::TableMarkdown => build_retained_copy_text(
+            model,
+            crate::app::model::CopyKind::TableMarkdown,
+            set,
+            candidate.source_row,
+        )
+        .ok()?,
+    };
+    if payload.len() != candidate.bytes || payload.chars().count() != candidate.characters {
+        return None;
     }
+    crate::clipboard::ClipboardPayload::try_new(payload).ok()
 }
 
 /// Handles input while a replacement value is being typed for a cell update.
@@ -10881,6 +11052,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyRowAsJson,
             "Copy selected result row as JSON via OSC 52 review",
+        ),
+        (
+            Action::InsertRowSql,
+            "Stage SQL INSERT for the selected result row",
+        ),
+        (
+            Action::CopyRowAsCsv,
+            "Copy selected result row as CSV via OSC 52 review",
+        ),
+        (
+            Action::CopyRowAsMarkdown,
+            "Copy selected result row as a Markdown table via OSC 52 review",
+        ),
+        (
+            Action::CopyTableAsMarkdown,
+            "Copy visible retained result rows as a Markdown table via OSC 52 review",
         ),
         (
             Action::SetSearchPath,

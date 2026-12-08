@@ -477,7 +477,7 @@ and follows the strict Elm reducer architecture, bounded memory, and explicit SQ
 | **`032-plpgsql-routine-runner-and-profiler`**<br>PL/pgSQL Routine Runner & Profiler | `src/postgres/routines.rs`<br>`src/ui/widgets/routine_runner.rs` | Typed argument modal, CLI `ignatius run-routine`/`profile-routine` | Optional rollback savepoints; safe parameter binding; diagnostic stream redaction | Parameter harness unit tests, notice stream capture tests, rollback verification |
 | **`033-listen-notify-and-maintenance-ops`**<br>LISTEN/NOTIFY & Maintenance Ops | `src/postgres/pubsub.rs`<br>`src/postgres/maintenance.rs`<br>`src/ui/widgets/maintenance.rs` | Asynchronous pub/sub monitor, maintenance runner, CLI `ignatius listen`/`notify`/`maintain` | Lock escalation warnings; live progress tracking; explicit production confirmation | Async event notification tests, progress parser tests, maintenance dry-run checks |
 
-### Post-M6 Milestones (M7-M32: Features 034-078)
+### Post-M6 Milestones (M7-M33: Features 034-079)
 
 Post-M6 milestones follow the same pure-core TEA architecture, explicit write
 guards, memory bounds and explicit TUI or CLI contracts.
@@ -510,6 +510,7 @@ guards, memory bounds and explicit TUI or CLI contracts.
 | **M30 (`076`)** Guided Command Editing & Workbench QA | `src/metacommand/`, `src/queries.rs`, `src/snippet/`, `src/recovery/`, `src/app/`, `src/ui/` | Offline `psql` completion, `Prepare`/`Edit arguments`/`Remove`, reviewed `Save`/`Open`/`Remove`, slot-locked recovery, 40x8 QA | Source and verification in [076 tasks](../../specs/076-guided-command-editing-and-workbench-qa/tasks.md) and [status](../status.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026) |
 | **M31 (`077`)** Interactive Transaction Controls & Savepoints | `src/query/tx.rs`, `src/postgres/session.rs`, `src/app/`, `src/ui/`, `src/cli/interactive.rs` | `begin-transaction`, `commit-transaction` (PROD review), `rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`, `[sp: N]` | Source and verification in [077 tasks](../../specs/077-transaction-savepoints-and-tx-controls/tasks.md) |
 | **M32 (`078`)** SQL Statement Outline & Quick Jump | `src/query/outline.rs`, `src/app/palette.rs`, `src/ui/widgets/palette.rs`, `src/app/update.rs` | `statement-outline` offline outline (`MAX_OUTLINE_BYTES = 1_048_576`, `MAX_OUTLINE_STATEMENTS = 500`), `-- @name:` labels, Spotlight SQL preview | Source and verification in [078 tasks](../../specs/078-sql-statement-outline-and-quick-jump/tasks.md) |
+| **M33 (`079`)** Result Copy Markdown/CSV & Row Insert | `src/query/copy_sql.rs`, `src/app/model.rs`, `src/ui/review.rs`, `src/app/update.rs` | `insert-row-sql`, opt-in OSC 52 `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown` (`MAX_MARKDOWN_COPY_ROWS = 200`) | Source and verification in [079 tasks](../../specs/079-result-copy-markdown-csv-and-row-insert/tasks.md) |
 
 Generic databases, an AI upload path, accounts/sync, BI and a plugin
 marketplace remain outside the vision. Reopening a constitutional constraint

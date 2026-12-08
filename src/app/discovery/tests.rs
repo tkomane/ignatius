@@ -720,3 +720,25 @@ fn statement_outline_requires_editor_text_and_works_offline() {
     assert!(action_is_available(&model, &Action::StatementOutline));
     assert!(palette_actions(&model).contains(&Action::StatementOutline));
 }
+
+#[test]
+fn row_insert_and_retained_copy_actions_track_results_focus() {
+    let mut model = Model::new(100);
+    let all = [
+        Action::InsertRowSql,
+        Action::CopyRowAsCsv,
+        Action::CopyRowAsMarkdown,
+        Action::CopyTableAsMarkdown,
+    ];
+    for action in &all {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(palette_group(action), "Results");
+    }
+
+    model.focus = Focus::Results;
+    model.last_execution = Some(rows_execution());
+    for action in &all {
+        assert!(action_is_available(&model, action), "{action:?}");
+        assert!(palette_actions(&model).contains(action), "{action:?}");
+    }
+}

@@ -451,6 +451,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::AnalyzePlan,
         Action::CopyValue,
         Action::CopyRowAsJson,
+        Action::InsertRowSql,
+        Action::CopyRowAsCsv,
+        Action::CopyRowAsMarkdown,
+        Action::CopyTableAsMarkdown,
         Action::FilterBySelectedCell,
         Action::InsertCellWhereClause,
         Action::InsertColumnInList,
@@ -608,7 +612,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                             .contains(&model.selected_column)
                     })
         }
-        Action::CopyRowAsJson => {
+        Action::InsertRowSql
+        | Action::CopyRowAsJson
+        | Action::CopyRowAsCsv
+        | Action::CopyRowAsMarkdown => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -617,6 +624,21 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     .visible_result()
                     .filter(|set| set.is_available())
                     .is_some_and(|set| !set.columns.is_empty())
+        }
+        Action::CopyTableAsMarkdown => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && !model.displayed_rows().is_empty()
+                && model
+                    .visible_result()
+                    .filter(|set| set.is_available())
+                    .is_some_and(|set| {
+                        !model
+                            .result_grid
+                            .visible_columns(set.columns.len())
+                            .is_empty()
+                    })
         }
         Action::GenerateCellUpdate => cell_update_action_is_available(model),
         Action::RefreshResult => retained_result_refresh_source(model).is_ok(),
@@ -970,7 +992,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a retained result column with visible rows".to_owned()
             }
         }
-        Action::CopyRowAsJson => {
+        Action::InsertRowSql
+        | Action::CopyRowAsJson
+        | Action::CopyRowAsCsv
+        | Action::CopyRowAsMarkdown => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained row".to_owned()
             } else if model.phase.is_busy() {
@@ -979,6 +1004,17 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "close the query plan first".to_owned()
             } else {
                 "a selected retained result row".to_owned()
+            }
+        }
+        Action::CopyTableAsMarkdown => {
+            if ctx.focus != Focus::Results {
+                "focus Results on retained rows".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "a retained result with visible rows".to_owned()
             }
         }
         Action::GenerateCellUpdate => {
@@ -1271,6 +1307,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::WidenColumn
         | Action::CopyValue
         | Action::CopyRowAsJson
+        | Action::InsertRowSql
+        | Action::CopyRowAsCsv
+        | Action::CopyRowAsMarkdown
+        | Action::CopyTableAsMarkdown
         | Action::FilterBySelectedCell
         | Action::InsertCellWhereClause
         | Action::InsertColumnInList
