@@ -147,6 +147,8 @@ below; broadening the feature list does not move a milestone forward.
 | M26 Session Search Path & Idle-in-Tx Timeout | Configurable PostgreSQL `idle_in_transaction_session_timeout`, configurable `search_path`, and interactive schema switching | W16 (Feature 072) | `idle_in_transaction_session_timeout` across CLI/URI/kv/profile/`[connection]`/startup (`#207`), `search_path` (`MAX_SEARCH_PATH_SCHEMAS = 32`, `quote_identifier`) + `set-search-path` interactive switcher (`#208`) |
 | M27 Structured Result Filtering & Object Quick SQL | Column-aware structured result filtering, `filter-by-cell`, and safe Object-Tree quick SQL builders | W16 (Feature 073) | `result_filter` (`MAX_FILTER_TERMS = 16`, `col:val`, `col:null`, `!negation`, numeric ops, `filter-by-cell`) (`#209`), `object_sql` (`object-select-preview`, `object-count-rows`, `object-insert-template`, `object-column-list`, 200-column / 1 MiB bounds) (`#210`) |
 | M28 Rich History Search/Export & Docs Sync | Offline local history search, stats, sanitized export, TUI Spotlight preview, and M26-M28 docs sync | W16 (Feature 074) | Offline `ignatius history search\|stats\|export`, `MAX_HISTORY_QUERY_LIMIT = 10_000`, `@db:`/`@env:`/`@status:` palette filters & SQL preview (`#211`), reconciled M26-M28 status/roadmap/compatibility/CHANGELOG/README |
+| M29 First-Run Studio Tuner & Offline Font Setup | Guided 4-step preference tuner (`icons`, `theme`, `density`, `mouse`, `reduced-motion`) and offline Nerd Font symbols installation | W16 (Feature 075) | `ignatius setup` / `--install-font` / `--no-setup`, `SetupState` pure reducer, bundled `SymbolsNerdFontMono-Regular.ttf` (`#213`) |
+| M30 Guided Command Editing & Workbench QA | Guided `psql` preparation/argument editing/removal, reviewed saved-query & snippet flows, crash-recovery slot isolation, and 40x8 workbench QA | W16 (Feature 076) | Offline `psql` name completion, `Prepare`/`Edit arguments`/`Remove`, CRLF/line-move/catalogue SQL integrity, reviewed `Save`/`Open`/`Remove`, slot-locked recovery & SIGTERM preservation (`076` `T001-T061`, `#287`) |
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
@@ -400,6 +402,29 @@ on `main` as of 2026-11-28 (PR #211 `b168270` and docs sync on
   documentation reconciliation. Recorded in
   [Wave 124](../status.md#wave-124---m28-offline-history-searchstatsexport-tui-preview-and-m26-m28-docs-sync---28-november-2026).
 
+M29 (`075-first-run-studio-tuner-and-font-setup`) is delivered in source on
+`main` as of 2026-11-30 (PR #213 `fe8f8b7`):
+
+- [075 First-Run Studio Preference Tuner & Offline Font Setup](../../specs/075-first-run-studio-tuner-and-font-setup/spec.md)
+  adds the 4-step interactive Studio Preference Tuner (`ignatius setup`,
+  `Tune preferences`, `--no-setup` / `IGNATIUS_NO_SETUP=1`), bundled offline
+  `SymbolsNerdFontMono-Regular.ttf` installation (`ignatius setup --install-font`,
+  `src/platform/font.rs`), and atomic `[ui]` configuration writing. Recorded in
+  [075 tasks](../../specs/075-first-run-studio-tuner-and-font-setup/tasks.md).
+
+M30 (`076-guided-command-editing-and-workbench-qa`) is delivered in source on
+`main` as of 2026-12-05 (through PR #287 `76fdec8`):
+
+- [076 Guided Command Editing and Workbench QA](../../specs/076-guided-command-editing-and-workbench-qa/spec.md)
+  delivers offline `psql` command name completion, intent-ranked **Prepare psql
+  command**, caret-aware **Edit psql arguments** and repair, wrapped **Remove
+  psql command**, reviewed `Save`/`Open`/`Remove` for saved queries and
+  snippets, CRLF-safe editing and line moves, server-generated `INSERT` and
+  64-parameter guards, crash-recovery slot ownership and Unix `SIGTERM` draft
+  preservation, and 40x8 compact workbench QA (`T001-T061`). Recorded in
+  [076 tasks](../../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
+  and [status](../status.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026).
+
 ```mermaid
 flowchart LR
     %% Planning dependencies, not a runtime deployment.
@@ -435,6 +460,8 @@ flowchart LR
     M25 --> M26["M26 Session Search Path & Idle-in-Tx Timeout (072)"]
     M26 --> M27["M27 Structured Result Filtering & Object Quick SQL (073)"]
     M27 --> M28["M28 History Search/Export & M26-M28 Docs Sync (074)"]
+    M28 --> M29["M29 Studio Preference Tuner & Font Setup (075)"]
+    M29 --> M30["M30 Guided Command Editing & Workbench QA (076)"]
 ```
 
 ## Start here
