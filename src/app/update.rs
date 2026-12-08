@@ -70,6 +70,9 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.phase = QueryPhase::Idle;
     model.running_for = None;
     model.transaction = crate::query::result::TransactionState::Unknown;
+    model.savepoints.clear();
+    model.tx_control_in_flight = None;
+    model.pending_tx_commit = false;
     model.completion.menu = None;
     model.retire_import();
     model.pending_run = None;
@@ -345,6 +348,13 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.phase = QueryPhase::Idle;
             model.running_for = None;
             model.transaction = execution.transaction;
+            if matches!(
+                model.transaction,
+                crate::query::result::TransactionState::Autocommit
+                    | crate::query::result::TransactionState::Unknown
+            ) {
+                model.savepoints.clear();
+            }
             model.last_elapsed = Some(execution.elapsed);
             model.error = execution.error.clone();
             model.error_expanded = false;
@@ -1698,6 +1708,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::TransactionControlFinished {
+            generation,
+            operation,
+            transaction,
+            error,
+        } => finish_tx_control(model, generation, operation, transaction, error),
         Message::WatchTick => watch_tick(model),
         Message::FontInstallFinished(result) => {
             use crate::app::setup::FontInstallStatus;
@@ -2771,6 +2787,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::SetSearchPath => begin_set_search_path(model),
+        Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
+        Action::CommitTransaction => begin_tx_action(model, Action::CommitTransaction),
+        Action::RollbackTransaction => begin_tx_action(model, Action::RollbackTransaction),
+        Action::CreateSavepoint => begin_tx_action(model, Action::CreateSavepoint),
+        Action::RollbackToSavepoint => begin_tx_action(model, Action::RollbackToSavepoint),
+        Action::ReleaseSavepoint => begin_tx_action(model, Action::ReleaseSavepoint),
         Action::MoveWord(direction) if model.focus == Focus::Editor => {
             match direction {
                 Direction::Left => model.editor.move_word_left(),
@@ -7770,9 +7792,9 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                             Some("Connect to PostgreSQL before updating search_path.".to_owned());
                         return Vec::new();
                     }
-                    if model.phase.is_busy() {
+                    if model.is_tx_or_query_busy() {
                         model.buffer_notice = Some(
-                            "Wait for the active query to finish before updating search_path."
+                            "Wait for the active operation to finish before updating search_path."
                                 .to_owned(),
                         );
                         return Vec::new();
@@ -7794,6 +7816,11 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                             Vec::new()
                         }
                     }
+                }
+                crate::app::model::NamePurpose::CreateSavepoint
+                | crate::app::model::NamePurpose::RollbackToSavepoint
+                | crate::app::model::NamePurpose::ReleaseSavepoint => {
+                    submit_savepoint_prompt(model, purpose, &name)
                 }
                 crate::app::model::NamePurpose::JumpToLine
                 | crate::app::model::NamePurpose::SaveQuery { .. }
@@ -7841,10 +7868,16 @@ fn confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             let sql = pending.sql.clone();
             let source = pending.source;
+            let is_tx_commit = model.pending_tx_commit;
+            model.pending_tx_commit = false;
             model.pending_run = None;
+            if is_tx_commit {
+                return dispatch_tx_control(model, crate::query::tx::TxOperation::Commit);
+            }
             start(model, sql, source)
         }
         Action::Dismiss | Action::Cancel => {
+            model.pending_tx_commit = false;
             model.pending_run = None;
             Vec::new()
         }
@@ -8025,9 +8058,9 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
         model.buffer_notice = Some("Connect to PostgreSQL before updating search_path.".to_owned());
         return Vec::new();
     }
-    if model.phase.is_busy() {
+    if model.is_tx_or_query_busy() {
         model.buffer_notice =
-            Some("Wait for the active query to finish before updating search_path.".to_owned());
+            Some("Wait for the active operation to finish before updating search_path.".to_owned());
         return Vec::new();
     }
     if model.transaction == crate::query::result::TransactionState::Failed {
@@ -8946,7 +8979,7 @@ fn update_lookup_has_newer_owner(model: &Model) -> bool {
 /// Starts a plain plan immediately or stages an analyzed plan for confirmation.
 fn begin_plan(model: &mut Model, analyze: bool) -> Vec<Effect> {
     if !model.connection.is_usable()
-        || model.phase.is_busy()
+        || model.is_tx_or_query_busy()
         || model.transaction == crate::query::result::TransactionState::Failed
     {
         return Vec::new();
@@ -8991,7 +9024,7 @@ fn start_plan(
     _impact: crate::query::Impact,
 ) -> Vec<Effect> {
     if !model.connection.is_usable()
-        || model.phase.is_busy()
+        || model.is_tx_or_query_busy()
         || model.transaction == crate::query::result::TransactionState::Failed
     {
         return Vec::new();
@@ -9039,6 +9072,13 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
     model.phase = QueryPhase::Idle;
     model.running_for = None;
     model.transaction = execution.transaction;
+    if matches!(
+        model.transaction,
+        crate::query::result::TransactionState::Autocommit
+            | crate::query::result::TransactionState::Unknown
+    ) {
+        model.savepoints.clear();
+    }
     model.focus = Focus::Results;
 
     if execution.connection_lost {
@@ -9323,7 +9363,7 @@ fn run_sql_statement(
     source: Option<SubmissionSource>,
     watch_interval_secs: Option<u64>,
 ) -> Vec<Effect> {
-    if !model.connection.is_usable() || model.phase.is_busy() || sql.trim().is_empty() {
+    if !model.connection.is_usable() || model.is_tx_or_query_busy() || sql.trim().is_empty() {
         return Vec::new();
     }
     let parsed = statements::split(&sql);
@@ -9377,7 +9417,7 @@ fn run_sql_statement(
 
 /// Begins an execution that has already been allowed.
 fn start(model: &mut Model, sql: String, source: Option<SubmissionSource>) -> Vec<Effect> {
-    if !model.connection.is_usable() || model.phase.is_busy() || sql.trim().is_empty() {
+    if !model.connection.is_usable() || model.is_tx_or_query_busy() || sql.trim().is_empty() {
         return Vec::new();
     }
     let parsed = statements::split(&sql);
@@ -10519,6 +10559,9 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.running_source = None;
     model.notices.clear();
     model.transaction = crate::query::result::TransactionState::Unknown;
+    model.savepoints.clear();
+    model.tx_control_in_flight = None;
+    model.pending_tx_commit = false;
     model.error = None;
     model.error_expanded = false;
     clear_error_location(model);
@@ -10812,6 +10855,30 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetSearchPath,
             "Set the active PostgreSQL session search_path",
+        ),
+        (
+            Action::BeginTransaction,
+            "Begin an explicit PostgreSQL transaction (BEGIN)",
+        ),
+        (
+            Action::CommitTransaction,
+            "Commit the active PostgreSQL transaction (COMMIT)",
+        ),
+        (
+            Action::RollbackTransaction,
+            "Roll back the active or failed PostgreSQL transaction (ROLLBACK)",
+        ),
+        (
+            Action::CreateSavepoint,
+            "Create a named PostgreSQL savepoint (SAVEPOINT)",
+        ),
+        (
+            Action::RollbackToSavepoint,
+            "Roll back to a named PostgreSQL savepoint (ROLLBACK TO SAVEPOINT)",
+        ),
+        (
+            Action::ReleaseSavepoint,
+            "Release a named PostgreSQL savepoint (RELEASE SAVEPOINT)",
         ),
         (
             Action::FilterBySelectedCell,
@@ -11426,3 +11493,252 @@ fn handle_setup_mouse(
 
 #[cfg(test)]
 mod tests;
+
+fn tx_precondition_notice(model: &Model, action: &Action) -> Option<String> {
+    use crate::query::result::TransactionState;
+    if !model.connection.is_usable() {
+        return Some("Connect to PostgreSQL before changing transaction state.".to_owned());
+    }
+    if model.is_tx_or_query_busy() {
+        return Some(
+            "Wait for the active operation to finish before changing transaction state.".to_owned(),
+        );
+    }
+    match action {
+        Action::BeginTransaction if model.transaction != TransactionState::Autocommit => {
+            Some(if model.transaction == TransactionState::Failed {
+                "Transaction failed; run ROLLBACK or Rollback to savepoint first.".to_owned()
+            } else {
+                "Already inside an active transaction.".to_owned()
+            })
+        }
+        Action::CommitTransaction if model.transaction != TransactionState::Open => {
+            Some(if model.transaction == TransactionState::Failed {
+                "Transaction failed; run ROLLBACK or Rollback to savepoint instead.".to_owned()
+            } else {
+                "No open transaction to commit.".to_owned()
+            })
+        }
+        Action::RollbackTransaction
+            if !matches!(
+                model.transaction,
+                TransactionState::Open | TransactionState::Failed
+            ) =>
+        {
+            Some("No active transaction to roll back.".to_owned())
+        }
+        Action::CreateSavepoint => {
+            if model.transaction == TransactionState::Failed {
+                Some("Transaction failed; run ROLLBACK or Rollback to savepoint first.".to_owned())
+            } else if model.transaction != TransactionState::Open {
+                Some("Start a transaction with BEGIN before creating a savepoint.".to_owned())
+            } else if model.savepoints.len() >= crate::query::tx::MAX_SAVEPOINTS {
+                Some(format!(
+                    "Savepoint stack is full ({} maximum).",
+                    crate::query::tx::MAX_SAVEPOINTS
+                ))
+            } else {
+                None
+            }
+        }
+        Action::RollbackToSavepoint
+            if !matches!(
+                model.transaction,
+                TransactionState::Open | TransactionState::Failed
+            ) =>
+        {
+            Some("Start a transaction with BEGIN before rolling back to a savepoint.".to_owned())
+        }
+        Action::ReleaseSavepoint if model.transaction != TransactionState::Open => {
+            Some(if model.transaction == TransactionState::Failed {
+                "Transaction failed; run ROLLBACK or Rollback to savepoint first.".to_owned()
+            } else {
+                "Start a transaction with BEGIN before releasing a savepoint.".to_owned()
+            })
+        }
+        _ => None,
+    }
+}
+
+fn begin_tx_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    if let Some(notice) = tx_precondition_notice(model, &action) {
+        model.buffer_notice = Some(notice);
+        return Vec::new();
+    }
+    match action {
+        Action::BeginTransaction => {
+            dispatch_tx_control(model, crate::query::tx::TxOperation::Begin)
+        }
+        Action::CommitTransaction => {
+            if model.environment().is_production() {
+                model.review_scroll = 0;
+                model.pending_tx_commit = true;
+                model.pending_run = Some(crate::app::model::PendingRun {
+                    sql: "COMMIT".to_owned(),
+                    impact: crate::query::Impact::Write,
+                    typed: String::new(),
+                    required: String::new(),
+                    source: None,
+                });
+                return Vec::new();
+            }
+            dispatch_tx_control(model, crate::query::tx::TxOperation::Commit)
+        }
+        Action::RollbackTransaction => {
+            dispatch_tx_control(model, crate::query::tx::TxOperation::Rollback)
+        }
+        Action::CreateSavepoint => {
+            model.name_prompt = Some(crate::app::model::NamePrompt::for_create_savepoint(
+                model.savepoints.len(),
+            ));
+            Vec::new()
+        }
+        Action::RollbackToSavepoint => {
+            model.name_prompt = Some(crate::app::model::NamePrompt::for_rollback_to_savepoint(
+                model.savepoints.last().map(String::as_str),
+                model.savepoints.len(),
+            ));
+            Vec::new()
+        }
+        Action::ReleaseSavepoint => {
+            model.name_prompt = Some(crate::app::model::NamePrompt::for_release_savepoint(
+                model.savepoints.last().map(String::as_str),
+                model.savepoints.len(),
+            ));
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn submit_savepoint_prompt(
+    model: &mut Model,
+    purpose: crate::app::model::NamePurpose,
+    raw_name: &str,
+) -> Vec<Effect> {
+    let action = match purpose {
+        crate::app::model::NamePurpose::CreateSavepoint => Action::CreateSavepoint,
+        crate::app::model::NamePurpose::RollbackToSavepoint => Action::RollbackToSavepoint,
+        crate::app::model::NamePurpose::ReleaseSavepoint => Action::ReleaseSavepoint,
+        _ => return Vec::new(),
+    };
+    if let Some(notice) = tx_precondition_notice(model, &action) {
+        model.buffer_notice = Some(notice);
+        return Vec::new();
+    }
+    let valid_name = match crate::query::tx::validate_savepoint_name(raw_name) {
+        Ok(valid) => valid,
+        Err(reason) => {
+            model.buffer_notice = Some(reason.to_owned());
+            return Vec::new();
+        }
+    };
+    let op = match purpose {
+        crate::app::model::NamePurpose::CreateSavepoint => {
+            crate::query::tx::TxOperation::CreateSavepoint(valid_name)
+        }
+        crate::app::model::NamePurpose::RollbackToSavepoint => {
+            crate::query::tx::TxOperation::RollbackToSavepoint(valid_name)
+        }
+        crate::app::model::NamePurpose::ReleaseSavepoint => {
+            crate::query::tx::TxOperation::ReleaseSavepoint(valid_name)
+        }
+        _ => return Vec::new(),
+    };
+    dispatch_tx_control(model, op)
+}
+
+fn dispatch_tx_control(model: &mut Model, operation: crate::query::tx::TxOperation) -> Vec<Effect> {
+    if !model.connection.is_usable() || model.is_tx_or_query_busy() {
+        return Vec::new();
+    }
+    model.tx_control_in_flight = Some(operation.clone());
+    vec![Effect::ExecuteTransactionControl {
+        generation: model.connection_generation,
+        operation,
+    }]
+}
+
+fn finish_tx_control(
+    model: &mut Model,
+    generation: u64,
+    operation: crate::query::tx::TxOperation,
+    transaction: crate::query::result::TransactionState,
+    error: Option<Box<crate::diagnostics::Diagnostic>>,
+) -> Vec<Effect> {
+    use crate::query::result::TransactionState;
+    use crate::query::tx::TxOperation;
+
+    if model.connection_generation != generation {
+        return Vec::new();
+    }
+    model.tx_control_in_flight = None;
+    model.transaction = transaction;
+
+    if let Some(diag) = error {
+        if diag.kind == crate::diagnostics::DiagnosticKind::Connection {
+            connection_lost_cleanup(model);
+        } else if matches!(
+            model.transaction,
+            TransactionState::Autocommit | TransactionState::Unknown
+        ) {
+            model.savepoints.clear();
+        }
+        model.error = Some(*diag);
+        model.error_expanded = false;
+        clear_error_location(model);
+        return Vec::new();
+    }
+
+    model.error = None;
+    clear_error_location(model);
+    if matches!(
+        model.transaction,
+        TransactionState::Autocommit | TransactionState::Unknown
+    ) {
+        model.savepoints.clear();
+    } else {
+        match &operation {
+            TxOperation::Begin => {}
+            TxOperation::Commit | TxOperation::Rollback => {
+                model.savepoints.clear();
+            }
+            TxOperation::CreateSavepoint(name) => {
+                if model.savepoints.len() < crate::query::tx::MAX_SAVEPOINTS {
+                    model.savepoints.push(name.clone());
+                }
+            }
+            TxOperation::RollbackToSavepoint(name) => {
+                if let Some(idx) = model.savepoints.iter().rposition(|sp| sp == name) {
+                    model.savepoints.truncate(idx + 1);
+                }
+            }
+            TxOperation::ReleaseSavepoint(name) => {
+                if let Some(idx) = model.savepoints.iter().rposition(|sp| sp == name) {
+                    model.savepoints.truncate(idx);
+                }
+            }
+        }
+    }
+
+    let notice = match operation {
+        TxOperation::Begin => "Transaction started.".to_owned(),
+        TxOperation::Commit => "Transaction committed.".to_owned(),
+        TxOperation::Rollback => "Transaction rolled back.".to_owned(),
+        TxOperation::CreateSavepoint(name) => format!(
+            "Savepoint \"{}\" created ({} active).",
+            crate::query::value::sanitize_for_display(&name),
+            model.savepoints.len()
+        ),
+        TxOperation::RollbackToSavepoint(name) => format!(
+            "Rolled back to savepoint \"{}\".",
+            crate::query::value::sanitize_for_display(&name)
+        ),
+        TxOperation::ReleaseSavepoint(name) => format!(
+            "Savepoint \"{}\" released.",
+            crate::query::value::sanitize_for_display(&name)
+        ),
+    };
+    model.buffer_notice = Some(notice);
+    Vec::new()
+}

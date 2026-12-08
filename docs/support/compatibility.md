@@ -636,6 +636,20 @@ The exchange takes one round trip and leaves transaction setup available after
 a separate submission before the first query that takes a snapshot.
 [PostgreSQL protocol reference](https://www.postgresql.org/docs/18/protocol-message-formats.html)
 
+From the Command Palette (or `[keys]`), `begin-transaction`, `commit-transaction`,
+`rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, and
+`release-savepoint` execute explicit `BEGIN`, `COMMIT`, `ROLLBACK`,
+`SAVEPOINT "..."`, `ROLLBACK TO SAVEPOINT "..."`, and `RELEASE SAVEPOINT "..."`
+controls serialized on the user query gate without altering the SQL editor
+buffer, history, or retained results. Savepoint names are validated up to 63
+UTF-8 bytes (`NAMEDATALEN - 1`) without NUL or control characters, and the
+session-scoped stack is capped at 64 entries (`MAX_SAVEPOINTS = 64`) and cleared
+on `COMMIT`, `ROLLBACK`, autocommit observation, disconnect, or profile switch.
+On `PROD`-classified targets, `commit-transaction` pauses for explicit review
+before sending `COMMIT`, while `rollback-transaction` and `rollback-to-savepoint`
+remain directly available to recover failed transactions. No automatic rollback
+or retry is performed.
+
 ## Production safety
 
 A connection is classified only by `--environment`, never inferred from a host

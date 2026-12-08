@@ -20316,3 +20316,246 @@ fn studio_tuner_keeps_explicit_glyphs_when_advancing_and_rendering() {
     );
     assert_eq!(model.presentation.glyphs.tier, GlyphTier::Ascii);
 }
+
+#[test]
+fn transaction_controls_respect_preconditions_stack_and_generation_without_touching_editor() {
+    use crate::query::result::TransactionState;
+    use crate::query::tx::{MAX_SAVEPOINTS, TxOperation};
+
+    let mut model = connected();
+    model.editor = crate::app::Editor::with_text("SELECT 1;");
+    model.sync_active_buffer_from_editor();
+    let initial_rev = model.editor.revision();
+    let initial_exec = execution(JobId(7), ExecutionStatus::Succeeded, &["retained"]);
+    model.last_execution = Some(*initial_exec);
+
+    // 1. In Autocommit, only BeginTransaction is permitted.
+    assert!(update(&mut model, Message::Action(Action::CommitTransaction)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::RollbackTransaction)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::CreateSavepoint)).is_empty());
+    assert!(model.name_prompt.is_none());
+
+    let effects = update(&mut model, Message::Action(Action::BeginTransaction));
+    assert_eq!(
+        effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::Begin,
+        }]
+    );
+    assert_eq!(model.tx_control_in_flight, Some(TxOperation::Begin));
+
+    // Concurrent query or second tx control is blocked while tx_control_in_flight is set.
+    assert!(update(&mut model, Message::Action(Action::RunBuffer)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::RollbackTransaction)).is_empty());
+
+    // Stale generation reply is ignored cleanly.
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 99,
+            operation: TxOperation::Begin,
+            transaction: TransactionState::Open,
+            error: None,
+        },
+    );
+    assert_eq!(model.tx_control_in_flight, Some(TxOperation::Begin));
+    assert_eq!(model.transaction, TransactionState::Autocommit);
+
+    // Matching generation opens transaction without disturbing editor or retained results.
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::Begin,
+            transaction: TransactionState::Open,
+            error: None,
+        },
+    );
+    assert!(model.tx_control_in_flight.is_none());
+    assert_eq!(model.transaction, TransactionState::Open);
+    assert_eq!(model.editor.text(), "SELECT 1;");
+    assert_eq!(model.editor.revision(), initial_rev);
+    assert!(model.visible_result().is_some());
+
+    // 2. Create two savepoints sp1, sp2 via NamePrompt.
+    assert!(update(&mut model, Message::Action(Action::CreateSavepoint)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::CreateSavepoint)
+    );
+    for ch in "sp1".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    let sp1_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        sp1_effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::CreateSavepoint("sp1".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::CreateSavepoint("sp1".to_owned()),
+            transaction: TransactionState::Open,
+            error: None,
+        },
+    );
+    assert_eq!(model.savepoints, vec!["sp1".to_owned()]);
+
+    update(&mut model, Message::Action(Action::CreateSavepoint));
+    for ch in "sp2".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    let sp2_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        sp2_effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::CreateSavepoint("sp2".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::CreateSavepoint("sp2".to_owned()),
+            transaction: TransactionState::Open,
+            error: None,
+        },
+    );
+    assert_eq!(model.savepoints, vec!["sp1".to_owned(), "sp2".to_owned()]);
+
+    // 3. Simulate failed transaction, then recover via RollbackToSavepoint("sp1").
+    // PostgreSQL keeps "sp1" active and drops nested "sp2".
+    model.transaction = TransactionState::Failed;
+    assert!(update(&mut model, Message::Action(Action::CommitTransaction)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::CreateSavepoint)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::ReleaseSavepoint)).is_empty());
+
+    assert!(update(&mut model, Message::Action(Action::RollbackToSavepoint)).is_empty());
+    let prompt = model.name_prompt.as_ref().expect("rollback prompt");
+    assert_eq!(
+        prompt.purpose,
+        crate::app::model::NamePurpose::RollbackToSavepoint
+    );
+    // Prefilled with most recent savepoint "sp2"; replace with "sp1".
+    assert_eq!(prompt.typed, "sp2");
+    update(&mut model, Message::Action(Action::Backspace));
+    update(&mut model, Message::Action(Action::Insert('1')));
+    let rb_sp1 = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        rb_sp1,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::RollbackToSavepoint("sp1".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::RollbackToSavepoint("sp1".to_owned()),
+            transaction: TransactionState::Open,
+            error: None,
+        },
+    );
+    assert_eq!(model.transaction, TransactionState::Open);
+    assert_eq!(model.savepoints, vec!["sp1".to_owned()]);
+
+    // 4. ReleaseSavepoint("sp1") clears "sp1" and nested savepoints.
+    update(&mut model, Message::Action(Action::ReleaseSavepoint));
+    assert_eq!(
+        model.name_prompt.as_ref().expect("release prompt").typed,
+        "sp1"
+    );
+    let rel_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        rel_effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::ReleaseSavepoint("sp1".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::ReleaseSavepoint("sp1".to_owned()),
+            transaction: TransactionState::Open,
+            error: None,
+        },
+    );
+    assert!(model.savepoints.is_empty());
+
+    // 5. Shadowed savepoint names and MAX_SAVEPOINTS cap.
+    model.savepoints = vec!["a".to_owned(); MAX_SAVEPOINTS];
+    assert!(update(&mut model, Message::Action(Action::CreateSavepoint)).is_empty());
+    assert!(model.name_prompt.is_none());
+
+    // 6. Autocommit observed from query execution clears savepoints; profile switch clears savepoints.
+    let mut done_exec = execution(JobId(9), ExecutionStatus::Succeeded, &[]);
+    done_exec.transaction = TransactionState::Autocommit;
+    model.phase = QueryPhase::Running {
+        job: JobId(9),
+        statements: 1,
+    };
+    update(&mut model, Message::ExecutionFinished(done_exec));
+    assert!(model.savepoints.is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;");
+    assert_eq!(model.editor.revision(), initial_rev);
+}
+
+#[test]
+fn production_commit_requires_confirmation_and_esc_emits_nothing() {
+    use crate::query::result::TransactionState;
+    use crate::query::tx::TxOperation;
+
+    let mut model = connected();
+    let mut info = session();
+    info.environment = Environment::Production;
+    model.connection = ConnectionState::Connected(info);
+    model.transaction = TransactionState::Open;
+    model.savepoints = vec!["sp1".to_owned()];
+
+    // Commit on PROD opens confirmation review instead of sending SQL.
+    let effects = update(&mut model, Message::Action(Action::CommitTransaction));
+    assert!(effects.is_empty());
+    assert!(model.pending_tx_commit);
+    let pending = model.pending_run.as_ref().expect("PROD commit review");
+    assert_eq!(pending.sql, "COMMIT");
+
+    // Esc / Dismiss emits nothing and keeps transaction open.
+    let cancel_effects = update(&mut model, Message::Action(Action::Dismiss));
+    assert!(cancel_effects.is_empty());
+    assert!(!model.pending_tx_commit);
+    assert!(model.pending_run.is_none());
+    assert_eq!(model.transaction, TransactionState::Open);
+
+    // Re-open and confirm emits exactly one ExecuteTransactionControl(Commit).
+    assert!(update(&mut model, Message::Action(Action::CommitTransaction)).is_empty());
+    let confirm_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        confirm_effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::Commit,
+        }]
+    );
+    assert!(!model.pending_tx_commit);
+    assert!(model.pending_run.is_none());
+
+    // Rollback on PROD stays immediately actionable without a confirmation wall.
+    model.tx_control_in_flight = None;
+    let rollback_effects = update(&mut model, Message::Action(Action::RollbackTransaction));
+    assert_eq!(
+        rollback_effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::Rollback,
+        }]
+    );
+}

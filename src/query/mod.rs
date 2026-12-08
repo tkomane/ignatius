@@ -15,6 +15,7 @@ pub mod object_sql;
 pub mod parameters;
 pub mod plan;
 pub mod result;
+pub mod tx;
 pub mod update;
 
 pub use classify::{Impact, classify, classify_all};

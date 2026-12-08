@@ -44,6 +44,15 @@ use tokio_postgres::{
 
 /// What is known about a live session.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TxControlOutcome {
+    /// Server-confirmed transaction state after the attempt.
+    pub transaction: crate::query::result::TransactionState,
+    /// Diagnostic if the control statement was refused or failed.
+    pub error: Option<Diagnostic>,
+}
+
+/// What is known about a live session.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
     /// Safe display form of the target: never contains a password.
     pub target: String,
@@ -639,6 +648,51 @@ impl Session {
                 )
             })?;
         Ok(row.get("search_path").unwrap_or_default().to_owned())
+    }
+
+    /// Executes one explicit transaction or savepoint control statement without
+    /// modifying query history or retrying, returning the refreshed server
+    /// [`crate::query::result::TransactionState`].
+    pub async fn execute_transaction_control(
+        &self,
+        operation: &crate::query::tx::TxOperation,
+    ) -> TxControlOutcome {
+        let sql = match crate::query::tx::build_tx_sql(operation) {
+            Ok(sql) => sql,
+            Err(reason) => {
+                let transaction = if self.is_closed() {
+                    crate::query::result::TransactionState::Unknown
+                } else {
+                    self.transaction_state().await
+                };
+                return TxControlOutcome {
+                    transaction,
+                    error: Some(Diagnostic::new(
+                        DiagnosticKind::Usage,
+                        reason,
+                        operation.action_label(),
+                    )),
+                };
+            }
+        };
+        let _guard = self.user_sql_gate.lock().await;
+        let error = match self.client.batch_execute(&sql).await {
+            Ok(()) => None,
+            Err(err) => {
+                let mut diag = from_query_error(&err, 0);
+                diag.attempted = operation.action_label().to_owned();
+                if self.is_closed() {
+                    diag.kind = DiagnosticKind::Connection;
+                }
+                Some(diag)
+            }
+        };
+        let transaction = if self.is_closed() {
+            crate::query::result::TransactionState::Unknown
+        } else {
+            self.transaction_state().await
+        };
+        TxControlOutcome { transaction, error }
     }
 
     /// Payload-only compatibility boundary for idle notices. Does not drain

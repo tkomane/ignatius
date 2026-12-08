@@ -468,6 +468,12 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::OpenSetup,
         Action::OpenConnectionPicker,
         Action::SetSearchPath,
+        Action::BeginTransaction,
+        Action::CommitTransaction,
+        Action::RollbackTransaction,
+        Action::CreateSavepoint,
+        Action::RollbackToSavepoint,
+        Action::ReleaseSavepoint,
         Action::Cancel,
         Action::ToggleHelp,
         Action::FocusNext,
@@ -800,8 +806,45 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::SchemaSnapshot => model.connection.is_ready(),
         Action::SetSearchPath => {
             model.connection.is_usable()
-                && !model.phase.is_busy()
+                && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
+        }
+        Action::BeginTransaction => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && model.transaction == TransactionState::Autocommit
+        }
+        Action::CommitTransaction => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && model.transaction == TransactionState::Open
+        }
+        Action::RollbackTransaction => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && matches!(
+                    model.transaction,
+                    TransactionState::Open | TransactionState::Failed
+                )
+        }
+        Action::CreateSavepoint => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && model.transaction == TransactionState::Open
+                && model.savepoints.len() < crate::query::tx::MAX_SAVEPOINTS
+        }
+        Action::RollbackToSavepoint => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && matches!(
+                    model.transaction,
+                    TransactionState::Open | TransactionState::Failed
+                )
+        }
+        Action::ReleaseSavepoint => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && model.transaction == TransactionState::Open
         }
         Action::SqlRunbook => !model.editor.text().trim().is_empty(),
         Action::StopWatch => model.watch.is_some(),
@@ -1077,10 +1120,77 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::SetSearchPath => {
             if let Some(reason) = connection {
                 reason.to_owned()
-            } else if model.phase.is_busy() {
-                "wait for the current query to finish".to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
             } else {
                 "run ROLLBACK before changing search_path".to_owned()
+            }
+        }
+        Action::BeginTransaction => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else if model.transaction == TransactionState::Failed {
+                "run ROLLBACK or Rollback to savepoint first".to_owned()
+            } else {
+                "already inside a transaction (or state unknown)".to_owned()
+            }
+        }
+        Action::CommitTransaction => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else if model.transaction == TransactionState::Failed {
+                "transaction failed; run ROLLBACK or Rollback to savepoint".to_owned()
+            } else {
+                "start a transaction with BEGIN first".to_owned()
+            }
+        }
+        Action::RollbackTransaction => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else {
+                "no open or failed transaction to roll back".to_owned()
+            }
+        }
+        Action::CreateSavepoint => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else if model.transaction == TransactionState::Failed {
+                "transaction failed; run ROLLBACK or Rollback to savepoint first".to_owned()
+            } else if model.transaction != TransactionState::Open {
+                "start a transaction with BEGIN before creating a savepoint".to_owned()
+            } else {
+                format!(
+                    "savepoint stack is full ({} maximum)",
+                    crate::query::tx::MAX_SAVEPOINTS
+                )
+            }
+        }
+        Action::RollbackToSavepoint => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else {
+                "start a transaction with BEGIN before rolling back to a savepoint".to_owned()
+            }
+        }
+        Action::ReleaseSavepoint => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else if model.transaction == TransactionState::Failed {
+                "transaction failed; run ROLLBACK or Rollback to savepoint first".to_owned()
+            } else {
+                "start a transaction with BEGIN before releasing a savepoint".to_owned()
             }
         }
         Action::PlanDiff | Action::QueryBench => {
@@ -1234,7 +1344,13 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::MoveBufferStart
         | Action::MoveBufferEnd
         | Action::MovePage(_) => "Session",
-        Action::SetSearchPath => "Session",
+        Action::SetSearchPath
+        | Action::BeginTransaction
+        | Action::CommitTransaction
+        | Action::RollbackTransaction
+        | Action::CreateSavepoint
+        | Action::RollbackToSavepoint
+        | Action::ReleaseSavepoint => "Session",
     }
 }
 

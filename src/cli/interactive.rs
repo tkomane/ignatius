@@ -1574,6 +1574,18 @@ async fn event_loop(
                         schemas,
                     );
                 }
+                Effect::ExecuteTransactionControl {
+                    generation,
+                    operation,
+                } => {
+                    spawn_execute_tx_control(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        operation,
+                    );
+                }
                 Effect::TestHypoIndex { request, query, create_index_sql } => {
                     spawn_test_hypo_index(
                         tx.clone(),
@@ -4069,6 +4081,37 @@ fn spawn_set_search_path(
             Message::SearchPathUpdated {
                 generation: request_generation,
                 result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_execute_tx_control(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    operation: crate::query::tx::TxOperation,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let outcome = session.execute_transaction_control(&operation).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::TransactionControlFinished {
+                generation: request_generation,
+                operation,
+                transaction: outcome.transaction,
+                error: outcome.error.map(Box::new),
             },
         ));
     });

@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Interactive transaction controls and named savepoints (`begin-transaction`,
+  `commit-transaction`, `rollback-transaction`, `create-savepoint`,
+  `rollback-to-savepoint`, and `release-savepoint`) via the Command Palette and
+  `[keys]`, keeping the editor draft and retained results untouched. `COMMIT` on
+  `PROD` connections requires explicit review confirmation, `ROLLBACK TO
+  SAVEPOINT` recovers `[TX FAILED]` sessions, and wide headers show the active
+  savepoint count (`[sp: N]`) while preserving safety capsules at `40x8` (`077`).
 - Find guided psql commands from the main palette with searches such as
   `list views` and `repeat query`. A rejected argument paste keeps the prompt
   open for correction, and the reviewed Remove action takes one click.

@@ -2886,6 +2886,12 @@ pub enum NamePurpose {
     JumpToLine,
     /// Updating the active PostgreSQL session `search_path`.
     SetSearchPath,
+    /// Defining a named savepoint inside an active transaction.
+    CreateSavepoint,
+    /// Rolling back to a named savepoint inside an active or failed transaction.
+    RollbackToSavepoint,
+    /// Releasing a named savepoint inside an active transaction.
+    ReleaseSavepoint,
     /// Editing a reviewed directive in the active editor buffer.
     EditPsqlArguments {
         /// Identity and revision of the editor when the prompt opened.
@@ -3262,6 +3268,67 @@ impl NamePrompt {
             ),
             purpose: NamePurpose::SetSearchPath,
             note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; reverts on ROLLBACK if inside a transaction."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for creating a named savepoint inside the active transaction.
+    #[must_use]
+    pub fn for_create_savepoint(active_count: usize) -> Self {
+        Self {
+            typed: String::new(),
+            caret: None,
+            subject: if active_count == 0 {
+                "Create savepoint".to_owned()
+            } else {
+                format!("Create savepoint ({active_count} active)")
+            },
+            purpose: NamePurpose::CreateSavepoint,
+            note: format!(
+                "Identifier up to {} UTF-8 bytes; sent as SAVEPOINT \"name\".",
+                crate::query::tx::MAX_SAVEPOINT_NAME_BYTES
+            ),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for rolling back to a named savepoint.
+    #[must_use]
+    pub fn for_rollback_to_savepoint(suggestion: Option<&str>, active_count: usize) -> Self {
+        let suggested = suggestion.unwrap_or("").to_owned();
+        Self {
+            typed: suggested,
+            caret: None,
+            subject: if active_count == 0 {
+                "Rollback to savepoint".to_owned()
+            } else {
+                format!("Rollback to savepoint ({active_count} active)")
+            },
+            purpose: NamePurpose::RollbackToSavepoint,
+            note: "Discards work after the savepoint and restores an aborted transaction; keeps the savepoint active."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for releasing a named savepoint.
+    #[must_use]
+    pub fn for_release_savepoint(suggestion: Option<&str>, active_count: usize) -> Self {
+        let suggested = suggestion.unwrap_or("").to_owned();
+        Self {
+            typed: suggested,
+            caret: None,
+            subject: if active_count == 0 {
+                "Release savepoint".to_owned()
+            } else {
+                format!("Release savepoint ({active_count} active)")
+            },
+            purpose: NamePurpose::ReleaseSavepoint,
+            note: "Destroys the named savepoint and any nested savepoints created after it without rolling back."
                 .to_owned(),
             export_format: None,
             prepare_picker: None,
@@ -4419,6 +4486,12 @@ pub struct Model {
     pub plan: PlanView,
     /// The transaction state the server last reported.
     pub transaction: crate::query::result::TransactionState,
+    /// Savepoint names created in the current open transaction, oldest to newest.
+    pub savepoints: Vec<String>,
+    /// An explicit transaction or savepoint control statement currently in flight.
+    pub tx_control_in_flight: Option<crate::query::tx::TxOperation>,
+    /// True when `pending_run` holds an explicit `COMMIT` confirmation on PROD.
+    pub pending_tx_commit: bool,
     /// Animation frame, advanced by each tick.
     ///
     /// Nothing derives meaning from it; it only chooses which frame of an
@@ -4686,6 +4759,12 @@ impl Model {
     #[must_use]
     pub const fn is_busy_animating(&self) -> bool {
         self.phase.is_busy() || matches!(self.connection, ConnectionState::Connecting { .. })
+    }
+
+    /// Whether a statement, plan, or explicit transaction-control round trip is in flight.
+    #[must_use]
+    pub const fn is_tx_or_query_busy(&self) -> bool {
+        self.phase.is_busy() || self.tx_control_in_flight.is_some()
     }
 
     /// Whether a short transition is active, which the runtime drives with

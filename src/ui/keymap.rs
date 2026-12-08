@@ -168,6 +168,12 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("insert-in-list", Action::InsertColumnInList),
     ("copy-row-json", Action::CopyRowAsJson),
     ("set-search-path", Action::SetSearchPath),
+    ("begin-transaction", Action::BeginTransaction),
+    ("commit-transaction", Action::CommitTransaction),
+    ("rollback-transaction", Action::RollbackTransaction),
+    ("create-savepoint", Action::CreateSavepoint),
+    ("rollback-to-savepoint", Action::RollbackToSavepoint),
+    ("release-savepoint", Action::ReleaseSavepoint),
     ("filter-by-cell", Action::FilterBySelectedCell),
     ("object-select-preview", Action::ObjectSelectPreview),
     ("object-count-rows", Action::ObjectCountRows),
@@ -1195,6 +1201,24 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetSearchPath) {
         return "Set PostgreSQL session search_path";
     }
+    if matches!(action, Action::BeginTransaction) {
+        return "Start an explicit PostgreSQL transaction (BEGIN)";
+    }
+    if matches!(action, Action::CommitTransaction) {
+        return "Commit the active PostgreSQL transaction (COMMIT)";
+    }
+    if matches!(action, Action::RollbackTransaction) {
+        return "Roll back the active or failed PostgreSQL transaction (ROLLBACK)";
+    }
+    if matches!(action, Action::CreateSavepoint) {
+        return "Create a named PostgreSQL savepoint (SAVEPOINT)";
+    }
+    if matches!(action, Action::RollbackToSavepoint) {
+        return "Roll back to a named PostgreSQL savepoint (ROLLBACK TO SAVEPOINT)";
+    }
+    if matches!(action, Action::ReleaseSavepoint) {
+        return "Release a named PostgreSQL savepoint (RELEASE SAVEPOINT)";
+    }
     if matches!(action, Action::FilterBySelectedCell) {
         return "Filter Results by the selected cell value";
     }
@@ -1354,6 +1378,12 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertColumnInList => "Insert IN list",
         Action::CopyRowAsJson => "Copy row JSON",
         Action::SetSearchPath => "Search path",
+        Action::BeginTransaction => "Begin tx",
+        Action::CommitTransaction => "Commit tx",
+        Action::RollbackTransaction => "Rollback tx",
+        Action::CreateSavepoint => "Savepoint",
+        Action::RollbackToSavepoint => "Rollback sp",
+        Action::ReleaseSavepoint => "Release sp",
         Action::FilterBySelectedCell => "Filter by cell",
         Action::ObjectSelectPreview => "Select preview",
         Action::ObjectCountRows => "Count rows SQL",
