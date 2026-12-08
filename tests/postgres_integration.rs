@@ -6300,3 +6300,129 @@ fn multi_host_failover_with_unmatched_target_session_attrs_fails_naming_all_cand
     );
     assert!(err.next_action.is_some());
 }
+
+#[test]
+fn interactive_transaction_controls_and_savepoint_recovery_work_against_live_postgresql() {
+    use ignatius::query::result::TransactionState;
+    use ignatius::query::tx::TxOperation;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE tx_ctrl_probe (id INT PRIMARY KEY, label TEXT NOT NULL)",
+        100,
+        JobId(1),
+    ));
+    assert_eq!(
+        setup.status,
+        ExecutionStatus::Succeeded,
+        "{:?}",
+        setup.error
+    );
+
+    // 1. BEGIN via execute_transaction_control leaves TransactionState::Open and
+    // preserves SET TRANSACTION ISOLATION LEVEL SERIALIZABLE before snapshot queries.
+    let begin = fx.block_on(fx.session.execute_transaction_control(&TxOperation::Begin));
+    assert_eq!(begin.error, None);
+    assert_eq!(begin.transaction, TransactionState::Open);
+
+    let iso = fx.block_on(fx.session.execute(
+        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+        100,
+        JobId(2),
+    ));
+    assert_eq!(iso.status, ExecutionStatus::Succeeded, "{:?}", iso.error);
+    assert_eq!(iso.transaction, TransactionState::Open);
+
+    let insert_first = fx.block_on(fx.session.execute(
+        "INSERT INTO tx_ctrl_probe (id, label) VALUES (1, 'kept')",
+        100,
+        JobId(3),
+    ));
+    assert_eq!(
+        insert_first.status,
+        ExecutionStatus::Succeeded,
+        "{:?}",
+        insert_first.error
+    );
+
+    // 2. Create savepoint, fail a statement (25P02), then recover via ROLLBACK TO SAVEPOINT.
+    let sp1 = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::CreateSavepoint("sp\"one".to_owned())),
+    );
+    assert_eq!(sp1.error, None);
+    assert_eq!(sp1.transaction, TransactionState::Open);
+
+    let bad = fx.block_on(fx.session.execute(
+        "INSERT INTO tx_ctrl_probe (id, label) VALUES (1, 'duplicate_fails')",
+        100,
+        JobId(4),
+    ));
+    assert_eq!(bad.status, ExecutionStatus::Failed);
+    assert_eq!(bad.transaction, TransactionState::Failed);
+
+    let rb_sp = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::RollbackToSavepoint("sp\"one".to_owned())),
+    );
+    assert_eq!(rb_sp.error, None);
+    assert_eq!(rb_sp.transaction, TransactionState::Open);
+
+    let rel_sp = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::ReleaseSavepoint("sp\"one".to_owned())),
+    );
+    assert_eq!(rel_sp.error, None);
+    assert_eq!(rel_sp.transaction, TransactionState::Open);
+
+    let commit = fx.block_on(fx.session.execute_transaction_control(&TxOperation::Commit));
+    assert_eq!(commit.error, None);
+    assert_eq!(commit.transaction, TransactionState::Autocommit);
+
+    let after_commit = fx.block_on(fx.session.execute(
+        "SELECT id, label FROM tx_ctrl_probe ORDER BY id",
+        100,
+        JobId(5),
+    ));
+    let rows = &after_commit.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows;
+    assert_eq!(
+        rows,
+        &vec![vec![Cell::Text("1".into()), Cell::Text("kept".into())]]
+    );
+
+    // 3. BEGIN -> INSERT -> ROLLBACK discards uncommitted row and returns to Autocommit.
+    let begin2 = fx.block_on(fx.session.execute_transaction_control(&TxOperation::Begin));
+    assert_eq!(begin2.transaction, TransactionState::Open);
+    let insert_discarded = fx.block_on(fx.session.execute(
+        "INSERT INTO tx_ctrl_probe (id, label) VALUES (2, 'discarded')",
+        100,
+        JobId(6),
+    ));
+    assert_eq!(insert_discarded.status, ExecutionStatus::Succeeded);
+    let rollback = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::Rollback),
+    );
+    assert_eq!(rollback.error, None);
+    assert_eq!(rollback.transaction, TransactionState::Autocommit);
+
+    let after_rollback = fx.block_on(fx.session.execute(
+        "SELECT count(*) FROM tx_ctrl_probe",
+        100,
+        JobId(7),
+    ));
+    assert_eq!(
+        after_rollback.statements[0]
+            .result_set
+            .as_ref()
+            .expect("count")
+            .rows,
+        vec![vec![Cell::Text("1".into())]]
+    );
+}

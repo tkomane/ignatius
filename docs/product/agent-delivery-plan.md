@@ -477,7 +477,7 @@ and follows the strict Elm reducer architecture, bounded memory, and explicit SQ
 | **`032-plpgsql-routine-runner-and-profiler`**<br>PL/pgSQL Routine Runner & Profiler | `src/postgres/routines.rs`<br>`src/ui/widgets/routine_runner.rs` | Typed argument modal, CLI `ignatius run-routine`/`profile-routine` | Optional rollback savepoints; safe parameter binding; diagnostic stream redaction | Parameter harness unit tests, notice stream capture tests, rollback verification |
 | **`033-listen-notify-and-maintenance-ops`**<br>LISTEN/NOTIFY & Maintenance Ops | `src/postgres/pubsub.rs`<br>`src/postgres/maintenance.rs`<br>`src/ui/widgets/maintenance.rs` | Asynchronous pub/sub monitor, maintenance runner, CLI `ignatius listen`/`notify`/`maintain` | Lock escalation warnings; live progress tracking; explicit production confirmation | Async event notification tests, progress parser tests, maintenance dry-run checks |
 
-### Post-M6 Milestones (M7-M30: Features 034-076)
+### Post-M6 Milestones (M7-M31: Features 034-077)
 
 Post-M6 milestones follow the same pure-core TEA architecture, explicit write
 guards, memory bounds and explicit TUI or CLI contracts.
@@ -508,6 +508,7 @@ guards, memory bounds and explicit TUI or CLI contracts.
 | **M28 (`074`)** History Search/Export & M26-M28 Docs Sync | `src/history.rs`, `src/cli/mod.rs`, `src/app/palette.rs`, `src/ui/widgets/palette.rs`, `docs/` | Offline `ignatius history search\|stats\|export`, TUI History Spotlight preview + `@db:`/`@env:`/`@status:` tokens, M26-M28 doc sync | Source and verification in [Wave 124](../status.md#wave-124---m28-offline-history-searchstatsexport-tui-preview-and-m26-m28-docs-sync---28-november-2026) |
 | **M29 (`075`)** First-Run Studio Tuner & Font Setup | `src/app/setup.rs`, `src/ui/widgets/setup.rs`, `src/platform/font.rs`, `assets/fonts/` | 4-step preference tuner (`Tune preferences`), `ignatius setup --install-font`, `--no-setup` / `IGNATIUS_NO_SETUP` | Source and verification in [075 tasks](../../specs/075-first-run-studio-tuner-and-font-setup/tasks.md) and PR #213 |
 | **M30 (`076`)** Guided Command Editing & Workbench QA | `src/metacommand/`, `src/queries.rs`, `src/snippet/`, `src/recovery/`, `src/app/`, `src/ui/` | Offline `psql` completion, `Prepare`/`Edit arguments`/`Remove`, reviewed `Save`/`Open`/`Remove`, slot-locked recovery, 40x8 QA | Source and verification in [076 tasks](../../specs/076-guided-command-editing-and-workbench-qa/tasks.md) and [status](../status.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026) |
+| **M31 (`077`)** Interactive Transaction Controls & Savepoints | `src/query/tx.rs`, `src/postgres/session.rs`, `src/app/`, `src/ui/`, `src/cli/interactive.rs` | `begin-transaction`, `commit-transaction` (PROD review), `rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`, `[sp: N]` | Source and verification in [077 tasks](../../specs/077-transaction-savepoints-and-tx-controls/tasks.md) |
 
 Generic databases, an AI upload path, accounts/sync, BI and a plugin
 marketplace remain outside the vision. Reopening a constitutional constraint

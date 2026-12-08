@@ -381,7 +381,11 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
         Kind::Production | Kind::Analyze => {
             let (sql, impact, typed, required) = if kind == Kind::Production {
                 let pending = model.pending_run.as_ref()?;
-                doc.title = "Confirm";
+                doc.title = if model.pending_tx_commit {
+                    "Confirm commit"
+                } else {
+                    "Confirm"
+                };
                 doc.width = 78;
                 doc.former_height = 12;
                 doc.accept = "run it once";

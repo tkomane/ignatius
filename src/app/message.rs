@@ -235,6 +235,18 @@ pub enum Action {
     CopyRowAsJson,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
     SetSearchPath,
+    /// Start an explicit PostgreSQL transaction (`BEGIN`).
+    BeginTransaction,
+    /// Commit the active PostgreSQL transaction (`COMMIT`).
+    CommitTransaction,
+    /// Roll back the active or failed PostgreSQL transaction (`ROLLBACK`).
+    RollbackTransaction,
+    /// Create a named PostgreSQL savepoint (`SAVEPOINT "..."`).
+    CreateSavepoint,
+    /// Roll back to a named PostgreSQL savepoint (`ROLLBACK TO SAVEPOINT "..."`).
+    RollbackToSavepoint,
+    /// Release a named PostgreSQL savepoint (`RELEASE SAVEPOINT "..."`).
+    ReleaseSavepoint,
     /// Apply a structured equality/null filter in Results matching the selected cell.
     FilterBySelectedCell,
     /// Insert a `SELECT ... LIMIT 100` preview query for the selected Object Tree relation.
@@ -418,6 +430,12 @@ impl Action {
             Self::InsertColumnInList,
             Self::CopyRowAsJson,
             Self::SetSearchPath,
+            Self::BeginTransaction,
+            Self::CommitTransaction,
+            Self::RollbackTransaction,
+            Self::CreateSavepoint,
+            Self::RollbackToSavepoint,
+            Self::ReleaseSavepoint,
             Self::FilterBySelectedCell,
             Self::ObjectSelectPreview,
             Self::ObjectCountRows,
@@ -1054,6 +1072,17 @@ pub enum Message {
         /// Authoritative server `current_setting('search_path')`, or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// An explicit transaction or savepoint control statement finished on PostgreSQL.
+    TransactionControlFinished {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// The operation that was executed.
+        operation: crate::query::tx::TxOperation,
+        /// Truthful server-reported transaction state after the attempt.
+        transaction: crate::query::result::TransactionState,
+        /// Diagnostic when the control statement failed or was refused.
+        error: Option<Box<Diagnostic>>,
+    },
     /// Bundled offline Nerd Font Symbols installation finished.
     FontInstallFinished(Box<Result<crate::platform::font::FontInstallOutcome, Diagnostic>>),
     /// Saving studio preferences to `config.toml` finished.
@@ -1480,6 +1509,13 @@ pub enum Effect {
         generation: u64,
         /// Validated schema names in order.
         schemas: Vec<String>,
+    },
+    /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
+    ExecuteTransactionControl {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Transaction or savepoint operation to execute.
+        operation: crate::query::tx::TxOperation,
     },
     /// Install bundled offline `SymbolsNerdFontMono-Regular.ttf` into the user font directory.
     InstallNerdFontSymbols,

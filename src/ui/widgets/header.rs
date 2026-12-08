@@ -245,6 +245,24 @@ pub(crate) fn render_header(
         _ => {}
     }
 
+    if !model.savepoints.is_empty()
+        && matches!(
+            model.transaction,
+            TransactionState::Open | TransactionState::Failed
+        )
+    {
+        right.push((
+            Part::yielding(
+                3,
+                vec![Span::styled(
+                    format!("[sp: {}]", model.savepoints.len()),
+                    theme.on_stripe(Token::Info),
+                )],
+            ),
+            " ",
+        ));
+    }
+
     // Active watch loop capsule. A running loop repeats a statement on its
     // own, so it is a side effect in progress: it outlasts the full target and
     // its stop hint goes with it as one unit.

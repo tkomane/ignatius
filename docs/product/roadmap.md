@@ -149,6 +149,7 @@ below; broadening the feature list does not move a milestone forward.
 | M28 Rich History Search/Export & Docs Sync | Offline local history search, stats, sanitized export, TUI Spotlight preview, and M26-M28 docs sync | W16 (Feature 074) | Offline `ignatius history search\|stats\|export`, `MAX_HISTORY_QUERY_LIMIT = 10_000`, `@db:`/`@env:`/`@status:` palette filters & SQL preview (`#211`), reconciled M26-M28 status/roadmap/compatibility/CHANGELOG/README |
 | M29 First-Run Studio Tuner & Offline Font Setup | Guided 4-step preference tuner (`icons`, `theme`, `density`, `mouse`, `reduced-motion`) and offline Nerd Font symbols installation | W16 (Feature 075) | `ignatius setup` / `--install-font` / `--no-setup`, `SetupState` pure reducer, bundled `SymbolsNerdFontMono-Regular.ttf` (`#213`) |
 | M30 Guided Command Editing & Workbench QA | Guided `psql` preparation/argument editing/removal, reviewed saved-query & snippet flows, crash-recovery slot isolation, and 40x8 workbench QA | W16 (Feature 076) | Offline `psql` name completion, `Prepare`/`Edit arguments`/`Remove`, CRLF/line-move/catalogue SQL integrity, reviewed `Save`/`Open`/`Remove`, slot-locked recovery & SIGTERM preservation (`076` `T001-T061`, `#287`) |
+| M31 Interactive Transaction Controls & Savepoints | Explicit TUI transaction lifecycle (`BEGIN`/`COMMIT`/`ROLLBACK`) and named savepoint recovery without touching the editor draft | W16 (Feature 077) | `src/query/tx.rs` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`), `Session::execute_transaction_control`, `PROD` `COMMIT` review, `[sp: N]` header badge, and `ROLLBACK TO SAVEPOINT` `[TX FAILED]` recovery |
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
@@ -425,6 +426,17 @@ M30 (`076-guided-command-editing-and-workbench-qa`) is delivered in source on
   [076 tasks](../../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
   and [status](../status.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026).
 
+M31 (`077-transaction-savepoints-and-tx-controls`) is delivered in source as of
+2026-12-08:
+
+- [077 Interactive Transaction Controls and Savepoints](../../specs/077-transaction-savepoints-and-tx-controls/spec.md)
+  adds `begin-transaction`, `commit-transaction` (with `PROD` confirmation),
+  `rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, and
+  `release-savepoint` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`)
+  via `src/query/tx.rs` and `Session::execute_transaction_control`, preserving
+  editor drafts, retained results, and post-`BEGIN` `SET TRANSACTION` setup while
+  surfacing `[sp: N]` in wide headers.
+
 ```mermaid
 flowchart LR
     %% Planning dependencies, not a runtime deployment.
@@ -462,6 +474,7 @@ flowchart LR
     M27 --> M28["M28 History Search/Export & M26-M28 Docs Sync (074)"]
     M28 --> M29["M29 Studio Preference Tuner & Font Setup (075)"]
     M29 --> M30["M30 Guided Command Editing & Workbench QA (076)"]
+    M30 --> M31["M31 Interactive Transaction Controls & Savepoints (077)"]
 ```
 
 ## Start here

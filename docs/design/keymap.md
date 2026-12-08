@@ -753,6 +753,15 @@ current `search_path`) that validates schema names and updates PostgreSQL's
 session `search_path` safely via `SET search_path TO ...`. Its read-back keeps
 `SET TRANSACTION` available before the first query.
 
+Also in `Session`, `begin-transaction`, `commit-transaction`,
+`rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, and
+`release-savepoint` drive PostgreSQL's transaction and savepoint lifecycle
+(`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `ROLLBACK TO SAVEPOINT`,
+`RELEASE SAVEPOINT`) without modifying the SQL editor buffer or retained results.
+`commit-transaction` requires explicit review on `[PROD]` connections, while
+`rollback-transaction` and `rollback-to-savepoint` stay directly available to
+recover `[TX FAILED]` sessions.
+
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
 single undoable edit without executing anything against PostgreSQL:
@@ -934,7 +943,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`,
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
-`set-search-path`, `filter-by-cell`, `object-select-preview`, `object-count-rows`,
+`set-search-path`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
+`create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
+`filter-by-cell`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-column-list`.
 
 Inside the in-memory Find & Replace bar (`Ctrl+F` / `Ctrl+H`), typing and paste edit the active field, `Enter` or `F3` jumps to the next match, `Up` or `Shift+F3` jumps to the previous match, `Tab` switches between Find and Replace, `Alt+C` toggles case sensitivity (`[Aa]` vs `[aa]`), `Alt+R` replaces the active match, `Alt+A` replaces all matches as one atomic undo step, and `Esc` closes without modifying buffer SQL.

@@ -79,6 +79,9 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         }
         NamePurpose::JumpToLine => "Line: ",
         NamePurpose::SetSearchPath => "Schemas: ",
+        NamePurpose::CreateSavepoint
+        | NamePurpose::RollbackToSavepoint
+        | NamePurpose::ReleaseSavepoint => "Savepoint: ",
         NamePurpose::EditPsqlArguments {
             replace_on_input: true,
             ..
@@ -153,6 +156,9 @@ pub(crate) fn render_name_prompt(
         NamePurpose::RenameBuffer => ("Rename buffer", "Apply"),
         NamePurpose::JumpToLine => ("Jump to line", "Jump"),
         NamePurpose::SetSearchPath => ("Set search_path", "Apply"),
+        NamePurpose::CreateSavepoint => ("Create savepoint", "Create"),
+        NamePurpose::RollbackToSavepoint => ("Rollback to savepoint", "Rollback"),
+        NamePurpose::ReleaseSavepoint => ("Release savepoint", "Release"),
         NamePurpose::EditPsqlArguments { .. } if prompt.stages_psql_argument() => {
             ("Prepare arguments", "Stage")
         }

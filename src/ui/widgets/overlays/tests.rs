@@ -3588,3 +3588,39 @@ fn an_oversized_grapheme_has_one_selectable_placeholder() {
     assert_eq!(view.caret_at(2), 1);
     assert_eq!(view.caret_at(3), value.len() - 1);
 }
+
+#[test]
+fn savepoint_prompts_and_prod_commit_review_render_at_40x8_without_color() {
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false).with_depth(ColorDepth::None),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let keymap = crate::ui::keymap::Keymap::new();
+    let area = Rect::new(0, 0, 40, 8);
+
+    let prompt = NamePrompt::for_rollback_to_savepoint(Some("sp1"), 1);
+    let mut buf = Buffer::empty(area);
+    render_name_prompt(&prompt, &keymap, &pres, area, false, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("Rollback to savepoint"), "{text}");
+    assert!(text.contains("Savepoint:"), "{text}");
+    assert!(text.contains("sp1"), "{text}");
+
+    let mut model = Model::new(50);
+    model.size = (40, 8);
+    model.pending_tx_commit = true;
+    model.pending_run = Some(PendingRun {
+        sql: "COMMIT".to_owned(),
+        impact: crate::query::Impact::Write,
+        typed: String::new(),
+        required: String::new(),
+        source: None,
+    });
+    let mut review_buf = Buffer::empty(area);
+    render_confirmation(&model, &pres, area, &mut review_buf);
+    let review_text = buffer_to_string(&review_buf);
+    assert!(review_text.contains("Confirm commit"), "{review_text}");
+    assert!(review_text.contains("[PROD]"), "{review_text}");
+    assert!(review_text.contains("COMMIT"), "{review_text}");
+}

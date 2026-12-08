@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Interactive transaction controls and savepoints (`077`, M31) - 8 December 2026
+
+- Added `src/query/tx.rs` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`,
+  `validate_savepoint_name`, `build_tx_sql` with `quote_identifier`) and
+  `Session::execute_transaction_control` in `src/postgres/session.rs` serialized
+  under `user_sql_gate` with `ReadyForQuery` read-back so `SET TRANSACTION
+  ISOLATION LEVEL` remains valid after `BEGIN`.
+- Wired `begin-transaction`, `commit-transaction` (with explicit `Kind::Production`
+  confirmation on `PROD` targets), `rollback-transaction`, `create-savepoint`,
+  `rollback-to-savepoint` (available in both `Open` and `Failed` transactions),
+  and `release-savepoint` across `Action`/`Effect`/`Message`, `NamePrompt`,
+  `Model::savepoints`, `CONFIGURABLE` (`docs/design/keymap.md`), wide-header
+  `[sp: N]` display yielding before safety capsules at `40x8`, and `src/cli/interactive.rs`.
+- Focused checks: 3 `query::tx` tests, 2 `app::update` reducer tests (preconditions,
+  stack lifecycle, generation guard, editor preservation, `PROD` commit review),
+  1 `app::discovery` test, 2 `40x8` header/overlay UI tests, and 1 live
+  PostgreSQL 18.7 integration test (`interactive_transaction_controls_and_savepoint_recovery_work_against_live_postgresql`)
+  all passed.
+- Full local suite: `cargo --locked xtask verify` and `cargo --locked xtask security`
+  passed after final edits (2,993 tests across 56 blocks against disposable PG 18.7
+  over plain TCP and verified TLS; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset; `cargo-deny` skipped locally as not on `PATH`).
+  Hosted CI validates `PostgreSQL 18 Unix socket`, `PostgreSQL 14-18`, MSRV 1.90,
+  `Dependency advisories and licences`, Windows/macOS/Linux, and CodeQL.
+
 ## Resolve RUSTSEC-2026-0650, refresh PG 15-18 digests, and sync M29-M30 roadmap - 8 December 2026
 
 - Scheduled `main` CI run `47831250429` failed on `RUSTSEC-2026-0650`

@@ -806,3 +806,29 @@ fn the_compact_header_keeps_read_only_and_transaction_markers() {
     render_compact_header(&open, &p, area, &mut buf);
     assert!(buffer_to_string(&buf).contains("[TX ACTIVE]"));
 }
+
+#[test]
+fn wide_header_shows_active_savepoint_count_and_40x8_preserves_safety_capsules() {
+    let mut model = crowded_in(crate::connection::Environment::Production);
+    model.transaction = crate::query::result::TransactionState::Open;
+    model.savepoints = vec!["sp1".to_owned(), "sp2".to_owned()];
+
+    let wide = Rect::new(0, 0, 140, 1);
+    let mut wide_buf = Buffer::empty(wide);
+    let p_wide = presentation(GlyphTier::Unicode, ColorDepth::TrueColor);
+    render_header(&model, &p_wide, wide, &mut wide_buf);
+    let wide_text = buffer_to_string(&wide_buf);
+    assert!(wide_text.contains("[TX ACTIVE]"), "{wide_text}");
+    assert!(wide_text.contains("[sp: 2]"), "{wide_text}");
+
+    // At 40x8 compact, [PROD], [READ ONLY], and [TX ACTIVE] must remain unclipped.
+    let compact = Rect::new(0, 0, 40, 1);
+    let mut compact_buf = Buffer::empty(compact);
+    let p_ascii = presentation(GlyphTier::Ascii, ColorDepth::None);
+    render_compact_header(&model, &p_ascii, compact, &mut compact_buf);
+    let compact_text = buffer_to_string(&compact_buf);
+    for marker in ["[PROD]", "[READ ONLY]", "[TX ACTIVE]"] {
+        assert!(compact_text.contains(marker), "{compact_text}");
+    }
+    assert!(brackets_balance(&compact_text), "{compact_text}");
+}

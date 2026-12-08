@@ -659,3 +659,49 @@ fn object_quick_sql_actions_reflect_relation_kind_and_loaded_columns() {
     assert!(!action_is_available(&model, &Action::ObjectInsertTemplate));
     assert!(action_is_available(&model, &Action::ObjectColumnList));
 }
+
+#[test]
+fn transaction_control_actions_track_connection_and_transaction_state() {
+    let mut model = Model::new(100);
+    let all = [
+        Action::BeginTransaction,
+        Action::CommitTransaction,
+        Action::RollbackTransaction,
+        Action::CreateSavepoint,
+        Action::RollbackToSavepoint,
+        Action::ReleaseSavepoint,
+    ];
+    for action in &all {
+        assert!(!action_is_available(&model, action));
+        assert_eq!(palette_group(action), "Session");
+        assert_eq!(
+            action_prerequisite(&model, action),
+            Some("connect first".to_owned())
+        );
+    }
+
+    // Connected + Autocommit: only BeginTransaction is available.
+    connected(&mut model);
+    assert!(action_is_available(&model, &Action::BeginTransaction));
+    assert!(palette_actions(&model).contains(&Action::BeginTransaction));
+    for action in &all[1..] {
+        assert!(!action_is_available(&model, action), "{action:?}");
+    }
+
+    // Open transaction: Commit, Rollback, CreateSavepoint, RollbackToSavepoint, ReleaseSavepoint.
+    model.transaction = TransactionState::Open;
+    assert!(!action_is_available(&model, &Action::BeginTransaction));
+    for action in &all[1..] {
+        assert!(action_is_available(&model, action), "{action:?}");
+        assert!(palette_actions(&model).contains(action), "{action:?}");
+    }
+
+    // Failed transaction: Rollback and RollbackToSavepoint stay available for recovery.
+    model.transaction = TransactionState::Failed;
+    assert!(!action_is_available(&model, &Action::BeginTransaction));
+    assert!(!action_is_available(&model, &Action::CommitTransaction));
+    assert!(!action_is_available(&model, &Action::CreateSavepoint));
+    assert!(!action_is_available(&model, &Action::ReleaseSavepoint));
+    assert!(action_is_available(&model, &Action::RollbackTransaction));
+    assert!(action_is_available(&model, &Action::RollbackToSavepoint));
+}
