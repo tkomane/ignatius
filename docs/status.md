@@ -1,8 +1,37 @@
 # Status
 
-**Updated: 2026-12-05.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-08.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Resolve RUSTSEC-2026-0650, refresh PG 15-18 digests, and sync M29-M30 roadmap - 8 December 2026
+
+- Scheduled `main` CI run `47831250429` failed on `RUSTSEC-2026-0650`
+  (`serde_json` `1.0.154` < `1.0.157`, `$serde_json::private::RawValue` stack
+  overflow) and `Reviewed PostgreSQL fixture drift` (`postgres:15-alpine` digest
+  moved). Open Dependabot PRs `#261` (`github/codeql-action` v4.39.5) and
+  `#262` (`clap` 4.6.10, `toml` 1.2.3) were verified green and merged into `main`
+  (`cf201bb`).
+- Updated `serde_json` to `1.0.157` in `Cargo.lock` and refreshed
+  `docker/postgres-images.env` to the 2026-12-08 multi-platform digests for
+  PostgreSQL 14.25 (Alpine 3.24) and 15.20, 16.16, 17.12, and 18.7 (Alpine 3.25).
+  Reconciled `docs/product/roadmap.md` and `docs/product/agent-delivery-plan.md`
+  to include M29 (`075-first-run-studio-tuner-and-font-setup`, PR `#213`) and
+  M30 (`076-guided-command-editing-and-workbench-qa`, `T001-T061`, PR `#287`).
+- Focused checks: all five `postgres:{14,15,16,17,18}-alpine` registry digests
+  matched `docker/postgres-image.sh`; `documentation_matches_the_build` (26/26)
+  and `workflow_contract` (24/24) passed.
+- Full local suite: `cargo --locked xtask verify` passed 2,984 tests across 56
+  test blocks against refreshed disposable PostgreSQL 18.7 over plain TCP and
+  verified TLS (`formatting`, `lints`, `API documentation`, `workspace tests`,
+  `documentation tests`, `database-backed tests`). `Unix socket integration`
+  skipped locally because `IGNATIUS_TEST_PG_SOCKET_URI` was unset.
+- Security gates: `cargo --locked xtask security` passed 7/8 gates
+  (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit
+  tests`, `governed prose dashes`, `actionlint`, `zizmor`, and `gitleaks` over
+  605 commits); `cargo-deny` skipped locally because `cargo-deny` is not on
+  `PATH`. Hosted CI covers `Dependency advisories and licences` and `PostgreSQL
+  18 Unix socket`.
 
 ## Find and confirm guided psql edits (`076` T061) - 5 December 2026
 
