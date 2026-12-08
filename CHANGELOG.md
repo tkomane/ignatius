@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Offline SQL statement outline and quick jump (`statement-outline`) via the
+  Command Palette and `[keys]`. Extracts up to `500` non-empty statements from
+  active editor drafts up to `1 MiB` (`src/query/outline.rs`), surfaces
+  `-- @name:` labels, line ranges, and advisory keyword impact tags,
+  pre-selects the active statement, renders a Spotlight SQL preview at wide
+  sizes (degrading cleanly at `40x8`), and jumps the caret without mutating the
+  draft or contacting PostgreSQL (`078`).
 - New: Interactive transaction controls and named savepoints (`begin-transaction`,
   `commit-transaction`, `rollback-transaction`, `create-savepoint`,
   `rollback-to-savepoint`, and `release-savepoint`) via the Command Palette and

@@ -400,6 +400,13 @@ literal search/replace with zero disk I/O and zero database calls:
   `Alt+C` toggles case sensitivity, `Alt+R` replaces the active match, `Alt+A`
   runs an atomic single-undo Replace All, and `Esc` or switching editor buffers
   clears ephemeral Find/Replace state cleanly.
+- **Offline SQL statement outline and quick jump**: `statement-outline` parses
+  the active editor buffer locally (bounded to `MAX_OUTLINE_BYTES = 1_048_576`,
+  `MAX_OUTLINE_STATEMENTS = 500`, `MAX_OUTLINE_PREVIEW_LINES = 24`, and
+  `MAX_OUTLINE_PREVIEW_BYTES = 2048`), honors `-- @name:` comment labels, shows
+  advisory keyword impact tags, pre-selects the statement containing the caret,
+  and jumps the editor cursor without modifying SQL text, undo history, disk
+  state, or database sessions.
 
 ## Prompted named parameters
 

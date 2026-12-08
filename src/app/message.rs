@@ -225,6 +225,8 @@ pub enum Action {
     MoveLineDown,
     /// Open a prompt to jump the editor caret to a 1-based line number.
     JumpToLine,
+    /// Open the offline SQL statement outline and quick-jump palette.
+    StatementOutline,
     /// Show or hide the live column quick-stats summary bar in Results.
     ToggleColumnStats,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
@@ -425,6 +427,7 @@ impl Action {
             Self::MoveLineUp,
             Self::MoveLineDown,
             Self::JumpToLine,
+            Self::StatementOutline,
             Self::ToggleColumnStats,
             Self::InsertCellWhereClause,
             Self::InsertColumnInList,

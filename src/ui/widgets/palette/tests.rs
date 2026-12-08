@@ -1781,3 +1781,39 @@ fn replacement_review_shares_visible_actions_with_pointer_hits() {
         }
     }
 }
+
+#[test]
+fn statement_outline_renders_spotlight_preview_and_degrades_at_40x8_ascii_no_color() {
+    let sql = concat!(
+        "-- @name: Fetch orders\n",
+        "SELECT id, total FROM orders WHERE total > 100;\n",
+        "DELETE FROM archived_orders;\n",
+    );
+    let outline = crate::query::outline::extract_outline(sql);
+    let palette = Palette::from_statement_outline(&outline, Some(0));
+
+    let wide = Rect::new(0, 0, 120, 32);
+    let rich_pres = Presentation::new(
+        Theme::new(ThemeChoice::Dark, true),
+        Glyphs::new(GlyphTier::Unicode),
+        true,
+    );
+    let mut wide_buf = Buffer::empty(wide);
+    render_palette(&palette, &rich_pres, wide, &mut wide_buf);
+    let wide_text = buffer_to_string(&wide_buf);
+    assert!(wide_text.contains("Statement outline"), "{wide_text}");
+    assert!(wide_text.contains("Fetch orders"), "{wide_text}");
+    assert!(wide_text.contains("reads (advisory)"), "{wide_text}");
+    assert!(wide_text.contains("SELECT id, total"), "{wide_text}");
+
+    let compact = Rect::new(0, 0, 40, 8);
+    let ascii_no_color = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let mut compact_buf = Buffer::empty(compact);
+    render_palette(&palette, &ascii_no_color, compact, &mut compact_buf);
+    let compact_text = buffer_to_string(&compact_buf);
+    assert!(compact_text.contains("Fetch orders"), "{compact_text}");
+}

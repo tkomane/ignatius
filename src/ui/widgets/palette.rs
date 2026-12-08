@@ -458,7 +458,8 @@ const fn purpose_icon(purpose: crate::app::palette::Purpose) -> Icon {
         | Purpose::ConfirmSavedRemoval
         | Purpose::ConfirmSavedReplacement
         | Purpose::PreparePsql
-        | Purpose::RemovePsql => Icon::Editor,
+        | Purpose::RemovePsql
+        | Purpose::StatementOutline => Icon::Editor,
         Purpose::ResultControls | Purpose::ResultColumns | Purpose::ExportFormats => Icon::Rows,
         Purpose::Connections => Icon::Database,
     }
