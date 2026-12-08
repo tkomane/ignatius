@@ -3585,6 +3585,12 @@ pub enum CopyKind {
     Cell,
     /// A full selected result row serialized as compact JSON.
     RowJson,
+    /// A full selected result row serialized as RFC 4180 CSV with header.
+    RowCsv,
+    /// A full selected result row serialized as a Markdown table.
+    RowMarkdown,
+    /// Visible retained result rows serialized as a bounded Markdown table.
+    TableMarkdown,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

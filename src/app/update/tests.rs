@@ -19387,6 +19387,117 @@ fn copy_row_as_json_respects_osc52_opt_in_confirmation_and_size_bound() {
 }
 
 #[test]
+fn insert_row_sql_infers_table_or_uses_placeholder_and_never_runs_sql() {
+    let mut model = copy_model(vec![vec![
+        Cell::Text("7".into()),
+        Cell::Text("O'Reilly".into()),
+    ]]);
+    model.last_sql = Some("SELECT id, value FROM public.events;".to_owned());
+
+    let effects = update(&mut model, Message::Action(Action::InsertRowSql));
+    assert!(effects.is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "INSERT INTO \"public\".\"events\" (\"id\", \"value\") VALUES ('7', 'O''Reilly');"
+    );
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("not executed")),
+        "{:?}",
+        model.buffer_notice
+    );
+    // Single undo step removes the entire INSERT.
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "");
+
+    // Complex join SQL falls back safely to "table_name" placeholder.
+    model.focus = Focus::Results;
+    model.last_sql = Some("SELECT a.id, b.value FROM a JOIN b ON b.id = a.id;".to_owned());
+    assert!(update(&mut model, Message::Action(Action::InsertRowSql)).is_empty());
+    assert!(
+        model
+            .editor
+            .text()
+            .starts_with("INSERT INTO \"table_name\"")
+    );
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("table_name")),
+        "{:?}",
+        model.buffer_notice
+    );
+}
+
+#[test]
+fn copy_row_csv_and_markdown_and_table_markdown_respect_osc52_bounds_and_staleness() {
+    let mut model = copy_model(vec![
+        vec![Cell::Text("1".into()), Cell::Text("a, \"b\"|c".into())],
+        vec![Cell::Text("2".into()), Cell::Null],
+    ]);
+
+    // 1. All 3 copy actions refuse cleanly when OSC 52 opt-in is off.
+    for action in [
+        Action::CopyRowAsCsv,
+        Action::CopyRowAsMarkdown,
+        Action::CopyTableAsMarkdown,
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(model.pending_copy.is_none());
+        assert_eq!(
+            model.clipboard_notice,
+            Some(crate::app::model::ClipboardNotice::Disabled)
+        );
+    }
+
+    model.clipboard_osc52 = true;
+
+    // 2. CopyRowAsCsv stages value-free review then emits CSV Effect::CopyValue.
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsCsv)).is_empty());
+    assert_eq!(model.pending_copy_kind, crate::app::model::CopyKind::RowCsv);
+    assert!(!format!("{model:?}").contains("a, \"b\"|c"));
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::CopyValue { payload }] = effects.as_slice() else {
+        panic!("expected CSV Effect::CopyValue, got {effects:?}");
+    };
+    assert_eq!(
+        payload.clone().into_inner(),
+        "id,value\n1,\"a, \"\"b\"\"|c\""
+    );
+
+    // 3. CopyRowAsMarkdown escapes pipes and emits Markdown table.
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsMarkdown)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowMarkdown
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::CopyValue { payload }] = effects.as_slice() else {
+        panic!("expected row Markdown Effect::CopyValue, got {effects:?}");
+    };
+    let row_md = payload.clone().into_inner();
+    assert!(row_md.contains("| 1 | a, \"b\"\\|c |"), "{row_md}");
+
+    // 4. CopyTableAsMarkdown includes both rows (including [null] in row 2).
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsMarkdown)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableMarkdown
+    );
+    let table_effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::CopyValue { payload }] = table_effects.as_slice() else {
+        panic!("expected table Markdown Effect::CopyValue, got {table_effects:?}");
+    };
+    let table_md = payload.clone().into_inner();
+    assert!(table_md.contains("| 1 | a, \"b\"\\|c |"), "{table_md}");
+    assert!(table_md.contains("| 2 | [null] |"), "{table_md}");
+}
+
+#[test]
 fn set_search_path_validates_guards_transactions_and_rejects_stale_generations() {
     // 1. Disconnected refuses cleanly without opening prompt.
     let mut disconnected = Model::new(100);

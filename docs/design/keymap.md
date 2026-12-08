@@ -746,6 +746,13 @@ without executing SQL automatically:
 - `copy-row-json` serializes the selected row as compact deterministic JSON and
   routes it through the opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`
   and the 1 MiB copy limit).
+- `insert-row-sql` inserts an escaped `INSERT INTO ... (...) VALUES (...);`
+  statement for the selected retained row into the active SQL editor as one
+  undo step (inferring a safe single-table target when available or `"table_name"`
+  placeholder) without running SQL.
+- `copy-row-csv`, `copy-row-markdown`, and `copy-table-markdown` format the
+  selected row or visible retained table slice (capped at `MAX_MARKDOWN_COPY_ROWS = 200`
+  and `1 MiB`) through the same value-free opt-in OSC 52 confirmation review.
 - `filter-by-cell` applies a local structured Results filter (`col:=value` or
   `col:null`) matching the selected retained cell without executing SQL. Typing
   `/` in Results (`start-filter`) also supports column predicates (`col:val`,
@@ -948,6 +955,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `statement-outline`,
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
+`insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
 `set-search-path`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `object-select-preview`, `object-count-rows`,

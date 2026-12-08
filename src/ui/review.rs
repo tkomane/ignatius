@@ -185,56 +185,115 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
     match kind {
         Kind::Copy => {
             let pending = model.pending_copy.as_ref()?;
-            let is_row_json = model.pending_copy_kind == crate::app::model::CopyKind::RowJson;
-            doc.title = if is_row_json {
-                "Confirm copy row JSON"
-            } else {
-                "Confirm copy"
-            };
             doc.accept = "send once";
-            if is_row_json {
-                let col_count = model.visible_result().map_or(0, |set| set.columns.len());
-                push(
-                    &mut rows,
-                    "Send one selected row as JSON through the terminal?",
-                    Token::Warning,
-                );
-                push(
-                    &mut rows,
-                    format!(
-                        "Row: row {}, {} column(s)",
-                        pending.source_row.saturating_add(1),
-                        col_count
-                    ),
-                    Token::Text,
-                );
-            } else {
-                let column = model
-                    .visible_result()
-                    .and_then(|set| set.columns.get(pending.column))
-                    .map_or_else(
-                        || format!("column {}", pending.column.saturating_add(1)),
-                        |name| {
-                            format!(
-                                "column {} ({})",
-                                pending.column.saturating_add(1),
-                                sanitize_for_display(name)
-                            )
-                        },
+            match model.pending_copy_kind {
+                crate::app::model::CopyKind::Cell => {
+                    doc.title = "Confirm copy";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(
+                            || format!("column {}", pending.column.saturating_add(1)),
+                            |name| {
+                                format!(
+                                    "column {} ({})",
+                                    pending.column.saturating_add(1),
+                                    sanitize_for_display(name)
+                                )
+                            },
+                        );
+                    push(
+                        &mut rows,
+                        "Send one selected text value through the terminal?",
+                        Token::Warning,
                     );
-                push(
-                    &mut rows,
-                    "Send one selected text value through the terminal?",
-                    Token::Warning,
-                );
-                push(
-                    &mut rows,
-                    format!(
-                        "Cell: row {}, {column}",
-                        pending.source_row.saturating_add(1)
-                    ),
-                    Token::Text,
-                );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Cell: row {}, {column}",
+                            pending.source_row.saturating_add(1)
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowJson => {
+                    doc.title = "Confirm copy row JSON";
+                    let col_count = model.visible_result().map_or(0, |set| set.columns.len());
+                    push(
+                        &mut rows,
+                        "Send one selected row as JSON through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowCsv => {
+                    doc.title = "Confirm copy row CSV";
+                    let col_count = model.visible_result().map_or(0, |set| set.columns.len());
+                    push(
+                        &mut rows,
+                        "Send one selected row as CSV through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowMarkdown => {
+                    doc.title = "Confirm copy row Markdown";
+                    let col_count = model.visible_result().map_or(0, |set| set.columns.len());
+                    push(
+                        &mut rows,
+                        "Send one selected row as Markdown through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::TableMarkdown => {
+                    doc.title = "Confirm copy table Markdown";
+                    let total_visible = model.displayed_rows().len();
+                    let included =
+                        total_visible.min(crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as Markdown through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS
+                    {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
             }
             push(
                 &mut rows,

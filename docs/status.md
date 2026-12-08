@@ -4,6 +4,32 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Result copy Markdown/CSV and row insert SQL (`079`, M33) - 8 December 2026
+
+- Extended `src/query/copy_sql.rs` and `src/query/copy_sql/tests.rs` with
+  `MAX_MARKDOWN_COPY_ROWS = 200`, `build_row_insert`, `build_row_csv` (RFC 4180
+  two-line CSV distinguishing SQL `NULL` from `""`), and `build_markdown_table`
+  (GFM pipe escaping, newline normalization, `NULL_MARKER`, 200-row cap, and
+  1 MiB payload / NUL-byte bounds).
+- Wired `Action::InsertRowSql` (`insert-row-sql`, inferring safe single-table
+  targets via `parse_update_source` or `"table_name"` placeholder with
+  single-undo editor paste), `Action::CopyRowAsCsv` (`copy-row-csv`),
+  `Action::CopyRowAsMarkdown` (`copy-row-markdown`), and
+  `Action::CopyTableAsMarkdown` (`copy-table-markdown`, respecting visible rows
+  and columns) across `Action`, `CopyKind`, `ui::review` (value-free OSC 52
+  prompts), `ui::keymap::CONFIGURABLE`, `discovery`, and `app::update`.
+- Focused checks: 3 new pure `copy_sql` tests (10 total in `copy_sql`), 2 `app::update`
+  reducer tests (`insert_row_sql`, `copy_row_csv_and_markdown_and_table_markdown`),
+  1 `app::discovery` test, 1 `ui::review` test, and 26 `documentation_matches_the_build`
+  contract tests passed.
+- Full local suite: `cargo --locked xtask verify` + `cargo --locked xtask security`
+  passed after final code edits (3,158 tests across 60 blocks passed, 0 failed,
+  0 ignored against disposable PG 18.7 over plain TCP and verified TLS;
+  `Unix socket integration` skipped locally with `IGNATIUS_TEST_PG_SOCKET_URI`
+  unset; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18, Unix socket, MSRV 1.90, Clippy, Windows/macOS/Linux,
+  `cargo-deny`, and CodeQL.
+
 ## SQL statement outline and quick jump (`078`, M32) - 8 December 2026
 
 - Added pure offline outline extractor `src/query/outline.rs` and sidecar unit

@@ -951,13 +951,17 @@ ASCII separators when colour or Unicode styling is unavailable.
   a finite `f64` (mixed text/numeric columns never skip strings). The bar omits
   itself when inner pane height lacks spare room.
 - **Query-ready copy builders**: `insert-where-clause` (`WHERE "col" = 'escaped'`
-  or `WHERE "col" IS NULL`) and `insert-in-list` (`"col" IN (...)` over distinct
+  or `WHERE "col" IS NULL`), `insert-in-list` (`"col" IN (...)` over distinct
   non-NULL visible/retained values in encounter order, capped at `200` values
-  and refusing empty non-NULL sets) insert escaped SQL into the active editor
-  as one undo step without executing SQL, quoting identifiers and refusing NUL
-  bytes or payloads over 1 MiB. `copy-row-json` serializes the selected row as
-  compact deterministic JSON (`null` vs `""`, bounded at 1 MiB) routed strictly
-  through the opt-in `[clipboard] osc52 = true` confirmation review.
+  and refusing empty non-NULL sets), and `insert-row-sql` (`INSERT INTO ...
+  VALUES (...)` using a safely inferred single-table target or `"table_name"`
+  placeholder) insert escaped SQL into the active editor as one undo step
+  without executing SQL, quoting identifiers and refusing NUL bytes or payloads
+  over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
+  `copy-row-markdown`, and `copy-table-markdown` (capped at
+  `MAX_MARKDOWN_COPY_ROWS = 200` visible rows, bounded at 1 MiB) serialize
+  retained data cleanly and route strictly through the value-free opt-in
+  `[clipboard] osc52 = true` confirmation review.
 
 ## Structured result filtering and object quick SQL
 

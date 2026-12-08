@@ -235,6 +235,14 @@ pub enum Action {
     InsertColumnInList,
     /// Copy the selected result row as compact JSON via the opt-in OSC 52 confirmation review.
     CopyRowAsJson,
+    /// Insert a query-ready `INSERT INTO ... VALUES (...)` statement for the selected row.
+    InsertRowSql,
+    /// Copy the selected result row as RFC 4180 CSV via the opt-in OSC 52 confirmation review.
+    CopyRowAsCsv,
+    /// Copy the selected result row as a Markdown table via the opt-in OSC 52 confirmation review.
+    CopyRowAsMarkdown,
+    /// Copy visible retained result rows as a bounded Markdown table via the opt-in OSC 52 confirmation review.
+    CopyTableAsMarkdown,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
     SetSearchPath,
     /// Start an explicit PostgreSQL transaction (`BEGIN`).
@@ -432,6 +440,10 @@ impl Action {
             Self::InsertCellWhereClause,
             Self::InsertColumnInList,
             Self::CopyRowAsJson,
+            Self::InsertRowSql,
+            Self::CopyRowAsCsv,
+            Self::CopyRowAsMarkdown,
+            Self::CopyTableAsMarkdown,
             Self::SetSearchPath,
             Self::BeginTransaction,
             Self::CommitTransaction,

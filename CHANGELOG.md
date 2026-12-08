@@ -8,6 +8,11 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Offline single-row `INSERT` SQL builder (`insert-row-sql`) plus RFC 4180
+  CSV and GFM Markdown row/table copy builders (`copy-row-csv`,
+  `copy-row-markdown`, and `copy-table-markdown`, capped at
+  `MAX_MARKDOWN_COPY_ROWS = 200` visible rows and `1 MiB`) via value-free
+  opt-in OSC 52 confirmation review (`079`).
 - New: Offline SQL statement outline and quick jump (`statement-outline`) via the
   Command Palette and `[keys]`. Extracts up to `500` non-empty statements from
   active editor drafts up to `1 MiB` (`src/query/outline.rs`), surfaces

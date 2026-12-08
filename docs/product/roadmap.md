@@ -151,6 +151,7 @@ below; broadening the feature list does not move a milestone forward.
 | M30 Guided Command Editing & Workbench QA | Guided `psql` preparation/argument editing/removal, reviewed saved-query & snippet flows, crash-recovery slot isolation, and 40x8 workbench QA | W16 (Feature 076) | Offline `psql` name completion, `Prepare`/`Edit arguments`/`Remove`, CRLF/line-move/catalogue SQL integrity, reviewed `Save`/`Open`/`Remove`, slot-locked recovery & SIGTERM preservation (`076` `T001-T061`, `#287`) |
 | M31 Interactive Transaction Controls & Savepoints | Explicit TUI transaction lifecycle (`BEGIN`/`COMMIT`/`ROLLBACK`) and named savepoint recovery without touching the editor draft | W16 (Feature 077) | `src/query/tx.rs` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`), `Session::execute_transaction_control`, `PROD` `COMMIT` review, `[sp: N]` header badge, and `ROLLBACK TO SAVEPOINT` `[TX FAILED]` recovery |
 | M32 SQL Statement Outline & Quick Jump | Strictly offline, bounded Spotlight SQL statement outline with `-- @name:` labels, advisory impact badges, and zero-mutation cursor jumping | W16 (Feature 078) | `src/query/outline.rs` (`MAX_OUTLINE_BYTES = 1_048_576`, `MAX_OUTLINE_STATEMENTS = 500`), `statement-outline`, `Purpose::StatementOutline`, Spotlight SQL preview, and `40x8` list degradation |
+| M33 Result Copy Markdown/CSV & Row Insert | Offline single-row `INSERT` SQL builder plus RFC 4180 CSV and GFM Markdown row/table copy builders via opt-in OSC 52 review | W16 (Feature 079) | `src/query/copy_sql.rs` (`MAX_MARKDOWN_COPY_ROWS = 200`, `MAX_COPY_SQL_BYTES = 1 MiB`), `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown` |
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
@@ -447,6 +448,16 @@ M32 (`078-sql-statement-outline-and-quick-jump`) is delivered in source as of
   ranges, advisory keyword impacts, active-caret pre-selection, Spotlight SQL
   previews, and zero-mutation cursor jumps.
 
+M33 (`079-result-copy-markdown-csv-and-row-insert`) is delivered in source as of
+2026-12-08:
+
+- [079 Result Copy Markdown/CSV and Row Insert SQL](../../specs/079-result-copy-markdown-csv-and-row-insert/spec.md)
+  extends `src/query/copy_sql.rs` with `build_row_insert`, `build_row_csv`,
+  and `build_markdown_table` (`MAX_MARKDOWN_COPY_ROWS = 200`, 1 MiB limit),
+  wiring `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, and
+  `copy-table-markdown` with single-undo editor insertion and value-free opt-in
+  OSC 52 confirmation prompts.
+
 ```mermaid
 flowchart LR
     %% Planning dependencies, not a runtime deployment.
@@ -486,6 +497,7 @@ flowchart LR
     M29 --> M30["M30 Guided Command Editing & Workbench QA (076)"]
     M30 --> M31["M31 Interactive Transaction Controls & Savepoints (077)"]
     M31 --> M32["M32 SQL Statement Outline & Quick Jump (078)"]
+    M32 --> M33["M33 Result Copy Markdown/CSV & Row Insert (079)"]
 ```
 
 ## Start here
