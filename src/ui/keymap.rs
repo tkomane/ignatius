@@ -164,6 +164,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("move-line-down", Action::MoveLineDown),
     ("jump-to-line", Action::JumpToLine),
     ("statement-outline", Action::StatementOutline),
+    ("format-statement", Action::FormatStatement),
+    ("toggle-statement-comment", Action::ToggleStatementComment),
+    ("wrap-statement-in-cte", Action::WrapStatementInCte),
+    ("copy-statement-sql", Action::CopyStatementSql),
     ("toggle-column-stats", Action::ToggleColumnStats),
     ("insert-where-clause", Action::InsertCellWhereClause),
     ("insert-in-list", Action::InsertColumnInList),
@@ -1255,6 +1259,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::StatementOutline) {
         return "Open the offline SQL statement outline and jump to a statement";
     }
+    if matches!(action, Action::FormatStatement) {
+        return "Format only the SQL statement under the cursor";
+    }
+    if matches!(action, Action::ToggleStatementComment) {
+        return "Toggle line comments across the active SQL statement";
+    }
+    if matches!(action, Action::WrapStatementInCte) {
+        return "Wrap the active SELECT or VALUES statement in a CTE";
+    }
+    if matches!(action, Action::CopyStatementSql) {
+        return "Copy the active editor SQL statement via OSC 52 review";
+    }
     if matches!(action, Action::FilterBySelectedCell) {
         return "Filter Results by the selected cell value";
     }
@@ -1410,6 +1426,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::MoveLineDown => "Move line down",
         Action::JumpToLine => "Jump to line",
         Action::StatementOutline => "Outline",
+        Action::FormatStatement => "Format stmt",
+        Action::ToggleStatementComment => "Comment stmt",
+        Action::WrapStatementInCte => "Wrap CTE",
+        Action::CopyStatementSql => "Copy stmt",
         Action::ToggleColumnStats => "Column stats",
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertColumnInList => "Insert IN list",

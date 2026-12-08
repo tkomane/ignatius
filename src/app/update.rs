@@ -2060,6 +2060,102 @@ fn format_buffer(model: &mut Model) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatementTransformKind {
+    Format,
+    ToggleComment,
+    WrapInCte,
+}
+
+fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) -> Vec<Effect> {
+    let source = model.editor.text();
+    let cursor = model.editor.cursor();
+    let outcome = match kind {
+        StatementTransformKind::Format => {
+            crate::query::statement_ops::format_statement_at(source, cursor)
+        }
+        StatementTransformKind::ToggleComment => {
+            crate::query::statement_ops::toggle_statement_comment_at(source, cursor)
+        }
+        StatementTransformKind::WrapInCte => {
+            crate::query::statement_ops::wrap_statement_in_cte_at(source, cursor)
+        }
+    };
+    let edit = match outcome {
+        Ok(edit) => edit,
+        Err(err) => {
+            model.buffer_notice = Some(err.message());
+            return Vec::new();
+        }
+    };
+    if !edit.changed {
+        model.buffer_notice = Some("Statement is already formatted.".to_owned());
+        return Vec::new();
+    }
+    let replacement = edit.replacement;
+    let range = edit.range;
+    let mapped_cursor = edit.cursor;
+    edit_editor(model, |editor| editor.replace_range(range, &replacement));
+    model.editor.set_cursor(mapped_cursor);
+    model.sync_active_buffer_from_editor();
+    model.buffer_notice = Some(match kind {
+        StatementTransformKind::Format => {
+            "Formatted active SQL statement (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleComment => {
+            "Toggled line comments on active SQL statement.".to_owned()
+        }
+        StatementTransformKind::WrapInCte => {
+            "Wrapped active SQL query in WITH base CTE (not executed).".to_owned()
+        }
+    });
+    Vec::new()
+}
+
+fn begin_copy_statement_sql(model: &mut Model) -> Vec<Effect> {
+    let extracted = match crate::query::statement_ops::extract_statement_for_copy(
+        model.editor.text(),
+        model.editor.cursor(),
+    ) {
+        Ok(stmt) => stmt,
+        Err(crate::query::statement_ops::StatementOpError::TooLarge) => {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+                bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+            });
+            return Vec::new();
+        }
+        Err(err) => {
+            model.buffer_notice = Some(err.message());
+            return Vec::new();
+        }
+    };
+    if !model.clipboard_osc52 {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+        return Vec::new();
+    }
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(extracted.text) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    let bytes = payload.len();
+    let characters = payload.characters();
+    drop(payload);
+
+    model.clipboard_notice = None;
+    model.review_scroll = 0;
+    model.pending_copy_kind = crate::app::model::CopyKind::StatementSql;
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: crate::query::JobId(model.editor.revision()),
+        source_row: extracted.start_line,
+        column: extracted.end_line,
+        bytes,
+        characters,
+    });
+    Vec::new()
+}
+
 /// Help owns reading/navigation, while explicit commands reveal their target
 /// surface before using the existing handler and its safety checks.
 fn help_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -2783,6 +2879,14 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             format_buffer(model);
             Vec::new()
         }
+        Action::FormatStatement => apply_statement_transform(model, StatementTransformKind::Format),
+        Action::ToggleStatementComment => {
+            apply_statement_transform(model, StatementTransformKind::ToggleComment)
+        }
+        Action::WrapStatementInCte => {
+            apply_statement_transform(model, StatementTransformKind::WrapInCte)
+        }
+        Action::CopyStatementSql => begin_copy_statement_sql(model),
         Action::RunBuffer => {
             let sql = model.editor.text().to_owned();
             run(model, sql, None)
@@ -8360,7 +8464,9 @@ fn build_retained_copy_text(
             crate::query::copy_sql::build_markdown_table(&set.columns, &[row.as_slice()], 1)
                 .map(|(md, _, _)| md)
         }
-        crate::app::model::CopyKind::Cell | crate::app::model::CopyKind::TableMarkdown => {
+        crate::app::model::CopyKind::Cell
+        | crate::app::model::CopyKind::TableMarkdown
+        | crate::app::model::CopyKind::StatementSql => {
             unreachable!("handled before row serializer")
         }
     };
@@ -8742,46 +8848,62 @@ fn copy_payload_for_candidate(
     model: &Model,
     candidate: crate::app::model::PendingCopy,
 ) -> Option<crate::clipboard::ClipboardPayload> {
-    if model.focus != Focus::Results
-        || model.phase.is_busy()
-        || model.plan.is_visible()
-        || model.last_execution.as_ref()?.job != candidate.result_job
-    {
-        return None;
-    }
-    let set = model.visible_result().filter(|set| set.is_available())?;
     let payload = match model.pending_copy_kind {
-        crate::app::model::CopyKind::Cell => {
-            if model.selected_source_row() != Some(candidate.source_row)
-                || model.selected_column != candidate.column
-                || !model
-                    .result_grid
-                    .visible_columns(set.columns.len())
-                    .contains(&candidate.column)
+        crate::app::model::CopyKind::StatementSql => {
+            if model.editor.revision() != candidate.result_job.0 {
+                return None;
+            }
+            crate::query::statement_ops::extract_statement_for_copy(
+                model.editor.text(),
+                model.editor.cursor(),
+            )
+            .ok()?
+            .text
+        }
+        other => {
+            if model.focus != Focus::Results
+                || model.phase.is_busy()
+                || model.plan.is_visible()
+                || model.last_execution.as_ref()?.job != candidate.result_job
             {
                 return None;
             }
-            set.rows
-                .get(candidate.source_row)?
-                .get(candidate.column)?
-                .raw()?
-                .to_owned()
-        }
-        kind @ (crate::app::model::CopyKind::RowJson
-        | crate::app::model::CopyKind::RowCsv
-        | crate::app::model::CopyKind::RowMarkdown) => {
-            if model.selected_source_row() != Some(candidate.source_row) {
-                return None;
+            let set = model.visible_result().filter(|set| set.is_available())?;
+            match other {
+                crate::app::model::CopyKind::Cell => {
+                    if model.selected_source_row() != Some(candidate.source_row)
+                        || model.selected_column != candidate.column
+                        || !model
+                            .result_grid
+                            .visible_columns(set.columns.len())
+                            .contains(&candidate.column)
+                    {
+                        return None;
+                    }
+                    set.rows
+                        .get(candidate.source_row)?
+                        .get(candidate.column)?
+                        .raw()?
+                        .to_owned()
+                }
+                kind @ (crate::app::model::CopyKind::RowJson
+                | crate::app::model::CopyKind::RowCsv
+                | crate::app::model::CopyKind::RowMarkdown) => {
+                    if model.selected_source_row() != Some(candidate.source_row) {
+                        return None;
+                    }
+                    build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
+                }
+                crate::app::model::CopyKind::TableMarkdown => build_retained_copy_text(
+                    model,
+                    crate::app::model::CopyKind::TableMarkdown,
+                    set,
+                    candidate.source_row,
+                )
+                .ok()?,
+                crate::app::model::CopyKind::StatementSql => return None,
             }
-            build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
         }
-        crate::app::model::CopyKind::TableMarkdown => build_retained_copy_text(
-            model,
-            crate::app::model::CopyKind::TableMarkdown,
-            set,
-            candidate.source_row,
-        )
-        .ok()?,
     };
     if payload.len() != candidate.bytes || payload.chars().count() != candidate.characters {
         return None;
@@ -11237,6 +11359,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::StatementOutline,
             "Open the offline SQL statement outline and jump to a statement",
+        ),
+        (
+            Action::FormatStatement,
+            "Format only the active SQL statement under the cursor",
+        ),
+        (
+            Action::ToggleStatementComment,
+            "Toggle line comments across the active SQL statement",
+        ),
+        (
+            Action::WrapStatementInCte,
+            "Wrap the active SELECT or VALUES query in a CTE",
+        ),
+        (
+            Action::CopyStatementSql,
+            "Copy the active editor SQL statement via OSC 52 review",
         ),
     ] {
         if action == Action::EditPsqlArguments

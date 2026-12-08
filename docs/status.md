@@ -4,6 +4,32 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement-level editor transforms (`081`, M35) - 8 December 2026
+
+- Added pure offline transform module `src/query/statement_ops.rs` and sidecar
+  tests in `src/query/statement_ops/tests.rs` (`MAX_STATEMENT_OP_BYTES = 1 MiB`),
+  implementing `format_statement_at`, `toggle_statement_comment_at`,
+  `wrap_statement_in_cte_at` (`SELECT`/`VALUES` into `WITH base AS (...) SELECT * FROM base`,
+  preserving leading `--` comments and refusing writes/existing CTEs), and
+  `extract_statement_for_copy`.
+- Wired `Action::FormatStatement` (`format-statement`),
+  `Action::ToggleStatementComment` (`toggle-statement-comment`),
+  `Action::WrapStatementInCte` (`wrap-statement-in-cte`), and
+  `Action::CopyStatementSql` (`copy-statement-sql`, `CopyKind::StatementSql`
+  via value-free opt-in OSC 52 confirmation in `src/ui/review.rs` with editor
+  revision staleness verification) across `Action`, `ui::keymap::CONFIGURABLE`,
+  `"Editor"` offline discovery, and `src/app/update.rs`.
+- Focused checks: 4 `query::statement_ops` unit tests, 2 `app::update` reducer
+  tests, 1 `app::discovery` test, 1 `ui::review` test, and 26
+  `documentation_matches_the_build` contract tests passed.
+- Full local suite: `cargo --locked xtask verify` + `cargo --locked xtask security`
+  passed after final code edits (3,170 tests across 60 blocks passed, 0 failed,
+  0 ignored against disposable PG 18.7 over plain TCP and verified TLS;
+  `Unix socket integration` skipped locally with `IGNATIUS_TEST_PG_SOCKET_URI`
+  unset; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18, Unix socket, MSRV 1.90, Clippy, Windows/macOS/Linux,
+  `cargo-deny`, and CodeQL.
+
 ## Live session timeout and read-only controls (`080`, M34) - 8 December 2026
 
 - Added `SessionTimeoutKind`, `format_timeout_input`, and

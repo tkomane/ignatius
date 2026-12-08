@@ -491,4 +491,25 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
         assert!(compact.outer.width <= 40);
         assert!(compact.outer.height <= 8);
     }
+
+    model.editor.set_text("SELECT 'hidden_secret_sql';");
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: JobId(model.editor.revision()),
+        source_row: 1,
+        column: 3,
+        bytes: 27,
+        characters: 27,
+    });
+    model.pending_copy_kind = crate::app::model::CopyKind::StatementSql;
+    let stmt_review = view(&model, Kind::Copy, 80, 24);
+    assert!(stmt_review.ready);
+    assert_eq!(stmt_review.title, "Confirm copy statement SQL");
+    let stmt_text: String = stmt_review
+        .rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(stmt_text.contains("Statement: lines 1-3"), "{stmt_text}");
+    assert!(!stmt_text.contains("hidden_secret_sql"), "{stmt_text}");
 }

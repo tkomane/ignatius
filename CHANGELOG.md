@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level offline editor transforms (`format-statement`,
+  `toggle-statement-comment`, `wrap-statement-in-cte`, and opt-in OSC 52
+  `copy-statement-sql`) backed by `src/query/statement_ops.rs`
+  (`MAX_STATEMENT_OP_BYTES = 1 MiB`), modifying only the active statement as a
+  single undo step while preserving surrounding queries and LF/CRLF line
+  endings (`081`).
 - New: Live session timeout and read-only controls (`set-statement-timeout`,
   `set-lock-timeout`, `set-idle-in-tx-timeout`, and `toggle-read-only`) via the
   Command Palette and `[keys]`. Timeouts validate cleanly up to `24h` with

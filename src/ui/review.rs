@@ -294,6 +294,20 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     };
                     push(&mut rows, summary, Token::Text);
                 }
+                crate::app::model::CopyKind::StatementSql => {
+                    doc.title = "Confirm copy statement SQL";
+                    push(
+                        &mut rows,
+                        "Send one SQL statement from the editor through the terminal?",
+                        Token::Warning,
+                    );
+                    let span = if pending.source_row == pending.column {
+                        format!("Statement: line {}", pending.source_row)
+                    } else {
+                        format!("Statement: lines {}-{}", pending.source_row, pending.column)
+                    };
+                    push(&mut rows, span, Token::Text);
+                }
             }
             push(
                 &mut rows,
