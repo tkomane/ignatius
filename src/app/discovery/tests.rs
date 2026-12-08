@@ -778,3 +778,31 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
     }
     assert!(!action_is_available(&model, &Action::ToggleReadOnly));
 }
+
+#[test]
+fn statement_transforms_are_discoverable_offline_under_editor_group() {
+    let mut model = Model::new(100);
+    let actions = [
+        Action::FormatStatement,
+        Action::ToggleStatementComment,
+        Action::WrapStatementInCte,
+        Action::CopyStatementSql,
+    ];
+    for action in &actions {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(palette_group(action), "Editor");
+    }
+
+    model.editor.set_text("-- comment only");
+    assert!(action_is_available(&model, &Action::ToggleStatementComment));
+    assert!(!action_is_available(&model, &Action::FormatStatement));
+    assert!(!action_is_available(&model, &Action::WrapStatementInCte));
+    assert!(!action_is_available(&model, &Action::CopyStatementSql));
+
+    model.editor.set_text("SELECT 1;");
+    model.editor.set_cursor(2);
+    for action in &actions {
+        assert!(action_is_available(&model, action), "{action:?}");
+        assert!(palette_actions(&model).contains(action), "{action:?}");
+    }
+}

@@ -3620,6 +3620,8 @@ pub enum CopyKind {
     RowMarkdown,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
+    /// Active SQL statement extracted from the editor buffer.
+    StatementSql,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

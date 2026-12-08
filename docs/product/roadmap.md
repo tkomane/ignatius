@@ -153,6 +153,7 @@ below; broadening the feature list does not move a milestone forward.
 | M32 SQL Statement Outline & Quick Jump | Strictly offline, bounded Spotlight SQL statement outline with `-- @name:` labels, advisory impact badges, and zero-mutation cursor jumping | W16 (Feature 078) | `src/query/outline.rs` (`MAX_OUTLINE_BYTES = 1_048_576`, `MAX_OUTLINE_STATEMENTS = 500`), `statement-outline`, `Purpose::StatementOutline`, Spotlight SQL preview, and `40x8` list degradation |
 | M33 Result Copy Markdown/CSV & Row Insert | Offline single-row `INSERT` SQL builder plus RFC 4180 CSV and GFM Markdown row/table copy builders via opt-in OSC 52 review | W16 (Feature 079) | `src/query/copy_sql.rs` (`MAX_MARKDOWN_COPY_ROWS = 200`, `MAX_COPY_SQL_BYTES = 1 MiB`), `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown` |
 | M34 Live Session Timeout & Read-Only Controls | Interactive live `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, and autocommit `READ ONLY` / `READ WRITE` switching | W16 (Feature 080) | `SessionTimeoutKind`, `Session::set_session_timeout`, `Session::set_session_read_only`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only` (`PROD` review) |
+| M35 Statement-Level Editor Transforms | Strictly offline single-statement format, comment toggle, `WITH base` CTE wrap, and opt-in OSC 52 statement copy | W16 (Feature 081) | `src/query/statement_ops.rs` (`MAX_STATEMENT_OP_BYTES = 1 MiB`), `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql` |
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
@@ -468,6 +469,14 @@ of 2026-12-08:
   server read-back, stale-generation guards, and explicit `[PROD]` review before
   disabling read-only safety.
 
+M35 (`081-statement-editor-transforms`) is delivered in source as of 2026-12-08:
+
+- [081 Statement-Level Editor Transforms](../../specs/081-statement-editor-transforms/spec.md)
+  adds `src/query/statement_ops.rs` (`MAX_STATEMENT_OP_BYTES = 1 MiB`) and wires
+  `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, and
+  opt-in OSC 52 `copy-statement-sql` cleanly offline with single-undo edits and
+  neighbor/CRLF preservation.
+
 ```mermaid
 flowchart LR
     %% Planning dependencies, not a runtime deployment.
@@ -509,6 +518,7 @@ flowchart LR
     M31 --> M32["M32 SQL Statement Outline & Quick Jump (078)"]
     M32 --> M33["M33 Result Copy Markdown/CSV & Row Insert (079)"]
     M33 --> M34["M34 Live Session Timeout & Read-Only Controls (080)"]
+    M34 --> M35["M35 Statement-Level Editor Transforms (081)"]
 ```
 
 ## Start here

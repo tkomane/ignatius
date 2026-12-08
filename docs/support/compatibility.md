@@ -413,6 +413,13 @@ literal search/replace with zero disk I/O and zero database calls:
   advisory keyword impact tags, pre-selects the statement containing the caret,
   and jumps the editor cursor without modifying SQL text, undo history, disk
   state, or database sessions.
+- **Statement-level editor transforms**: `format-statement`,
+  `toggle-statement-comment`, and `wrap-statement-in-cte` (`SELECT`/`VALUES`
+  into `WITH base AS (...) SELECT * FROM base`) transform only the active
+  statement under the cursor within `MAX_STATEMENT_OP_BYTES` (`1 MiB`) as single
+  undoable edits while preserving neighboring SQL and LF/CRLF line endings.
+  `copy-statement-sql` routes the active statement strictly through the opt-in
+  `[clipboard] osc52 = true` value-free confirmation review.
 
 ## Prompted named parameters
 

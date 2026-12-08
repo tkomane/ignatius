@@ -227,6 +227,14 @@ pub enum Action {
     JumpToLine,
     /// Open the offline SQL statement outline and quick-jump palette.
     StatementOutline,
+    /// Format only the SQL statement under the cursor offline as one undo step.
+    FormatStatement,
+    /// Toggle `-- ` SQL comments across the active statement (or uncomment comment block).
+    ToggleStatementComment,
+    /// Wrap the active `SELECT` or `VALUES` statement in a `WITH base AS (...)` CTE.
+    WrapStatementInCte,
+    /// Copy the active editor SQL statement via opt-in value-free OSC 52 review.
+    CopyStatementSql,
     /// Show or hide the live column quick-stats summary bar in Results.
     ToggleColumnStats,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
@@ -444,6 +452,10 @@ impl Action {
             Self::MoveLineDown,
             Self::JumpToLine,
             Self::StatementOutline,
+            Self::FormatStatement,
+            Self::ToggleStatementComment,
+            Self::WrapStatementInCte,
+            Self::CopyStatementSql,
             Self::ToggleColumnStats,
             Self::InsertCellWhereClause,
             Self::InsertColumnInList,

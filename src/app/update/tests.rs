@@ -20897,3 +20897,95 @@ fn toggle_read_only_requires_autocommit_and_confirms_read_write_on_prod() {
         model.buffer_notice
     );
 }
+
+#[test]
+fn statement_transforms_keep_neighbors_untouched_and_record_single_undo_steps() {
+    let mut model = Model::new(100);
+    let initial = "SELECT 1;\nselect a,b from tbl where x=1;\nSELECT 3;";
+    model.editor.set_text(initial);
+    model.editor.set_cursor(initial.find("from tbl").unwrap());
+    model.sync_active_buffer_from_editor();
+
+    // 1. FormatStatement formats only statement 2; one Undo restores original.
+    assert!(update(&mut model, Message::Action(Action::FormatStatement)).is_empty());
+    let formatted = model.editor.text().to_owned();
+    assert!(formatted.starts_with("SELECT 1;\nselect a,"), "{formatted}");
+    assert!(
+        formatted.ends_with("where x = 1;\nSELECT 3;"),
+        "{formatted}"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), initial);
+
+    // 2. ToggleStatementComment comments and uncomments statement 2 cleanly.
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementComment)).is_empty());
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("-- select a,b from tbl where x=1;\n")
+    );
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementComment)).is_empty());
+    assert_eq!(model.editor.text(), initial);
+
+    // 3. WrapStatementInCte wraps SELECT as one undo step; non-SELECT refuses cleanly.
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInCte)).is_empty());
+    assert!(model.editor.text().contains("WITH base AS ("));
+    assert!(model.editor.text().contains("SELECT 1;\n"));
+    assert!(model.editor.text().contains(";\nSELECT 3;"));
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), initial);
+
+    model.editor.set_text("DELETE FROM tbl;");
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInCte)).is_empty());
+    assert_eq!(model.editor.text(), "DELETE FROM tbl;");
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("SELECT or VALUES"))
+    );
+}
+
+#[test]
+fn copy_statement_sql_respects_osc52_opt_in_value_free_review_and_staleness() {
+    let mut model = Model::new(100);
+    let sql = "SELECT 1;\nSELECT 'secret_token' AS tok\nFROM audit;\nSELECT 3;";
+    model.editor.set_text(sql);
+    model.editor.set_cursor(sql.find("audit").unwrap());
+    model.sync_active_buffer_from_editor();
+
+    // Off by default: refuses without opening pending_copy.
+    assert!(update(&mut model, Message::Action(Action::CopyStatementSql)).is_empty());
+    assert!(model.pending_copy.is_none());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+
+    // Opt-in enabled: stages value-free review, then confirms to emit Effect::CopyValue.
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyStatementSql)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::StatementSql
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(model.pending_copy.is_none());
+    let [Effect::CopyValue { payload }] = effects.as_slice() else {
+        panic!("expected Effect::CopyValue, got {effects:?}");
+    };
+    assert_eq!(
+        payload.clone().into_inner(),
+        "SELECT 'secret_token' AS tok\nFROM audit;"
+    );
+
+    // Stale candidate after editor edit is rejected cleanly.
+    assert!(update(&mut model, Message::Action(Action::CopyStatementSql)).is_empty());
+    assert!(model.pending_copy.is_some());
+    model.editor.insert(' ');
+    let stale = update(&mut model, Message::Action(Action::Activate));
+    assert!(stale.is_empty());
+}
