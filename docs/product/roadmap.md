@@ -152,6 +152,7 @@ below; broadening the feature list does not move a milestone forward.
 | M31 Interactive Transaction Controls & Savepoints | Explicit TUI transaction lifecycle (`BEGIN`/`COMMIT`/`ROLLBACK`) and named savepoint recovery without touching the editor draft | W16 (Feature 077) | `src/query/tx.rs` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`), `Session::execute_transaction_control`, `PROD` `COMMIT` review, `[sp: N]` header badge, and `ROLLBACK TO SAVEPOINT` `[TX FAILED]` recovery |
 | M32 SQL Statement Outline & Quick Jump | Strictly offline, bounded Spotlight SQL statement outline with `-- @name:` labels, advisory impact badges, and zero-mutation cursor jumping | W16 (Feature 078) | `src/query/outline.rs` (`MAX_OUTLINE_BYTES = 1_048_576`, `MAX_OUTLINE_STATEMENTS = 500`), `statement-outline`, `Purpose::StatementOutline`, Spotlight SQL preview, and `40x8` list degradation |
 | M33 Result Copy Markdown/CSV & Row Insert | Offline single-row `INSERT` SQL builder plus RFC 4180 CSV and GFM Markdown row/table copy builders via opt-in OSC 52 review | W16 (Feature 079) | `src/query/copy_sql.rs` (`MAX_MARKDOWN_COPY_ROWS = 200`, `MAX_COPY_SQL_BYTES = 1 MiB`), `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown` |
+| M34 Live Session Timeout & Read-Only Controls | Interactive live `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, and autocommit `READ ONLY` / `READ WRITE` switching | W16 (Feature 080) | `SessionTimeoutKind`, `Session::set_session_timeout`, `Session::set_session_read_only`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only` (`PROD` review) |
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
@@ -458,6 +459,15 @@ M33 (`079-result-copy-markdown-csv-and-row-insert`) is delivered in source as of
   `copy-table-markdown` with single-undo editor insertion and value-free opt-in
   OSC 52 confirmation prompts.
 
+M34 (`080-live-session-timeout-and-readonly-controls`) is delivered in source as
+of 2026-12-08:
+
+- [080 Live Session Timeout and Read-Only Controls](../../specs/080-live-session-timeout-and-readonly-controls/spec.md)
+  adds live `set-statement-timeout`, `set-lock-timeout`,
+  `set-idle-in-tx-timeout`, and autocommit `toggle-read-only` controls with
+  server read-back, stale-generation guards, and explicit `[PROD]` review before
+  disabling read-only safety.
+
 ```mermaid
 flowchart LR
     %% Planning dependencies, not a runtime deployment.
@@ -498,6 +508,7 @@ flowchart LR
     M30 --> M31["M31 Interactive Transaction Controls & Savepoints (077)"]
     M31 --> M32["M32 SQL Statement Outline & Quick Jump (078)"]
     M32 --> M33["M33 Result Copy Markdown/CSV & Row Insert (079)"]
+    M33 --> M34["M34 Live Session Timeout & Read-Only Controls (080)"]
 ```
 
 ## Start here

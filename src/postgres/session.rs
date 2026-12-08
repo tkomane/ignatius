@@ -695,6 +695,70 @@ impl Session {
         TxControlOutcome { transaction, error }
     }
 
+    /// Updates a live session timeout (`statement_timeout`, `lock_timeout`, or
+    /// `idle_in_transaction_session_timeout`) serialized under `user_sql_gate`
+    /// and reads back PostgreSQL's authoritative `SHOW` string.
+    pub async fn set_session_timeout(
+        &self,
+        kind: crate::connection::SessionTimeoutKind,
+        duration: Duration,
+    ) -> Result<String, Diagnostic> {
+        if duration > crate::connection::MAX_TIMEOUT_DURATION {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "timeout exceeds maximum of 24h (86400s)",
+                format!("updating session {}", kind.setting_name()),
+            ));
+        }
+        let _guard = self.user_sql_gate.lock().await;
+        let sql = kind.format_set_sql(duration);
+        self.client
+            .batch_execute(&sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?;
+        let show_sql = format!("SHOW {}", kind.setting_name());
+        let row = single_row(&self.client, &show_sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    format!("PostgreSQL did not report {}", kind.setting_name()),
+                    format!("reading updated {}", kind.setting_name()),
+                )
+            })?;
+        Ok(row.get(kind.setting_name()).unwrap_or_default().to_owned())
+    }
+
+    /// Updates `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY | READ WRITE`
+    /// under `user_sql_gate` and returns the effective read-only state observed
+    /// from `default_transaction_read_only` and `pg_is_in_recovery()`.
+    pub async fn set_session_read_only(&self, read_only: bool) -> Result<bool, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        let sql = crate::connection::format_set_read_only_sql(read_only);
+        self.client
+            .batch_execute(sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?;
+        let row = single_row(
+            &self.client,
+            "SELECT current_setting('default_transaction_read_only') AS ro, \
+             pg_is_in_recovery()::text AS in_recovery",
+        )
+        .await
+        .map_err(|err| from_query_error(&err, 0))?
+        .ok_or_else(|| {
+            Diagnostic::new(
+                DiagnosticKind::Query,
+                "PostgreSQL did not report session read-only state",
+                "reading updated default_transaction_read_only",
+            )
+        })?;
+        let ro = matches!(row.get("ro"), Some("on" | "t" | "true"));
+        let in_recovery = matches!(row.get("in_recovery"), Some("t" | "true"));
+        Ok(ro || in_recovery)
+    }
+
     /// Payload-only compatibility boundary for idle notices. Does not drain
     /// active operations or erase cumulative accounting. First-party consumers
     /// use [`Self::take_connection_notice_report`] instead.

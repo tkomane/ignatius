@@ -173,6 +173,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-markdown", Action::CopyRowAsMarkdown),
     ("copy-table-markdown", Action::CopyTableAsMarkdown),
     ("set-search-path", Action::SetSearchPath),
+    ("set-statement-timeout", Action::SetStatementTimeout),
+    ("set-lock-timeout", Action::SetLockTimeout),
+    ("set-idle-in-tx-timeout", Action::SetIdleInTxTimeout),
+    ("toggle-read-only", Action::ToggleReadOnly),
     ("begin-transaction", Action::BeginTransaction),
     ("commit-transaction", Action::CommitTransaction),
     ("rollback-transaction", Action::RollbackTransaction),
@@ -1218,6 +1222,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetSearchPath) {
         return "Set PostgreSQL session search_path";
     }
+    if matches!(action, Action::SetStatementTimeout) {
+        return "Set PostgreSQL session statement_timeout live";
+    }
+    if matches!(action, Action::SetLockTimeout) {
+        return "Set PostgreSQL session lock_timeout live";
+    }
+    if matches!(action, Action::SetIdleInTxTimeout) {
+        return "Set PostgreSQL session idle_in_transaction_session_timeout live";
+    }
+    if matches!(action, Action::ToggleReadOnly) {
+        return "Toggle PostgreSQL session read-only mode in autocommit";
+    }
     if matches!(action, Action::BeginTransaction) {
         return "Start an explicit PostgreSQL transaction (BEGIN)";
     }
@@ -1403,6 +1419,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyRowAsMarkdown => "Copy row Markdown",
         Action::CopyTableAsMarkdown => "Copy table Markdown",
         Action::SetSearchPath => "Search path",
+        Action::SetStatementTimeout => "Statement timeout",
+        Action::SetLockTimeout => "Lock timeout",
+        Action::SetIdleInTxTimeout => "Idle-tx timeout",
+        Action::ToggleReadOnly => "Read-only mode",
         Action::BeginTransaction => "Begin tx",
         Action::CommitTransaction => "Commit tx",
         Action::RollbackTransaction => "Rollback tx",

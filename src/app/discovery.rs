@@ -473,6 +473,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::OpenSetup,
         Action::OpenConnectionPicker,
         Action::SetSearchPath,
+        Action::SetStatementTimeout,
+        Action::SetLockTimeout,
+        Action::SetIdleInTxTimeout,
+        Action::ToggleReadOnly,
         Action::BeginTransaction,
         Action::CommitTransaction,
         Action::RollbackTransaction,
@@ -827,10 +831,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::QueryBench => model.connection.is_ready() && !model.editor.text().trim().is_empty(),
         Action::SchemaSnapshot => model.connection.is_ready(),
-        Action::SetSearchPath => {
+        Action::SetSearchPath
+        | Action::SetStatementTimeout
+        | Action::SetLockTimeout
+        | Action::SetIdleInTxTimeout => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
+        }
+        Action::ToggleReadOnly => {
+            model.connection.is_usable()
+                && !model.is_tx_or_query_busy()
+                && model.transaction == TransactionState::Autocommit
         }
         Action::BeginTransaction => {
             model.connection.is_usable()
@@ -1154,13 +1166,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ClusterConfig
         | Action::DataBrowser
         | Action::SchemaSnapshot => "connect to a database first".to_owned(),
-        Action::SetSearchPath => {
+        Action::SetSearchPath
+        | Action::SetStatementTimeout
+        | Action::SetLockTimeout
+        | Action::SetIdleInTxTimeout => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
                 "wait for the current operation to finish".to_owned()
             } else {
-                "run ROLLBACK before changing search_path".to_owned()
+                "run ROLLBACK before changing session settings".to_owned()
+            }
+        }
+        Action::ToggleReadOnly => {
+            if let Some(reason) = connection {
+                reason.to_owned()
+            } else if model.is_tx_or_query_busy() {
+                "wait for the current operation to finish".to_owned()
+            } else if model.transaction == TransactionState::Failed {
+                "transaction failed; run ROLLBACK first".to_owned()
+            } else {
+                "end the active transaction (COMMIT or ROLLBACK) first".to_owned()
             }
         }
         Action::BeginTransaction => {
@@ -1387,6 +1413,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::MoveBufferEnd
         | Action::MovePage(_) => "Session",
         Action::SetSearchPath
+        | Action::SetStatementTimeout
+        | Action::SetLockTimeout
+        | Action::SetIdleInTxTimeout
+        | Action::ToggleReadOnly
         | Action::BeginTransaction
         | Action::CommitTransaction
         | Action::RollbackTransaction

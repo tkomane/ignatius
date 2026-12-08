@@ -9,7 +9,8 @@ pub use passfile::Lookup as PassfileLookup;
 pub use service::ServiceFile;
 pub use target::{
     ConnectionArgs, ConnectionTarget, DEFAULT_PORT, Endpoint, EnvSnapshot, Environment, Host,
-    MAX_ENDPOINTS, MAX_SEARCH_PATH_SCHEMAS, ResolutionNote, SslMode, TargetSessionAttrs,
-    format_set_search_path_sql, format_timeout_duration, parse_connection_string,
-    parse_search_path, parse_timeout_duration, resolve,
+    MAX_ENDPOINTS, MAX_SEARCH_PATH_SCHEMAS, MAX_TIMEOUT_DURATION, ResolutionNote,
+    SessionTimeoutKind, SslMode, TargetSessionAttrs, format_set_read_only_sql,
+    format_set_search_path_sql, format_timeout_duration, format_timeout_input,
+    parse_connection_string, parse_search_path, parse_timeout_duration, resolve,
 };

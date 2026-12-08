@@ -442,6 +442,8 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                 let pending = model.pending_run.as_ref()?;
                 doc.title = if model.pending_tx_commit {
                     "Confirm commit"
+                } else if model.pending_read_only_disable {
+                    "Confirm read-write mode"
                 } else {
                     "Confirm"
                 };

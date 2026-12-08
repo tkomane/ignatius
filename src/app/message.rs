@@ -245,6 +245,14 @@ pub enum Action {
     CopyTableAsMarkdown,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
     SetSearchPath,
+    /// Open a prompt to update PostgreSQL session `statement_timeout` live.
+    SetStatementTimeout,
+    /// Open a prompt to update PostgreSQL session `lock_timeout` live.
+    SetLockTimeout,
+    /// Open a prompt to update PostgreSQL session `idle_in_transaction_session_timeout` live.
+    SetIdleInTxTimeout,
+    /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
+    ToggleReadOnly,
     /// Start an explicit PostgreSQL transaction (`BEGIN`).
     BeginTransaction,
     /// Commit the active PostgreSQL transaction (`COMMIT`).
@@ -445,6 +453,10 @@ impl Action {
             Self::CopyRowAsMarkdown,
             Self::CopyTableAsMarkdown,
             Self::SetSearchPath,
+            Self::SetStatementTimeout,
+            Self::SetLockTimeout,
+            Self::SetIdleInTxTimeout,
+            Self::ToggleReadOnly,
             Self::BeginTransaction,
             Self::CommitTransaction,
             Self::RollbackTransaction,
@@ -1087,6 +1099,26 @@ pub enum Message {
         /// Authoritative server `current_setting('search_path')`, or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// Updating `statement_timeout`, `lock_timeout`, or `idle_in_transaction_session_timeout` finished.
+    SessionTimeoutUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Which timeout setting was updated.
+        kind: crate::connection::SessionTimeoutKind,
+        /// Validated duration applied to PostgreSQL.
+        duration: std::time::Duration,
+        /// Server-reported `SHOW` value or diagnostic error.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Updating session `default_transaction_read_only` finished.
+    SessionReadOnlyUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Requested read-only state (`true` for READ ONLY, `false` for READ WRITE).
+        requested: bool,
+        /// Effective server-reported read-only state (including replicas in recovery), or diagnostic.
+        result: Box<Result<bool, Diagnostic>>,
+    },
     /// An explicit transaction or savepoint control statement finished on PostgreSQL.
     TransactionControlFinished {
         /// Connection generation that issued the request.
@@ -1524,6 +1556,22 @@ pub enum Effect {
         generation: u64,
         /// Validated schema names in order.
         schemas: Vec<String>,
+    },
+    /// Update one live PostgreSQL session timeout (`statement_timeout`, `lock_timeout`, or `idle_in_transaction_session_timeout`).
+    SetSessionTimeout {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Which timeout setting to change.
+        kind: crate::connection::SessionTimeoutKind,
+        /// Validated duration (`0` disables the timeout).
+        duration: std::time::Duration,
+    },
+    /// Update `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY | READ WRITE`.
+    SetSessionReadOnly {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Whether subsequent transactions should default to READ ONLY.
+        read_only: bool,
     },
     /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
     ExecuteTransactionControl {

@@ -73,6 +73,7 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.savepoints.clear();
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
+    model.pending_read_only_disable = false;
     model.completion.menu = None;
     model.retire_import();
     model.pending_run = None;
@@ -1691,20 +1692,82 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         "Session search_path updated to {server_path}.{tx_note}"
                     ));
                 }
-                Err(diagnostic) => {
-                    if diagnostic.kind == crate::diagnostics::DiagnosticKind::Connection
-                        && let ConnectionState::Connected(info) =
-                            std::mem::replace(&mut model.connection, ConnectionState::Disconnected)
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::SessionTimeoutUpdated {
+            generation,
+            kind,
+            duration,
+            result,
+        } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(reported) => {
+                    if let ConnectionState::Connected(info) | ConnectionState::Lost { info } =
+                        &mut model.connection
                     {
-                        model.connection = ConnectionState::Lost { info };
-                    } else if model.transaction == crate::query::result::TransactionState::Open
-                        && diagnostic.kind == crate::diagnostics::DiagnosticKind::Query
-                    {
-                        model.transaction = crate::query::result::TransactionState::Failed;
+                        match kind {
+                            crate::connection::SessionTimeoutKind::Statement => {
+                                info.statement_timeout = Some(duration);
+                            }
+                            crate::connection::SessionTimeoutKind::Lock => {
+                                info.lock_timeout = Some(duration);
+                            }
+                            crate::connection::SessionTimeoutKind::IdleInTransaction => {
+                                info.idle_in_transaction_session_timeout = Some(duration);
+                            }
+                        }
                     }
-                    model.error = Some(diagnostic);
-                    model.error_expanded = false;
+                    let formatted = crate::connection::format_timeout_duration(duration);
+                    let tx_note =
+                        if model.transaction == crate::query::result::TransactionState::Open {
+                            " (inside active transaction; ROLLBACK will revert it)"
+                        } else {
+                            ""
+                        };
+                    let detail = if reported.is_empty() {
+                        formatted
+                    } else {
+                        format!("{formatted} (server: {reported})")
+                    };
+                    model.buffer_notice = Some(format!(
+                        "Session {} set to {detail}.{tx_note}",
+                        kind.setting_name()
+                    ));
                 }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::SessionReadOnlyUpdated {
+            generation,
+            requested,
+            result,
+        } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(effective_read_only) => {
+                    if let ConnectionState::Connected(info) | ConnectionState::Lost { info } =
+                        &mut model.connection
+                    {
+                        info.read_only = effective_read_only;
+                    }
+                    model.buffer_notice = Some(if !requested && effective_read_only {
+                        "PostgreSQL kept this session read-only (server or replica enforced)."
+                            .to_owned()
+                    } else if effective_read_only {
+                        "Session switched to READ ONLY.".to_owned()
+                    } else {
+                        "Session switched to READ WRITE.".to_owned()
+                    });
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
             }
             Vec::new()
         }
@@ -2796,6 +2859,17 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::SetSearchPath => begin_set_search_path(model),
+        Action::SetStatementTimeout => {
+            begin_set_session_timeout(model, crate::connection::SessionTimeoutKind::Statement)
+        }
+        Action::SetLockTimeout => {
+            begin_set_session_timeout(model, crate::connection::SessionTimeoutKind::Lock)
+        }
+        Action::SetIdleInTxTimeout => begin_set_session_timeout(
+            model,
+            crate::connection::SessionTimeoutKind::IdleInTransaction,
+        ),
+        Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
         Action::CommitTransaction => begin_tx_action(model, Action::CommitTransaction),
         Action::RollbackTransaction => begin_tx_action(model, Action::RollbackTransaction),
@@ -7826,6 +7900,23 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }
                     }
                 }
+                crate::app::model::NamePurpose::SetSessionTimeout(kind) => {
+                    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_timeout_duration(&name) {
+                        Ok(duration) => vec![Effect::SetSessionTimeout {
+                            generation: model.connection_generation,
+                            kind,
+                            duration,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid timeout: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
                 crate::app::model::NamePurpose::CreateSavepoint
                 | crate::app::model::NamePurpose::RollbackToSavepoint
                 | crate::app::model::NamePurpose::ReleaseSavepoint => {
@@ -7878,15 +7969,24 @@ fn confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let sql = pending.sql.clone();
             let source = pending.source;
             let is_tx_commit = model.pending_tx_commit;
+            let is_read_only_disable = model.pending_read_only_disable;
             model.pending_tx_commit = false;
+            model.pending_read_only_disable = false;
             model.pending_run = None;
             if is_tx_commit {
                 return dispatch_tx_control(model, crate::query::tx::TxOperation::Commit);
+            }
+            if is_read_only_disable {
+                return vec![Effect::SetSessionReadOnly {
+                    generation: model.connection_generation,
+                    read_only: false,
+                }];
             }
             start(model, sql, source)
         }
         Action::Dismiss | Action::Cancel => {
             model.pending_tx_commit = false;
+            model.pending_read_only_disable = false;
             model.pending_run = None;
             Vec::new()
         }
@@ -10763,6 +10863,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.savepoints.clear();
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
+    model.pending_read_only_disable = false;
     model.error = None;
     model.error_expanded = false;
     clear_error_location(model);
@@ -11072,6 +11173,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetSearchPath,
             "Set the active PostgreSQL session search_path",
+        ),
+        (
+            Action::SetStatementTimeout,
+            "Set live PostgreSQL session statement_timeout",
+        ),
+        (
+            Action::SetLockTimeout,
+            "Set live PostgreSQL session lock_timeout",
+        ),
+        (
+            Action::SetIdleInTxTimeout,
+            "Set live PostgreSQL session idle_in_transaction_session_timeout",
+        ),
+        (
+            Action::ToggleReadOnly,
+            "Toggle PostgreSQL session read-only mode in autocommit",
         ),
         (
             Action::BeginTransaction,
@@ -11962,4 +12079,88 @@ fn finish_tx_control(
     };
     model.buffer_notice = Some(notice);
     Vec::new()
+}
+
+fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics::Diagnostic) {
+    if diagnostic.kind == crate::diagnostics::DiagnosticKind::Connection
+        && let ConnectionState::Connected(info) =
+            std::mem::replace(&mut model.connection, ConnectionState::Disconnected)
+    {
+        model.connection = ConnectionState::Lost { info };
+    } else if model.transaction == crate::query::result::TransactionState::Open
+        && diagnostic.kind == crate::diagnostics::DiagnosticKind::Query
+    {
+        model.transaction = crate::query::result::TransactionState::Failed;
+    }
+    model.error = Some(diagnostic);
+    model.error_expanded = false;
+}
+
+fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool) -> Option<String> {
+    if !model.connection.is_usable() {
+        return Some(format!("Connect to PostgreSQL before updating {subject}."));
+    }
+    if model.is_tx_or_query_busy() {
+        return Some(format!(
+            "Wait for the active operation to finish before updating {subject}."
+        ));
+    }
+    if model.transaction == crate::query::result::TransactionState::Failed {
+        return Some(format!(
+            "Run ROLLBACK in the failed transaction before updating {subject}."
+        ));
+    }
+    if require_autocommit && model.transaction != crate::query::result::TransactionState::Autocommit
+    {
+        return Some(format!(
+            "End the active transaction (COMMIT or ROLLBACK) before updating {subject}."
+        ));
+    }
+    None
+}
+
+fn begin_set_session_timeout(
+    model: &mut Model,
+    kind: crate::connection::SessionTimeoutKind,
+) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    let current = model.connection.info().and_then(|info| match kind {
+        crate::connection::SessionTimeoutKind::Statement => info.statement_timeout,
+        crate::connection::SessionTimeoutKind::Lock => info.lock_timeout,
+        crate::connection::SessionTimeoutKind::IdleInTransaction => {
+            info.idle_in_transaction_session_timeout
+        }
+    });
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_session_timeout(
+        kind, current,
+    ));
+    Vec::new()
+}
+
+fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session read-only mode", true) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    let currently_read_only = model.connection.info().is_some_and(|info| info.read_only);
+    let next_read_only = !currently_read_only;
+    if !next_read_only && model.environment().is_production() {
+        model.review_scroll = 0;
+        model.pending_read_only_disable = true;
+        model.pending_run = Some(crate::app::model::PendingRun {
+            sql: crate::connection::format_set_read_only_sql(false).to_owned(),
+            impact: crate::query::Impact::Write,
+            typed: String::new(),
+            required: String::new(),
+            source: None,
+        });
+        return Vec::new();
+    }
+    vec![Effect::SetSessionReadOnly {
+        generation: model.connection_generation,
+        read_only: next_read_only,
+    }]
 }

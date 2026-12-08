@@ -2886,6 +2886,8 @@ pub enum NamePurpose {
     JumpToLine,
     /// Updating the active PostgreSQL session `search_path`.
     SetSearchPath,
+    /// Updating one live PostgreSQL session timeout setting.
+    SetSessionTimeout(crate::connection::SessionTimeoutKind),
     /// Defining a named savepoint inside an active transaction.
     CreateSavepoint,
     /// Rolling back to a named savepoint inside an active or failed transaction.
@@ -3269,6 +3271,33 @@ impl NamePrompt {
             purpose: NamePurpose::SetSearchPath,
             note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; reverts on ROLLBACK if inside a transaction."
                 .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for updating a live PostgreSQL session timeout setting.
+    #[must_use]
+    pub fn for_session_timeout(
+        kind: crate::connection::SessionTimeoutKind,
+        current: Option<Duration>,
+    ) -> Self {
+        let suggested = crate::connection::format_timeout_input(current);
+        let setting = kind.setting_name();
+        Self {
+            typed: suggested,
+            caret: None,
+            subject: format!(
+                "Set session {setting} (currently {})",
+                current.map_or_else(
+                    || "server default".to_owned(),
+                    crate::connection::format_timeout_duration,
+                )
+            ),
+            purpose: NamePurpose::SetSessionTimeout(kind),
+            note: format!(
+                "Use 0 to disable, integer seconds, or ms/s/m/h up to 24h; sent as SET {setting} = <ms>."
+            ),
             export_format: None,
             prepare_picker: None,
         }
@@ -4498,6 +4527,8 @@ pub struct Model {
     pub tx_control_in_flight: Option<crate::query::tx::TxOperation>,
     /// True when `pending_run` holds an explicit `COMMIT` confirmation on PROD.
     pub pending_tx_commit: bool,
+    /// True when `pending_run` holds an explicit `READ WRITE` confirmation on PROD.
+    pub pending_read_only_disable: bool,
     /// Animation frame, advanced by each tick.
     ///
     /// Nothing derives meaning from it; it only chooses which frame of an
