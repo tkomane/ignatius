@@ -79,6 +79,7 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         }
         NamePurpose::JumpToLine => "Line: ",
         NamePurpose::SetSearchPath => "Schemas: ",
+        NamePurpose::SetSessionTimeout(_) => "Timeout: ",
         NamePurpose::CreateSavepoint
         | NamePurpose::RollbackToSavepoint
         | NamePurpose::ReleaseSavepoint => "Savepoint: ",
@@ -156,6 +157,13 @@ pub(crate) fn render_name_prompt(
         NamePurpose::RenameBuffer => ("Rename buffer", "Apply"),
         NamePurpose::JumpToLine => ("Jump to line", "Jump"),
         NamePurpose::SetSearchPath => ("Set search_path", "Apply"),
+        NamePurpose::SetSessionTimeout(kind) => match kind {
+            crate::connection::SessionTimeoutKind::Statement => ("Set statement_timeout", "Apply"),
+            crate::connection::SessionTimeoutKind::Lock => ("Set lock_timeout", "Apply"),
+            crate::connection::SessionTimeoutKind::IdleInTransaction => {
+                ("Set idle_in_transaction_session_timeout", "Apply")
+            }
+        },
         NamePurpose::CreateSavepoint => ("Create savepoint", "Create"),
         NamePurpose::RollbackToSavepoint => ("Rollback to savepoint", "Rollback"),
         NamePurpose::ReleaseSavepoint => ("Release savepoint", "Release"),

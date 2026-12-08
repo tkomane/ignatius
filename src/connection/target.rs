@@ -632,6 +632,56 @@ pub fn format_timeout_duration(d: Duration) -> String {
     }
 }
 
+/// Interactive PostgreSQL session timeout setting adjustable mid-session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionTimeoutKind {
+    /// Per-statement execution timeout (`statement_timeout`).
+    Statement,
+    /// Per-lock acquisition wait limit (`lock_timeout`).
+    Lock,
+    /// Idle-in-transaction abort timeout (`idle_in_transaction_session_timeout`).
+    IdleInTransaction,
+}
+
+impl SessionTimeoutKind {
+    /// PostgreSQL GUC setting name.
+    #[must_use]
+    pub const fn setting_name(self) -> &'static str {
+        match self {
+            Self::Statement => "statement_timeout",
+            Self::Lock => "lock_timeout",
+            Self::IdleInTransaction => "idle_in_transaction_session_timeout",
+        }
+    }
+
+    /// Formats a bounded `SET <setting> = <ms>` SQL statement after capping at
+    /// [`MAX_TIMEOUT_DURATION`].
+    #[must_use]
+    pub fn format_set_sql(self, duration: Duration) -> String {
+        let clamped_ms = duration.as_millis().min(MAX_TIMEOUT_DURATION.as_millis());
+        format!("SET {} = {clamped_ms}", self.setting_name())
+    }
+}
+
+/// Formats an optional duration for editable prompt prefill (`0` when unset or zero).
+#[must_use]
+pub fn format_timeout_input(duration: Option<Duration>) -> String {
+    match duration {
+        Some(d) if !d.is_zero() => format_timeout_duration(d),
+        _ => "0".to_owned(),
+    }
+}
+
+/// Formats `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY | READ WRITE`.
+#[must_use]
+pub const fn format_set_read_only_sql(read_only: bool) -> &'static str {
+    if read_only {
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"
+    } else {
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE"
+    }
+}
+
 impl ConnectionTarget {
     /// The same target with a password the user has just supplied.
     #[must_use]

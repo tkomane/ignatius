@@ -20745,3 +20745,155 @@ fn statement_outline_reports_notices_for_empty_and_oversized_buffers() {
         huge.buffer_notice
     );
 }
+
+#[test]
+fn live_session_timeouts_validate_emit_effects_and_ignore_stale_generations() {
+    use crate::connection::SessionTimeoutKind;
+
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    model.sync_active_buffer_from_editor();
+    model.connection_generation = 4;
+
+    // 1. Open SetStatementTimeout prompt prefilled with "0" when unset.
+    assert!(update(&mut model, Message::Action(Action::SetStatementTimeout)).is_empty());
+    let prompt = model.name_prompt.as_ref().expect("timeout prompt");
+    assert_eq!(
+        prompt.purpose,
+        crate::app::model::NamePurpose::SetSessionTimeout(SessionTimeoutKind::Statement)
+    );
+    assert_eq!(prompt.typed, "0");
+
+    // 2. Replace prefilled text with invalid value -> sets notice without effects.
+    assert!(update(&mut model, Message::Action(Action::Backspace)).is_empty());
+    for ch in "bad!".chars() {
+        assert!(update(&mut model, Message::Action(Action::Insert(ch))).is_empty());
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|msg| msg.contains("Invalid timeout")),
+        "{:?}",
+        model.buffer_notice
+    );
+
+    // 3. Re-open SetLockTimeout, type "15s", submit -> emits Effect::SetSessionTimeout.
+    assert!(update(&mut model, Message::Action(Action::SetLockTimeout)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::Backspace)).is_empty());
+    for ch in "15s".chars() {
+        assert!(update(&mut model, Message::Action(Action::Insert(ch))).is_empty());
+    }
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        effects,
+        vec![Effect::SetSessionTimeout {
+            generation: 4,
+            kind: SessionTimeoutKind::Lock,
+            duration: Duration::from_secs(15),
+        }]
+    );
+
+    // 4. Stale generation is ignored cleanly; matching generation updates SessionInfo.
+    update(
+        &mut model,
+        Message::SessionTimeoutUpdated {
+            generation: 3,
+            kind: SessionTimeoutKind::Lock,
+            duration: Duration::from_secs(99),
+            result: Box::new(Ok("99s".to_owned())),
+        },
+    );
+    assert_eq!(model.connection.info().unwrap().lock_timeout, None);
+
+    update(
+        &mut model,
+        Message::SessionTimeoutUpdated {
+            generation: 4,
+            kind: SessionTimeoutKind::Lock,
+            duration: Duration::from_secs(15),
+            result: Box::new(Ok("15s".to_owned())),
+        },
+    );
+    assert_eq!(
+        model.connection.info().unwrap().lock_timeout,
+        Some(Duration::from_secs(15))
+    );
+    assert_eq!(model.editor.text(), "SELECT 1;");
+}
+
+#[test]
+fn toggle_read_only_requires_autocommit_and_confirms_read_write_on_prod() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.connection_generation = 7;
+
+    // 1. Inside an open transaction, ToggleReadOnly refuses cleanly without effects.
+    model.transaction = TransactionState::Open;
+    assert!(update(&mut model, Message::Action(Action::ToggleReadOnly)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("COMMIT or ROLLBACK")),
+        "{:?}",
+        model.buffer_notice
+    );
+
+    // 2. Non-PROD Autocommit enables read-only immediately.
+    model.transaction = TransactionState::Autocommit;
+    let enable = update(&mut model, Message::Action(Action::ToggleReadOnly));
+    assert_eq!(
+        enable,
+        vec![Effect::SetSessionReadOnly {
+            generation: 7,
+            read_only: true,
+        }]
+    );
+
+    // 3. Disabling read-only on PROD requires explicit confirmation review.
+    let mut info = session();
+    info.environment = Environment::Production;
+    info.read_only = true;
+    model.connection = ConnectionState::Connected(info);
+    assert!(update(&mut model, Message::Action(Action::ToggleReadOnly)).is_empty());
+    assert!(model.pending_read_only_disable);
+    assert!(model.pending_run.is_some());
+
+    // Cancelling keeps read_only = true.
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    assert!(!model.pending_read_only_disable);
+    assert!(model.pending_run.is_none());
+
+    // Re-opening and confirming emits Effect::SetSessionReadOnly { read_only: false }.
+    assert!(update(&mut model, Message::Action(Action::ToggleReadOnly)).is_empty());
+    let confirm = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        confirm,
+        vec![Effect::SetSessionReadOnly {
+            generation: 7,
+            read_only: false,
+        }]
+    );
+
+    // Server/replica refusal keeps effective read_only = true and reports honestly.
+    update(
+        &mut model,
+        Message::SessionReadOnlyUpdated {
+            generation: 7,
+            requested: false,
+            result: Box::new(Ok(true)),
+        },
+    );
+    assert!(model.connection.info().unwrap().read_only);
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("server or replica enforced")),
+        "{:?}",
+        model.buffer_notice
+    );
+}

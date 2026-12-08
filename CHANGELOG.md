@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live session timeout and read-only controls (`set-statement-timeout`,
+  `set-lock-timeout`, `set-idle-in-tx-timeout`, and `toggle-read-only`) via the
+  Command Palette and `[keys]`. Timeouts validate cleanly up to `24h` with
+  authoritative `SHOW` read-back, while `toggle-read-only` updates session
+  characteristics in `Autocommit` (requiring explicit confirmation before
+  switching off read-only mode on `[PROD]`, and preserving server/replica
+  read-only enforcement) (`080`).
 - New: Offline single-row `INSERT` SQL builder (`insert-row-sql`) plus RFC 4180
   CSV and GFM Markdown row/table copy builders (`copy-row-csv`,
   `copy-row-markdown`, and `copy-table-markdown`, capped at

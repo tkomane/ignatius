@@ -6426,3 +6426,69 @@ fn interactive_transaction_controls_and_savepoint_recovery_work_against_live_pos
         vec![vec![Cell::Text("1".into())]]
     );
 }
+
+#[test]
+fn interactive_session_timeout_and_readonly_controls_work_against_live_postgresql() {
+    use ignatius::connection::SessionTimeoutKind;
+    use ignatius::query::tx::TxOperation;
+    use std::time::Duration;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Update and reset all three session timeout settings live with SHOW read-back.
+    for (kind, dur) in [
+        (SessionTimeoutKind::Statement, Duration::from_millis(2500)),
+        (SessionTimeoutKind::Lock, Duration::from_secs(4)),
+        (
+            SessionTimeoutKind::IdleInTransaction,
+            Duration::from_secs(10),
+        ),
+    ] {
+        let reported = fx
+            .block_on(fx.session.set_session_timeout(kind, dur))
+            .expect("set timeout");
+        assert!(!reported.is_empty(), "{kind:?}");
+        let reset = fx
+            .block_on(fx.session.set_session_timeout(kind, Duration::ZERO))
+            .expect("reset timeout");
+        assert_eq!(reset, "0", "{kind:?}");
+    }
+
+    // 2. Enable session read-only mode, verify permanent writes fail, then restore read-write.
+    let ro = fx
+        .block_on(fx.session.set_session_read_only(true))
+        .expect("enable read-only");
+    assert!(ro);
+
+    let blocked = fx.block_on(fx.session.execute(
+        "CREATE TABLE session_ro_probe (id INT)",
+        100,
+        JobId(1),
+    ));
+    assert_eq!(blocked.status, ExecutionStatus::Failed);
+
+    let rw = fx
+        .block_on(fx.session.set_session_read_only(false))
+        .expect("disable read-only");
+    assert!(!rw);
+
+    let begin = fx.block_on(fx.session.execute_transaction_control(&TxOperation::Begin));
+    assert_eq!(begin.error, None);
+    let created = fx.block_on(fx.session.execute(
+        "CREATE TABLE session_ro_probe (id INT)",
+        100,
+        JobId(2),
+    ));
+    assert_eq!(
+        created.status,
+        ExecutionStatus::Succeeded,
+        "{:?}",
+        created.error
+    );
+    let rollback = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::Rollback),
+    );
+    assert_eq!(rollback.error, None);
+}

@@ -1574,6 +1574,32 @@ async fn event_loop(
                         schemas,
                     );
                 }
+                Effect::SetSessionTimeout {
+                    generation,
+                    kind,
+                    duration,
+                } => {
+                    spawn_set_session_timeout(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        kind,
+                        duration,
+                    );
+                }
+                Effect::SetSessionReadOnly {
+                    generation,
+                    read_only,
+                } => {
+                    spawn_set_session_read_only(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        read_only,
+                    );
+                }
                 Effect::ExecuteTransactionControl {
                     generation,
                     operation,
@@ -4080,6 +4106,68 @@ fn spawn_set_search_path(
             request_generation,
             Message::SearchPathUpdated {
                 generation: request_generation,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_session_timeout(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    kind: crate::connection::SessionTimeoutKind,
+    duration: Duration,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_session_timeout(kind, duration).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::SessionTimeoutUpdated {
+                generation: request_generation,
+                kind,
+                duration,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_session_read_only(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    read_only: bool,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_session_read_only(read_only).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::SessionReadOnlyUpdated {
+                generation: request_generation,
+                requested: read_only,
                 result: Box::new(result),
             },
         ));

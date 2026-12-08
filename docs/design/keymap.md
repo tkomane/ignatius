@@ -772,7 +772,11 @@ Also in `Session`, `begin-transaction`, `commit-transaction`,
 `RELEASE SAVEPOINT`) without modifying the SQL editor buffer or retained results.
 `commit-transaction` requires explicit review on `[PROD]` connections, while
 `rollback-transaction` and `rollback-to-savepoint` stay directly available to
-recover `[TX FAILED]` sessions.
+recover `[TX FAILED]` sessions. `set-statement-timeout`, `set-lock-timeout`, and
+`set-idle-in-tx-timeout` update live session timeouts (`0..=24h`) with `SHOW`
+read-back whenever not busy or failed, while `toggle-read-only` switches session
+`READ ONLY` / `READ WRITE` in `Autocommit` (requiring explicit review before
+disabling read-only on `[PROD]`).
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -956,7 +960,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `statement-outline`,
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
-`set-search-path`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
+`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-column-list`.

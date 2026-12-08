@@ -742,3 +742,39 @@ fn row_insert_and_retained_copy_actions_track_results_focus() {
         assert!(palette_actions(&model).contains(action), "{action:?}");
     }
 }
+
+#[test]
+fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
+    let mut model = Model::new(100);
+    let timeouts = [
+        Action::SetStatementTimeout,
+        Action::SetLockTimeout,
+        Action::SetIdleInTxTimeout,
+    ];
+    for action in &timeouts {
+        assert!(!action_is_available(&model, action));
+        assert_eq!(palette_group(action), "Session");
+    }
+    assert!(!action_is_available(&model, &Action::ToggleReadOnly));
+    assert_eq!(palette_group(&Action::ToggleReadOnly), "Session");
+
+    connected(&mut model);
+    for action in &timeouts {
+        assert!(action_is_available(&model, action), "{action:?}");
+    }
+    assert!(action_is_available(&model, &Action::ToggleReadOnly));
+
+    // In Open transaction: timeouts remain available, ToggleReadOnly does not.
+    model.transaction = TransactionState::Open;
+    for action in &timeouts {
+        assert!(action_is_available(&model, action), "{action:?}");
+    }
+    assert!(!action_is_available(&model, &Action::ToggleReadOnly));
+
+    // In Failed transaction: all four require ROLLBACK first.
+    model.transaction = TransactionState::Failed;
+    for action in &timeouts {
+        assert!(!action_is_available(&model, action), "{action:?}");
+    }
+    assert!(!action_is_available(&model, &Action::ToggleReadOnly));
+}

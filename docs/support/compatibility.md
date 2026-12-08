@@ -213,7 +213,13 @@ succeeds. The active session and any object-tree connection bind to the actual
 connected endpoint; total failure reports every attempted endpoint and its
 redacted reason. Active `statement_timeout`, `lock_timeout`, and
 `idle_in_transaction_session_timeout` bounds also surface in the connection
-picker, **Connection and auth details**, and `ignatius doctor`.
+picker, **Connection and auth details**, and `ignatius doctor`. Inside the TUI,
+`set-statement-timeout`, `set-lock-timeout`, and `set-idle-in-tx-timeout` update
+the live session timeout (`0..=24h`) with `SHOW` read-back whenever not busy or
+in a failed transaction, and `toggle-read-only` switches session `READ ONLY` /
+`READ WRITE` in `Autocommit` (requiring explicit confirmation before switching
+off read-only on `[PROD]`, and reporting server/replica read-only enforcement
+honestly via `pg_is_in_recovery()`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

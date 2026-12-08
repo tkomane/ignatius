@@ -1284,3 +1284,44 @@ fn search_path_parser_quotes_safely_and_enforces_bounds() {
     );
     assert!(from_uri.for_object_tree().search_path.is_none());
 }
+
+#[test]
+fn live_session_timeout_and_readonly_sql_helpers_stay_bounded_and_round_trip() {
+    assert_eq!(
+        SessionTimeoutKind::Statement.format_set_sql(Duration::from_millis(500)),
+        "SET statement_timeout = 500"
+    );
+    assert_eq!(
+        SessionTimeoutKind::Lock.format_set_sql(Duration::from_secs(5)),
+        "SET lock_timeout = 5000"
+    );
+    assert_eq!(
+        SessionTimeoutKind::IdleInTransaction.format_set_sql(Duration::ZERO),
+        "SET idle_in_transaction_session_timeout = 0"
+    );
+    assert_eq!(
+        SessionTimeoutKind::Statement.format_set_sql(Duration::from_secs(100_000)),
+        "SET statement_timeout = 86400000"
+    );
+
+    assert_eq!(format_timeout_input(None), "0");
+    assert_eq!(format_timeout_input(Some(Duration::ZERO)), "0");
+    for d in [
+        Duration::from_millis(250),
+        Duration::from_secs(30),
+        Duration::from_secs(300),
+        Duration::from_secs(3_600),
+    ] {
+        let text = format_timeout_input(Some(d));
+        assert_eq!(parse_timeout_duration(&text), Ok(d));
+    }
+
+    assert_eq!(
+        format_set_read_only_sql(true),
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"
+    );
+    assert_eq!(
+        format_set_read_only_sql(false),
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE"
+    );
+}

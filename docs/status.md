@@ -4,6 +4,32 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session timeout and read-only controls (`080`, M34) - 8 December 2026
+
+- Added `SessionTimeoutKind`, `format_timeout_input`, and
+  `format_set_read_only_sql` in `src/connection/target.rs` (re-exported from
+  `src/connection/mod.rs`) plus `Session::set_session_timeout` and
+  `Session::set_session_read_only` in `src/postgres/session.rs` serialized under
+  `user_sql_gate` with `SHOW` and `pg_is_in_recovery()` read-back.
+- Wired `Action::SetStatementTimeout` (`set-statement-timeout`),
+  `Action::SetLockTimeout` (`set-lock-timeout`), `Action::SetIdleInTxTimeout`
+  (`set-idle-in-tx-timeout`), and `Action::ToggleReadOnly` (`toggle-read-only`)
+  across `Action`/`Effect`/`Message`, `NamePurpose::SetSessionTimeout`,
+  `pending_read_only_disable` `[PROD]` confirmation review (`src/ui/review.rs`),
+  `CONFIGURABLE` (`docs/design/keymap.md`), `"Session"` discovery
+  (autocommit-gated `toggle-read-only`), and `src/cli/interactive.rs`.
+- Focused checks: 1 `connection::target` unit test, 2 `app::update` reducer
+  tests, 1 `app::discovery` test, 1 live PostgreSQL 18.7 integration test
+  (`interactive_session_timeout_and_readonly_controls_work_against_live_postgresql`),
+  and 26 `documentation_matches_the_build` contract tests passed.
+- Full local suite: `cargo --locked xtask verify` + `cargo --locked xtask security`
+  passed after final code edits (3,163 tests across 60 blocks passed, 0 failed,
+  0 ignored against disposable PG 18.7 over plain TCP and verified TLS;
+  `Unix socket integration` skipped locally with `IGNATIUS_TEST_PG_SOCKET_URI`
+  unset; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18, Unix socket, MSRV 1.90, Clippy, Windows/macOS/Linux,
+  `cargo-deny`, and CodeQL.
+
 ## Result copy Markdown/CSV and row insert SQL (`079`, M33) - 8 December 2026
 
 - Extended `src/query/copy_sql.rs` and `src/query/copy_sql/tests.rs` with
