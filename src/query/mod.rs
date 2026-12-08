@@ -12,6 +12,7 @@ pub mod format;
 pub mod highlight;
 pub mod identifiers;
 pub mod object_sql;
+pub mod outline;
 pub mod parameters;
 pub mod plan;
 pub mod result;

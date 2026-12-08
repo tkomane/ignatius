@@ -52,6 +52,8 @@ pub enum PaletteCommand {
     ChooseExportFormat(ExportFormat),
     /// Insert text at the cursor, for example a qualified object name.
     Insert(String),
+    /// Move the active editor caret to a byte offset without changing text.
+    JumpToOffset(usize),
     /// Open a saved query by name.
     Open(String),
     /// Review a selected saved query's removal.
@@ -256,6 +258,8 @@ pub struct Palette {
     saved_queries: Vec<crate::queries::SavedQuery>,
     /// Rich local history metadata when opened from `Action::OpenHistory`.
     history_entries: Vec<crate::history::Entry>,
+    /// Pre-formatted SQL previews indexed alongside outline entries.
+    outline_previews: Vec<Vec<String>>,
 }
 
 /// What a palette is searching.
@@ -290,6 +294,8 @@ pub enum Purpose {
     Connections,
     /// File shapes for the retained interactive result.
     ExportFormats,
+    /// Offline SQL statements extracted from the active editor draft.
+    StatementOutline,
 }
 
 impl Purpose {
@@ -313,6 +319,9 @@ impl Purpose {
             Self::ResultColumns => " Result columns  Enter toggles, Esc to cancel ",
             Self::Connections => " Connection picker  Enter to connect, Esc to cancel ",
             Self::ExportFormats => " Export format  Enter to choose, Esc to cancel ",
+            Self::StatementOutline => {
+                " Statement outline  Enter jumps to statement, Esc to cancel "
+            }
         }
     }
 
@@ -336,6 +345,7 @@ impl Purpose {
                 " No named connections are configured. The default route remains available."
             }
             Self::ExportFormats => " No export formats are available.",
+            Self::StatementOutline => " No statement matches that.",
         }
     }
 
@@ -373,6 +383,9 @@ impl Purpose {
             ),
             Self::ExportFormats => Some(
                 "This writes retained rows only. Choose a shape before naming the destination; the file extension does not choose for you.",
+            ),
+            Self::StatementOutline => Some(
+                "Advisory keyword impact only. Selecting a statement moves the caret without running or editing SQL.",
             ),
         }
     }
@@ -417,6 +430,7 @@ impl Palette {
             psql_scratch_target: None,
             saved_queries: Vec::new(),
             history_entries: Vec::new(),
+            outline_previews: Vec::new(),
         }
     }
 
@@ -435,6 +449,83 @@ impl Palette {
     pub fn over_history(entries: Vec<PaletteEntry>) -> Self {
         Self {
             purpose: Purpose::History,
+            ..Self::new(entries)
+        }
+    }
+
+    /// Opens an offline statement outline over extracted [`StatementOutline`](crate::query::outline::StatementOutline) items.
+    #[must_use]
+    pub fn from_statement_outline(
+        outline: &crate::query::outline::StatementOutline,
+        selected: Option<usize>,
+    ) -> Self {
+        let mut entries = Vec::with_capacity(outline.items.len());
+        let mut outline_previews = Vec::with_capacity(outline.items.len());
+
+        for item in &outline.items {
+            let line_span = if item.start_line == item.end_line {
+                format!("L{}", item.start_line)
+            } else {
+                format!("L{}-{}", item.start_line, item.end_line)
+            };
+            let impact_badge = match item.impact {
+                crate::query::classify::Impact::Read => "READ",
+                crate::query::classify::Impact::Write => "WRITE",
+                crate::query::classify::Impact::Structural => "DDL",
+                crate::query::classify::Impact::Destructive => "DESTRUCTIVE",
+            };
+            let (label, detail) = if let Some(name) = &item.name {
+                (
+                    format!("{}. {name}", item.index),
+                    format!("{line_span}  {impact_badge}  {}", item.summary),
+                )
+            } else {
+                (
+                    format!("{}. {}", item.index, item.summary),
+                    format!("{line_span}  {impact_badge}"),
+                )
+            };
+
+            let mut preview = Vec::with_capacity(item.preview_lines.len() + 5);
+            if let Some(name) = &item.name {
+                preview.push(format!("Name: {}", sanitize_for_display(name)));
+            }
+            preview.push(format!("Statement: #{} ({line_span})", item.index));
+            preview.push(format!("Impact: {} (advisory)", item.impact.label()));
+            preview.push(format!("Bytes: {}..{}", item.start_offset, item.end_offset));
+            preview.push("SQL:".to_owned());
+            for line in &item.preview_lines {
+                preview.push(format!("  {line}"));
+            }
+
+            outline_previews.push(preview);
+            entries.push(PaletteEntry {
+                label,
+                detail,
+                group: "Outline",
+                command: PaletteCommand::JumpToOffset(item.start_offset),
+            });
+        }
+
+        let count = entries.len();
+        let context_note = if outline.truncated {
+            format!(
+                "Showing first {count} of {} statements. Jumps move the caret without editing SQL.",
+                outline.total_statements
+            )
+        } else {
+            format!(
+                "{count} statement{} in active buffer. Jumps move the caret without editing SQL.",
+                if count == 1 { "" } else { "s" }
+            )
+        };
+        let initial_selected = selected.unwrap_or(0).min(count.saturating_sub(1));
+
+        Self {
+            purpose: Purpose::StatementOutline,
+            selected: initial_selected,
+            context_note: Some(context_note),
+            outline_previews,
             ..Self::new(entries)
         }
     }
@@ -893,6 +984,7 @@ impl Palette {
             | Purpose::Dependencies => true,
             Purpose::ConfirmSavedRemoval => !self.only_keeps_saved_query(),
             Purpose::History => !self.history_entries.is_empty(),
+            Purpose::StatementOutline => !self.outline_previews.is_empty(),
             Purpose::GoTo => self
                 .entries
                 .iter()
@@ -921,6 +1013,11 @@ impl Palette {
             && let Some(hist) = self.history_entries.get(orig_idx)
         {
             return Some(history_entry_preview_lines(hist));
+        }
+        if self.purpose == Purpose::StatementOutline
+            && let Some(preview) = self.outline_previews.get(orig_idx)
+        {
+            return Some(preview.clone());
         }
         let entry = self.entries.get(orig_idx)?;
         if self.purpose.lists_saved_queries()

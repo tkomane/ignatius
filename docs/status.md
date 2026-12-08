@@ -4,6 +4,33 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## SQL statement outline and quick jump (`078`, M32) - 8 December 2026
+
+- Added pure offline outline extractor `src/query/outline.rs` and sidecar unit
+  tests in `src/query/outline/tests.rs` (`MAX_OUTLINE_BYTES = 1_048_576`,
+  `MAX_OUTLINE_STATEMENTS = 500`, `MAX_OUTLINE_PREVIEW_LINES = 24`,
+  `MAX_OUTLINE_PREVIEW_BYTES = 2048`), reusing `query::statements::split` and
+  `query::classify::classify` to extract numbered statements, `-- @name:`
+  comment labels, 1-based line ranges, advisory keyword impact tags, and
+  caret-nearest pre-selection (`active_item_index`) with zero database or disk
+  side effects.
+- Wired `Action::StatementOutline` (`statement-outline` in
+  `ui::keymap::CONFIGURABLE` and `docs/design/keymap.md`),
+  `Purpose::StatementOutline`, `PaletteCommand::JumpToOffset(usize)`,
+  `Palette::from_statement_outline` with Spotlight SQL preview at `120x32` and
+  clean `40x8` / ASCII / `NO_COLOR` list degradation, `"Editor"` offline
+  discovery availability, and zero-mutation caret jumps in `src/app/update.rs`.
+- Focused checks: 11 M32 tests (6 `query::outline`, 2 `app::update`,
+  1 `app::discovery`, 1 `app::palette`, 1 `ui::widgets::palette`) and 26
+  `documentation_matches_the_build` contract tests passed.
+- Full local suite: `cargo --locked xtask verify` (3,151 tests across 60 blocks
+  passed, 0 failed, 0 ignored against disposable PG 18.7 over plain TCP and
+  verified TLS; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security`
+  (7/7 executed gates passed; `cargo-deny` skipped locally as not on `PATH`).
+  Hosted CI covers PostgreSQL 14-18, Unix socket, MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
 ## Interactive transaction controls and savepoints (`077`, M31) - 8 December 2026
 
 - Added `src/query/tx.rs` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`,

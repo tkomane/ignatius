@@ -720,7 +720,12 @@ adjacent line. Line moves preserve the original LF and CRLF separators.
 Each edit is one undo step (`Ctrl+Z`). `Ctrl+L` (`jump-to-line`)
 opens a single-line prompt (`Jump to line`) that moves the caret to the first
 non-whitespace character of the target line (clamping `1..=line_count`) without
-modifying buffer text, undo history, disk state, or database state.
+modifying buffer text, undo history, disk state, or database state. From the
+Command Palette (or a configured `[keys]` binding), `statement-outline` opens an
+offline searchable outline of up to 500 non-empty SQL statements (buffers up to
+1 MiB), showing `-- @name:` labels, line ranges, advisory impact badges, and a
+Spotlight SQL preview, jumping the caret directly without modifying the draft
+or touching the database.
 
 When Results has focus, `Ctrl+K g` opens the same searchable palette over the
 current retained result. It lists local sorting, visible-column selection,
@@ -941,7 +946,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `index-advisor`, `wal-observability`, `connection-pool`, `data-masking`, `data-sync`, `synthetic-seed`, `new-buffer`, `close-buffer`, `next-buffer`, `prev-buffer`, `split-buffer`, `pin-buffer`, `rename-buffer`, `snippet-library`, `restore-session`, `discard-recovery`, `lint-sql`, `logical-replication`, `cluster-config`, `stop-watch`, `data-browser`, `plan-diff`, `result-analytics`, `query-bench`, `schema-snapshot`, `sql-runbook`, `toggle-expanded-row`, `toggle-inspector`, `undo`, `redo`, `delete-forward`,
 `delete-word-left`, `move-line-start`, `move-line-end`, `move-buffer-start`,
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
-`toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`,
+`toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `statement-outline`,
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `set-search-path`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,

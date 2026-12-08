@@ -464,6 +464,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::MoveLineUp,
         Action::MoveLineDown,
         Action::JumpToLine,
+        Action::StatementOutline,
         Action::SwitchTheme,
         Action::OpenSetup,
         Action::OpenConnectionPicker,
@@ -670,7 +671,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             model.find_replace.is_some()
         }
         Action::RestoreSession | Action::DiscardRecovery => model.recovery_banner.is_some(),
-        Action::LintBuffer => !model.editor.text().trim().is_empty(),
+        Action::LintBuffer | Action::StatementOutline => !model.editor.text().trim().is_empty(),
         Action::Undo => ctx.focus == Focus::Editor && model.editor.can_undo(),
         Action::Redo => ctx.focus == Focus::Editor && model.editor.can_redo(),
         Action::ToggleLineComment
@@ -1082,7 +1083,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::RestoreSession | Action::DiscardRecovery => {
             "an unrecovered crash session journal".to_owned()
         }
-        Action::LintBuffer => "text in the editor".to_owned(),
+        Action::LintBuffer | Action::StatementOutline => "text in the editor".to_owned(),
         Action::Undo | Action::Redo if ctx.focus != Focus::Editor => "focus the editor".to_owned(),
         Action::Undo => "make an edit in this buffer first".to_owned(),
         Action::Redo => "undo an edit in this buffer first".to_owned(),
@@ -1262,6 +1263,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::MoveLineUp
         | Action::MoveLineDown
         | Action::JumpToLine
+        | Action::StatementOutline
         | Action::SqlRunbook => "Editor",
         Action::OpenResultControls
         | Action::ToggleColumnStats

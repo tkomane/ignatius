@@ -163,6 +163,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("move-line-up", Action::MoveLineUp),
     ("move-line-down", Action::MoveLineDown),
     ("jump-to-line", Action::JumpToLine),
+    ("statement-outline", Action::StatementOutline),
     ("toggle-column-stats", Action::ToggleColumnStats),
     ("insert-where-clause", Action::InsertCellWhereClause),
     ("insert-in-list", Action::InsertColumnInList),
@@ -1219,6 +1220,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ReleaseSavepoint) {
         return "Release a named PostgreSQL savepoint (RELEASE SAVEPOINT)";
     }
+    if matches!(action, Action::StatementOutline) {
+        return "Open the offline SQL statement outline and jump to a statement";
+    }
     if matches!(action, Action::FilterBySelectedCell) {
         return "Filter Results by the selected cell value";
     }
@@ -1373,6 +1377,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::MoveLineUp => "Move line up",
         Action::MoveLineDown => "Move line down",
         Action::JumpToLine => "Jump to line",
+        Action::StatementOutline => "Outline",
         Action::ToggleColumnStats => "Column stats",
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertColumnInList => "Insert IN list",

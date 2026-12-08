@@ -150,6 +150,7 @@ below; broadening the feature list does not move a milestone forward.
 | M29 First-Run Studio Tuner & Offline Font Setup | Guided 4-step preference tuner (`icons`, `theme`, `density`, `mouse`, `reduced-motion`) and offline Nerd Font symbols installation | W16 (Feature 075) | `ignatius setup` / `--install-font` / `--no-setup`, `SetupState` pure reducer, bundled `SymbolsNerdFontMono-Regular.ttf` (`#213`) |
 | M30 Guided Command Editing & Workbench QA | Guided `psql` preparation/argument editing/removal, reviewed saved-query & snippet flows, crash-recovery slot isolation, and 40x8 workbench QA | W16 (Feature 076) | Offline `psql` name completion, `Prepare`/`Edit arguments`/`Remove`, CRLF/line-move/catalogue SQL integrity, reviewed `Save`/`Open`/`Remove`, slot-locked recovery & SIGTERM preservation (`076` `T001-T061`, `#287`) |
 | M31 Interactive Transaction Controls & Savepoints | Explicit TUI transaction lifecycle (`BEGIN`/`COMMIT`/`ROLLBACK`) and named savepoint recovery without touching the editor draft | W16 (Feature 077) | `src/query/tx.rs` (`MAX_SAVEPOINTS = 64`, `MAX_SAVEPOINT_NAME_BYTES = 63`), `Session::execute_transaction_control`, `PROD` `COMMIT` review, `[sp: N]` header badge, and `ROLLBACK TO SAVEPOINT` `[TX FAILED]` recovery |
+| M32 SQL Statement Outline & Quick Jump | Strictly offline, bounded Spotlight SQL statement outline with `-- @name:` labels, advisory impact badges, and zero-mutation cursor jumping | W16 (Feature 078) | `src/query/outline.rs` (`MAX_OUTLINE_BYTES = 1_048_576`, `MAX_OUTLINE_STATEMENTS = 500`), `statement-outline`, `Purpose::StatementOutline`, Spotlight SQL preview, and `40x8` list degradation |
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
@@ -437,6 +438,15 @@ M31 (`077-transaction-savepoints-and-tx-controls`) is delivered in source as of
   editor drafts, retained results, and post-`BEGIN` `SET TRANSACTION` setup while
   surfacing `[sp: N]` in wide headers.
 
+M32 (`078-sql-statement-outline-and-quick-jump`) is delivered in source as of
+2026-12-08:
+
+- [078 SQL Statement Outline and Quick Jump](../../specs/078-sql-statement-outline-and-quick-jump/spec.md)
+  adds `statement-outline` (`src/query/outline.rs`, bounded at 1 MiB and 500
+  statements) to list non-empty statements with `-- @name:` labels, line
+  ranges, advisory keyword impacts, active-caret pre-selection, Spotlight SQL
+  previews, and zero-mutation cursor jumps.
+
 ```mermaid
 flowchart LR
     %% Planning dependencies, not a runtime deployment.
@@ -475,6 +485,7 @@ flowchart LR
     M28 --> M29["M29 Studio Preference Tuner & Font Setup (075)"]
     M29 --> M30["M30 Guided Command Editing & Workbench QA (076)"]
     M30 --> M31["M31 Interactive Transaction Controls & Savepoints (077)"]
+    M31 --> M32["M32 SQL Statement Outline & Quick Jump (078)"]
 ```
 
 ## Start here

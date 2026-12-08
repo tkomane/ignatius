@@ -705,3 +705,18 @@ fn transaction_control_actions_track_connection_and_transaction_state() {
     assert!(action_is_available(&model, &Action::RollbackTransaction));
     assert!(action_is_available(&model, &Action::RollbackToSavepoint));
 }
+
+#[test]
+fn statement_outline_requires_editor_text_and_works_offline() {
+    let mut model = Model::new(100);
+    assert_eq!(palette_group(&Action::StatementOutline), "Editor");
+    assert!(!action_is_available(&model, &Action::StatementOutline));
+    assert_eq!(
+        action_prerequisite(&model, &Action::StatementOutline),
+        Some("text in the editor".to_owned())
+    );
+
+    model.editor.set_text("SELECT 1;");
+    assert!(action_is_available(&model, &Action::StatementOutline));
+    assert!(palette_actions(&model).contains(&Action::StatementOutline));
+}

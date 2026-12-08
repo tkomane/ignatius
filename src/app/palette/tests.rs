@@ -768,3 +768,33 @@ fn fuzzy_score_handles_unicode_expansion_without_panicking() {
     assert!(score.is_some());
     assert!(super::fuzzy_score("inv", "İstanbul\u{0130}").is_none());
 }
+
+#[test]
+fn statement_outline_palette_supports_filtering_and_spotlight_preview() {
+    let sql = concat!(
+        "-- @name: Users list\n",
+        "SELECT id, email FROM users;\n",
+        "DROP TABLE scratch_tmp;\n",
+    );
+    let outline = crate::query::outline::extract_outline(sql);
+    let mut pal = Palette::from_statement_outline(&outline, Some(1));
+    assert_eq!(pal.purpose, Purpose::StatementOutline);
+    assert_eq!(pal.selected, 1);
+    assert!(pal.supports_preview());
+
+    let preview2 = pal.selected_preview().expect("preview").join("\n");
+    assert!(
+        preview2.contains("Impact: destroys data (advisory)"),
+        "{preview2}"
+    );
+    assert!(
+        preview2.contains("SQL:\n  DROP TABLE scratch_tmp"),
+        "{preview2}"
+    );
+
+    pal.query = "email".into();
+    assert_eq!(pal.matches().len(), 1);
+    let preview1 = pal.selected_preview().expect("filtered preview").join("\n");
+    assert!(preview1.contains("Name: Users list"), "{preview1}");
+    assert!(preview1.contains("Impact: reads (advisory)"), "{preview1}");
+}

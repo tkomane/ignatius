@@ -2670,6 +2670,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::StatementOutline => open_statement_outline(model),
         Action::ToggleHistoryRecording => {
             // Configuration wins: a session cannot turn on something the user
             // has switched off in their own file.
@@ -10107,6 +10108,16 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     });
                     Vec::new()
                 }
+                Some(PaletteCommand::JumpToOffset(offset)) => {
+                    let focus_changed = model.focus != Focus::Editor;
+                    reveal_palette_editor(model);
+                    model.editor.set_cursor(offset);
+                    model.sync_active_buffer_from_editor();
+                    if focus_changed && model.allows_motion() {
+                        model.motion.begin_focus_pulse();
+                    }
+                    Vec::new()
+                }
                 Some(crate::app::palette::PaletteCommand::Grid(command)) => {
                     apply_grid_command(model, command)
                 }
@@ -10143,6 +10154,25 @@ fn reveal_palette_editor(model: &mut Model) {
     model.completion.menu = None;
     model.tree.filtering = false;
     model.result_filtering = false;
+}
+
+fn open_statement_outline(model: &mut Model) -> Vec<Effect> {
+    let outline = crate::query::outline::extract_outline(model.editor.text());
+    if outline.exceeded_max_bytes {
+        model.buffer_notice =
+            Some("Statement outline is limited to buffers up to 1 MiB.".to_owned());
+        return Vec::new();
+    }
+    if outline.items.is_empty() {
+        model.buffer_notice = Some("No SQL statements to outline in the active editor.".to_owned());
+        return Vec::new();
+    }
+    let selected = crate::query::outline::active_item_index(&outline, model.editor.cursor());
+    model.buffer_notice = None;
+    model.palette = Some(crate::app::palette::Palette::from_statement_outline(
+        &outline, selected,
+    ));
+    Vec::new()
 }
 
 /// Read-only client accounting has no SQL/clipboard/file action route.
@@ -10899,6 +10929,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnList,
             "Insert quoted column list for the selected object",
+        ),
+        (
+            Action::StatementOutline,
+            "Open the offline SQL statement outline and jump to a statement",
         ),
     ] {
         if action == Action::EditPsqlArguments

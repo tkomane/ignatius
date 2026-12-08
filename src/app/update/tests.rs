@@ -20559,3 +20559,78 @@ fn production_commit_requires_confirmation_and_esc_emits_nothing() {
         }]
     );
 }
+
+#[test]
+fn statement_outline_opens_offline_preselects_active_statement_and_jumps_without_mutating_draft() {
+    let mut model = Model::new(100);
+    let sql = concat!(
+        "-- @name: Read metrics\n",
+        "SELECT count(*) FROM orders;\n\n",
+        "-- @name: Reset staging\n",
+        "TRUNCATE TABLE staging_events;\n",
+    );
+    model.editor.set_text(sql);
+    let revision_before = model.editor.revision();
+    let modified_before = model.editor.is_modified();
+    let can_undo_before = model.editor.can_undo();
+    // Put cursor inside statement 2 ("TRUNCATE ...") and focus Results to verify focus transfer.
+    let target2_offset = sql.find("-- @name: Reset staging").unwrap();
+    model.editor.set_cursor(target2_offset + 28);
+    model.sync_active_buffer_from_editor();
+    model.focus = Focus::Results;
+
+    // Opening StatementOutline works offline with zero effects and pre-selects item 2 (index 1).
+    let open_effects = update(&mut model, Message::Action(Action::StatementOutline));
+    assert!(open_effects.is_empty());
+    let palette = model.palette.as_ref().expect("outline palette open");
+    assert_eq!(
+        palette.purpose,
+        crate::app::palette::Purpose::StatementOutline
+    );
+    assert_eq!(palette.selected, 1);
+
+    // Filter to item 1 ("Read metrics") and activate: jumps cursor to item 1 without mutating SQL.
+    for ch in "Read".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    let jump_effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(jump_effects.is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.cursor(), 0);
+    assert_eq!(model.editor.text(), sql);
+    assert_eq!(model.editor.revision(), revision_before);
+    assert_eq!(model.editor.is_modified(), modified_before);
+    assert_eq!(model.editor.can_undo(), can_undo_before);
+}
+
+#[test]
+fn statement_outline_reports_notices_for_empty_and_oversized_buffers() {
+    let mut empty = Model::new(100);
+    empty.editor.set_text("   -- comment only\n/* block */\n;");
+    empty.sync_active_buffer_from_editor();
+    assert!(update(&mut empty, Message::Action(Action::StatementOutline)).is_empty());
+    assert!(empty.palette.is_none());
+    assert!(
+        empty
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|msg| msg.contains("No SQL statements")),
+        "{:?}",
+        empty.buffer_notice
+    );
+
+    let mut huge = Model::new(100);
+    let oversized = "SELECT 1;\n".repeat((crate::query::outline::MAX_OUTLINE_BYTES / 10) + 16);
+    huge.editor.set_text(&oversized);
+    huge.sync_active_buffer_from_editor();
+    assert!(update(&mut huge, Message::Action(Action::StatementOutline)).is_empty());
+    assert!(huge.palette.is_none());
+    assert!(
+        huge.buffer_notice
+            .as_deref()
+            .is_some_and(|msg| msg.contains("1 MiB")),
+        "{:?}",
+        huge.buffer_notice
+    );
+}
