@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Zero-SQL Results column visibility and projection identifier actions
+  (`hide-result-column`, `show-all-result-columns`,
+  `insert-result-column-name`, and `insert-visible-column-list`) in
+  `src/app/grid.rs`, `src/query/copy_sql.rs`, and `src/app/update.rs`, hiding or
+  restoring columns while preserving sort/widths/freeze and pasting
+  PostgreSQL-quoted column names or visible column projection lists into the
+  active editor as one undo step without executing SQL (`092`).
 - New: Offline statement-level SQL transforms (`wrap-statement-in-count`,
   `uppercase-statement-keywords`, `lowercase-statement-keywords`, and
   `duplicate-statement`) in `src/query/statement_ops.rs` and

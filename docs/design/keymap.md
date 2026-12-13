@@ -747,7 +747,9 @@ current retained result. It lists direct result column/row jumps
 (`jump-to-column`, `jump-to-row`), local sorting (`sort-result-column`),
 visible-column selection, bounded width controls, type-label visibility, live
 column quick-stats visibility (`toggle-column-stats`), frozen-first-column
-layout (`toggle-freeze-column`), and reset (`reset-result-view`).
+layout (`toggle-freeze-column`), column hiding/restoration
+(`hide-result-column`, `show-all-result-columns`), and reset
+(`reset-result-view`).
 Choosing **Choose visible columns** or **Jump to result column** opens a second
 searchable palette; duplicate labels remain separate because each entry carries
 its source position, and jumping to a hidden column makes it visible again.
@@ -776,6 +778,10 @@ without executing SQL automatically:
 - `insert-values-cte` drafts a standalone `WITH sample ("col1", ...) AS
   (VALUES ...) SELECT * FROM sample;` CTE from up to `200` visible retained
   rows into the active SQL editor as one undo step without running SQL.
+- `insert-result-column-name` and `insert-visible-column-list` paste the
+  PostgreSQL-quoted identifier of the selected Results column or all currently
+  visible Results columns into the active SQL editor as one undo step without
+  running SQL.
 - `filter-by-cell` applies a local structured Results filter (`col:=value` or
   `col:null`) matching the selected retained cell without executing SQL;
   `exclude-by-cell` appends `col:!=value` / `col:!null` idempotently;
@@ -1023,7 +1029,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `wrap-statement-in-count`, `uppercase-statement-keywords`,
 `lowercase-statement-keywords`, `duplicate-statement`, `copy-statement-sql`,
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
-`toggle-freeze-column`, `reset-result-view`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
+`toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
+`show-all-result-columns`, `insert-where-clause`, `insert-in-list`,
+`insert-result-column-name`, `insert-visible-column-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
 `copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,

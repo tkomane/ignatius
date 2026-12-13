@@ -4,6 +4,40 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Result column visibility controls and quoted projection SQL (`092`, M46) - 13 December 2026
+
+Implemented `092-result-column-visibility-and-projection-sql` (`M46`) on
+`feat/m46-result-column-visibility-and-projection-sql`:
+
+- Added `GridCommand::{HideSelected, ShowAllColumns}` and
+  `ResultGridState::show_all_columns` in `src/app/grid.rs` (+ sidecar
+  `src/app/grid/tests.rs`), hiding the selected visible column while keeping at
+  least one column shown and restoring all hidden columns without resetting
+  sort order, column widths, or frozen-column settings.
+- Added `build_quoted_column_name` and `build_quoted_column_list` in
+  `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`) enforcing
+  `MAX_COPY_SQL_BYTES = 1 MiB` and rejecting empty/NUL identifiers.
+- Wired `Action::{HideResultColumn, ShowAllResultColumns,
+  InsertResultColumnName, InsertVisibleColumnList}` (`hide-result-column`,
+  `show-all-result-columns`, `insert-result-column-name`,
+  `insert-visible-column-list`) across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `grid_control_entries`, and `src/app/update.rs`, plus
+  discovery/reducer tests in `src/app/discovery/tests.rs` and
+  `src/app/update/tests.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `app::grid::tests`
+  (25), `query::copy_sql::tests` (13), `app::discovery::tests` (35),
+  `result_column_visibility_and_projection_sql_work_offline` (1),
+  `grid_controls` (4), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,068 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
 ## Offline statement count wrap, keyword casing, and duplicate (`091`, M45) - 13 December 2026
 
 Implemented `091-statement-count-wrap-case-and-duplicate` (`M45`) on

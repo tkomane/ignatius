@@ -284,3 +284,25 @@ fn column_values_and_values_cte_handle_nulls_escaping_and_caps() {
         )
     );
 }
+
+#[test]
+fn quoted_column_name_and_list_escape_identifiers_and_reject_invalid_inputs() {
+    assert_eq!(
+        build_quoted_column_name("Order \"Id\"").unwrap(),
+        "\"Order \"\"Id\"\"\""
+    );
+    assert!(build_quoted_column_name("").is_err());
+    assert!(build_quoted_column_name("bad\0col").is_err());
+
+    let cols = vec![
+        "id".to_owned(),
+        "user name".to_owned(),
+        "o\"quote".to_owned(),
+    ];
+    assert_eq!(
+        build_quoted_column_list(&cols).unwrap(),
+        "\"id\", \"user name\", \"o\"\"quote\""
+    );
+    assert!(build_quoted_column_list(&[]).is_err());
+    assert!(build_quoted_column_list(&["ok".to_owned(), "bad\0".to_owned()]).is_err());
+}

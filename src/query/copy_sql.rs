@@ -561,5 +561,37 @@ pub fn build_values_cte(
     Ok((sql, tuples.len(), truncated))
 }
 
+/// Quotes one result column identifier for safe SQL projection insertion.
+pub fn build_quoted_column_name(column: &str) -> Result<String, &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let quoted = quote_identifier(column);
+    ensure_within_copy_limit(&quoted, "quoted column name exceeds the 1 MiB limit")?;
+    Ok(quoted)
+}
+
+/// Quotes and comma-joins a sequence of visible result column names for SQL projection.
+pub fn build_quoted_column_list(columns: &[String]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no visible columns are available");
+    }
+    let mut out = String::new();
+    for (index, column) in columns.iter().enumerate() {
+        let quoted = build_quoted_column_name(column)?;
+        if index > 0 {
+            out.push_str(", ");
+        }
+        if out.len().saturating_add(quoted.len()) > MAX_COPY_SQL_BYTES {
+            return Err("quoted column list exceeds the 1 MiB limit");
+        }
+        out.push_str(&quoted);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests;

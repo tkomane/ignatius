@@ -226,6 +226,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("sort-result-column", Action::SortResultColumn),
     ("toggle-freeze-column", Action::ToggleFreezeFirstColumn),
     ("reset-result-view", Action::ResetResultView),
+    ("hide-result-column", Action::HideResultColumn),
+    ("show-all-result-columns", Action::ShowAllResultColumns),
+    ("insert-result-column-name", Action::InsertResultColumnName),
+    (
+        "insert-visible-column-list",
+        Action::InsertVisibleColumnList,
+    ),
     ("object-select-preview", Action::ObjectSelectPreview),
     ("object-select-latest", Action::ObjectSelectLatest),
     (
@@ -1266,6 +1273,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ResetResultView) {
         return "Reset result grid widths, hidden columns, and order";
     }
+    if matches!(action, Action::HideResultColumn) {
+        return "Hide the selected column in Results";
+    }
+    if matches!(action, Action::ShowAllResultColumns) {
+        return "Show all hidden columns in Results";
+    }
+    if matches!(action, Action::InsertResultColumnName) {
+        return "Paste quoted selected column name into SQL editor";
+    }
+    if matches!(action, Action::InsertVisibleColumnList) {
+        return "Paste visible Results column list into SQL editor";
+    }
     if matches!(action, Action::InsertCellWhereClause) {
         return "Insert WHERE clause for selected cell into SQL editor";
     }
@@ -1606,6 +1625,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SortResultColumn => "Sort column",
         Action::ToggleFreezeFirstColumn => "Freeze column",
         Action::ResetResultView => "Reset grid view",
+        Action::HideResultColumn => "Hide column",
+        Action::ShowAllResultColumns => "Show all cols",
+        Action::InsertResultColumnName => "Paste col name",
+        Action::InsertVisibleColumnList => "Paste col list",
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertColumnInList => "Insert IN list",
         Action::CopyRowAsJson => "Copy row JSON",

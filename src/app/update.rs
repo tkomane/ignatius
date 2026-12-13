@@ -2734,6 +2734,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ResetResultView if model.plan.is_visible() => Vec::new(),
         Action::ResetResultView => apply_grid_command(model, GridCommand::Reset),
+        Action::HideResultColumn if model.plan.is_visible() => Vec::new(),
+        Action::HideResultColumn => apply_grid_command(model, GridCommand::HideSelected),
+        Action::ShowAllResultColumns if model.plan.is_visible() => Vec::new(),
+        Action::ShowAllResultColumns => apply_grid_command(model, GridCommand::ShowAllColumns),
         Action::ToggleColumnStats if model.plan.is_visible() => Vec::new(),
         Action::ToggleColumnStats => apply_grid_command(model, GridCommand::ToggleColumnStats),
         Action::NarrowColumn if model.plan.is_visible() => Vec::new(),
@@ -3075,6 +3079,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnValues)
         }
         Action::InsertValuesCte => insert_values_cte(model),
+        Action::InsertResultColumnName => insert_result_column_sql(model, false),
+        Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
         Action::FilterBySelectedCell => filter_by_selected_cell(model),
         Action::ExcludeBySelectedCell => exclude_by_selected_cell(model),
         Action::FilterColumnNull => filter_selected_column_null(model, true),
@@ -9380,6 +9386,79 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+/// Inserts a quoted column name or visible column projection list from Results
+/// into the active editor as a single undo step without executing SQL.
+fn insert_result_column_sql(model: &mut Model, all_visible: bool) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on a retained result with columns to paste column SQL.".to_owned());
+        return Vec::new();
+    }
+    let Some(set) = model.visible_result().filter(|set| set.is_available()) else {
+        model.buffer_notice = Some("No retained columns are available to insert.".to_owned());
+        return Vec::new();
+    };
+    let (built, count) = if all_visible {
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        let names: Vec<String> = visible
+            .iter()
+            .filter_map(|index| set.columns.get(*index).cloned())
+            .collect();
+        let count = names.len();
+        (
+            crate::query::copy_sql::build_quoted_column_list(&names),
+            count,
+        )
+    } else {
+        let Some(col_idx) = selected_grid_column(model) else {
+            model.buffer_notice =
+                Some("No visible result column is selected to insert.".to_owned());
+            return Vec::new();
+        };
+        let Some(col_name) = set.columns.get(col_idx) else {
+            model.buffer_notice = Some("Selected result column is no longer available.".to_owned());
+            return Vec::new();
+        };
+        (
+            crate::query::copy_sql::build_quoted_column_name(col_name),
+            1,
+        )
+    };
+    let sql = match built {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot paste column SQL: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.focus = Focus::Editor;
+        model.buffer_notice = Some(if all_visible {
+            format!(
+                "Inserted visible column list ({count} column{}; not executed).",
+                if count == 1 { "" } else { "s" }
+            )
+        } else {
+            "Inserted quoted column name into SQL editor (not executed).".to_owned()
+        });
+    } else {
+        model.buffer_notice =
+            Some("Cannot paste column SQL: text exceeds editor paste limit.".to_owned());
+    }
+    Vec::new()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectQuickSqlKind {
     SelectPreview,
@@ -10908,6 +10987,22 @@ fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
             model.result_grid.reset_view();
             restore_selected_source_row(model, selected_source_row);
         }
+        GridCommand::HideSelected => {
+            let Some(column) = selected_grid_column(model) else {
+                model.result_grid.note = Some("There is no visible result column to hide.".into());
+                return Vec::new();
+            };
+            toggle_result_column(model, column);
+        }
+        GridCommand::ShowAllColumns => {
+            let restored = model.result_grid.show_all_columns();
+            if restored > 0 {
+                model.buffer_notice = Some(format!(
+                    "Restored {restored} hidden result column{}.",
+                    if restored == 1 { "" } else { "s" }
+                ));
+            }
+        }
     }
     Vec::new()
 }
@@ -11064,6 +11159,18 @@ fn grid_control_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry>
             detail: format!("{} source columns", set.columns.len()),
             group: "Result grid",
             command: PaletteCommand::Grid(GridCommand::ChooseColumns),
+        },
+        PaletteEntry {
+            label: "Hide selected column".into(),
+            detail: selected_detail.clone(),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::HideSelected),
+        },
+        PaletteEntry {
+            label: "Show all columns".into(),
+            detail: format!("{} hidden", model.result_grid.hidden_columns.len()),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::ShowAllColumns),
         },
         PaletteEntry {
             label: "Widen selected column".into(),
@@ -12316,6 +12423,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ResetResultView,
             "Reset result grid widths, hidden columns, and order",
+        ),
+        (
+            Action::HideResultColumn,
+            "Hide the selected column in Results",
+        ),
+        (
+            Action::ShowAllResultColumns,
+            "Show all hidden columns in Results",
+        ),
+        (
+            Action::InsertResultColumnName,
+            "Paste quoted selected column name into SQL editor",
+        ),
+        (
+            Action::InsertVisibleColumnList,
+            "Paste visible Results column list into SQL editor",
         ),
         (
             Action::InsertCellWhereClause,
