@@ -604,6 +604,40 @@ impl Editor {
         true
     }
 
+    /// Deletes the current line cleanly (including its line break and
+    /// preserving surrounding LF/CRLF separators) as one undo step.
+    ///
+    /// Returns `false` when the buffer is already empty.
+    pub fn delete_line(&mut self) -> bool {
+        if self.text.is_empty() {
+            return false;
+        }
+        let column = self.column();
+        let start = self.line_start();
+        let lf = self.line_feed_after(self.cursor);
+
+        self.end_undo_run();
+        self.record(EditKind::Replace, false);
+        if lf < self.text.len() {
+            self.text.replace_range(start..=lf, "");
+            self.cursor = self.offset_in_line(start, column);
+        } else if start > 0 {
+            let prev_break_start = line_content_end(&self.text, start - 1);
+            self.text
+                .replace_range(prev_break_start..self.text.len(), "");
+            let new_line_start = self.text[..prev_break_start]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            self.cursor = self.offset_in_line(new_line_start, column);
+        } else {
+            self.text.clear();
+            self.cursor = 0;
+        }
+        self.end_undo_run();
+        self.after_edit();
+        true
+    }
+
     /// Jumps the caret to the first non-whitespace byte (or line end if
     /// whitespace-only) of `one_based_line`, clamping to `1..=line_count()`.
     ///

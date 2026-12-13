@@ -54,6 +54,8 @@ pub enum PaletteCommand {
     Insert(String),
     /// Move the active editor caret to a byte offset without changing text.
     JumpToOffset(usize),
+    /// Switch the active editor buffer tab by stable buffer id.
+    SwitchEditorBuffer(u64),
     /// Open a saved query by name.
     Open(String),
     /// Review a selected saved query's removal.
@@ -304,6 +306,8 @@ pub enum Purpose {
     ExportFormats,
     /// Offline SQL statements extracted from the active editor draft.
     StatementOutline,
+    /// Searchable switcher over open SQL editor buffer tabs.
+    EditorBuffers,
     /// Select a PostgreSQL session default transaction isolation level.
     SetSessionIsolation,
     /// Select an isolation level to start an explicit PostgreSQL transaction.
@@ -335,6 +339,7 @@ impl Purpose {
             Self::StatementOutline => {
                 " Statement outline  Enter jumps to statement, Esc to cancel "
             }
+            Self::EditorBuffers => " Editor buffers  Enter switches, Esc to cancel ",
             Self::SetSessionIsolation => {
                 " Session isolation  Enter applies default, Esc to cancel "
             }
@@ -366,6 +371,7 @@ impl Purpose {
             }
             Self::ExportFormats => " No export formats are available.",
             Self::StatementOutline => " No statement matches that.",
+            Self::EditorBuffers => " No editor buffer matches that.",
             Self::SetSessionIsolation | Self::BeginWithIsolation => {
                 " No isolation level matches that."
             }
@@ -413,6 +419,9 @@ impl Purpose {
             Self::StatementOutline => Some(
                 "Advisory keyword impact only. Selecting a statement moves the caret without running or editing SQL.",
             ),
+            Self::EditorBuffers => {
+                Some("Switches between open SQL tabs without losing unsaved edits or running SQL.")
+            }
             Self::SetSessionIsolation => Some(
                 "Runs SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL without editing the draft or history.",
             ),
@@ -693,6 +702,17 @@ impl Palette {
     pub fn over_result_columns(entries: Vec<PaletteEntry>) -> Self {
         Self {
             purpose: Purpose::ResultColumns,
+            ..Self::new(entries)
+        }
+    }
+
+    /// Opens the searchable editor buffer tab switcher.
+    #[must_use]
+    pub fn over_editor_buffers(entries: Vec<PaletteEntry>, selected: usize) -> Self {
+        let initial = selected.min(entries.len().saturating_sub(1));
+        Self {
+            purpose: Purpose::EditorBuffers,
+            selected: initial,
             ..Self::new(entries)
         }
     }

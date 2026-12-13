@@ -21580,3 +21580,88 @@ fn result_grid_column_and_row_jump_and_direct_controls_work_without_sql() {
     assert_eq!(model.editor.text(), original_sql);
     assert_eq!(model.editor.revision(), rev);
 }
+
+#[test]
+fn buffer_switcher_duplicate_close_others_statement_nav_and_delete_line_work_offline() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+    model
+        .editor
+        .set_text("SELECT 'first';\nSELECT 'second';\nSELECT 'third';");
+    model.editor.set_cursor(2);
+    model.sync_active_buffer_from_editor();
+
+    // 1. NextStatement & PrevStatement move cursor without mutating SQL or undo history.
+    let rev = model.editor.revision();
+    assert!(update(&mut model, Message::Action(Action::NextStatement)).is_empty());
+    assert!(model.editor.text()[model.editor.cursor()..].starts_with("SELECT 'second'"));
+    assert_eq!(model.editor.revision(), rev);
+
+    assert!(update(&mut model, Message::Action(Action::NextStatement)).is_empty());
+    assert!(model.editor.text()[model.editor.cursor()..].starts_with("SELECT 'third'"));
+    assert!(update(&mut model, Message::Action(Action::NextStatement)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("last SQL statement"))
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PrevStatement)).is_empty());
+    assert!(model.editor.text()[model.editor.cursor()..].starts_with("SELECT 'second'"));
+    assert_eq!(model.editor.revision(), rev);
+
+    // 2. DeleteLine deletes middle line in one undoable step; no-op outside Editor focus.
+    model.focus = Focus::Results;
+    let before_res_del = model.editor.text().to_owned();
+    assert!(update(&mut model, Message::Action(Action::DeleteLine)).is_empty());
+    assert_eq!(model.editor.text(), before_res_del);
+
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::DeleteLine)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 'first';\nSELECT 'third';");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), before_res_del);
+
+    // 3. DuplicateEditorBuffer clones SQL/cursor into a new unpinned tab.
+    let first_id = model.buffers.active_buffer().id;
+    model.buffers.active_buffer_mut().saved_query_name = Some("keep-orig".to_owned());
+    assert!(update(&mut model, Message::Action(Action::TogglePinEditorBuffer)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::DuplicateEditorBuffer)).is_empty());
+    assert_eq!(model.buffers.count(), 2);
+    assert_eq!(model.buffers.active_buffer().title, "buffer-1.sql (copy)");
+    assert_eq!(model.editor.text(), before_res_del);
+    assert!(model.buffers.active_buffer().saved_query_name.is_none());
+    assert!(!model.buffers.active_buffer().pinned);
+
+    // Create an extra unpinned tab and verify SwitchEditorBuffer pre-selection & switching.
+    assert!(update(&mut model, Message::Action(Action::NewEditorBuffer)).is_empty());
+    model.editor.set_text("SELECT 99;");
+    let third_id = model.buffers.active_buffer().id;
+    assert_eq!(model.buffers.count(), 3);
+
+    assert!(update(&mut model, Message::Action(Action::SwitchEditorBuffer)).is_empty());
+    let palette = model.palette.as_ref().expect("buffer switcher palette");
+    assert_eq!(palette.purpose, crate::app::palette::Purpose::EditorBuffers);
+    assert_eq!(palette.selected, 2);
+    assert!(palette.entries[0].detail.contains("[pinned]"));
+    assert!(palette.entries[2].detail.contains("[active]"));
+    assert!(palette.entries[2].detail.contains("SELECT 99;"));
+
+    model.palette.as_mut().expect("palette").query = "copy".into();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(model.buffers.active_buffer().title, "buffer-1.sql (copy)");
+
+    // 4. CloseOtherEditorBuffers removes unpinned `third_id`, keeps active copy + pinned `first_id`.
+    assert!(update(&mut model, Message::Action(Action::CloseOtherEditorBuffers)).is_empty());
+    assert_eq!(model.buffers.count(), 2);
+    assert!(model.buffers.buffers.iter().any(|b| b.id == first_id));
+    assert!(!model.buffers.buffers.iter().any(|b| b.id == third_id));
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Closed 1 buffer") && n.contains("kept 1 pinned"))
+    );
+}

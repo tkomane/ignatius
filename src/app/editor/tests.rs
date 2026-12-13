@@ -1021,3 +1021,36 @@ fn jump_to_line_clamps_targets_first_non_ws_and_leaves_history_untouched() {
     run.undo();
     assert_eq!(run.text(), "abc\ndef", "jump ended prior undo run");
 }
+
+#[test]
+fn delete_line_handles_lf_crlf_multibyte_undo_and_empty_buffer() {
+    let mut empty = Editor::default();
+    let rev = empty.revision();
+    assert!(!empty.delete_line());
+    assert_eq!(empty.revision(), rev);
+    assert!(!empty.is_modified());
+    assert!(!empty.can_undo());
+
+    // Middle line deletion preserves CRLF separators and clamps UTF-8 column.
+    let mut crlf = Editor::with_text("first\r\ncafé!!\r\nend");
+    crlf.set_position(2, 6); // end of "café!!"
+    assert!(crlf.delete_line());
+    assert_eq!(crlf.text(), "first\r\nend");
+    assert_eq!(crlf.position(), (2, 4));
+    crlf.undo();
+    assert_eq!(crlf.text(), "first\r\ncafé!!\r\nend");
+    assert_eq!(crlf.position(), (2, 6));
+
+    // Deleting the last line strips the preceding line break cleanly.
+    let mut last = Editor::with_text("one\r\ntwo");
+    last.set_position(2, 2);
+    assert!(last.delete_line());
+    assert_eq!(last.text(), "one");
+    assert_eq!(last.position(), (1, 2));
+
+    // Deleting the sole line leaves an empty buffer with cursor 0.
+    let mut sole = Editor::with_text("SELECT 1;");
+    assert!(sole.delete_line());
+    assert_eq!(sole.text(), "");
+    assert_eq!(sole.cursor(), 0);
+}

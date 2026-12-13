@@ -161,6 +161,12 @@ pub enum Action {
     NewEditorBuffer,
     /// Close the currently active SQL editor buffer.
     CloseEditorBuffer,
+    /// Open the searchable editor buffer switcher without losing unsaved edits.
+    SwitchEditorBuffer,
+    /// Duplicate the active SQL editor buffer into a new unpinned scratch tab.
+    DuplicateEditorBuffer,
+    /// Close all non-active unpinned editor buffers while preserving pinned tabs.
+    CloseOtherEditorBuffers,
     /// Switch to the next SQL editor buffer.
     NextEditorBuffer,
     /// Switch to the previous SQL editor buffer.
@@ -225,6 +231,12 @@ pub enum Action {
     MoveLineDown,
     /// Open a prompt to jump the editor caret to a 1-based line number.
     JumpToLine,
+    /// Jump the editor caret to the start of the next SQL statement without running SQL.
+    NextStatement,
+    /// Jump the editor caret to the start of the previous SQL statement without running SQL.
+    PrevStatement,
+    /// Delete the current SQL editor line as one atomic undo step.
+    DeleteLine,
     /// Open the offline SQL statement outline and quick-jump palette.
     StatementOutline,
     /// Format only the SQL statement under the cursor offline as one undo step.
@@ -453,6 +465,9 @@ impl Action {
             Self::SyntheticSeed,
             Self::NewEditorBuffer,
             Self::CloseEditorBuffer,
+            Self::SwitchEditorBuffer,
+            Self::DuplicateEditorBuffer,
+            Self::CloseOtherEditorBuffers,
             Self::NextEditorBuffer,
             Self::PrevEditorBuffer,
             Self::ToggleEditorSplit,
@@ -485,6 +500,9 @@ impl Action {
             Self::MoveLineUp,
             Self::MoveLineDown,
             Self::JumpToLine,
+            Self::NextStatement,
+            Self::PrevStatement,
+            Self::DeleteLine,
             Self::StatementOutline,
             Self::FormatStatement,
             Self::ToggleStatementComment,

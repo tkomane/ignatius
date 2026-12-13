@@ -395,6 +395,7 @@ With the workbench active, buffer chords manage the multi-tab and split SQL edit
 - `Ctrl+K \` (`split-buffer`) toggles dual split-buffer editing mode between `OFF`, `VERTICAL` (side-by-side), and `HORIZONTAL` (stacked).
 - `Ctrl+K 9` (`pin-buffer`) pins or unpins the active buffer; pinned tabs render a pin marker and cannot be closed until unpinned.
 - `Ctrl+K 0` (`rename-buffer`) opens a single-line in-TUI prompt to rename the active buffer tab for the session without writing to disk.
+- From the Command Palette (or `[keys]`), `switch-buffer` opens a searchable tab switcher showing `[active]`, `[split]`, `[pinned]`, and `[unsaved]` badges plus 1-line SQL previews, `duplicate-buffer` clones the active SQL and caret into a fresh unpinned scratch tab (within the 16-tab cap), and `close-other-buffers` closes all unpinned non-active tabs cleanly.
 
 With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent
 scratchpad and snippet library:
@@ -717,10 +718,13 @@ comment while preserving leading indentation, `Ctrl+Shift+D` (`duplicate-line`)
 duplicates the current line below at the same column, and `Alt+Up` /
 `Alt+Down` (`move-line-up` / `move-line-down`) swap the current line with the
 adjacent line. Line moves preserve the original LF and CRLF separators.
-Each edit is one undo step (`Ctrl+Z`). `Ctrl+L` (`jump-to-line`)
+Each edit is one undo step (`Ctrl+Z`), including `delete-line` (preserving
+LF/CRLF separators and UTF-8 column clamping). `Ctrl+L` (`jump-to-line`)
 opens a single-line prompt (`Jump to line`) that moves the caret to the first
 non-whitespace character of the target line (clamping `1..=line_count`) without
-modifying buffer text, undo history, disk state, or database state. From the
+modifying buffer text, undo history, disk state, or database state. Similarly,
+`next-statement` and `prev-statement` jump across statement boundaries using the
+PostgreSQL-aware statement lexer without mutating SQL text or undo history. From the
 Command Palette (or a configured `[keys]` binding), `statement-outline` opens an
 offline searchable outline of up to 500 non-empty SQL statements (buffers up to
 1 MiB), showing `-- @name:` labels, line ranges, advisory impact badges, and a
@@ -987,7 +991,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `index-advisor`, `wal-observability`, `connection-pool`, `data-masking`, `data-sync`, `synthetic-seed`, `new-buffer`, `close-buffer`, `next-buffer`, `prev-buffer`, `split-buffer`, `pin-buffer`, `rename-buffer`, `snippet-library`, `restore-session`, `discard-recovery`, `lint-sql`, `logical-replication`, `cluster-config`, `stop-watch`, `data-browser`, `plan-diff`, `result-analytics`, `query-bench`, `schema-snapshot`, `sql-runbook`, `toggle-expanded-row`, `toggle-inspector`, `undo`, `redo`, `delete-forward`,
 `delete-word-left`, `move-line-start`, `move-line-end`, `move-buffer-start`,
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
-`toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `statement-outline`,
+`toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`, `prev-statement`, `delete-line`, `statement-outline`,
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql`,
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
 `toggle-freeze-column`, `reset-result-view`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,

@@ -472,6 +472,12 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::MoveLineUp,
         Action::MoveLineDown,
         Action::JumpToLine,
+        Action::NextStatement,
+        Action::PrevStatement,
+        Action::DeleteLine,
+        Action::SwitchEditorBuffer,
+        Action::DuplicateEditorBuffer,
+        Action::CloseOtherEditorBuffers,
         Action::StatementOutline,
         Action::FormatStatement,
         Action::ToggleStatementComment,
@@ -706,7 +712,15 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::RenameEditorBuffer
         | Action::SnippetLibrary
         | Action::FindInBuffer
-        | Action::ReplaceInBuffer => true,
+        | Action::ReplaceInBuffer
+        | Action::SwitchEditorBuffer => true,
+        Action::DuplicateEditorBuffer => model.buffers.count() < crate::buffer::MAX_EDITOR_BUFFERS,
+        Action::CloseOtherEditorBuffers => model
+            .buffers
+            .buffers
+            .iter()
+            .enumerate()
+            .any(|(i, buf)| i != model.buffers.active_idx && !buf.pinned),
         Action::FindNextMatch | Action::FindPrevMatch => {
             model
                 .find_replace
@@ -738,7 +752,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::DuplicateLine
         | Action::MoveLineUp
         | Action::MoveLineDown
-        | Action::JumpToLine => ctx.focus == Focus::Editor,
+        | Action::JumpToLine
+        | Action::DeleteLine => ctx.focus == Focus::Editor,
+        Action::NextStatement | Action::PrevStatement => {
+            ctx.focus == Focus::Editor && ctx.editor_has_text
+        }
         Action::BeginPrefix => false,
         Action::ToggleErrorDetail => model.error.is_some(),
         Action::Dismiss => {
@@ -1238,7 +1256,15 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::RenameEditorBuffer
         | Action::SnippetLibrary
         | Action::FindInBuffer
-        | Action::ReplaceInBuffer => "this surface to close first".to_owned(),
+        | Action::ReplaceInBuffer
+        | Action::SwitchEditorBuffer => "this surface to close first".to_owned(),
+        Action::DuplicateEditorBuffer => {
+            format!(
+                "close a tab below {} open tabs first",
+                crate::buffer::MAX_EDITOR_BUFFERS
+            )
+        }
+        Action::CloseOtherEditorBuffers => "another unpinned editor tab must be open".to_owned(),
         Action::FindNextMatch | Action::FindPrevMatch => {
             "open Find in buffer and enter a query first".to_owned()
         }
@@ -1261,7 +1287,15 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::DuplicateLine
         | Action::MoveLineUp
         | Action::MoveLineDown
-        | Action::JumpToLine => "focus the editor".to_owned(),
+        | Action::JumpToLine
+        | Action::DeleteLine => "focus the editor".to_owned(),
+        Action::NextStatement | Action::PrevStatement => {
+            if ctx.focus != Focus::Editor {
+                "focus the editor".to_owned()
+            } else {
+                "write at least one SQL statement in the editor".to_owned()
+            }
+        }
         Action::Move(_) => "focus a pane with something to move through".to_owned(),
         Action::Activate => {
             if ctx.focus == Focus::Results {
@@ -1449,6 +1483,12 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::MoveLineUp
         | Action::MoveLineDown
         | Action::JumpToLine
+        | Action::NextStatement
+        | Action::PrevStatement
+        | Action::DeleteLine
+        | Action::SwitchEditorBuffer
+        | Action::DuplicateEditorBuffer
+        | Action::CloseOtherEditorBuffers
         | Action::StatementOutline
         | Action::FormatStatement
         | Action::ToggleStatementComment

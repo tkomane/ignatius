@@ -248,5 +248,24 @@ fn next_char_boundary(sql: &str, i: usize) -> usize {
     next.min(sql.len())
 }
 
+/// Byte offset of the start of the first statement strictly after `byte_offset`.
+#[must_use]
+pub fn next_statement_start(sql: &str, byte_offset: usize) -> Option<usize> {
+    split(sql)
+        .into_iter()
+        .find(|statement| statement.start > byte_offset)
+        .map(|statement| statement.start)
+}
+
+/// Byte offset of the start of the statement containing the caret (if strictly
+/// before `byte_offset`) or the immediately preceding statement's start.
+#[must_use]
+pub fn prev_statement_start(sql: &str, byte_offset: usize) -> Option<usize> {
+    split(sql)
+        .into_iter()
+        .rfind(|statement| statement.start < byte_offset)
+        .map(|statement| statement.start)
+}
+
 #[cfg(test)]
 mod tests;

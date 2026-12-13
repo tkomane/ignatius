@@ -1034,3 +1034,56 @@ fn result_grid_navigation_and_quick_controls_discover_in_results() {
         );
     }
 }
+
+#[test]
+fn buffer_switcher_statement_nav_and_delete_line_discover_in_editor() {
+    let mut model = Model::new(100);
+    assert_eq!(palette_group(&Action::SwitchEditorBuffer), "Editor");
+    assert_eq!(palette_group(&Action::DuplicateEditorBuffer), "Editor");
+    assert_eq!(palette_group(&Action::CloseOtherEditorBuffers), "Editor");
+    assert_eq!(palette_group(&Action::NextStatement), "Editor");
+    assert_eq!(palette_group(&Action::PrevStatement), "Editor");
+    assert_eq!(palette_group(&Action::DeleteLine), "Editor");
+
+    assert!(action_is_available(&model, &Action::SwitchEditorBuffer));
+    assert!(action_is_available(&model, &Action::DuplicateEditorBuffer));
+    assert!(!action_is_available(
+        &model,
+        &Action::CloseOtherEditorBuffers
+    ));
+    assert!(!action_is_available(&model, &Action::NextStatement));
+    assert!(!action_is_available(&model, &Action::PrevStatement));
+    assert!(action_is_available(&model, &Action::DeleteLine));
+
+    model.editor.set_text("SELECT 1;\nSELECT 2;");
+    assert!(action_is_available(&model, &Action::NextStatement));
+    assert!(action_is_available(&model, &Action::PrevStatement));
+
+    model.focus = Focus::Results;
+    assert!(!action_is_available(&model, &Action::NextStatement));
+    assert!(!action_is_available(&model, &Action::PrevStatement));
+    assert!(!action_is_available(&model, &Action::DeleteLine));
+    assert_eq!(
+        action_prerequisite(&model, &Action::DeleteLine),
+        Some("focus the editor".to_owned())
+    );
+
+    // Opening an unpinned second buffer enables CloseOtherEditorBuffers.
+    model.buffers.new_buffer(Some("two.sql".into()), None);
+    model.buffers.switch_to(0);
+    assert!(action_is_available(
+        &model,
+        &Action::CloseOtherEditorBuffers
+    ));
+
+    // Filling to MAX_EDITOR_BUFFERS disables DuplicateEditorBuffer.
+    while model.buffers.count() < crate::buffer::MAX_EDITOR_BUFFERS {
+        model.buffers.new_buffer(None, None);
+    }
+    assert!(!action_is_available(&model, &Action::DuplicateEditorBuffer));
+    assert!(
+        action_prerequisite(&model, &Action::DuplicateEditorBuffer)
+            .expect("prereq")
+            .contains("16")
+    );
+}
