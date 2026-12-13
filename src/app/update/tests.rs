@@ -21969,3 +21969,91 @@ fn object_column_analytics_and_size_actions_insert_quoted_sql_offline() {
             .is_some_and(|n| n.contains("not supported for view"))
     );
 }
+
+#[test]
+fn statement_count_wrap_case_and_duplicate_work_offline_as_single_undo() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+    let initial = "select 1;\nselect id, t.from, 'select' from orders where total > 0;";
+    model.editor.set_text(initial);
+    model.editor.set_cursor(initial.find("orders").unwrap());
+    model.sync_active_buffer_from_editor();
+
+    // 1. UppercaseStatementKeywords affects only the second statement and undoes cleanly.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::UppercaseStatementKeywords)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "select 1;\nSELECT id, t.from, 'select' FROM orders WHERE total > 0;"
+    );
+    // Re-running when already uppercase is a clean no-op notice without modifying revision.
+    let rev = model.editor.revision();
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::UppercaseStatementKeywords)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.revision(), rev);
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("already uppercase"))
+    );
+
+    // Lowercase back and undo in one step.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::LowercaseStatementKeywords)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), initial);
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "select 1;\nSELECT id, t.from, 'select' FROM orders WHERE total > 0;"
+    );
+
+    // 2. WrapStatementInCount wraps the active query cleanly as one undo step.
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInCount)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        concat!(
+            "select 1;\n",
+            "SELECT count(*) AS row_count\n",
+            "FROM (\n",
+            "  SELECT id, t.from, 'select' FROM orders WHERE total > 0\n",
+            ") AS sub;"
+        )
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+
+    // 3. DuplicateStatement duplicates only the active statement below a blank line.
+    model.editor.set_text("SELECT 1;\nSELECT 2;");
+    model.editor.set_cursor("SELECT 1;\n".len() + 2);
+    assert!(update(&mut model, Message::Action(Action::DuplicateStatement)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;\nSELECT 2;\n\nSELECT 2;");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;\nSELECT 2;");
+
+    // 4. Non-query statement refuses WrapStatementInCount cleanly without mutating text.
+    model.editor.set_text("DELETE FROM orders WHERE id = 1;");
+    model.editor.set_cursor(2);
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInCount)).is_empty());
+    assert_eq!(model.editor.text(), "DELETE FROM orders WHERE id = 1;");
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("SELECT, VALUES, or WITH"))
+    );
+}

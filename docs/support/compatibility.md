@@ -436,12 +436,16 @@ literal search/replace with zero disk I/O and zero database calls:
   and jumps the editor cursor without modifying SQL text, undo history, disk
   state, or database sessions.
 - **Statement-level editor transforms**: `format-statement`,
-  `toggle-statement-comment`, and `wrap-statement-in-cte` (`SELECT`/`VALUES`
-  into `WITH base AS (...) SELECT * FROM base`) transform only the active
-  statement under the cursor within `MAX_STATEMENT_OP_BYTES` (`1 MiB`) as single
-  undoable edits while preserving neighboring SQL and LF/CRLF line endings.
-  `copy-statement-sql` routes the active statement strictly through the opt-in
-  `[clipboard] osc52 = true` value-free confirmation review.
+  `toggle-statement-comment`, `wrap-statement-in-cte` (`SELECT`/`VALUES`
+  into `WITH base AS (...) SELECT * FROM base`), `wrap-statement-in-count`
+  (`SELECT`/`VALUES`/`WITH` into `SELECT count(*) AS row_count FROM (...) AS
+  sub`), lexer-aware `uppercase-statement-keywords` /
+  `lowercase-statement-keywords` (skipping strings, comments, quoted
+  identifiers, `.` members, and `::` casts), and `duplicate-statement` transform
+  only the active statement under the cursor within `MAX_STATEMENT_OP_BYTES`
+  (`1 MiB`) as single undoable edits while preserving neighboring SQL and
+  LF/CRLF line endings. `copy-statement-sql` routes the active statement strictly
+  through the opt-in `[clipboard] osc52 = true` value-free confirmation review.
 
 ## Prompted named parameters
 

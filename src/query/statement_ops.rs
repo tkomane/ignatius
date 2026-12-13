@@ -1,6 +1,7 @@
 //! Pure, bounded statement-level SQL editor transforms and copy extraction.
 
 use crate::query::format::{MAX_FORMAT_BYTES, format_sql};
+use crate::query::highlight::{TokenKind, tokens};
 use crate::query::identifiers::unquoted_identifier_end;
 use crate::query::statements::statement_at;
 use std::ops::Range;
@@ -47,6 +48,8 @@ pub enum StatementOpError {
     FormatRefused(String),
     /// Only `SELECT` and `VALUES` queries can be wrapped in a CTE.
     NotWrappableInCte,
+    /// Only `SELECT`, `VALUES`, and `WITH` queries can be wrapped in `SELECT count(*)`.
+    NotWrappableInCount,
 }
 
 impl StatementOpError {
@@ -62,6 +65,9 @@ impl StatementOpError {
             Self::NotWrappableInCte => {
                 "Wrap in CTE supports SELECT or VALUES queries without an existing WITH clause."
                     .to_owned()
+            }
+            Self::NotWrappableInCount => {
+                "Wrap in count(*) supports SELECT, VALUES, or WITH queries.".to_owned()
             }
         }
     }
@@ -283,10 +289,32 @@ fn uncomment_line_range(sql: &str, block: &[LineSpan], cursor: usize) -> Stateme
     }
 }
 
-/// Wraps a `SELECT` or `VALUES` statement under `cursor` in `WITH base AS (...) SELECT * FROM base`.
-pub fn wrap_statement_in_cte_at(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WrapKind {
+    Cte,
+    Count,
+}
+
+fn ensure_post_edit_within_limit(
+    sql_len: usize,
+    replaced_len: usize,
+    replacement_len: usize,
+) -> Result<(), StatementOpError> {
+    if sql_len
+        .saturating_sub(replaced_len)
+        .saturating_add(replacement_len)
+        > MAX_STATEMENT_OP_BYTES
+    {
+        Err(StatementOpError::TooLarge)
+    } else {
+        Ok(())
+    }
+}
+
+fn wrap_query_statement_at(
     sql: &str,
     cursor: usize,
+    kind: WrapKind,
 ) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
@@ -301,10 +329,22 @@ pub fn wrap_statement_in_cte_at(
 
     let (leading_comments, body) = split_leading_line_comments(slice);
     let Some(keyword) = first_sql_keyword(body) else {
-        return Err(StatementOpError::NotWrappableInCte);
+        return Err(match kind {
+            WrapKind::Cte => StatementOpError::NotWrappableInCte,
+            WrapKind::Count => StatementOpError::NotWrappableInCount,
+        });
     };
-    if !keyword.eq_ignore_ascii_case("SELECT") && !keyword.eq_ignore_ascii_case("VALUES") {
-        return Err(StatementOpError::NotWrappableInCte);
+    let is_select_or_values =
+        keyword.eq_ignore_ascii_case("SELECT") || keyword.eq_ignore_ascii_case("VALUES");
+    let is_with = keyword.eq_ignore_ascii_case("WITH");
+    match kind {
+        WrapKind::Cte if !is_select_or_values => {
+            return Err(StatementOpError::NotWrappableInCte);
+        }
+        WrapKind::Count if !(is_select_or_values || is_with) => {
+            return Err(StatementOpError::NotWrappableInCount);
+        }
+        _ => {}
     }
 
     let trimmed_body = body.trim();
@@ -321,16 +361,142 @@ pub fn wrap_statement_in_cte_at(
         .collect::<Vec<_>>()
         .join(eol);
 
-    let replacement = format!(
-        "{leading_comments}WITH base AS ({eol}{indented_body}{eol}){eol}SELECT *{eol}FROM base"
-    );
-    let mapped_cursor = stmt.start + leading_comments.len() + "WITH ".len();
+    let (replacement, relative_cursor) = match kind {
+        WrapKind::Cte => (
+            format!(
+                "{leading_comments}WITH base AS ({eol}{indented_body}{eol}){eol}SELECT *{eol}FROM base"
+            ),
+            leading_comments.len() + "WITH ".len(),
+        ),
+        WrapKind::Count => (
+            format!(
+                "{leading_comments}SELECT count(*) AS row_count{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT count(*) AS ".len(),
+        ),
+    };
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let mapped_cursor = stmt.start + relative_cursor;
     let changed = replacement != slice;
     Ok(StatementEdit {
         range: stmt.start..stmt.end,
         replacement,
         cursor: mapped_cursor,
         changed,
+    })
+}
+
+/// Wraps a `SELECT` or `VALUES` statement under `cursor` in `WITH base AS (...) SELECT * FROM base`.
+pub fn wrap_statement_in_cte_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::Cte)
+}
+
+/// Wraps a `SELECT`, `VALUES`, or `WITH` statement under `cursor` in `SELECT count(*) AS row_count FROM (...) AS sub`.
+pub fn wrap_statement_in_count_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::Count)
+}
+
+fn transform_statement_keywords_at(
+    sql: &str,
+    cursor: usize,
+    uppercase: bool,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let bytes = slice.as_bytes();
+    let lexed = tokens(slice);
+
+    let mut replacement = String::with_capacity(slice.len());
+    let mut last = 0usize;
+    for token in lexed {
+        if token.kind != TokenKind::Keyword {
+            continue;
+        }
+        let preceded_by_dot = token.start > 0 && bytes[token.start - 1] == b'.';
+        let preceded_by_cast =
+            token.start >= 2 && bytes.get(token.start - 2..token.start) == Some(b"::");
+        if preceded_by_dot || preceded_by_cast {
+            continue;
+        }
+        replacement.push_str(&slice[last..token.start]);
+        if uppercase {
+            replacement.push_str(&slice[token.start..token.end].to_ascii_uppercase());
+        } else {
+            replacement.push_str(&slice[token.start..token.end].to_ascii_lowercase());
+        }
+        last = token.end;
+    }
+    replacement.push_str(&slice[last..]);
+
+    let changed = replacement != slice;
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: cursor.min(sql.len()),
+        changed,
+    })
+}
+
+/// Uppercases lexer-recognized SQL keywords in the active statement under `cursor`.
+pub fn uppercase_statement_keywords_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    transform_statement_keywords_at(sql, cursor, true)
+}
+
+/// Lowercases lexer-recognized SQL keywords in the active statement under `cursor`.
+pub fn lowercase_statement_keywords_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    transform_statement_keywords_at(sql, cursor, false)
+}
+
+/// Duplicates only the active statement under `cursor`, separated by a blank line.
+pub fn duplicate_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let eol = if sql.contains("\r\n") { "\r\n" } else { "\n" };
+
+    let (range_end, first_part, copy_part) = if stmt.terminated {
+        let semi_pos = sql[stmt.end..]
+            .bytes()
+            .position(|b| b == b';')
+            .map(|rel| stmt.end + rel);
+        let end = semi_pos.map_or(stmt.end, |pos| pos + 1);
+        (
+            end,
+            sql[stmt.start..end].to_owned(),
+            format!("{};", &sql[stmt.start..stmt.end]),
+        )
+    } else {
+        (
+            stmt.end,
+            format!("{};", &sql[stmt.start..stmt.end]),
+            sql[stmt.start..stmt.end].to_owned(),
+        )
+    };
+
+    let replacement = format!("{first_part}{eol}{eol}{copy_part}");
+    ensure_post_edit_within_limit(sql.len(), range_end - stmt.start, replacement.len())?;
+    let mapped_cursor = stmt.start + first_part.len() + 2 * eol.len();
+    Ok(StatementEdit {
+        range: stmt.start..range_end,
+        replacement,
+        cursor: mapped_cursor,
+        changed: true,
     })
 }
 
