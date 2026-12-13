@@ -558,6 +558,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "Confirm copy column values",
             "non-NULL values from one column",
         ),
+        (
+            crate::app::model::CopyKind::PlanSummary,
+            "Confirm copy query plan summary",
+            "active query plan summary",
+        ),
     ] {
         model.pending_copy_kind = kind;
         let wide = view(&model, Kind::Copy, 80, 24);

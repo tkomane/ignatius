@@ -234,3 +234,27 @@ fn deep_and_wide_plans_keep_a_valid_prefix_and_say_so() {
     assert_eq!(wide_document.node_count, MAX_PLAN_NODES);
     assert_eq!(wide_document.root.children.len(), MAX_PLAN_NODES - 1);
 }
+
+#[test]
+fn mismatch_paths_and_render_summary_sanitize_and_mark_hotspot_and_bounds() {
+    let json = concat!(
+        r#"[{"Planning Time":1.25,"Execution Time":45.5,"Plan":{"#,
+        r#""Node Type":"Sort\u001b[31m","Total Cost":120.0,"Plan Rows":10,"Actual Total Time":45.0,"Actual Rows":2500,"Actual Loops":1,"#,
+        r#""Plans":[{"Node Type":"Seq Scan","Relation Name":"orders\nname","Total Cost":40.0,"Plan Rows":10,"Actual Total Time":10.0,"Actual Rows":10,"Actual Loops":1}]"#,
+        r#"}}]"#
+    );
+    let doc = PlanDocument::parse(json, true).expect("analyzed plan");
+    assert_eq!(doc.estimate_mismatch_paths(), vec![Vec::<usize>::new()]);
+
+    let summary = doc.render_summary().expect("plan summary");
+    assert!(
+        summary.starts_with("EXPLAIN ANALYZE | planning=1.25ms | execution=45.50ms | 2 nodes"),
+        "{summary}"
+    );
+    assert!(summary.contains("[hotspot]"), "{summary}");
+    assert!(summary.contains("[estimate mismatch]"), "{summary}");
+    assert!(summary.contains("-> Sort"), "{summary}");
+    assert!(summary.contains("  -> Seq Scan on orders"), "{summary}");
+    assert!(!summary.contains('\x1b'));
+    assert!(!summary.contains("orders\nname"));
+}

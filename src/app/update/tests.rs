@@ -22226,3 +22226,75 @@ fn session_jit_seqscan_and_parallel_workers_prompts_emit_effects_and_guard_gener
     assert_eq!(model.editor.text(), "EXPLAIN SELECT 1;");
     assert_eq!(model.editor.revision(), rev);
 }
+
+#[test]
+fn query_plan_navigation_and_summary_copy_work_locally() {
+    let mut model = connected();
+    model.editor.set_text("SELECT * FROM orders;");
+    let rev = model.editor.revision();
+    let json = concat!(
+        r#"[{"Planning Time":0.5,"Execution Time":55.0,"Plan":{"Node Type":"Nested Loop","Total Cost":15.0,"Plan Rows":5,"Actual Total Time":5.0,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Hash Join","Total Cost":20.0,"Plan Rows":2,"Actual Total Time":10.0,"Actual Rows":100,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":90.0,"Plan Rows":1,"Actual Total Time":50.0,"Actual Rows":1,"Actual Loops":1}"#,
+        r#"]},"#,
+        r#"{"Node Type":"Index Scan","Total Cost":5.0,"Plan Rows":100,"Actual Total Time":1.0,"Actual Rows":1,"Actual Loops":1}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, true).expect("analyzed plan");
+    model.plan.ready(doc.clone());
+
+    // 1. Collapse, Hotspot jump auto-expands ancestors, Expand all clears remaining.
+    assert!(update(&mut model, Message::Action(Action::PlanCollapseAll)).is_empty());
+    assert_eq!(model.plan.visible_paths().len(), 3);
+    assert!(update(&mut model, Message::Action(Action::PlanJumpHotspot)).is_empty());
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert!(model.plan.collapsed.is_empty());
+
+    // 2. Estimate mismatch cycles cleanly across both mismatched nodes.
+    model.plan.selected_path.clear();
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::PlanJumpEstimateMismatch)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::PlanJumpEstimateMismatch)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.plan.selected_path, vec![1]);
+
+    // 3. CopyPlanSummary respects OSC 52 opt-in and emits Effect::CopyClipboard on confirm.
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanSummary)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanSummary)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanSummary
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let expected = doc.render_summary().unwrap();
+            assert_eq!(payload.clone().into_inner(), expected);
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+    assert_eq!(model.editor.revision(), rev);
+}

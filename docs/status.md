@@ -4,6 +4,37 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Explorer navigation and summary copy (`094`, M48) - 13 December 2026
+
+Implemented `094-query-plan-navigation-and-summary-copy` (`M48`) on
+`feat/m48-query-plan-navigation-and-summary-copy`:
+
+- Added `PlanDocument::{estimate_mismatch_paths, render_summary}` in
+  `src/query/plan.rs` (+ sidecar `src/query/plan/tests.rs`), sanitizing server
+  strings, marking `[hotspot]` and `[estimate mismatch]`, and enforcing
+  `MAX_PLAN_JSON_BYTES = 1 MiB`.
+- Added `PlanView::{jump_to_hotspot, jump_to_next_mismatch, expand_all,
+  collapse_all}` in `src/app/plan.rs` (+ sidecar `src/app/plan/tests.rs`),
+  expanding collapsed ancestors when jumping to bottleneck/mismatch nodes and
+  keeping selection visible when collapsing nested branches.
+- Wired `CopyKind::PlanSummary` and `Action::{PlanJumpHotspot,
+  PlanJumpEstimateMismatch, PlanExpandAll, PlanCollapseAll, CopyPlanSummary}`
+  across `src/app/model.rs`, `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (9), `app::plan::tests` (5), `app::discovery::tests` (35), `ui::review::tests`
+  (12), `query_plan_navigation_and_summary_copy_work_locally` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,074 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
 ## Live session JIT and planner diagnostic controls (`093`, M47) - 13 December 2026
 
 Implemented `093-live-session-jit-and-planner-controls` (`M47`) on

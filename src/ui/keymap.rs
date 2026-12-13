@@ -229,6 +229,11 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("sort-result-column", Action::SortResultColumn),
     ("toggle-freeze-column", Action::ToggleFreezeFirstColumn),
     ("reset-result-view", Action::ResetResultView),
+    ("plan-jump-hotspot", Action::PlanJumpHotspot),
+    ("plan-jump-mismatch", Action::PlanJumpEstimateMismatch),
+    ("plan-expand-all", Action::PlanExpandAll),
+    ("plan-collapse-all", Action::PlanCollapseAll),
+    ("copy-plan-summary", Action::CopyPlanSummary),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1276,6 +1281,21 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ResetResultView) {
         return "Reset result grid widths, hidden columns, and order";
     }
+    if matches!(action, Action::PlanJumpHotspot) {
+        return "Jump to the highest-cost or slowest hotspot node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpEstimateMismatch) {
+        return "Jump to the next row-estimate mismatch in the query plan";
+    }
+    if matches!(action, Action::PlanExpandAll) {
+        return "Expand all collapsed branches in the query plan";
+    }
+    if matches!(action, Action::PlanCollapseAll) {
+        return "Collapse nested branches in the query plan";
+    }
+    if matches!(action, Action::CopyPlanSummary) {
+        return "Copy the active query plan summary via OSC 52 review";
+    }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
     }
@@ -1530,6 +1550,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::RunStatement => "Run statement",
         Action::ExplainPlan => "Plan",
         Action::AnalyzePlan => "Analyze plan",
+        Action::PlanJumpHotspot => "Plan hotspot",
+        Action::PlanJumpEstimateMismatch => "Plan mismatch",
+        Action::PlanExpandAll => "Expand plan",
+        Action::PlanCollapseAll => "Collapse plan",
+        Action::CopyPlanSummary => "Copy plan",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

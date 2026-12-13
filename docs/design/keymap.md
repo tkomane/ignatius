@@ -873,8 +873,15 @@ With the editor focused, `Ctrl+K l` asks PostgreSQL for a structured estimated
 plan for the statement under the cursor. `Ctrl+K a` opens a confirmation before
 `EXPLAIN ANALYZE` executes that statement. The plan is read in the Results pane;
 arrow keys move through it, Enter expands or collapses a branch, and Esc returns
-to the prior ordinary result without a rerun. The plan actions are chords so
-`l` and `a` remain ordinary printable editor input everywhere else.
+to the prior ordinary result without a rerun. From the Command Palette (or
+configurable `[keys]` bindings) while a plan is ready, `plan-jump-hotspot`
+jumps directly to the bottleneck node, `plan-jump-mismatch` cycles across
+`>= 10x` row-estimate mismatches (expanding collapsed ancestors),
+`plan-expand-all` / `plan-collapse-all` toggle branch visibility locally, and
+`copy-plan-summary` stages the sanitized plain-text outline through the
+opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`). The plan
+actions are chords so `l` and `a` remain ordinary printable editor input
+everywhere else.
 
 ## What a key means depends on where you are
 
@@ -1033,6 +1040,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `lowercase-statement-keywords`, `duplicate-statement`, `copy-statement-sql`,
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
 `toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
+`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
+`plan-collapse-all`, `copy-plan-summary`,
 `show-all-result-columns`, `insert-where-clause`, `insert-in-list`,
 `insert-result-column-name`, `insert-visible-column-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,

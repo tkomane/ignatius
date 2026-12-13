@@ -154,6 +154,102 @@ impl PlanView {
             self.selected_path = paths[0].clone();
         }
     }
+
+    fn expand_ancestors(&mut self, path: &[usize]) {
+        for len in 0..path.len() {
+            self.collapsed.remove(&path[..len]);
+        }
+    }
+
+    /// Jumps directly to the document's attention hotspot node, expanding collapsed ancestors.
+    pub fn jump_to_hotspot(&mut self) -> Option<&PlanNode> {
+        let path = self.document()?.attention_path.clone();
+        self.expand_ancestors(&path);
+        self.selected_path = path;
+        self.selected_node()
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next node whose row estimate diverges by `>= 10x`.
+    ///
+    /// Returns the 1-based `(index, total)` mismatch position, or `None` when none exist.
+    pub fn jump_to_next_mismatch(&mut self) -> Option<(usize, usize)> {
+        let document = self.document()?;
+        let mismatches = document.estimate_mismatch_paths();
+        if mismatches.is_empty() {
+            return None;
+        }
+        let mut preorder = Vec::new();
+        collect_all_paths(&document.root, &mut Vec::new(), &mut preorder);
+        let current_pos = preorder
+            .iter()
+            .position(|path| path == &self.selected_path)
+            .unwrap_or(0);
+        let next_idx = mismatches
+            .iter()
+            .position(|candidate| {
+                preorder
+                    .iter()
+                    .position(|path| path == candidate)
+                    .is_some_and(|pos| pos > current_pos)
+            })
+            .unwrap_or(0);
+        let target = mismatches[next_idx].clone();
+        self.expand_ancestors(&target);
+        self.selected_path = target;
+        Some((next_idx + 1, mismatches.len()))
+    }
+
+    /// Expands every collapsed branch in the active plan, returning how many were expanded.
+    pub fn expand_all(&mut self) -> usize {
+        let expanded = self.collapsed.len();
+        self.collapsed.clear();
+        expanded
+    }
+
+    /// Collapses nested parent branches (`depth >= 1`, or root if only root has children).
+    pub fn collapse_all(&mut self) -> usize {
+        let Some(document) = self.document() else {
+            return 0;
+        };
+        let mut nested = Vec::new();
+        collect_parent_paths(&document.root, &mut Vec::new(), 1, &mut nested);
+        if nested.is_empty() && !document.root.children.is_empty() {
+            nested.push(Vec::new());
+        }
+        let mut collapsed_now = 0usize;
+        for path in nested {
+            if self.collapsed.insert(path) {
+                collapsed_now += 1;
+            }
+        }
+        self.ensure_selection_visible();
+        collapsed_now
+    }
+}
+
+fn collect_all_paths(node: &PlanNode, path: &mut Vec<usize>, output: &mut Vec<Vec<usize>>) {
+    output.push(path.clone());
+    for (index, child) in node.children.iter().enumerate() {
+        path.push(index);
+        collect_all_paths(child, path, output);
+        path.pop();
+    }
+}
+
+fn collect_parent_paths(
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    min_depth: usize,
+    output: &mut Vec<Vec<usize>>,
+) {
+    if path.len() >= min_depth && !node.children.is_empty() {
+        output.push(path.clone());
+    }
+    for (index, child) in node.children.iter().enumerate() {
+        path.push(index);
+        collect_parent_paths(child, path, min_depth, output);
+        path.pop();
+    }
 }
 
 /// The lifecycle of one plan request.

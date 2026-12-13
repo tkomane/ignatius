@@ -3763,6 +3763,8 @@ pub enum CopyKind {
     StatementSql,
     /// Double-quoted `"schema"."object"` name from Objects tree.
     ObjectQualifiedName,
+    /// Deterministic plain-text summary of the active query plan.
+    PlanSummary,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.
