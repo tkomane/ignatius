@@ -163,6 +163,12 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("move-line-up", Action::MoveLineUp),
     ("move-line-down", Action::MoveLineDown),
     ("jump-to-line", Action::JumpToLine),
+    ("switch-buffer", Action::SwitchEditorBuffer),
+    ("duplicate-buffer", Action::DuplicateEditorBuffer),
+    ("close-other-buffers", Action::CloseOtherEditorBuffers),
+    ("next-statement", Action::NextStatement),
+    ("prev-statement", Action::PrevStatement),
+    ("delete-line", Action::DeleteLine),
     ("statement-outline", Action::StatementOutline),
     ("format-statement", Action::FormatStatement),
     ("toggle-statement-comment", Action::ToggleStatementComment),
@@ -1318,6 +1324,24 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::StatementOutline) {
         return "Open the offline SQL statement outline and jump to a statement";
     }
+    if matches!(action, Action::SwitchEditorBuffer) {
+        return "Switch between open SQL editor buffers";
+    }
+    if matches!(action, Action::DuplicateEditorBuffer) {
+        return "Duplicate the active editor buffer into a new scratch tab";
+    }
+    if matches!(action, Action::CloseOtherEditorBuffers) {
+        return "Close other unpinned SQL editor buffers";
+    }
+    if matches!(action, Action::NextStatement) {
+        return "Jump the caret to the start of the next SQL statement";
+    }
+    if matches!(action, Action::PrevStatement) {
+        return "Jump the caret to the start of the previous SQL statement";
+    }
+    if matches!(action, Action::DeleteLine) {
+        return "Delete the current SQL editor line";
+    }
     if matches!(action, Action::FormatStatement) {
         return "Format only the SQL statement under the cursor";
     }
@@ -1496,6 +1520,12 @@ const fn short_label(action: &Action) -> &'static str {
         Action::MoveLineUp => "Move line up",
         Action::MoveLineDown => "Move line down",
         Action::JumpToLine => "Jump to line",
+        Action::SwitchEditorBuffer => "Switch buffer",
+        Action::DuplicateEditorBuffer => "Duplicate buffer",
+        Action::CloseOtherEditorBuffers => "Close others",
+        Action::NextStatement => "Next stmt",
+        Action::PrevStatement => "Prev stmt",
+        Action::DeleteLine => "Delete line",
         Action::StatementOutline => "Outline",
         Action::FormatStatement => "Format stmt",
         Action::ToggleStatementComment => "Comment stmt",

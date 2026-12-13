@@ -8,6 +8,11 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Offline editor buffer switcher (`switch-buffer`), buffer duplication
+  (`duplicate-buffer`), safe cleanup (`close-other-buffers` preserving the
+  active and pinned tabs), lexer-aware statement jumps (`next-statement`,
+  `prev-statement`), and single-undo `delete-line` preserving LF/CRLF separators
+  and UTF-8 caret column clamping (`087`).
 - New: Result-grid direct navigation and quick controls (`jump-to-column`,
   `jump-to-row`, `sort-result-column`, `toggle-freeze-column`, and
   `reset-result-view`) plus **Jump to result column** and **Jump to result row**

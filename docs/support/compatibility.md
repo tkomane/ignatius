@@ -409,9 +409,13 @@ literal search/replace with zero disk I/O and zero database calls:
   leading `-- ` comments while preserving indentation; `duplicate-line`
   (`Ctrl+Shift+D`) duplicates the active line below; `move-line-up` (`Alt+Up`)
   and `move-line-down` (`Alt+Down`) swap adjacent lines without adding undo
-  history on boundary no-ops; and `jump-to-line` (`Ctrl+L`) moves the caret to
-  a 1-based line without mutating SQL text, `modified`, revision, or undo
-  history. Each mutating operation records one undoable edit.
+  history on boundary no-ops; `delete-line` removes the active line as one undo
+  step while preserving LF/CRLF separators and clamping the UTF-8 caret column;
+  `jump-to-line` (`Ctrl+L`) moves the caret to a 1-based line without mutating
+  SQL text, `modified`, revision, or undo history; and `next-statement` /
+  `prev-statement` jump across statement boundaries using the `query::statements`
+  lexer (honoring quoted strings and dollar quotes) without mutating buffer state.
+  Each mutating operation records one undoable edit.
 - **Bounded literal Find & Replace**: `find-in-buffer` (`Ctrl+F`),
   `replace-in-buffer` (`Ctrl+H`), `find-next` (`F3`), and `find-prev`
   (`Shift+F3`) perform non-overlapping UTF-8-safe literal search capped at
@@ -565,8 +569,11 @@ a user transaction. In plain mode, a cold `\complete` offers keywords while
 a transaction is open and can load the schema on the next `\complete` after
 the session returns to idle.
 
-Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
-and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an
+Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`),
+session renaming (`Ctrl+K 0` / `rename-buffer`), searchable tab switching
+(`switch-buffer`), scratch duplication (`duplicate-buffer`, clearing saved-file
+associations), and pinned-safe cleanup (`close-other-buffers`, keeping the
+active tab, pinned tabs, and split-mode invariants intact). Pinned tabs display an
 explicit marker (`◆ ` in Unicode or `[P] ` in ASCII) and refuse `close-buffer`
 (`Ctrl+K -`) with `"Buffer is pinned; unpin it before closing."` until unpinned.
 Buffer renaming uses a single-line prompt that sanitizes control and bidi

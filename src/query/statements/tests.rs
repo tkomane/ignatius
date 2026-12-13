@@ -212,3 +212,29 @@ fn multibyte_text_keeps_offsets_on_character_boundaries() {
         assert_eq!(&sql[statement.start..statement.end], statement.text);
     }
 }
+
+#[test]
+fn next_and_prev_statement_start_navigate_multi_statement_sql() {
+    let sql = "SELECT 'a;b';\nSELECT $$x;y$$;\nSELECT 3;";
+    let splits = split(sql);
+    assert_eq!(splits.len(), 3);
+
+    assert_eq!(next_statement_start(sql, 0), Some(splits[1].start));
+    assert_eq!(
+        next_statement_start(sql, splits[1].start),
+        Some(splits[2].start)
+    );
+    assert_eq!(next_statement_start(sql, splits[2].start), None);
+
+    // Inside statement 2 jumps first to statement 2's start, then to statement 1's start.
+    assert_eq!(
+        prev_statement_start(sql, splits[1].start + 4),
+        Some(splits[1].start)
+    );
+    assert_eq!(
+        prev_statement_start(sql, splits[1].start),
+        Some(splits[0].start)
+    );
+    assert_eq!(prev_statement_start(sql, splits[0].start), None);
+    assert_eq!(next_statement_start("  -- comment only\n", 0), None);
+}

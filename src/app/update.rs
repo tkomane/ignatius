@@ -2856,6 +2856,63 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::SwitchEditorBuffer => {
+            clear_find_replace(model);
+            model.sync_active_buffer_from_editor();
+            let entries = editor_buffer_entries(model);
+            model.palette = Some(crate::app::palette::Palette::over_editor_buffers(
+                entries,
+                model.buffers.active_idx,
+            ));
+            Vec::new()
+        }
+        Action::DuplicateEditorBuffer => {
+            clear_find_replace(model);
+            let previous_buffer_id = model.buffers.active_buffer().id;
+            model.sync_active_buffer_from_editor();
+            if model.buffers.duplicate_active().is_some() {
+                sync_editor_after_buffer_change(model, previous_buffer_id);
+                model.focus = Focus::Editor;
+                model.buffer_notice = None;
+                if model.allows_motion() {
+                    model.motion.begin_tab_glide();
+                }
+            } else {
+                model.buffer_notice = Some(format!(
+                    "Close a tab before duplicating. {} tabs are open.",
+                    crate::buffer::MAX_EDITOR_BUFFERS
+                ));
+            }
+            Vec::new()
+        }
+        Action::CloseOtherEditorBuffers => {
+            clear_find_replace(model);
+            model.sync_active_buffer_from_editor();
+            let (closed, kept_pinned) = model.buffers.close_others();
+            model.buffer_notice = if closed == 0 && kept_pinned == 0 {
+                Some("Only the active editor buffer is open.".to_owned())
+            } else if closed == 0 {
+                Some(format!(
+                    "No unpinned other buffers to close; kept {kept_pinned} pinned tab{}.",
+                    if kept_pinned == 1 { "" } else { "s" }
+                ))
+            } else if kept_pinned > 0 {
+                Some(format!(
+                    "Closed {closed} buffer{}; kept {kept_pinned} pinned tab{}.",
+                    if closed == 1 { "" } else { "s" },
+                    if kept_pinned == 1 { "" } else { "s" }
+                ))
+            } else {
+                Some(format!(
+                    "Closed {closed} other buffer{}.",
+                    if closed == 1 { "" } else { "s" }
+                ))
+            };
+            if closed > 0 && model.allows_motion() {
+                model.motion.begin_tab_glide();
+            }
+            Vec::new()
+        }
         Action::ToggleEditorSplit => {
             model.sync_active_buffer_from_editor();
             model.buffers.cycle_split_mode();
@@ -3058,6 +3115,38 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ));
             Vec::new()
         }
+        Action::NextStatement if model.focus == Focus::Editor => {
+            if let Some(offset) = crate::query::statements::next_statement_start(
+                model.editor.text(),
+                model.editor.cursor(),
+            ) {
+                model.editor.set_cursor(offset);
+                model.sync_active_buffer_from_editor();
+                model.buffer_notice = None;
+            } else {
+                model.buffer_notice = Some("Already at the last SQL statement.".to_owned());
+            }
+            Vec::new()
+        }
+        Action::PrevStatement if model.focus == Focus::Editor => {
+            if let Some(offset) = crate::query::statements::prev_statement_start(
+                model.editor.text(),
+                model.editor.cursor(),
+            ) {
+                model.editor.set_cursor(offset);
+                model.sync_active_buffer_from_editor();
+                model.buffer_notice = None;
+            } else {
+                model.buffer_notice = Some("Already at the first SQL statement.".to_owned());
+            }
+            Vec::new()
+        }
+        Action::DeleteLine if model.focus == Focus::Editor => {
+            edit_editor(model, |editor| {
+                editor.delete_line();
+            });
+            Vec::new()
+        }
         Action::SetSearchPath => begin_set_search_path(model),
         Action::SetStatementTimeout => {
             begin_set_session_timeout(model, crate::connection::SessionTimeoutKind::Statement)
@@ -3163,6 +3252,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         | Action::MoveLineUp
         | Action::MoveLineDown
         | Action::JumpToLine
+        | Action::NextStatement
+        | Action::PrevStatement
+        | Action::DeleteLine
         | Action::MoveWord(_)
         | Action::MoveLineStart
         | Action::MoveLineEnd
@@ -3475,6 +3567,9 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         other @ (Action::NewEditorBuffer
         | Action::CloseEditorBuffer
+        | Action::SwitchEditorBuffer
+        | Action::DuplicateEditorBuffer
+        | Action::CloseOtherEditorBuffers
         | Action::NextEditorBuffer
         | Action::PrevEditorBuffer
         | Action::OpenQuery) => {
@@ -11047,6 +11142,23 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                     Vec::new()
                 }
+                Some(PaletteCommand::SwitchEditorBuffer(id)) => {
+                    clear_find_replace(model);
+                    let previous_idx = model.buffers.active_idx;
+                    let previous_buffer_id = model.buffers.active_buffer().id;
+                    model.sync_active_buffer_from_editor();
+                    if let Some(next_idx) = model.buffers.switch_to_id(id) {
+                        sync_editor_after_buffer_change(model, previous_buffer_id);
+                        reveal_palette_editor(model);
+                        if next_idx != previous_idx && model.allows_motion() {
+                            model.motion.begin_tab_glide();
+                        }
+                    } else {
+                        model.buffer_notice =
+                            Some("That editor buffer is no longer open.".to_owned());
+                    }
+                    Vec::new()
+                }
                 Some(crate::app::palette::PaletteCommand::Grid(command)) => {
                     apply_grid_command(model, command)
                 }
@@ -11087,6 +11199,69 @@ fn reveal_palette_editor(model: &mut Model) {
     model.completion.menu = None;
     model.tree.filtering = false;
     model.result_filtering = false;
+}
+
+fn editor_buffer_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
+    use crate::app::palette::{PaletteCommand, PaletteEntry};
+    model
+        .buffers
+        .buffers
+        .iter()
+        .enumerate()
+        .map(|(index, buf)| {
+            let mut tags = Vec::new();
+            if index == model.buffers.active_idx {
+                tags.push("active");
+            }
+            if model.buffers.split_mode != crate::buffer::EditorSplitMode::None
+                && model.buffers.secondary_idx == Some(index)
+            {
+                tags.push("split");
+            }
+            if buf.pinned {
+                tags.push("pinned");
+            }
+            if buf.editor.is_modified() {
+                tags.push("unsaved");
+            }
+            let lines = buf.editor.line_count();
+            let line_summary = format!("{lines} line{}", if lines == 1 { "" } else { "s" });
+            let snippet = buf
+                .editor
+                .text()
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| {
+                    let safe = crate::query::value::sanitize_for_display(line);
+                    crate::query::value::truncate_to_width(&safe, 40, false)
+                });
+            let prefix = if tags.is_empty() {
+                line_summary
+            } else {
+                let joined = tags
+                    .into_iter()
+                    .map(|tag| format!("[{tag}]"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("{joined}  {line_summary}")
+            };
+            let detail = match snippet {
+                Some(preview) => format!("{prefix}  {preview}"),
+                None => prefix,
+            };
+            PaletteEntry {
+                label: format!(
+                    "{}. {}",
+                    index + 1,
+                    crate::query::value::sanitize_for_display(&buf.title)
+                ),
+                detail,
+                group: "Buffers",
+                command: PaletteCommand::SwitchEditorBuffer(buf.id),
+            }
+        })
+        .collect()
 }
 
 fn open_statement_outline(model: &mut Model) -> Vec<Effect> {
@@ -11986,6 +12161,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             Action::CopyStatementSql,
             "Copy the active editor SQL statement via OSC 52 review",
         ),
+        (Action::SwitchEditorBuffer, "Switch editor buffer"),
+        (
+            Action::DuplicateEditorBuffer,
+            "Duplicate active editor buffer",
+        ),
+        (
+            Action::CloseOtherEditorBuffers,
+            "Close other unpinned editor buffers",
+        ),
+        (Action::NextStatement, "Jump to next SQL statement"),
+        (Action::PrevStatement, "Jump to previous SQL statement"),
+        (Action::DeleteLine, "Delete the current SQL line"),
     ] {
         if action == Action::EditPsqlArguments
             && !edit_arguments_available

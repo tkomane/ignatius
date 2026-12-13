@@ -4,6 +4,36 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Editor buffer switcher, statement navigation, and delete-line (`087`, M41) - 13 December 2026
+
+- Added `BufferManager::{switch_to_id, duplicate_active, close_others}` in
+  `src/buffer/mod.rs` (+ sidecar `src/buffer/tests.rs`), `next_statement_start`
+  and `prev_statement_start` in `src/query/statements.rs` (+ sidecar
+  `src/query/statements/tests.rs`), and `Editor::delete_line` in
+  `src/app/editor.rs` (+ sidecar `src/app/editor/tests.rs`).
+- Wired `Action::{SwitchEditorBuffer, DuplicateEditorBuffer,
+  CloseOtherEditorBuffers, NextStatement, PrevStatement, DeleteLine}`
+  (`switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`,
+  `prev-statement`, `delete-line`), `Purpose::EditorBuffers`,
+  `PaletteCommand::SwitchEditorBuffer(u64)`, `"Editor"` discovery entries, and
+  offline reducer handlers in `src/app/update.rs` with `[active]`, `[split]`,
+  `[pinned]`, and `[unsaved]` status badges plus 1-line SQL previews and
+  single-undo LF/CRLF line deletion.
+- Focused checks: 12 `buffer::tests`, 19 `query::statements::tests`, 49
+  `app::editor::tests`, 32 `app::discovery::tests`,
+  `buffer_switcher_duplicate_close_others_statement_nav_and_delete_line_work_offline`,
+  26 `documentation_matches_the_build` tests, and 24 `workflow_contract` tests
+  passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,049` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
 ## Result-grid navigation and quick controls (`086`, M40) - 13 December 2026
 
 - Added `MAX_COLUMN_JUMP_ENTRIES = 512`, `MAX_COLUMN_JUMP_PREVIEW_WIDTH = 40`,

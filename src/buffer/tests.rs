@@ -199,3 +199,51 @@ fn rename_active_sanitizes_trims_caps_and_refuses_empty() {
     assert!(!mgr.rename_active("\x1b\n\t\u{202e}"));
     assert_eq!(mgr.active_buffer().title, current);
 }
+
+#[test]
+fn switch_to_id_duplicate_active_and_close_others_keep_invariants() {
+    let mut mgr = BufferManager::new();
+    mgr.active_buffer_mut().editor = crate::app::editor::Editor::with_text("SELECT 1;");
+    mgr.active_buffer_mut().editor.set_cursor(4);
+    mgr.active_buffer_mut().file_path = Some(PathBuf::from("/tmp/orig.sql"));
+    mgr.active_buffer_mut().saved_query_name = Some("orig".to_owned());
+
+    // Duplicate preserves text & cursor, strips file/saved metadata, and focuses the new copy.
+    let dup_idx = mgr.duplicate_active().expect("duplicate succeeds");
+    assert_eq!(dup_idx, 1);
+    assert_eq!(mgr.active_idx, 1);
+    assert_eq!(mgr.active_buffer().title, "buffer-1.sql (copy)");
+    assert_eq!(mgr.active_buffer().editor.text(), "SELECT 1;");
+    assert_eq!(mgr.active_buffer().editor.cursor(), 4);
+    assert!(mgr.active_buffer().file_path.is_none());
+    assert!(mgr.active_buffer().saved_query_name.is_none());
+    assert!(!mgr.active_buffer().pinned);
+
+    // Pin buffer 0, create an unpinned third buffer, enable split mode on buffer 1, switch by id.
+    let first_id = mgr.buffers[0].id;
+    let second_id = mgr.buffers[1].id;
+    mgr.switch_to(0);
+    assert!(mgr.toggle_pin_active());
+    mgr.new_buffer(Some("scratch-3.sql".into()), Some("SELECT 3;".into()));
+    mgr.cycle_split_mode();
+    assert_ne!(mgr.secondary_idx, Some(mgr.active_idx));
+    assert!(mgr.switch_to_id(999_999).is_none());
+
+    let sec_before = mgr.secondary_idx.expect("split secondary");
+    let sec_id = mgr.buffers[sec_before].id;
+    assert_eq!(mgr.switch_to_id(sec_id), Some(sec_before));
+    assert_ne!(mgr.secondary_idx, Some(mgr.active_idx));
+
+    // close_others on active buffer 1 keeps active buffer 1 and pinned buffer 0, closes scratch-3.
+    mgr.switch_to_id(second_id);
+    assert_eq!(mgr.close_others(), (1, 1));
+    assert_eq!(mgr.count(), 2);
+    assert!(mgr.buffers.iter().any(|b| b.id == first_id));
+    assert_eq!(mgr.active_buffer().id, second_id);
+
+    // Duplicating refuses once MAX_EDITOR_BUFFERS tabs are open.
+    while mgr.count() < MAX_EDITOR_BUFFERS {
+        mgr.new_buffer(None, None);
+    }
+    assert!(mgr.duplicate_active().is_none());
+}
