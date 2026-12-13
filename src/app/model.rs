@@ -4525,6 +4525,12 @@ pub struct Model {
     pub transaction: crate::query::result::TransactionState,
     /// Savepoint names created in the current open transaction, oldest to newest.
     pub savepoints: Vec<String>,
+    /// Last server-confirmed session default isolation level (`default_transaction_isolation`).
+    pub session_isolation: Option<crate::query::tx::IsolationLevel>,
+    /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
+    pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
+    /// Whether a session default isolation update is currently in flight.
+    pub session_isolation_in_flight: bool,
     /// An explicit transaction or savepoint control statement currently in flight.
     pub tx_control_in_flight: Option<crate::query::tx::TxOperation>,
     /// True when `pending_run` holds an explicit `COMMIT` confirmation on PROD.
@@ -4803,7 +4809,9 @@ impl Model {
     /// Whether a statement, plan, or explicit transaction-control round trip is in flight.
     #[must_use]
     pub const fn is_tx_or_query_busy(&self) -> bool {
-        self.phase.is_busy() || self.tx_control_in_flight.is_some()
+        self.phase.is_busy()
+            || self.tx_control_in_flight.is_some()
+            || self.session_isolation_in_flight
     }
 
     /// Whether a short transition is active, which the runtime drives with

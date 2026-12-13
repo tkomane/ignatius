@@ -261,8 +261,12 @@ pub enum Action {
     SetIdleInTxTimeout,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
+    /// Open picker to update PostgreSQL session default transaction isolation level.
+    SetSessionIsolation,
     /// Start an explicit PostgreSQL transaction (`BEGIN`).
     BeginTransaction,
+    /// Open picker to start an explicit PostgreSQL transaction with a chosen isolation level.
+    BeginTransactionWithIsolation,
     /// Commit the active PostgreSQL transaction (`COMMIT`).
     CommitTransaction,
     /// Roll back the active or failed PostgreSQL transaction (`ROLLBACK`).
@@ -469,7 +473,9 @@ impl Action {
             Self::SetLockTimeout,
             Self::SetIdleInTxTimeout,
             Self::ToggleReadOnly,
+            Self::SetSessionIsolation,
             Self::BeginTransaction,
+            Self::BeginTransactionWithIsolation,
             Self::CommitTransaction,
             Self::RollbackTransaction,
             Self::CreateSavepoint,
@@ -1131,6 +1137,15 @@ pub enum Message {
         /// Effective server-reported read-only state (including replicas in recovery), or diagnostic.
         result: Box<Result<bool, Diagnostic>>,
     },
+    /// Updating session `default_transaction_isolation` finished.
+    SessionIsolationUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Requested PostgreSQL isolation level.
+        level: crate::query::tx::IsolationLevel,
+        /// Server-reported `SHOW default_transaction_isolation` string or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
     /// An explicit transaction or savepoint control statement finished on PostgreSQL.
     TransactionControlFinished {
         /// Connection generation that issued the request.
@@ -1139,6 +1154,8 @@ pub enum Message {
         operation: crate::query::tx::TxOperation,
         /// Truthful server-reported transaction state after the attempt.
         transaction: crate::query::result::TransactionState,
+        /// Server-confirmed isolation level when a transaction opened cleanly.
+        isolation: Option<crate::query::tx::IsolationLevel>,
         /// Diagnostic when the control statement failed or was refused.
         error: Option<Box<Diagnostic>>,
     },
@@ -1584,6 +1601,13 @@ pub enum Effect {
         generation: u64,
         /// Whether subsequent transactions should default to READ ONLY.
         read_only: bool,
+    },
+    /// Update `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`.
+    SetSessionIsolation {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Requested isolation level for subsequent transactions.
+        level: crate::query::tx::IsolationLevel,
     },
     /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
     ExecuteTransactionControl {

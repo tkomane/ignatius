@@ -181,7 +181,12 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-lock-timeout", Action::SetLockTimeout),
     ("set-idle-in-tx-timeout", Action::SetIdleInTxTimeout),
     ("toggle-read-only", Action::ToggleReadOnly),
+    ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
+    (
+        "begin-transaction-isolation",
+        Action::BeginTransactionWithIsolation,
+    ),
     ("commit-transaction", Action::CommitTransaction),
     ("rollback-transaction", Action::RollbackTransaction),
     ("create-savepoint", Action::CreateSavepoint),
@@ -1256,6 +1261,12 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ReleaseSavepoint) {
         return "Release a named PostgreSQL savepoint (RELEASE SAVEPOINT)";
     }
+    if matches!(action, Action::SetSessionIsolation) {
+        return "Set session default transaction isolation level (autocommit)";
+    }
+    if matches!(action, Action::BeginTransactionWithIsolation) {
+        return "Begin PostgreSQL transaction with chosen isolation level";
+    }
     if matches!(action, Action::StatementOutline) {
         return "Open the offline SQL statement outline and jump to a statement";
     }
@@ -1443,7 +1454,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetLockTimeout => "Lock timeout",
         Action::SetIdleInTxTimeout => "Idle-tx timeout",
         Action::ToggleReadOnly => "Read-only mode",
+        Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",
+        Action::BeginTransactionWithIsolation => "Begin isolation tx",
         Action::CommitTransaction => "Commit tx",
         Action::RollbackTransaction => "Rollback tx",
         Action::CreateSavepoint => "Savepoint",

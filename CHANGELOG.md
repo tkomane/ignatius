@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live transaction isolation controls (`set-session-isolation` and
+  `begin-transaction-isolation`) via searchable Command Palette pickers in
+  `Autocommit`, executing `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION
+  LEVEL ...` and `BEGIN ISOLATION LEVEL ...` under `user_sql_gate` with `SHOW`
+  read-back without mutating the editor draft or history. Elevated transactions
+  show `[iso: RR]` or `[iso: SER]` in the header, and **Connection details**
+  surfaces compact `Backend` PID/version, active transaction/savepoint status,
+  and session/transaction isolation (`082`).
 - New: Statement-level offline editor transforms (`format-statement`,
   `toggle-statement-comment`, `wrap-statement-in-cte`, and opt-in OSC 52
   `copy-statement-sql`) backed by `src/query/statement_ops.rs`

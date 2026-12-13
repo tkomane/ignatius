@@ -806,3 +806,47 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         assert!(palette_actions(&model).contains(action), "{action:?}");
     }
 }
+
+#[test]
+fn transaction_isolation_actions_require_autocommit_and_discover_cleanly() {
+    let mut model = Model::new(100);
+    assert!(!action_is_available(&model, &Action::SetSessionIsolation));
+    assert!(!action_is_available(
+        &model,
+        &Action::BeginTransactionWithIsolation
+    ));
+    assert_eq!(palette_group(&Action::SetSessionIsolation), "Session");
+    assert_eq!(
+        palette_group(&Action::BeginTransactionWithIsolation),
+        "Transaction"
+    );
+
+    connected(&mut model);
+    assert!(action_is_available(&model, &Action::SetSessionIsolation));
+    assert!(action_is_available(
+        &model,
+        &Action::BeginTransactionWithIsolation
+    ));
+
+    model.transaction = TransactionState::Open;
+    assert!(!action_is_available(&model, &Action::SetSessionIsolation));
+    assert!(!action_is_available(
+        &model,
+        &Action::BeginTransactionWithIsolation
+    ));
+    assert!(
+        action_prerequisite(&model, &Action::SetSessionIsolation)
+            .is_some_and(|msg| msg.contains("COMMIT or ROLLBACK"))
+    );
+    assert!(
+        action_prerequisite(&model, &Action::BeginTransactionWithIsolation)
+            .is_some_and(|msg| msg.contains("already inside"))
+    );
+
+    model.transaction = TransactionState::Failed;
+    assert!(!action_is_available(&model, &Action::SetSessionIsolation));
+    assert!(!action_is_available(
+        &model,
+        &Action::BeginTransactionWithIsolation
+    ));
+}

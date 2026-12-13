@@ -71,6 +71,9 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.running_for = None;
     model.transaction = crate::query::result::TransactionState::Unknown;
     model.savepoints.clear();
+    model.active_tx_isolation = None;
+    model.session_isolation = None;
+    model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
     model.pending_read_only_disable = false;
@@ -355,6 +358,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     | crate::query::result::TransactionState::Unknown
             ) {
                 model.savepoints.clear();
+                model.active_tx_isolation = None;
             }
             model.last_elapsed = Some(execution.elapsed);
             model.error = execution.error.clone();
@@ -1771,12 +1775,39 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::SessionIsolationUpdated {
+            generation,
+            level,
+            result,
+        } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            model.session_isolation_in_flight = false;
+            match *result {
+                Ok(confirmed) => {
+                    let resolved = crate::query::tx::IsolationLevel::from_pg_setting(&confirmed)
+                        .unwrap_or(level);
+                    model.session_isolation = Some(resolved);
+                    let display = if confirmed.trim().is_empty() {
+                        resolved.label().to_owned()
+                    } else {
+                        crate::query::value::sanitize_for_display(confirmed.trim())
+                    };
+                    model.buffer_notice =
+                        Some(format!("Session default isolation set to {display}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
         Message::TransactionControlFinished {
             generation,
             operation,
             transaction,
+            isolation,
             error,
-        } => finish_tx_control(model, generation, operation, transaction, error),
+        } => finish_tx_control(model, generation, operation, transaction, isolation, error),
         Message::WatchTick => watch_tick(model),
         Message::FontInstallFinished(result) => {
             use crate::app::setup::FontInstallStatus;
@@ -2974,7 +3005,11 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             crate::connection::SessionTimeoutKind::IdleInTransaction,
         ),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
+        Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
+        Action::BeginTransactionWithIsolation => {
+            begin_tx_action(model, Action::BeginTransactionWithIsolation)
+        }
         Action::CommitTransaction => begin_tx_action(model, Action::CommitTransaction),
         Action::RollbackTransaction => begin_tx_action(model, Action::RollbackTransaction),
         Action::CreateSavepoint => begin_tx_action(model, Action::CreateSavepoint),
@@ -9472,6 +9507,7 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
             | crate::query::result::TransactionState::Unknown
     ) {
         model.savepoints.clear();
+        model.active_tx_isolation = None;
     }
     model.focus = Focus::Results;
 
@@ -10433,6 +10469,12 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(crate::app::palette::PaletteCommand::ChooseExportFormat(format)) => {
                     begin_export_format(model, format)
                 }
+                Some(crate::app::palette::PaletteCommand::SetSessionIsolation(level)) => {
+                    dispatch_set_session_isolation(model, level)
+                }
+                Some(crate::app::palette::PaletteCommand::BeginTransactionWithIsolation(level)) => {
+                    dispatch_begin_with_isolation(model, level)
+                }
                 Some(crate::app::palette::PaletteCommand::Open(name)) => {
                     let Some((path, version)) = reviewed_open else {
                         model.error = Some(
@@ -10983,6 +11025,9 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.notices.clear();
     model.transaction = crate::query::result::TransactionState::Unknown;
     model.savepoints.clear();
+    model.active_tx_isolation = None;
+    model.session_isolation = None;
+    model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
     model.pending_read_only_disable = false;
@@ -11313,8 +11358,16 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle PostgreSQL session read-only mode in autocommit",
         ),
         (
+            Action::SetSessionIsolation,
+            "Set session default PostgreSQL transaction isolation level",
+        ),
+        (
             Action::BeginTransaction,
             "Begin an explicit PostgreSQL transaction (BEGIN)",
+        ),
+        (
+            Action::BeginTransactionWithIsolation,
+            "Begin an explicit PostgreSQL transaction with isolation level",
         ),
         (
             Action::CommitTransaction,
@@ -12045,6 +12098,17 @@ fn begin_tx_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::BeginTransaction => {
             dispatch_tx_control(model, crate::query::tx::TxOperation::Begin)
         }
+        Action::BeginTransactionWithIsolation => {
+            if let Some(reason) = session_setting_guard(model, "transaction isolation level", true)
+            {
+                model.buffer_notice = Some(reason);
+                return Vec::new();
+            }
+            model.palette = Some(crate::app::palette::Palette::for_begin_with_isolation(
+                model.session_isolation,
+            ));
+            Vec::new()
+        }
         Action::CommitTransaction => {
             if model.environment().is_production() {
                 model.review_scroll = 0;
@@ -12140,6 +12204,7 @@ fn finish_tx_control(
     generation: u64,
     operation: crate::query::tx::TxOperation,
     transaction: crate::query::result::TransactionState,
+    isolation: Option<crate::query::tx::IsolationLevel>,
     error: Option<Box<crate::diagnostics::Diagnostic>>,
 ) -> Vec<Effect> {
     use crate::query::result::TransactionState;
@@ -12159,6 +12224,7 @@ fn finish_tx_control(
             TransactionState::Autocommit | TransactionState::Unknown
         ) {
             model.savepoints.clear();
+            model.active_tx_isolation = None;
         }
         model.error = Some(*diag);
         model.error_expanded = false;
@@ -12173,11 +12239,18 @@ fn finish_tx_control(
         TransactionState::Autocommit | TransactionState::Unknown
     ) {
         model.savepoints.clear();
+        model.active_tx_isolation = None;
     } else {
         match &operation {
-            TxOperation::Begin => {}
+            TxOperation::Begin => {
+                model.active_tx_isolation = isolation;
+            }
+            TxOperation::BeginWithIsolation(level) => {
+                model.active_tx_isolation = Some(isolation.unwrap_or(*level));
+            }
             TxOperation::Commit | TxOperation::Rollback => {
                 model.savepoints.clear();
+                model.active_tx_isolation = None;
             }
             TxOperation::CreateSavepoint(name) => {
                 if model.savepoints.len() < crate::query::tx::MAX_SAVEPOINTS {
@@ -12199,6 +12272,10 @@ fn finish_tx_control(
 
     let notice = match operation {
         TxOperation::Begin => "Transaction started.".to_owned(),
+        TxOperation::BeginWithIsolation(level) => format!(
+            "Transaction started ({}).",
+            model.active_tx_isolation.unwrap_or(level).label()
+        ),
         TxOperation::Commit => "Transaction committed.".to_owned(),
         TxOperation::Rollback => "Transaction rolled back.".to_owned(),
         TxOperation::CreateSavepoint(name) => format!(
@@ -12301,4 +12378,44 @@ fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
         generation: model.connection_generation,
         read_only: next_read_only,
     }]
+}
+
+fn begin_set_session_isolation(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session isolation level", true) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.palette = Some(crate::app::palette::Palette::for_session_isolation(
+        model.session_isolation,
+    ));
+    Vec::new()
+}
+
+fn dispatch_set_session_isolation(
+    model: &mut Model,
+    level: crate::query::tx::IsolationLevel,
+) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session isolation level", true) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.session_isolation_in_flight = true;
+    vec![Effect::SetSessionIsolation {
+        generation: model.connection_generation,
+        level,
+    }]
+}
+
+fn dispatch_begin_with_isolation(
+    model: &mut Model,
+    level: crate::query::tx::IsolationLevel,
+) -> Vec<Effect> {
+    if let Some(notice) = tx_precondition_notice(model, &Action::BeginTransaction) {
+        model.buffer_notice = Some(notice);
+        return Vec::new();
+    }
+    dispatch_tx_control(
+        model,
+        crate::query::tx::TxOperation::BeginWithIsolation(level),
+    )
 }

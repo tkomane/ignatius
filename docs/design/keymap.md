@@ -782,7 +782,11 @@ recover `[TX FAILED]` sessions. `set-statement-timeout`, `set-lock-timeout`, and
 `set-idle-in-tx-timeout` update live session timeouts (`0..=24h`) with `SHOW`
 read-back whenever not busy or failed, while `toggle-read-only` switches session
 `READ ONLY` / `READ WRITE` in `Autocommit` (requiring explicit review before
-disabling read-only on `[PROD]`).
+disabling read-only on `[PROD]`). `set-session-isolation` updates session default
+`default_transaction_isolation` and `begin-transaction-isolation` starts an explicit
+`BEGIN ISOLATION LEVEL` (`Read Committed`, `Repeatable Read`, or `Serializable`)
+in `Autocommit` via Command Palette pickers with `SHOW` read-back, surfacing an
+`[iso: RR]` or `[iso: SER]` header badge while active and elevated.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -967,7 +971,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql`,
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
-`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
+`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-column-list`.

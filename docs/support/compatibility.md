@@ -219,7 +219,15 @@ the live session timeout (`0..=24h`) with `SHOW` read-back whenever not busy or
 in a failed transaction, and `toggle-read-only` switches session `READ ONLY` /
 `READ WRITE` in `Autocommit` (requiring explicit confirmation before switching
 off read-only on `[PROD]`, and reporting server/replica read-only enforcement
-honestly via `pg_is_in_recovery()`).
+honestly via `pg_is_in_recovery()`). Additionally, in `Autocommit`,
+`set-session-isolation` updates `SET SESSION CHARACTERISTICS AS TRANSACTION
+ISOLATION LEVEL` with `SHOW default_transaction_isolation` read-back, and
+`begin-transaction-isolation` executes `BEGIN ISOLATION LEVEL <LEVEL>` (`Read
+Committed`, `Repeatable Read`, `Serializable`) with `SHOW transaction_isolation`
+read-back without mutating the editor draft or recording into history. Active
+elevated transactions display `[iso: RR]` or `[iso: SER]` in the header, and
+read-only **Connection details** surfaces compact `Backend` (`PID ...`),
+conditional `Transaction`, and `Isolation` rows.
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

@@ -47,6 +47,8 @@ use tokio_postgres::{
 pub struct TxControlOutcome {
     /// Server-confirmed transaction state after the attempt.
     pub transaction: crate::query::result::TransactionState,
+    /// Server-confirmed isolation level read back when a transaction starts cleanly.
+    pub isolation: Option<crate::query::tx::IsolationLevel>,
     /// Diagnostic if the control statement was refused or failed.
     pub error: Option<Diagnostic>,
 }
@@ -667,6 +669,7 @@ impl Session {
                 };
                 return TxControlOutcome {
                     transaction,
+                    isolation: None,
                     error: Some(Diagnostic::new(
                         DiagnosticKind::Usage,
                         reason,
@@ -692,7 +695,58 @@ impl Session {
         } else {
             self.transaction_state().await
         };
-        TxControlOutcome { transaction, error }
+        let isolation = if error.is_none()
+            && transaction == crate::query::result::TransactionState::Open
+            && matches!(
+                operation,
+                crate::query::tx::TxOperation::Begin
+                    | crate::query::tx::TxOperation::BeginWithIsolation(_)
+            ) {
+            single_row(&self.client, "SHOW transaction_isolation")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|row| {
+                    row.get("transaction_isolation")
+                        .and_then(crate::query::tx::IsolationLevel::from_pg_setting)
+                })
+        } else {
+            None
+        };
+        TxControlOutcome {
+            transaction,
+            isolation,
+            error,
+        }
+    }
+
+    /// Updates `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`
+    /// serialized under `user_sql_gate` and reads back PostgreSQL's authoritative
+    /// `SHOW default_transaction_isolation` string.
+    pub async fn set_session_isolation(
+        &self,
+        level: crate::query::tx::IsolationLevel,
+    ) -> Result<String, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        let sql = crate::query::tx::format_set_session_isolation_sql(level);
+        self.client
+            .batch_execute(&sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?;
+        let row = single_row(&self.client, "SHOW default_transaction_isolation")
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    "PostgreSQL did not report default_transaction_isolation",
+                    "reading updated default_transaction_isolation",
+                )
+            })?;
+        Ok(row
+            .get("default_transaction_isolation")
+            .unwrap_or_default()
+            .to_owned())
     }
 
     /// Updates a live session timeout (`statement_timeout`, `lock_timeout`, or

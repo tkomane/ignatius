@@ -263,6 +263,26 @@ pub(crate) fn render_header(
         ));
     }
 
+    if let Some(level) = model
+        .active_tx_isolation
+        .filter(|level| level.is_elevated())
+        && matches!(
+            model.transaction,
+            TransactionState::Open | TransactionState::Failed
+        )
+    {
+        right.push((
+            Part::yielding(
+                3,
+                vec![Span::styled(
+                    format!("[iso: {}]", level.badge()),
+                    theme.on_stripe(Token::Warning),
+                )],
+            ),
+            " ",
+        ));
+    }
+
     // Active watch loop capsule. A running loop repeats a statement on its
     // own, so it is a side effect in progress: it outlasts the full target and
     // its stop hint goes with it as one unit.
