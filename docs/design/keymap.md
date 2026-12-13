@@ -756,9 +756,14 @@ without executing SQL automatically:
   statement for the selected retained row into the active SQL editor as one
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
-- `copy-row-csv`, `copy-row-markdown`, and `copy-table-markdown` format the
-  selected row or visible retained table slice (capped at `MAX_MARKDOWN_COPY_ROWS = 200`
-  and `1 MiB`) through the same value-free opt-in OSC 52 confirmation review.
+- `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`,
+  `copy-table-json`, and `copy-column-values` format the selected row, visible
+  retained table slice, or visible non-NULL column values (capped at
+  `MAX_TABLE_COPY_ROWS = 200` and `1 MiB`) through the same value-free opt-in
+  OSC 52 confirmation review.
+- `insert-values-cte` drafts a standalone `WITH sample ("col1", ...) AS
+  (VALUES ...) SELECT * FROM sample;` CTE from up to `200` visible retained
+  rows into the active SQL editor as one undo step without running SQL.
 - `filter-by-cell` applies a local structured Results filter (`col:=value` or
   `col:null`) matching the selected retained cell without executing SQL. Typing
   `/` in Results (`start-filter`) also supports column predicates (`col:val`,
@@ -980,6 +985,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql`,
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
+`copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `object-select-preview`, `object-count-rows`,

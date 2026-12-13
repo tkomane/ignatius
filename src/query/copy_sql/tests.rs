@@ -208,3 +208,79 @@ fn markdown_table_escapes_pipes_newlines_caps_rows_and_enforces_byte_bound() {
     let oversized = [Cell::Text("x".repeat(MAX_COPY_SQL_BYTES))];
     assert!(build_markdown_table(&["big".to_owned()], &[&oversized], 10).is_err());
 }
+
+#[test]
+fn table_csv_and_json_preserve_nulls_escape_and_cap_rows() {
+    let columns = vec!["id".to_owned(), "note".to_owned(), "tag,1".to_owned()];
+    let r1 = [
+        Cell::Text("1".to_owned()),
+        Cell::Text("hello \"a\", b".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = [
+        Cell::Text("2".to_owned()),
+        Cell::Text(String::new()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let rows: Vec<&[Cell]> = vec![&r1, &r2];
+
+    let (csv, csv_count, csv_trunc) = build_table_csv(&columns, &rows, 10).unwrap();
+    assert_eq!(csv_count, 2);
+    assert!(!csv_trunc);
+    assert_eq!(
+        csv,
+        "id,note,\"tag,1\"\n1,\"hello \"\"a\"\", b\",\n2,\"\",ok"
+    );
+
+    let (json, json_count, json_trunc) = build_table_json(&columns, &rows, 1).unwrap();
+    assert_eq!(json_count, 1);
+    assert!(json_trunc);
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 1);
+    assert_eq!(parsed[0]["note"], "hello \"a\", b");
+    assert!(parsed[0]["tag,1"].is_null());
+
+    assert!(build_table_csv(&[], &rows, 10).is_err());
+    assert!(build_table_json(&columns, &[], 10).is_err());
+}
+
+#[test]
+fn column_values_and_values_cte_handle_nulls_escaping_and_caps() {
+    let cells = [
+        Cell::Null,
+        Cell::Text("alpha".to_owned()),
+        Cell::Text(String::new()),
+        Cell::Text("alpha".to_owned()),
+        Cell::Text("omega".to_owned()),
+    ];
+    let refs: Vec<&Cell> = cells.iter().collect();
+    let (joined, included, truncated) = build_column_values(&refs, 3).unwrap();
+    assert_eq!(joined, "alpha\n\nalpha");
+    assert_eq!(included, 3);
+    assert!(truncated);
+
+    assert!(build_column_values(&[&Cell::Null], 10).is_err());
+    assert!(build_column_values(&[&Cell::Text("x\0y".to_owned())], 10).is_err());
+
+    let cols = vec!["id".to_owned(), "who's".to_owned()];
+    let r1 = [
+        Cell::Text("1".to_owned()),
+        Cell::Text("O'Reilly".to_owned()),
+    ];
+    let r2 = [Cell::Text("2".to_owned()), Cell::Null];
+    let (cte, cte_rows, cte_trunc) = build_values_cte(&cols, &[&r1, &r2], 10).unwrap();
+    assert_eq!(cte_rows, 2);
+    assert!(!cte_trunc);
+    assert_eq!(
+        cte,
+        concat!(
+            "WITH sample (\"id\", \"who's\") AS (\n",
+            "    VALUES\n",
+            "        ('1', 'O''Reilly'),\n",
+            "        ('2', NULL)\n",
+            ")\n",
+            "SELECT *\n",
+            "FROM sample;"
+        )
+    );
+}

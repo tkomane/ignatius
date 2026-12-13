@@ -21231,3 +21231,104 @@ fn object_quick_update_delete_and_qualified_name_work_with_undo_and_osc52_stalen
     assert!(stale.is_empty());
     assert!(model.pending_copy.is_none());
 }
+
+#[test]
+fn result_table_csv_json_column_values_and_values_cte_respect_visibility_undo_and_staleness() {
+    let mut model = connected();
+    model.clipboard_osc52 = true;
+    model.focus = Focus::Results;
+    model.selected_column = 1;
+    let mut set = ResultSet::new(vec!["id".into(), "name".into(), "secret".into()], 100);
+    set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("alice".into()),
+        Cell::Text("pw1".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Null,
+        Cell::Text("pw2".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Text("bob".into()),
+        Cell::Text("pw3".into()),
+    ]);
+    model.last_execution = Some(Execution {
+        job: JobId(41),
+        elapsed: std::time::Duration::from_millis(5),
+        status: ExecutionStatus::Succeeded,
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: None,
+            elapsed: std::time::Duration::from_millis(5),
+            notices: Vec::new(),
+        }],
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+        notice_report: crate::query::result::NoticeReport::default(),
+    });
+    model
+        .result_grid
+        .reset_for_result(&["id".into(), "name".into(), "secret".into()]);
+    // Hide the `secret` column and filter out `bob` to confirm visible-only semantics.
+    model.result_grid.toggle_column(2, 3);
+    model.result_filter = "name:alice".to_owned();
+
+    // 1. CopyTableAsCsv emits visible CSV via Effect::CopyValue after confirmation.
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsCsv)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableCsv
+    );
+    let csv_effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::CopyValue { payload: csv }] = csv_effects.as_slice() else {
+        panic!("expected CSV Effect::CopyValue, got {csv_effects:?}");
+    };
+    assert_eq!(csv.clone().into_inner(), "id,name\n1,alice");
+
+    // 2. CopyTableAsJson emits visible JSON array.
+    model.result_filter.clear();
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsJson)).is_empty());
+    let json_effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::CopyValue { payload: json }] = json_effects.as_slice() else {
+        panic!("expected JSON Effect::CopyValue, got {json_effects:?}");
+    };
+    assert_eq!(
+        json.clone().into_inner(),
+        "[{\"id\":\"1\",\"name\":\"alice\"},{\"id\":\"2\",\"name\":null},{\"id\":\"3\",\"name\":\"bob\"}]"
+    );
+
+    // 3. CopyColumnValues copies non-NULL column values and rejects column changes as stale.
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnValues)).is_empty());
+    let col_effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::CopyValue { payload: col_vals }] = col_effects.as_slice() else {
+        panic!("expected column values Effect::CopyValue, got {col_effects:?}");
+    };
+    assert_eq!(col_vals.clone().into_inner(), "alice\nbob");
+
+    assert!(update(&mut model, Message::Action(Action::CopyColumnValues)).is_empty());
+    model.selected_column = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    // 4. InsertValuesCte inserts standalone CTE respecting visible columns as single undo step.
+    assert!(update(&mut model, Message::Action(Action::InsertValuesCte)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        concat!(
+            "WITH sample (\"id\", \"name\") AS (\n",
+            "    VALUES\n",
+            "        ('1', 'alice'),\n",
+            "        ('2', NULL),\n",
+            "        ('3', 'bob')\n",
+            ")\n",
+            "SELECT *\n",
+            "FROM sample;"
+        )
+    );
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), "");
+}

@@ -4,6 +4,35 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Result table CSV/JSON copy, column values copy, and VALUES CTE (`084`, M38) - 13 December 2026
+
+- Extended `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`)
+  with `MAX_TABLE_COPY_ROWS = 200`, `build_table_csv`, `build_table_json`,
+  `build_column_values`, and `build_values_cte` (`WITH sample (...) AS (VALUES
+  ...) SELECT * FROM sample;`).
+- Wired `CopyKind::{TableCsv, TableJson, ColumnValues}` (`src/app/model.rs`,
+  strictly value-free `Kind::Copy` review in `src/ui/review.rs`) and
+  `Action::{CopyTableAsCsv, CopyTableAsJson, CopyColumnValues, InsertValuesCte}`
+  (`copy-table-csv`, `copy-table-json`, `copy-column-values`,
+  `insert-values-cte`) across `message.rs`, `ui/keymap.rs`, `"Results"`
+  discovery, and `src/app/update.rs` with shared `project_visible_table` and
+  column/job/byte staleness checks.
+- Focused checks: 12 `query::copy_sql` unit tests, 3 `values_cte`
+  unit/discovery/reducer tests,
+  `ui::review::tests::copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8`,
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`, and 26
+  `documentation_matches_the_build` tests passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed for offline/workspace
+  gates (`3,037` tests across 56 blocks: 0 failed, 0 ignored; formatting,
+  clippy, rustdoc, workspace, and documentation tests passed; `database-backed
+  tests` and `Unix socket integration` skipped locally with no running dev
+  database); `cargo --locked xtask security` passed 7/8 gates (`policy &
+  supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`,
+  `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`; `cargo-deny`
+  skipped locally as not on `PATH`). Hosted CI covers PostgreSQL 14-18 (plain,
+  TLS, Unix socket), MSRV 1.90, Clippy, Windows/macOS/Linux, `cargo-deny`, and
+  CodeQL.
+
 ## Object Tree quick UPDATE, DELETE, and qualified name copy (`083`, M37) - 13 December 2026
 
 - Extended `src/query/object_sql.rs` (+ sidecar `src/query/object_sql/tests.rs`)

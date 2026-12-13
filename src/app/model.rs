@@ -3620,6 +3620,12 @@ pub enum CopyKind {
     RowMarkdown,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
+    /// Visible retained result rows serialized as RFC 4180 CSV.
+    TableCsv,
+    /// Visible retained result rows serialized as a compact JSON array.
+    TableJson,
+    /// Visible non-NULL values of the selected result column joined by newlines.
+    ColumnValues,
     /// Active SQL statement extracted from the editor buffer.
     StatementSql,
     /// Double-quoted `"schema"."object"` name from Objects tree.

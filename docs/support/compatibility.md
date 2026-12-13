@@ -979,10 +979,13 @@ ASCII separators when colour or Unicode styling is unavailable.
   placeholder) insert escaped SQL into the active editor as one undo step
   without executing SQL, quoting identifiers and refusing NUL bytes or payloads
   over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
-  `copy-row-markdown`, and `copy-table-markdown` (capped at
-  `MAX_MARKDOWN_COPY_ROWS = 200` visible rows, bounded at 1 MiB) serialize
+  `copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`,
+  `copy-table-json`, and `copy-column-values` (capped at
+  `MAX_TABLE_COPY_ROWS = 200` visible rows/values and 1 MiB) serialize
   retained data cleanly and route strictly through the value-free opt-in
-  `[clipboard] osc52 = true` confirmation review.
+  `[clipboard] osc52 = true` confirmation review, while `insert-values-cte`
+  drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM
+  sample;` CTE over up to `200` visible retained rows.
 
 ## Structured result filtering and object quick SQL
 
