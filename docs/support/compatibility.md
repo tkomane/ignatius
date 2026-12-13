@@ -227,7 +227,12 @@ Committed`, `Repeatable Read`, `Serializable`) with `SHOW transaction_isolation`
 read-back without mutating the editor draft or recording into history. Active
 elevated transactions display `[iso: RR]` or `[iso: SER]` in the header, and
 read-only **Connection details** surfaces compact `Backend` (`PID ...`),
-conditional `Transaction`, and `Isolation` rows.
+conditional `Transaction`, and `Isolation` rows. `set-session-timezone` and
+`set-application-name` validate IANA/POSIX time zones (`MAX_TIMEZONE_BYTES =
+128`) and printable-ASCII names (`MAX_APPLICATION_NAME_BYTES = 63`, or empty /
+`default` / `reset` to `RESET`), execute parameterized `pg_catalog.set_config`
+with `SHOW` read-back under `user_sql_gate`, and surface `Time zone` and `App
+name` rows in **Connection details**.
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

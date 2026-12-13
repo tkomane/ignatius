@@ -184,6 +184,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-statement-timeout", Action::SetStatementTimeout),
     ("set-lock-timeout", Action::SetLockTimeout),
     ("set-idle-in-tx-timeout", Action::SetIdleInTxTimeout),
+    ("set-session-timezone", Action::SetSessionTimezone),
+    ("set-application-name", Action::SetApplicationName),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -1284,6 +1286,12 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetSessionIsolation) {
         return "Set session default transaction isolation level (autocommit)";
     }
+    if matches!(action, Action::SetSessionTimezone) {
+        return "Set or reset live PostgreSQL session TimeZone";
+    }
+    if matches!(action, Action::SetApplicationName) {
+        return "Set or reset live PostgreSQL session application_name";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -1489,6 +1497,8 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetStatementTimeout => "Statement timeout",
         Action::SetLockTimeout => "Lock timeout",
         Action::SetIdleInTxTimeout => "Idle-tx timeout",
+        Action::SetSessionTimezone => "Session TimeZone",
+        Action::SetApplicationName => "App name",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

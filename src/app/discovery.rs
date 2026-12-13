@@ -484,6 +484,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetStatementTimeout,
         Action::SetLockTimeout,
         Action::SetIdleInTxTimeout,
+        Action::SetSessionTimezone,
+        Action::SetApplicationName,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -889,7 +891,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::SetSearchPath
         | Action::SetStatementTimeout
         | Action::SetLockTimeout
-        | Action::SetIdleInTxTimeout => {
+        | Action::SetIdleInTxTimeout
+        | Action::SetSessionTimezone
+        | Action::SetApplicationName => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -1257,7 +1261,9 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::SetSearchPath
         | Action::SetStatementTimeout
         | Action::SetLockTimeout
-        | Action::SetIdleInTxTimeout => {
+        | Action::SetIdleInTxTimeout
+        | Action::SetSessionTimezone
+        | Action::SetApplicationName => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -1516,6 +1522,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetStatementTimeout
         | Action::SetLockTimeout
         | Action::SetIdleInTxTimeout
+        | Action::SetSessionTimezone
+        | Action::SetApplicationName
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

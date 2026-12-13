@@ -6552,3 +6552,37 @@ fn interactive_transaction_isolation_controls_work_against_live_postgresql() {
         Some(IsolationLevel::ReadCommitted)
     );
 }
+
+#[test]
+fn interactive_session_timezone_and_application_name_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let utc = fx
+        .block_on(fx.session.set_session_timezone(Some("UTC")))
+        .expect("set TimeZone UTC");
+    assert_eq!(utc, "UTC");
+
+    let ny = fx
+        .block_on(fx.session.set_session_timezone(Some("America/New_York")))
+        .expect("set TimeZone America/New_York");
+    assert_eq!(ny, "America/New_York");
+
+    let invalid_tz = fx.block_on(fx.session.set_session_timezone(Some("Mars/Olympus_Mons")));
+    assert!(invalid_tz.is_err());
+
+    let reset_tz = fx
+        .block_on(fx.session.set_session_timezone(None))
+        .expect("reset TimeZone");
+    assert!(!reset_tz.is_empty());
+
+    let app = fx
+        .block_on(fx.session.set_application_name(Some("ignatius-m39-test")))
+        .expect("set application_name");
+    assert_eq!(app, "ignatius-m39-test");
+
+    let reset_app = fx
+        .block_on(fx.session.set_application_name(None))
+        .expect("reset application_name");
+    let _ = reset_app;
+}

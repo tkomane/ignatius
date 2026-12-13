@@ -21332,3 +21332,107 @@ fn result_table_csv_json_column_values_and_values_cte_respect_visibility_undo_an
     update(&mut model, Message::Action(Action::Undo));
     assert_eq!(model.editor.text(), "");
 }
+
+#[test]
+fn session_timezone_and_application_name_prompts_emit_effects_reset_and_reject_stale_generations() {
+    let mut model = connected();
+    model.editor.set_text("SELECT now();");
+    let rev = model.editor.revision();
+
+    // 1. SetSessionTimezone: open prompt, type America/New_York, confirm -> Effect::SetSessionTimezone.
+    assert!(update(&mut model, Message::Action(Action::SetSessionTimezone)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::SetSessionTimezone)
+    );
+    for ch in "America/New_York".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    let tz_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        tz_effects,
+        vec![Effect::SetSessionTimezone {
+            generation: 1,
+            timezone: Some("America/New_York".to_owned()),
+        }]
+    );
+    assert!(model.name_prompt.is_none());
+
+    // Stale generation reply is ignored.
+    update(
+        &mut model,
+        Message::SessionTimezoneUpdated {
+            generation: 99,
+            result: Box::new(Ok("UTC".to_owned())),
+        },
+    );
+    assert_eq!(model.session_timezone, None);
+
+    // Matching generation confirms server TimeZone.
+    update(
+        &mut model,
+        Message::SessionTimezoneUpdated {
+            generation: 1,
+            result: Box::new(Ok("America/New_York".to_owned())),
+        },
+    );
+    assert_eq!(model.session_timezone.as_deref(), Some("America/New_York"));
+
+    // Clearing prompt to empty submits reset (timezone: None) cleanly.
+    assert!(update(&mut model, Message::Action(Action::SetSessionTimezone)).is_empty());
+    for _ in 0.."America/New_York".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    let reset_tz = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        reset_tz,
+        vec![Effect::SetSessionTimezone {
+            generation: 1,
+            timezone: None,
+        }]
+    );
+
+    // Invalid TimeZone surfaces notice without emitting effect.
+    assert!(update(&mut model, Message::Action(Action::SetSessionTimezone)).is_empty());
+    for ch in "bad;zone".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Invalid TimeZone"))
+    );
+
+    // 2. SetApplicationName: open prompt, set, confirm, and leave editor intact.
+    assert!(update(&mut model, Message::Action(Action::SetApplicationName)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::SetApplicationName)
+    );
+    for ch in "ignatius-etl".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    let app_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        app_effects,
+        vec![Effect::SetApplicationName {
+            generation: 1,
+            name: Some("ignatius-etl".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::ApplicationNameUpdated {
+            generation: 1,
+            result: Box::new(Ok("ignatius-etl".to_owned())),
+        },
+    );
+    assert_eq!(
+        model.session_application_name.as_deref(),
+        Some("ignatius-etl")
+    );
+    assert_eq!(model.editor.text(), "SELECT now();");
+    assert_eq!(model.editor.revision(), rev);
+}

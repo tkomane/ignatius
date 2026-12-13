@@ -5608,11 +5608,17 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     assert!(elevated_header.contains("[iso: SER]"), "{elevated_header}");
     assert!(elevated_header.contains("[sp: 1]"), "{elevated_header}");
 
+    model.session_timezone = Some("America/New_York".to_owned());
+    model.session_application_name = Some("ignatius-ops".to_owned());
     model.connection_details = true;
     let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
+        "Time zone",
+        "America/New_York",
+        "App name",
+        "ignatius-ops",
         "Transaction",
         "In transaction (1 savepoint)",
         "Isolation",

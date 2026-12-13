@@ -267,6 +267,10 @@ pub enum Action {
     SetLockTimeout,
     /// Open a prompt to update PostgreSQL session `idle_in_transaction_session_timeout` live.
     SetIdleInTxTimeout,
+    /// Open a prompt to update PostgreSQL session `TimeZone` live.
+    SetSessionTimezone,
+    /// Open a prompt to update PostgreSQL session `application_name` live.
+    SetApplicationName,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -492,6 +496,8 @@ impl Action {
             Self::SetStatementTimeout,
             Self::SetLockTimeout,
             Self::SetIdleInTxTimeout,
+            Self::SetSessionTimezone,
+            Self::SetApplicationName,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,
@@ -1170,6 +1176,20 @@ pub enum Message {
         /// Server-reported `SHOW default_transaction_isolation` string or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// Updating session `TimeZone` finished on PostgreSQL.
+    SessionTimezoneUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Server-confirmed `SHOW TimeZone` string or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Updating session `application_name` finished on PostgreSQL.
+    ApplicationNameUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Server-confirmed `SHOW application_name` string or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
     /// An explicit transaction or savepoint control statement finished on PostgreSQL.
     TransactionControlFinished {
         /// Connection generation that issued the request.
@@ -1632,6 +1652,20 @@ pub enum Effect {
         generation: u64,
         /// Requested isolation level for subsequent transactions.
         level: crate::query::tx::IsolationLevel,
+    },
+    /// Update or reset `TimeZone` on the active PostgreSQL session.
+    SetSessionTimezone {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Validated time zone name, or `None` to run `RESET TimeZone`.
+        timezone: Option<String>,
+    },
+    /// Update or reset `application_name` on the active PostgreSQL session.
+    SetApplicationName {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Validated printable ASCII name, or `None` to run `RESET application_name`.
+        name: Option<String>,
     },
     /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
     ExecuteTransactionControl {

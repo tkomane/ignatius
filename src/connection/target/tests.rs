@@ -1325,3 +1325,31 @@ fn live_session_timeout_and_readonly_sql_helpers_stay_bounded_and_round_trip() {
         "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE"
     );
 }
+
+#[test]
+fn timezone_and_application_name_validators_enforce_postgresql_bounds() {
+    assert_eq!(parse_timezone_input(""), Ok(None));
+    assert_eq!(parse_timezone_input("  default "), Ok(None));
+    assert_eq!(parse_timezone_input("RESET"), Ok(None));
+    assert_eq!(
+        parse_timezone_input("  America/New_York "),
+        Ok(Some("America/New_York".to_owned()))
+    );
+    assert_eq!(parse_timezone_input("UTC+2"), Ok(Some("UTC+2".to_owned())));
+    assert!(parse_timezone_input("bad\0tz").is_err());
+    assert!(parse_timezone_input("America/New;DROP").is_err());
+    assert!(parse_timezone_input(&"A".repeat(MAX_TIMEZONE_BYTES + 1)).is_err());
+
+    assert_eq!(validate_application_name_input(""), Ok(None));
+    assert_eq!(validate_application_name_input(" default "), Ok(None));
+    assert_eq!(validate_application_name_input("reset"), Ok(None));
+    assert_eq!(
+        validate_application_name_input("  ignatius-prod-01 "),
+        Ok(Some("ignatius-prod-01".to_owned()))
+    );
+    let max_app = "a".repeat(MAX_APPLICATION_NAME_BYTES);
+    assert_eq!(validate_application_name_input(&max_app), Ok(Some(max_app)));
+    assert!(validate_application_name_input(&"a".repeat(MAX_APPLICATION_NAME_BYTES + 1)).is_err());
+    assert!(validate_application_name_input("ignatius\0").is_err());
+    assert!(validate_application_name_input("ignatius\u{00e9}").is_err());
+}

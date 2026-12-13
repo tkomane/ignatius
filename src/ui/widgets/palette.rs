@@ -2051,6 +2051,22 @@ pub(crate) fn render_connection_details(
             sanitize_for_display(&info.search_path),
             theme.style(Token::Text),
         );
+        if let Some(tz) = &model.session_timezone {
+            push_detail(
+                &mut lines,
+                "Time zone",
+                sanitize_for_display(tz),
+                theme.style(Token::Text),
+            );
+        }
+        if let Some(app_name) = &model.session_application_name {
+            push_detail(
+                &mut lines,
+                "App name",
+                sanitize_for_display(app_name),
+                theme.style(Token::Text),
+            );
+        }
         if matches!(
             model.transaction,
             crate::query::result::TransactionState::Open
