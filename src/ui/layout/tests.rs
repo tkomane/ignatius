@@ -5583,3 +5583,45 @@ fn floating_modals_paint_architectural_shadow_clamped_inside_body_and_never_on_r
         }
     }
 }
+
+#[test]
+fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_and_isolation() {
+    use crate::query::result::TransactionState;
+    use crate::query::tx::IsolationLevel;
+
+    let mut model = connected_model(Environment::Local);
+    if let ConnectionState::Connected(info) = &mut model.connection {
+        info.backend_pid = "4242".to_owned();
+        info.server_version = "PostgreSQL 18.7".to_owned();
+    }
+    model.session_isolation = Some(IsolationLevel::RepeatableRead);
+    model.transaction = TransactionState::Open;
+    model.savepoints = vec!["sp1".to_owned()];
+
+    // Default ReadCommitted stays quiet in header; elevated Serializable surfaces [iso: SER].
+    model.active_tx_isolation = Some(IsolationLevel::ReadCommitted);
+    let quiet_header = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
+    assert!(!quiet_header.contains("[iso:"), "{quiet_header}");
+
+    model.active_tx_isolation = Some(IsolationLevel::Serializable);
+    let elevated_header = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
+    assert!(elevated_header.contains("[iso: SER]"), "{elevated_header}");
+    assert!(elevated_header.contains("[sp: 1]"), "{elevated_header}");
+
+    model.connection_details = true;
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
+    for expected in [
+        "Backend",
+        "PID 4242 (PostgreSQL 18.7)",
+        "Transaction",
+        "In transaction (1 savepoint)",
+        "Isolation",
+        "Serializable (active transaction)",
+        "Esc closes",
+    ] {
+        assert!(
+            details.contains(expected),
+            "{expected:?} missing:\n{details}"
+        );
+    }
+}

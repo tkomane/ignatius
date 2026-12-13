@@ -1600,6 +1600,15 @@ async fn event_loop(
                         read_only,
                     );
                 }
+                Effect::SetSessionIsolation { generation, level } => {
+                    spawn_set_session_isolation(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        level,
+                    );
+                }
                 Effect::ExecuteTransactionControl {
                     generation,
                     operation,
@@ -4174,6 +4183,36 @@ fn spawn_set_session_read_only(
     });
 }
 
+fn spawn_set_session_isolation(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    level: crate::query::tx::IsolationLevel,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_session_isolation(level).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::SessionIsolationUpdated {
+                generation: request_generation,
+                level,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
 fn spawn_execute_tx_control(
     tx: mpsc::UnboundedSender<Message>,
     slot: SessionSlot,
@@ -4199,6 +4238,7 @@ fn spawn_execute_tx_control(
                 generation: request_generation,
                 operation,
                 transaction: outcome.transaction,
+                isolation: outcome.isolation,
                 error: outcome.error.map(Box::new),
             },
         ));

@@ -97,6 +97,10 @@ pub enum PaletteCommand {
     Grid(GridCommand),
     /// Toggle one result source column by position.
     ResultColumn(usize),
+    /// Update `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`.
+    SetSessionIsolation(crate::query::tx::IsolationLevel),
+    /// Start an explicit transaction via `BEGIN ISOLATION LEVEL ...`.
+    BeginTransactionWithIsolation(crate::query::tx::IsolationLevel),
 }
 
 impl PaletteCommand {
@@ -296,6 +300,10 @@ pub enum Purpose {
     ExportFormats,
     /// Offline SQL statements extracted from the active editor draft.
     StatementOutline,
+    /// Select a PostgreSQL session default transaction isolation level.
+    SetSessionIsolation,
+    /// Select an isolation level to start an explicit PostgreSQL transaction.
+    BeginWithIsolation,
 }
 
 impl Purpose {
@@ -322,6 +330,12 @@ impl Purpose {
             Self::StatementOutline => {
                 " Statement outline  Enter jumps to statement, Esc to cancel "
             }
+            Self::SetSessionIsolation => {
+                " Session isolation  Enter applies default, Esc to cancel "
+            }
+            Self::BeginWithIsolation => {
+                " Begin transaction  Enter starts isolation level, Esc to cancel "
+            }
         }
     }
 
@@ -346,6 +360,9 @@ impl Purpose {
             }
             Self::ExportFormats => " No export formats are available.",
             Self::StatementOutline => " No statement matches that.",
+            Self::SetSessionIsolation | Self::BeginWithIsolation => {
+                " No isolation level matches that."
+            }
         }
     }
 
@@ -387,6 +404,12 @@ impl Purpose {
             Self::StatementOutline => Some(
                 "Advisory keyword impact only. Selecting a statement moves the caret without running or editing SQL.",
             ),
+            Self::SetSessionIsolation => Some(
+                "Runs SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL without editing the draft or history.",
+            ),
+            Self::BeginWithIsolation => {
+                Some("Runs BEGIN ISOLATION LEVEL immediately without editing the draft or history.")
+            }
         }
     }
 
@@ -689,6 +712,80 @@ impl Palette {
             context_note: Some(context_note.into()),
             ..Self::new(entries)
         }
+    }
+
+    /// Opens the session default transaction isolation picker.
+    #[must_use]
+    pub fn for_session_isolation(current: Option<crate::query::tx::IsolationLevel>) -> Self {
+        let entries = crate::query::tx::IsolationLevel::ALL
+            .into_iter()
+            .map(|level| {
+                let active = if current == Some(level) {
+                    " [current default]"
+                } else {
+                    ""
+                };
+                PaletteEntry {
+                    label: format!("{}{active}", level.label()),
+                    detail: format!("{}  ({})", level.description(), level.sql_clause()),
+                    group: "Session",
+                    command: PaletteCommand::SetSessionIsolation(level),
+                }
+            })
+            .collect();
+        let selected = current
+            .and_then(|level| {
+                crate::query::tx::IsolationLevel::ALL
+                    .iter()
+                    .position(|candidate| *candidate == level)
+            })
+            .unwrap_or(0);
+        let mut palette = Self {
+            purpose: Purpose::SetSessionIsolation,
+            ..Self::new(entries)
+        };
+        palette.selected = selected;
+        palette
+    }
+
+    /// Opens the explicit `BEGIN ISOLATION LEVEL ...` picker.
+    #[must_use]
+    pub fn for_begin_with_isolation(
+        default_level: Option<crate::query::tx::IsolationLevel>,
+    ) -> Self {
+        let entries = crate::query::tx::IsolationLevel::ALL
+            .into_iter()
+            .map(|level| {
+                let default_suffix = if default_level == Some(level) {
+                    " [session default]"
+                } else {
+                    ""
+                };
+                PaletteEntry {
+                    label: format!("{}{default_suffix}", level.label()),
+                    detail: format!(
+                        "{}  (BEGIN ISOLATION LEVEL {})",
+                        level.description(),
+                        level.sql_clause()
+                    ),
+                    group: "Transaction",
+                    command: PaletteCommand::BeginTransactionWithIsolation(level),
+                }
+            })
+            .collect();
+        let selected = default_level
+            .and_then(|level| {
+                crate::query::tx::IsolationLevel::ALL
+                    .iter()
+                    .position(|candidate| *candidate == level)
+            })
+            .unwrap_or(0);
+        let mut palette = Self {
+            purpose: Purpose::BeginWithIsolation,
+            ..Self::new(entries)
+        };
+        palette.selected = selected;
+        palette
     }
 
     /// Opens the dependency palette before the answer has arrived.

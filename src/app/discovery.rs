@@ -481,7 +481,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetLockTimeout,
         Action::SetIdleInTxTimeout,
         Action::ToggleReadOnly,
+        Action::SetSessionIsolation,
         Action::BeginTransaction,
+        Action::BeginTransactionWithIsolation,
         Action::CommitTransaction,
         Action::RollbackTransaction,
         Action::CreateSavepoint,
@@ -853,12 +855,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
         }
-        Action::ToggleReadOnly => {
-            model.connection.is_usable()
-                && !model.is_tx_or_query_busy()
-                && model.transaction == TransactionState::Autocommit
-        }
-        Action::BeginTransaction => {
+        Action::ToggleReadOnly
+        | Action::SetSessionIsolation
+        | Action::BeginTransaction
+        | Action::BeginTransactionWithIsolation => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction == TransactionState::Autocommit
@@ -1197,7 +1197,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "run ROLLBACK before changing session settings".to_owned()
             }
         }
-        Action::ToggleReadOnly => {
+        Action::ToggleReadOnly | Action::SetSessionIsolation => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -1208,7 +1208,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "end the active transaction (COMMIT or ROLLBACK) first".to_owned()
             }
         }
-        Action::BeginTransaction => {
+        Action::BeginTransaction | Action::BeginTransactionWithIsolation => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -1440,12 +1440,14 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetLockTimeout
         | Action::SetIdleInTxTimeout
         | Action::ToggleReadOnly
+        | Action::SetSessionIsolation
         | Action::BeginTransaction
         | Action::CommitTransaction
         | Action::RollbackTransaction
         | Action::CreateSavepoint
         | Action::RollbackToSavepoint
         | Action::ReleaseSavepoint => "Session",
+        Action::BeginTransactionWithIsolation => "Transaction",
     }
 }
 

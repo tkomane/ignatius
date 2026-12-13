@@ -461,7 +461,9 @@ const fn purpose_icon(purpose: crate::app::palette::Purpose) -> Icon {
         | Purpose::RemovePsql
         | Purpose::StatementOutline => Icon::Editor,
         Purpose::ResultControls | Purpose::ResultColumns | Purpose::ExportFormats => Icon::Rows,
-        Purpose::Connections => Icon::Database,
+        Purpose::Connections | Purpose::SetSessionIsolation | Purpose::BeginWithIsolation => {
+            Icon::Database
+        }
     }
 }
 
@@ -2031,12 +2033,78 @@ pub(crate) fn render_connection_details(
     );
     push_detail(&mut lines, "Posture", posture, theme.style(Token::Info));
     if let Some(info) = model.connection.info() {
+        let backend = match (
+            !info.backend_pid.is_empty(),
+            !info.server_version.is_empty(),
+        ) {
+            (true, true) => format!("PID {} ({})", info.backend_pid, info.server_version),
+            (true, false) => format!("PID {}", info.backend_pid),
+            (false, true) => info.server_version.clone(),
+            (false, false) => String::new(),
+        };
+        if !backend.is_empty() {
+            push_detail(&mut lines, "Backend", backend, theme.style(Token::Text));
+        }
         push_detail(
             &mut lines,
             "Search path",
             sanitize_for_display(&info.search_path),
             theme.style(Token::Text),
         );
+        if matches!(
+            model.transaction,
+            crate::query::result::TransactionState::Open
+                | crate::query::result::TransactionState::Failed
+        ) {
+            let mut tx_summary =
+                if model.transaction == crate::query::result::TransactionState::Failed {
+                    "Failed (ROLLBACK required)".to_owned()
+                } else {
+                    "In transaction".to_owned()
+                };
+            if !model.savepoints.is_empty() {
+                tx_summary.push_str(&format!(
+                    " ({} savepoint{})",
+                    model.savepoints.len(),
+                    if model.savepoints.len() == 1 { "" } else { "s" }
+                ));
+            }
+            push_detail(
+                &mut lines,
+                "Transaction",
+                tx_summary,
+                theme.style(
+                    if model.transaction == crate::query::result::TransactionState::Failed {
+                        Token::Danger
+                    } else {
+                        Token::Info
+                    },
+                ),
+            );
+            if let Some(level) = model.active_tx_isolation {
+                push_detail(
+                    &mut lines,
+                    "Isolation",
+                    format!("{} (active transaction)", level.label()),
+                    theme.style(if level.is_elevated() {
+                        Token::Warning
+                    } else {
+                        Token::Text
+                    }),
+                );
+            }
+        } else if let Some(level) = model.session_isolation {
+            push_detail(
+                &mut lines,
+                "Isolation",
+                format!("{} (session default)", level.label()),
+                theme.style(if level.is_elevated() {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
         if let Some(timeout) = info.statement_timeout {
             push_detail(
                 &mut lines,

@@ -20467,6 +20467,7 @@ fn transaction_controls_respect_preconditions_stack_and_generation_without_touch
             generation: 99,
             operation: TxOperation::Begin,
             transaction: TransactionState::Open,
+            isolation: None,
             error: None,
         },
     );
@@ -20480,6 +20481,7 @@ fn transaction_controls_respect_preconditions_stack_and_generation_without_touch
             generation: 1,
             operation: TxOperation::Begin,
             transaction: TransactionState::Open,
+            isolation: None,
             error: None,
         },
     );
@@ -20512,6 +20514,7 @@ fn transaction_controls_respect_preconditions_stack_and_generation_without_touch
             generation: 1,
             operation: TxOperation::CreateSavepoint("sp1".to_owned()),
             transaction: TransactionState::Open,
+            isolation: None,
             error: None,
         },
     );
@@ -20535,6 +20538,7 @@ fn transaction_controls_respect_preconditions_stack_and_generation_without_touch
             generation: 1,
             operation: TxOperation::CreateSavepoint("sp2".to_owned()),
             transaction: TransactionState::Open,
+            isolation: None,
             error: None,
         },
     );
@@ -20571,6 +20575,7 @@ fn transaction_controls_respect_preconditions_stack_and_generation_without_touch
             generation: 1,
             operation: TxOperation::RollbackToSavepoint("sp1".to_owned()),
             transaction: TransactionState::Open,
+            isolation: None,
             error: None,
         },
     );
@@ -20597,6 +20602,7 @@ fn transaction_controls_respect_preconditions_stack_and_generation_without_touch
             generation: 1,
             operation: TxOperation::ReleaseSavepoint("sp1".to_owned()),
             transaction: TransactionState::Open,
+            isolation: None,
             error: None,
         },
     );
@@ -20988,4 +20994,134 @@ fn copy_statement_sql_respects_osc52_opt_in_value_free_review_and_staleness() {
     model.editor.insert(' ');
     let stale = update(&mut model, Message::Action(Action::Activate));
     assert!(stale.is_empty());
+}
+
+#[test]
+fn session_isolation_and_begin_with_isolation_flow_cleanly() {
+    use crate::query::result::TransactionState;
+    use crate::query::tx::{IsolationLevel, TxOperation};
+
+    let mut model = connected();
+    model.transaction = TransactionState::Autocommit;
+    model.editor.set_text("SELECT 42;");
+    let initial_rev = model.editor.revision();
+
+    // 1. Open session isolation picker, move to RepeatableRead, and activate.
+    assert!(update(&mut model, Message::Action(Action::SetSessionIsolation)).is_empty());
+    let palette = model.palette.as_ref().expect("session isolation palette");
+    assert_eq!(
+        palette.purpose,
+        crate::app::palette::Purpose::SetSessionIsolation
+    );
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        effects,
+        vec![Effect::SetSessionIsolation {
+            generation: 1,
+            level: IsolationLevel::RepeatableRead,
+        }]
+    );
+    assert!(model.session_isolation_in_flight);
+    assert!(model.is_tx_or_query_busy());
+
+    // Stale generation reply is ignored without clearing in-flight or mutating state.
+    update(
+        &mut model,
+        Message::SessionIsolationUpdated {
+            generation: 99,
+            level: IsolationLevel::Serializable,
+            result: Box::new(Ok("serializable".to_owned())),
+        },
+    );
+    assert!(model.session_isolation_in_flight);
+    assert_eq!(model.session_isolation, None);
+
+    // Matching generation confirms server read-back.
+    update(
+        &mut model,
+        Message::SessionIsolationUpdated {
+            generation: 1,
+            level: IsolationLevel::RepeatableRead,
+            result: Box::new(Ok("repeatable read".to_owned())),
+        },
+    );
+    assert!(!model.session_isolation_in_flight);
+    assert_eq!(
+        model.session_isolation,
+        Some(IsolationLevel::RepeatableRead)
+    );
+
+    // 2. Open begin-transaction-isolation picker, move to Serializable, and activate.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::BeginTransactionWithIsolation)
+        )
+        .is_empty()
+    );
+    let tx_palette = model.palette.as_ref().expect("begin isolation palette");
+    assert_eq!(
+        tx_palette.purpose,
+        crate::app::palette::Purpose::BeginWithIsolation
+    );
+    // Selection initialized to current session default (RepeatableRead, idx 1).
+    assert_eq!(tx_palette.selected, 1);
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let tx_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        tx_effects,
+        vec![Effect::ExecuteTransactionControl {
+            generation: 1,
+            operation: TxOperation::BeginWithIsolation(IsolationLevel::Serializable),
+        }]
+    );
+
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::BeginWithIsolation(IsolationLevel::Serializable),
+            transaction: TransactionState::Open,
+            isolation: Some(IsolationLevel::Serializable),
+            error: None,
+        },
+    );
+    assert_eq!(model.transaction, TransactionState::Open);
+    assert_eq!(
+        model.active_tx_isolation,
+        Some(IsolationLevel::Serializable)
+    );
+    assert_eq!(model.editor.text(), "SELECT 42;");
+    assert_eq!(model.editor.revision(), initial_rev);
+
+    // Must refuse changing session or beginning isolation while transaction is open.
+    assert!(update(&mut model, Message::Action(Action::SetSessionIsolation)).is_empty());
+    assert!(model.palette.is_none());
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::BeginTransactionWithIsolation)
+        )
+        .is_empty()
+    );
+    assert!(model.palette.is_none());
+
+    // Rollback clears active_tx_isolation while preserving session default.
+    update(
+        &mut model,
+        Message::TransactionControlFinished {
+            generation: 1,
+            operation: TxOperation::Rollback,
+            transaction: TransactionState::Autocommit,
+            isolation: None,
+            error: None,
+        },
+    );
+    assert_eq!(model.transaction, TransactionState::Autocommit);
+    assert_eq!(model.active_tx_isolation, None);
+    assert_eq!(
+        model.session_isolation,
+        Some(IsolationLevel::RepeatableRead)
+    );
 }

@@ -4,6 +4,38 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live transaction isolation controls and enriched session details (`082`, M36) - 8 December 2026
+
+- Extended `src/query/tx.rs` (+ sidecar `src/query/tx/tests.rs`) with
+  `IsolationLevel::{ReadCommitted, RepeatableRead, Serializable}`,
+  `TxOperation::BeginWithIsolation`, and `format_set_session_isolation_sql`, and
+  extended `src/postgres/session.rs` (`TxControlOutcome::isolation` via `SHOW
+  transaction_isolation` on `Begin`/`BeginWithIsolation` plus
+  `Session::set_session_isolation` with `SHOW default_transaction_isolation`
+  read-back under `user_sql_gate`).
+- Wired `Action::SetSessionIsolation` (`set-session-isolation`) and
+  `Action::BeginTransactionWithIsolation` (`begin-transaction-isolation`) across
+  `message.rs`, `model.rs`, `palette.rs` (`Purpose::SetSessionIsolation` and
+  `Purpose::BeginWithIsolation`), `ui/keymap.rs`, `discovery.rs`, `update.rs`,
+  and `cli/interactive.rs` without touching the editor draft or history.
+- Surfaced `[iso: RR]` / `[iso: SER]` header badges for elevated active/failed
+  transactions in `src/ui/widgets/header.rs` and added compact `Backend`,
+  conditional `Transaction`, and conditional `Isolation` rows to read-only
+  `Connection details` (`src/ui/widgets/palette.rs`), preserving `140x34` fit.
+- Focused checks: 4 `query::tx` unit tests, 4 `isolation` tests (unit,
+  discovery, reducer, UI layout), 7 `connection_details` UI tests, 26
+  `documentation_matches_the_build` tests, and 1 live PostgreSQL 18.7
+  `interactive_transaction_isolation_controls_work_against_live_postgresql` test
+  passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed (`3,028` tests across
+  56 blocks: 0 failed, 0 ignored; 108/108 `postgres_integration` live against
+  disposable PostgreSQL 18.7 plain TCP and verified TLS; `Unix socket
+  integration` skipped locally with `IGNATIUS_TEST_PG_SOCKET_URI` unset);
+  `cargo --locked xtask security` passed 7/8 gates (`policy & supply-chain
+  contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose
+  dashes`, `actionlint`, `zizmor`, `gitleaks`; `cargo-deny` skipped locally as
+  not on `PATH`).
+
 ## Statement-level editor transforms (`081`, M35) - 8 December 2026
 
 - Added pure offline transform module `src/query/statement_ops.rs` and sidecar

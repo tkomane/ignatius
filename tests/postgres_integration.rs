@@ -6492,3 +6492,63 @@ fn interactive_session_timeout_and_readonly_controls_work_against_live_postgresq
     );
     assert_eq!(rollback.error, None);
 }
+
+#[test]
+fn interactive_transaction_isolation_controls_work_against_live_postgresql() {
+    use ignatius::query::result::TransactionState;
+    use ignatius::query::tx::{IsolationLevel, TxOperation};
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let default_rr = fx
+        .block_on(
+            fx.session
+                .set_session_isolation(IsolationLevel::RepeatableRead),
+        )
+        .expect("set session isolation");
+    assert_eq!(
+        IsolationLevel::from_pg_setting(&default_rr),
+        Some(IsolationLevel::RepeatableRead)
+    );
+
+    let begin_default = fx.block_on(fx.session.execute_transaction_control(&TxOperation::Begin));
+    assert_eq!(begin_default.error, None);
+    assert_eq!(begin_default.transaction, TransactionState::Open);
+    assert_eq!(
+        begin_default.isolation,
+        Some(IsolationLevel::RepeatableRead)
+    );
+
+    let rb1 = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::Rollback),
+    );
+    assert_eq!(rb1.error, None);
+    assert_eq!(rb1.transaction, TransactionState::Autocommit);
+
+    let begin_ser = fx.block_on(fx.session.execute_transaction_control(
+        &TxOperation::BeginWithIsolation(IsolationLevel::Serializable),
+    ));
+    assert_eq!(begin_ser.error, None);
+    assert_eq!(begin_ser.transaction, TransactionState::Open);
+    assert_eq!(begin_ser.isolation, Some(IsolationLevel::Serializable));
+
+    let rb2 = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::Rollback),
+    );
+    assert_eq!(rb2.error, None);
+    assert_eq!(rb2.transaction, TransactionState::Autocommit);
+
+    let reset = fx
+        .block_on(
+            fx.session
+                .set_session_isolation(IsolationLevel::ReadCommitted),
+        )
+        .expect("reset session isolation");
+    assert_eq!(
+        IsolationLevel::from_pg_setting(&reset),
+        Some(IsolationLevel::ReadCommitted)
+    );
+}
