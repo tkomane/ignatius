@@ -6626,3 +6626,76 @@ fn interactive_session_role_and_work_mem_controls_work_against_live_postgresql()
     let after = fx.block_on(fx.session.execute("SELECT 1", 1, JobId(9702)));
     assert_eq!(after.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn interactive_session_jit_and_planner_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let jit_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(ignatius::connection::SessionPlannerGuc::Jit, Some("off")),
+        )
+        .expect("set jit off");
+    assert_eq!(jit_off, "off");
+    let jit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(ignatius::connection::SessionPlannerGuc::Jit, None),
+        )
+        .expect("reset jit");
+    assert!(!jit_reset.is_empty());
+
+    let seq_off = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::EnableSeqscan,
+            Some("off"),
+        ))
+        .expect("set enable_seqscan off");
+    assert_eq!(seq_off, "off");
+    let seq_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(ignatius::connection::SessionPlannerGuc::EnableSeqscan, None),
+        )
+        .expect("reset enable_seqscan");
+    assert_eq!(seq_reset, "on");
+
+    let pw_zero = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            Some("0"),
+        ))
+        .expect("set max_parallel_workers_per_gather 0");
+    assert_eq!(pw_zero, "0");
+    let pw_two = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            Some("2"),
+        ))
+        .expect("set max_parallel_workers_per_gather 2");
+    assert_eq!(pw_two, "2");
+    let pw_reset = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            None,
+        ))
+        .expect("reset max_parallel_workers_per_gather");
+    assert!(!pw_reset.is_empty());
+
+    assert!(
+        fx.block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::EnableSeqscan,
+            Some("maybe"),
+        ))
+        .is_err()
+    );
+    assert!(
+        fx.block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            Some("999"),
+        ))
+        .is_err()
+    );
+}

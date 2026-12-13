@@ -204,6 +204,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-application-name", Action::SetApplicationName),
     ("set-session-role", Action::SetSessionRole),
     ("set-work-mem", Action::SetWorkMem),
+    ("set-session-jit", Action::SetSessionJit),
+    ("set-enable-seqscan", Action::SetEnableSeqscan),
+    ("set-parallel-workers", Action::SetParallelWorkers),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -1366,6 +1369,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetWorkMem) {
         return "Set or reset live PostgreSQL session work_mem";
     }
+    if matches!(action, Action::SetSessionJit) {
+        return "Set PostgreSQL session jit (on/off) live";
+    }
+    if matches!(action, Action::SetEnableSeqscan) {
+        return "Set PostgreSQL session enable_seqscan (on/off) live";
+    }
+    if matches!(action, Action::SetParallelWorkers) {
+        return "Set PostgreSQL session max_parallel_workers_per_gather live";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -1648,6 +1660,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetApplicationName => "App name",
         Action::SetSessionRole => "Session role",
         Action::SetWorkMem => "work_mem",
+        Action::SetSessionJit => "Session JIT",
+        Action::SetEnableSeqscan => "Seq scan",
+        Action::SetParallelWorkers => "Parallel workers",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

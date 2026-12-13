@@ -2898,6 +2898,8 @@ pub enum NamePurpose {
     SetSessionRole,
     /// Updating or resetting PostgreSQL session `work_mem`.
     SetWorkMem,
+    /// Updating or resetting a PostgreSQL session planner diagnostic GUC.
+    SetPlannerGuc(crate::connection::SessionPlannerGuc),
     /// Defining a named savepoint inside an active transaction.
     CreateSavepoint,
     /// Rolling back to a named savepoint inside an active or failed transaction.
@@ -3396,6 +3398,39 @@ impl NamePrompt {
             note:
                 "Enter memory budget (64kB..16GB, e.g. 64MB, 256MB, 1GB) or empty/default to RESET."
                     .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset a PostgreSQL session planner diagnostic GUC.
+    #[must_use]
+    pub fn for_planner_guc(
+        kind: crate::connection::SessionPlannerGuc,
+        current: Option<&str>,
+    ) -> Self {
+        let note = match kind {
+            crate::connection::SessionPlannerGuc::Jit
+            | crate::connection::SessionPlannerGuc::EnableSeqscan => format!(
+                "Enter on or off for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ParallelWorkers => format!(
+                "Enter integer 0..={} for {} (or empty/default to RESET).",
+                crate::connection::MAX_PARALLEL_WORKERS_PER_GATHER,
+                kind.guc_name()
+            ),
+        };
+        Self {
+            typed: current.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "{} (currently {})",
+                kind.prompt_title(),
+                current.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetPlannerGuc(kind),
+            note,
             export_format: None,
             prepare_picker: None,
         }
@@ -4641,6 +4676,12 @@ pub struct Model {
     pub session_role: Option<String>,
     /// Server-confirmed session `work_mem` when updated via session controls.
     pub session_work_mem: Option<String>,
+    /// Server-confirmed session `jit` when updated via session controls.
+    pub session_jit: Option<String>,
+    /// Server-confirmed session `enable_seqscan` when updated via session controls.
+    pub session_enable_seqscan: Option<String>,
+    /// Server-confirmed session `max_parallel_workers_per_gather` when updated via session controls.
+    pub session_parallel_workers: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

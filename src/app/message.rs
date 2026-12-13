@@ -313,6 +313,12 @@ pub enum Action {
     SetSessionRole,
     /// Open a prompt to update or reset PostgreSQL session `work_mem` live.
     SetWorkMem,
+    /// Open a prompt to update or reset PostgreSQL session `jit` (`on`/`off`) live.
+    SetSessionJit,
+    /// Open a prompt to update or reset PostgreSQL session `enable_seqscan` (`on`/`off`) live.
+    SetEnableSeqscan,
+    /// Open a prompt to update or reset PostgreSQL session `max_parallel_workers_per_gather` live.
+    SetParallelWorkers,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -577,6 +583,9 @@ impl Action {
             Self::SetApplicationName,
             Self::SetSessionRole,
             Self::SetWorkMem,
+            Self::SetSessionJit,
+            Self::SetEnableSeqscan,
+            Self::SetParallelWorkers,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,
@@ -1248,6 +1257,15 @@ pub enum Message {
         /// Authoritative server `SHOW work_mem`, or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// Session planner diagnostic GUC update finished on PostgreSQL.
+    PlannerGucUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Which planner GUC was updated.
+        kind: crate::connection::SessionPlannerGuc,
+        /// Authoritative server `SHOW <guc>`, or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
     /// Updating `statement_timeout`, `lock_timeout`, or `idle_in_transaction_session_timeout` finished.
     SessionTimeoutUpdated {
         /// Connection generation that issued the request.
@@ -1781,6 +1799,15 @@ pub enum Effect {
         generation: u64,
         /// Normalized memory string (e.g. `"64MB"`), or `None` to run `RESET work_mem`.
         work_mem: Option<String>,
+    },
+    /// Update or reset one session planner diagnostic GUC on PostgreSQL.
+    SetPlannerGuc {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Which planner GUC to update or reset.
+        kind: crate::connection::SessionPlannerGuc,
+        /// Normalized GUC value, or `None` to run `RESET <guc>`.
+        value: Option<String>,
     },
     /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
     ExecuteTransactionControl {

@@ -4,6 +4,42 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session JIT and planner diagnostic controls (`093`, M47) - 13 December 2026
+
+Implemented `093-live-session-jit-and-planner-controls` (`M47`) on
+`feat/m47-live-session-jit-and-planner-controls`:
+
+- Added `MAX_PARALLEL_WORKERS_PER_GATHER = 64`, `SessionPlannerGuc::{Jit,
+  EnableSeqscan, ParallelWorkers}`, `parse_pg_bool_guc_input`, and
+  `parse_parallel_workers_input` in `src/connection/target.rs` (+ re-exports in
+  `src/connection/mod.rs` and sidecar `src/connection/target/tests.rs`).
+- Added `Session::set_planner_guc` in `src/postgres/session.rs` using
+  parameterized `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW`
+  read-back under `user_sql_gate`, plus live integration test
+  `interactive_session_jit_and_planner_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs`.
+- Wired `Action::{SetSessionJit, SetEnableSeqscan, SetParallelWorkers}`
+  (`set-session-jit`, `set-enable-seqscan`, `set-parallel-workers`),
+  `NamePurpose::SetPlannerGuc`, `Effect::SetPlannerGuc`,
+  `Message::PlannerGucUpdated`, warning-highlighted `JIT` / `Seq scan` /
+  `Parallel workers` rows in Connection details (`src/ui/widgets/palette.rs`),
+  discovery/layout/reducer tests, and async execution in
+  `src/cli/interactive.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (35),
+  `session_jit_seqscan_and_parallel_workers_prompts_emit_effects_and_guard_generation`
+  (1), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1), and
+  live PG 18.7 `interactive_session_jit_and_planner_controls_work_against_live_postgresql`
+  passed; full `cargo --locked xtask verify` passed **3,071 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
 ## Result column visibility controls and quoted projection SQL (`092`, M46) - 13 December 2026
 
 Implemented `092-result-column-visibility-and-projection-sql` (`M46`) on

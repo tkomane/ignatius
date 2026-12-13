@@ -1651,6 +1651,20 @@ async fn event_loop(
                         work_mem,
                     );
                 }
+                Effect::SetPlannerGuc {
+                    generation,
+                    kind,
+                    value,
+                } => {
+                    spawn_set_planner_guc(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        kind,
+                        value,
+                    );
+                }
                 Effect::ExecuteTransactionControl {
                     generation,
                     operation,
@@ -4365,6 +4379,37 @@ fn spawn_set_work_mem(
             request_generation,
             Message::WorkMemUpdated {
                 generation: request_generation,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_planner_guc(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    kind: crate::connection::SessionPlannerGuc,
+    value: Option<String>,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_planner_guc(kind, value.as_deref()).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::PlannerGucUpdated {
+                generation: request_generation,
+                kind,
                 result: Box::new(result),
             },
         ));

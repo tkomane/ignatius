@@ -8,6 +8,11 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session planner diagnostic controls (`set-session-jit`,
+  `set-enable-seqscan`, and `set-parallel-workers`) using parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, surfacing `JIT`, `Seq scan`, and `Parallel workers` rows in
+  **Connection details** with warning emphasis on non-default overrides (`093`).
 - New: Zero-SQL Results column visibility and projection identifier actions
   (`hide-result-column`, `show-all-result-columns`,
   `insert-result-column-name`, and `insert-visible-column-list`) in

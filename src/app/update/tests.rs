@@ -22138,3 +22138,91 @@ fn result_column_visibility_and_projection_sql_work_offline() {
     }
     assert_eq!(model.editor.text(), "SELECT ");
 }
+
+#[test]
+fn session_jit_seqscan_and_parallel_workers_prompts_emit_effects_and_guard_generation() {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 4;
+    model.editor.set_text("EXPLAIN SELECT 1;");
+    let rev = model.editor.revision();
+
+    // 1. SetSessionJit -> Effect::SetPlannerGuc(Jit), stale reply ignored, matching reply updates state.
+    assert!(update(&mut model, Message::Action(Action::SetSessionJit)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::SetPlannerGuc(
+            SessionPlannerGuc::Jit
+        ))
+    );
+    for ch in "off".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 4,
+            kind: SessionPlannerGuc::Jit,
+            value: Some("off".to_owned()),
+        }]
+    );
+    assert!(model.name_prompt.is_none());
+
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 99,
+            kind: SessionPlannerGuc::Jit,
+            result: Box::new(Ok("on".to_owned())),
+        },
+    );
+    assert_eq!(model.session_jit, None);
+
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 4,
+            kind: SessionPlannerGuc::Jit,
+            result: Box::new(Ok("off".to_owned())),
+        },
+    );
+    assert_eq!(model.session_jit.as_deref(), Some("off"));
+
+    // 2. Empty submit on SetEnableSeqscan triggers RESET (None).
+    assert!(update(&mut model, Message::Action(Action::SetEnableSeqscan)).is_empty());
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 4,
+            kind: SessionPlannerGuc::EnableSeqscan,
+            value: None,
+        }]
+    );
+
+    // 3. Invalid input on SetParallelWorkers refuses without emitting effect.
+    assert!(update(&mut model, Message::Action(Action::SetParallelWorkers)).is_empty());
+    for ch in "999".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Invalid max_parallel_workers_per_gather"))
+    );
+
+    // 4. Valid ParallelWorkers updates confirmed state and leaves editor draft untouched.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 4,
+            kind: SessionPlannerGuc::ParallelWorkers,
+            result: Box::new(Ok("0".to_owned())),
+        },
+    );
+    assert_eq!(model.session_parallel_workers.as_deref(), Some("0"));
+    assert_eq!(model.editor.text(), "EXPLAIN SELECT 1;");
+    assert_eq!(model.editor.revision(), rev);
+}

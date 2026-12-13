@@ -925,6 +925,28 @@ impl Session {
         self.apply_session_guc_setting("work_mem", validated).await
     }
 
+    /// Updates or resets one PostgreSQL session planner diagnostic GUC (`jit`,
+    /// `enable_seqscan`, or `max_parallel_workers_per_gather`) under
+    /// `user_sql_gate` and reads back `SHOW <guc>`.
+    pub async fn set_planner_guc(
+        &self,
+        kind: crate::connection::SessionPlannerGuc,
+        value: Option<&str>,
+    ) -> Result<String, Diagnostic> {
+        let validated = match value {
+            Some(raw) => kind.parse_input(raw).map_err(|reason| {
+                Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    reason,
+                    format!("updating session {}", kind.guc_name()),
+                )
+            })?,
+            None => None,
+        };
+        self.apply_session_guc_setting(kind.guc_name(), validated)
+            .await
+    }
+
     /// Payload-only compatibility boundary for idle notices. Does not drain
     /// active operations or erase cumulative accounting. First-party consumers
     /// use [`Self::take_connection_notice_report`] instead.

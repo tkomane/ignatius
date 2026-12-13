@@ -5612,8 +5612,11 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_application_name = Some("ignatius-ops".to_owned());
     model.session_role = Some("readonly_analyst".to_owned());
     model.session_work_mem = Some("64MB".to_owned());
+    model.session_jit = Some("off".to_owned());
+    model.session_enable_seqscan = Some("off".to_owned());
+    model.session_parallel_workers = Some("0".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 38);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5625,6 +5628,11 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "readonly_analyst",
         "work_mem",
         "64MB",
+        "JIT",
+        "Seq scan",
+        "Parallel workers",
+        "off",
+        "0",
         "Transaction",
         "In transaction (1 savepoint)",
         "Isolation",

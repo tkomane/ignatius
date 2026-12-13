@@ -85,6 +85,7 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         NamePurpose::SetApplicationName => "App name: ",
         NamePurpose::SetSessionRole => "Role: ",
         NamePurpose::SetWorkMem => "work_mem: ",
+        NamePurpose::SetPlannerGuc(kind) => kind.prompt_label(),
         NamePurpose::CreateSavepoint
         | NamePurpose::RollbackToSavepoint
         | NamePurpose::ReleaseSavepoint => "Savepoint: ",
@@ -174,6 +175,7 @@ pub(crate) fn render_name_prompt(
         NamePurpose::SetApplicationName => ("Set session application_name", "Apply"),
         NamePurpose::SetSessionRole => ("Set session ROLE", "Apply"),
         NamePurpose::SetWorkMem => ("Set session work_mem", "Apply"),
+        NamePurpose::SetPlannerGuc(kind) => (kind.prompt_title(), "Apply"),
         NamePurpose::CreateSavepoint => ("Create savepoint", "Create"),
         NamePurpose::RollbackToSavepoint => ("Rollback to savepoint", "Rollback"),
         NamePurpose::ReleaseSavepoint => ("Release savepoint", "Release"),
