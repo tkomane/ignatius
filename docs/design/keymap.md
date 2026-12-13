@@ -772,9 +772,14 @@ without executing SQL automatically:
   (VALUES ...) SELECT * FROM sample;` CTE from up to `200` visible retained
   rows into the active SQL editor as one undo step without running SQL.
 - `filter-by-cell` applies a local structured Results filter (`col:=value` or
-  `col:null`) matching the selected retained cell without executing SQL. Typing
-  `/` in Results (`start-filter`) also supports column predicates (`col:val`,
-  `col:=val`, `col:!=val`, `col:null`, `col:!null`, `col:>N`/`>=`/`<`/`<=`) and
+  `col:null`) matching the selected retained cell without executing SQL;
+  `exclude-by-cell` appends `col:!=value` / `col:!null` idempotently;
+  `filter-column-null` and `filter-column-not-null` append `col:null` /
+  `col:!null` on the selected column; and `clear-result-filter` clears the
+  active filter while keeping the selected source row. Typing `/` in Results
+  (`start-filter`) also supports column predicates (`col:val`, `col:=val`,
+  `col:!=val`, `col:^prefix`, `col:$suffix`, `col:null`, `col:!null`,
+  `col:empty`, `col:!empty`, numeric `col:>N`/`>=`/`<`/`<=`/`min..max`) and
   `!negation` alongside plain substring search.
 
 From the Command Palette (or configurable `[keys]` bindings), `set-search-path`
@@ -1004,7 +1009,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
-`filter-by-cell`, `object-select-preview`, `object-count-rows`,
+`filter-by-cell`, `exclude-by-cell`, `filter-column-null`, `filter-column-not-null`, `clear-result-filter`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-update-template`, `object-delete-template`,
 `object-column-list`, `object-insert-name`, `object-copy-name`.
 

@@ -1019,11 +1019,14 @@ ASCII separators when colour or Unicode styling is unavailable.
 - **Structured result filtering (`result_filter`)**: Typing `/` in Results supports
   up to `16` terms (`MAX_FILTER_TERMS`) within `1024` bytes (`MAX_FILTER_LEN`),
   combining bare terms, quoted phrases, `!negation`, and column predicates
-  (`col:sub`, `col:=exact`, `col:!=exact`, `col:null`, `col:!null`/`col:notnull`,
-  numeric `col:>N`/`>=`/`<`/`<=`). Unknown column names render an explicit warning
-  in Results via `Theme`/`Token` and return zero rows rather than falling back.
-  `filter-by-cell` applies a structured equality/null predicate matching the
-  selected cell; `Esc` clears an active filter in Results without running SQL.
+  (`col:sub`, `col:=exact`, `col:!=exact`, `col:^prefix`, `col:$suffix`,
+  `col:null`, `col:!null`/`col:notnull`, `col:empty`/`col:!empty`, numeric
+  `col:>N`/`>=`/`<`/`<=`/`min..max`). Unknown column names render an explicit
+  warning in Results via `Theme`/`Token` and return zero rows rather than
+  falling back. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
+  `filter-column-not-null` apply or compose structured terms within the `16`
+  term / `1024` byte cap; `clear-result-filter` and `Esc` clear an active filter
+  in Results without running SQL.
 - **Object-tree quick SQL builders (`object_sql`)**: When Objects has focus,
   `object-select-preview`, `object-count-rows`, `object-insert-template`,
   `object-update-template`, `object-delete-template`, `object-column-list`, and

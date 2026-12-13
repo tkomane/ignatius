@@ -207,6 +207,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("rollback-to-savepoint", Action::RollbackToSavepoint),
     ("release-savepoint", Action::ReleaseSavepoint),
     ("filter-by-cell", Action::FilterBySelectedCell),
+    ("exclude-by-cell", Action::ExcludeBySelectedCell),
+    ("filter-column-null", Action::FilterColumnNull),
+    ("filter-column-not-null", Action::FilterColumnNotNull),
+    ("clear-result-filter", Action::ClearResultFilter),
     ("jump-to-column", Action::JumpToResultColumn),
     ("jump-to-row", Action::JumpToResultRow),
     ("sort-result-column", Action::SortResultColumn),
@@ -1365,6 +1369,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::FilterBySelectedCell) {
         return "Filter Results by the selected cell value";
     }
+    if matches!(action, Action::ExcludeBySelectedCell) {
+        return "Exclude the selected cell value from Results";
+    }
+    if matches!(action, Action::FilterColumnNull) {
+        return "Filter Results where selected column is NULL";
+    }
+    if matches!(action, Action::FilterColumnNotNull) {
+        return "Filter Results where selected column is NOT NULL";
+    }
+    if matches!(action, Action::ClearResultFilter) {
+        return "Clear the active Results filter";
+    }
     if matches!(action, Action::ObjectSelectPreview) {
         return "Insert SELECT ... LIMIT 100 for selected object";
     }
@@ -1574,6 +1590,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::RollbackToSavepoint => "Rollback sp",
         Action::ReleaseSavepoint => "Release sp",
         Action::FilterBySelectedCell => "Filter by cell",
+        Action::ExcludeBySelectedCell => "Exclude cell",
+        Action::FilterColumnNull => "Filter NULL",
+        Action::FilterColumnNotNull => "Filter NOT NULL",
+        Action::ClearResultFilter => "Clear filter",
         Action::ObjectSelectPreview => "Select preview",
         Action::ObjectCountRows => "Count rows SQL",
         Action::ObjectInsertTemplate => "Insert template",

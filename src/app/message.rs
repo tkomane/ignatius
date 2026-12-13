@@ -317,6 +317,14 @@ pub enum Action {
     ReleaseSavepoint,
     /// Apply a structured equality/null filter in Results matching the selected cell.
     FilterBySelectedCell,
+    /// Exclude the selected cell value from Results without rerunning SQL.
+    ExcludeBySelectedCell,
+    /// Filter Results to rows where the selected column is NULL.
+    FilterColumnNull,
+    /// Filter Results to rows where the selected column is NOT NULL.
+    FilterColumnNotNull,
+    /// Clear the active Results filter while preserving the selected source row.
+    ClearResultFilter,
     /// Insert a `SELECT ... LIMIT 100` preview query for the selected Object Tree relation.
     ObjectSelectPreview,
     /// Insert a `SELECT count(*)` query for the selected Object Tree relation.
@@ -547,6 +555,10 @@ impl Action {
             Self::RollbackToSavepoint,
             Self::ReleaseSavepoint,
             Self::FilterBySelectedCell,
+            Self::ExcludeBySelectedCell,
+            Self::FilterColumnNull,
+            Self::FilterColumnNotNull,
+            Self::ClearResultFilter,
             Self::ObjectSelectPreview,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,
