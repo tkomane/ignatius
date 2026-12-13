@@ -995,11 +995,17 @@ ASCII separators when colour or Unicode styling is unavailable.
   `filter-by-cell` applies a structured equality/null predicate matching the
   selected cell; `Esc` clears an active filter in Results without running SQL.
 - **Object-tree quick SQL builders (`object_sql`)**: When Objects has focus,
-  `object-select-preview`, `object-count-rows`, `object-insert-template`, and
-  `object-column-list` insert quoted SQL into the active editor as a single
-  undo step without executing SQL (`DEFAULT_PREVIEW_LIMIT = 100`, capped at
-  `200` columns `MAX_OBJECT_SQL_COLUMNS` and `1 MiB` `MAX_OBJECT_SQL_BYTES`,
-  rejecting empty identifiers and embedded NUL bytes).
+  `object-select-preview`, `object-count-rows`, `object-insert-template`,
+  `object-update-template`, `object-delete-template`, `object-column-list`, and
+  `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers
+  into the active editor as a single undo step without executing SQL
+  (`DEFAULT_PREVIEW_LIMIT = 100`, capped at `200` columns
+  `MAX_OBJECT_SQL_COLUMNS` and `1 MiB` `MAX_OBJECT_SQL_BYTES`, rejecting empty
+  identifiers and embedded NUL bytes). `object-update-template` and
+  `object-delete-template` always emit primary-key `WHERE` predicates or
+  `WHERE /* add condition */ false;` so unguarded writes are never drafted,
+  while `object-copy-name` copies `"schema"."object"` through the opt-in OSC 52
+  value-free confirmation review.
   Generated SQL preserves exact identifier bytes, including CR and CRLF.
   Object, dependency and filtered History palette entries insert their SQL
   text exactly. Terminal paste converts CR and CRLF to LF.

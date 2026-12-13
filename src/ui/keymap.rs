@@ -196,7 +196,11 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("object-select-preview", Action::ObjectSelectPreview),
     ("object-count-rows", Action::ObjectCountRows),
     ("object-insert-template", Action::ObjectInsertTemplate),
+    ("object-update-template", Action::ObjectUpdateTemplate),
+    ("object-delete-template", Action::ObjectDeleteTemplate),
     ("object-column-list", Action::ObjectColumnList),
+    ("object-insert-name", Action::ObjectInsertQualifiedName),
+    ("object-copy-name", Action::ObjectCopyQualifiedName),
 ];
 
 /// The action a configuration name means.
@@ -1294,8 +1298,20 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectInsertTemplate) {
         return "Insert INSERT INTO ... VALUES template for selected table";
     }
+    if matches!(action, Action::ObjectUpdateTemplate) {
+        return "Draft UPDATE ... SET ... WHERE template for selected table";
+    }
+    if matches!(action, Action::ObjectDeleteTemplate) {
+        return "Draft DELETE FROM ... WHERE template for selected table";
+    }
     if matches!(action, Action::ObjectColumnList) {
         return "Insert quoted column list for selected object";
+    }
+    if matches!(action, Action::ObjectInsertQualifiedName) {
+        return "Insert qualified object name at editor caret";
+    }
+    if matches!(action, Action::ObjectCopyQualifiedName) {
+        return "Copy qualified object name via OSC 52 review";
     }
     Keymap::new()
         .bindings
@@ -1466,7 +1482,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectSelectPreview => "Select preview",
         Action::ObjectCountRows => "Count rows SQL",
         Action::ObjectInsertTemplate => "Insert template",
+        Action::ObjectUpdateTemplate => "Update template",
+        Action::ObjectDeleteTemplate => "Delete template",
         Action::ObjectColumnList => "Column list",
+        Action::ObjectInsertQualifiedName => "Insert name",
+        Action::ObjectCopyQualifiedName => "Copy name",
     }
 }
 

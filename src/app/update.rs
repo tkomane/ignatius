@@ -2903,7 +2903,17 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectInsertTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::InsertTemplate)
         }
+        Action::ObjectUpdateTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::UpdateTemplate)
+        }
+        Action::ObjectDeleteTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::DeleteTemplate)
+        }
         Action::ObjectColumnList => insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnList),
+        Action::ObjectInsertQualifiedName => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::QualifiedName)
+        }
+        Action::ObjectCopyQualifiedName => begin_copy_object_qualified_name(model),
         Action::GenerateCellUpdate => begin_cell_update(model),
         Action::RefreshResult => begin_refresh_result(model),
         Action::FormatBuffer => {
@@ -8501,7 +8511,8 @@ fn build_retained_copy_text(
         }
         crate::app::model::CopyKind::Cell
         | crate::app::model::CopyKind::TableMarkdown
-        | crate::app::model::CopyKind::StatementSql => {
+        | crate::app::model::CopyKind::StatementSql
+        | crate::app::model::CopyKind::ObjectQualifiedName => {
             unreachable!("handled before row serializer")
         }
     };
@@ -8775,7 +8786,10 @@ enum ObjectQuickSqlKind {
     SelectPreview,
     CountRows,
     InsertTemplate,
+    UpdateTemplate,
+    DeleteTemplate,
     ColumnList,
+    QualifiedName,
 }
 
 impl ObjectQuickSqlKind {
@@ -8784,7 +8798,10 @@ impl ObjectQuickSqlKind {
             Self::SelectPreview => "SELECT preview",
             Self::CountRows => "SELECT count(*)",
             Self::InsertTemplate => "INSERT template",
+            Self::UpdateTemplate => "UPDATE template",
+            Self::DeleteTemplate => "DELETE template",
             Self::ColumnList => "column list",
+            Self::QualifiedName => "qualified object name",
         }
     }
 }
@@ -8794,7 +8811,8 @@ impl ObjectQuickSqlKind {
 fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<Effect> {
     use crate::query::object_sql::{
         DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_column_list_sql, build_count_sql,
-        build_insert_template_sql, build_select_preview_sql, is_insertable_relation,
+        build_delete_template_sql, build_insert_template_sql, build_qualified_name_sql,
+        build_select_preview_sql, build_update_template_sql, is_insertable_relation,
         is_queryable_relation,
     };
 
@@ -8851,7 +8869,26 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 build_insert_template_sql(&object.schema, &object.name, &columns)
             }
         }
+        ObjectQuickSqlKind::UpdateTemplate => {
+            if !is_insertable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_update_template_sql(&object.schema, &object.name, &columns)
+            }
+        }
+        ObjectQuickSqlKind::DeleteTemplate => {
+            if !is_insertable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_delete_template_sql(&object.schema, &object.name, &columns)
+            }
+        }
         ObjectQuickSqlKind::ColumnList => build_column_list_sql(&column_names()),
+        ObjectQuickSqlKind::QualifiedName => build_qualified_name_sql(&object.schema, &object.name),
     };
 
     let sql = match built {
@@ -8877,6 +8914,48 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
     Vec::new()
 }
 
+fn begin_copy_object_qualified_name(model: &mut Model) -> Vec<Effect> {
+    if model.focus != Focus::Objects || model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some((object, _)) = model.tree.selected_object_with_columns() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let Ok(qualified) =
+        crate::query::object_sql::build_qualified_name_sql(&object.schema, &object.name)
+    else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    if !model.clipboard_osc52 {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+        return Vec::new();
+    }
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(qualified) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    let bytes = payload.len();
+    let characters = payload.characters();
+    drop(payload);
+
+    model.clipboard_notice = None;
+    model.review_scroll = 0;
+    model.pending_copy_kind = crate::app::model::CopyKind::ObjectQualifiedName;
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: crate::query::JobId(model.connection_generation),
+        source_row: model.tree.selected,
+        column: 0,
+        bytes,
+        characters,
+    });
+    Vec::new()
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -8894,6 +8973,17 @@ fn copy_payload_for_candidate(
             )
             .ok()?
             .text
+        }
+        crate::app::model::CopyKind::ObjectQualifiedName => {
+            if model.focus != Focus::Objects
+                || model.phase.is_busy()
+                || model.connection_generation != candidate.result_job.0
+                || model.tree.selected != candidate.source_row
+            {
+                return None;
+            }
+            let (object, _) = model.tree.selected_object_with_columns()?;
+            crate::query::object_sql::build_qualified_name_sql(&object.schema, &object.name).ok()?
         }
         other => {
             if model.focus != Focus::Results
@@ -8936,7 +9026,8 @@ fn copy_payload_for_candidate(
                     candidate.source_row,
                 )
                 .ok()?,
-                crate::app::model::CopyKind::StatementSql => return None,
+                crate::app::model::CopyKind::StatementSql
+                | crate::app::model::CopyKind::ObjectQualifiedName => return None,
             }
         }
     };
@@ -11406,8 +11497,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert INSERT INTO ... VALUES template for the selected table",
         ),
         (
+            Action::ObjectUpdateTemplate,
+            "Draft UPDATE ... SET ... WHERE template for the selected table",
+        ),
+        (
+            Action::ObjectDeleteTemplate,
+            "Draft DELETE FROM ... WHERE template for the selected table",
+        ),
+        (
             Action::ObjectColumnList,
             "Insert quoted column list for the selected object",
+        ),
+        (
+            Action::ObjectInsertQualifiedName,
+            "Insert qualified object name at editor caret",
+        ),
+        (
+            Action::ObjectCopyQualifiedName,
+            "Copy qualified object name via OSC 52 review",
         ),
         (
             Action::StatementOutline,

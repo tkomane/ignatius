@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree quick `UPDATE`, `DELETE`, and qualified `"schema"."object"`
+  actions (`object-update-template`, `object-delete-template`,
+  `object-insert-name`, and opt-in OSC 52 `object-copy-name`) in
+  `src/query/object_sql.rs`, drafting parameterized `UPDATE`/`DELETE` templates
+  always guarded by primary keys or `WHERE /* add condition */ false;` without
+  executing SQL (`083`).
 - New: Live transaction isolation controls (`set-session-isolation` and
   `begin-transaction-isolation`) via searchable Command Palette pickers in
   `Autocommit`, executing `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION

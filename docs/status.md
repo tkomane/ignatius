@@ -4,6 +4,37 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree quick UPDATE, DELETE, and qualified name copy (`083`, M37) - 13 December 2026
+
+- Extended `src/query/object_sql.rs` (+ sidecar `src/query/object_sql/tests.rs`)
+  with `ObjectSqlError::NoUpdatableColumns`, `build_qualified_name_sql`,
+  `build_update_template_sql` (excluding primary-key and server-defaulted
+  columns from `SET`, guarding with primary-key `WHERE` predicates or
+  `WHERE /* add condition */ false;`, deduplicating placeholders across `SET`
+  and `WHERE`, and enforcing `MAX_DISTINCT_PARAMETERS = 64`), and
+  `build_delete_template_sql`.
+- Wired `CopyKind::ObjectQualifiedName` (`src/app/model.rs`, value-free
+  `Kind::Copy` review in `src/ui/review.rs`) and
+  `Action::{ObjectUpdateTemplate, ObjectDeleteTemplate, ObjectInsertQualifiedName, ObjectCopyQualifiedName}`
+  (`object-update-template`, `object-delete-template`, `object-insert-name`,
+  `object-copy-name`) across `message.rs`, `ui/keymap.rs`, `"Objects"` discovery,
+  and `src/app/update.rs` (including selection/generation/size staleness
+  checks for opt-in OSC 52 copy).
+- Focused checks: 16 `query::object_sql` unit tests, 4 `object_quick`
+  discovery/reducer tests, `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`,
+  `ui::review::tests::copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8`,
+  and 26 `documentation_matches_the_build` tests passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed for offline/workspace
+  gates (`3,033` tests across 56 blocks: 0 failed, 0 ignored; formatting,
+  clippy, rustdoc, workspace, and documentation tests passed; `database-backed
+  tests` and `Unix socket integration` skipped locally with no running dev
+  database); `cargo --locked xtask security` passed 7/8 gates (`policy &
+  supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`,
+  `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`; `cargo-deny`
+  skipped locally as not on `PATH`). Hosted CI covers PostgreSQL 14-18 (plain,
+  TLS, Unix socket), MSRV 1.90, Clippy, Windows/macOS/Linux, `cargo-deny`, and
+  CodeQL.
+
 ## Live transaction isolation controls and enriched session details (`082`, M36) - 8 December 2026
 
 - Extended `src/query/tx.rs` (+ sidecar `src/query/tx/tests.rs`) with

@@ -291,3 +291,108 @@ fn relation_kind_predicates_match_postgresql_semantics() {
     assert!(!is_insertable_relation(ObjectKind::View));
     assert!(!is_insertable_relation(ObjectKind::MaterializedView));
 }
+
+fn pk_column(name: &str) -> ColumnInfo {
+    ColumnInfo {
+        primary_key: true,
+        ..column(name, true)
+    }
+}
+
+#[test]
+fn qualified_name_sql_quotes_identifiers_and_rejects_invalid_inputs() {
+    assert_eq!(
+        build_qualified_name_sql("public", "orders").unwrap(),
+        "\"public\".\"orders\""
+    );
+    assert_eq!(
+        build_qualified_name_sql("My\"Schema", "order items").unwrap(),
+        "\"My\"\"Schema\".\"order items\""
+    );
+    assert_eq!(
+        build_qualified_name_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_qualified_name_sql("public", "bad\0tbl"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+}
+
+#[test]
+fn update_template_guards_with_primary_keys_or_safe_false_condition() {
+    let mut id = pk_column("id");
+    id.requires_default_on_insert = true;
+    let tenant = pk_column("tenant_id");
+    let generated = column("total_cents", true);
+    let label = column("display name", false);
+    let dup = column("display-name", false);
+    let cols = [&id, &tenant, &generated, &label, &dup];
+
+    let sql = build_update_template_sql("Sales", "Order Items", &cols).unwrap();
+    assert_eq!(
+        sql,
+        concat!(
+            "UPDATE \"Sales\".\"Order Items\"\n",
+            "SET \"display name\" = :display_name,\n",
+            "    \"display-name\" = :display_name_2\n",
+            "WHERE \"id\" = :id\n",
+            "  AND \"tenant_id\" = :tenant_id;"
+        )
+    );
+    assert_eq!(
+        parameters::discover(&sql).unwrap().names(),
+        &["display_name", "display_name_2", "id", "tenant_id"]
+    );
+
+    // Table without loaded primary keys emits explicit safe false guard.
+    let no_pk = [column("note", false)];
+    let guarded = build_update_template_sql("public", "notes", &no_pk.each_ref()).unwrap();
+    assert_eq!(
+        guarded,
+        "UPDATE \"public\".\"notes\"\nSET \"note\" = :note\nWHERE /* add condition */ false;"
+    );
+
+    // Table whose columns are all primary keys or generated has nothing updatable.
+    assert_eq!(
+        build_update_template_sql("public", "pk_only", &[&id, &generated]),
+        Err(ObjectSqlError::NoUpdatableColumns)
+    );
+
+    // Over 64 combined SET + WHERE distinct parameters is refused.
+    let wide: Vec<ColumnInfo> = (0..65).map(|i| column(&format!("c_{i}"), false)).collect();
+    let refs: Vec<&ColumnInfo> = wide.iter().collect();
+    assert_eq!(
+        build_update_template_sql("public", "wide", &refs),
+        Err(ObjectSqlError::TooManyNamedParameters { count: 65, max: 64 })
+    );
+}
+
+#[test]
+fn delete_template_guards_with_primary_keys_or_safe_false_condition() {
+    let pk1 = pk_column("org_id");
+    let pk2 = pk_column("user_id");
+    let note = column("note", false);
+    let cols = [&pk1, &pk2, &note];
+
+    let sql = build_delete_template_sql("auth", "memberships", &cols).unwrap();
+    assert_eq!(
+        sql,
+        concat!(
+            "DELETE FROM \"auth\".\"memberships\"\n",
+            "WHERE \"org_id\" = :org_id\n",
+            "  AND \"user_id\" = :user_id;"
+        )
+    );
+    assert_eq!(
+        parameters::discover(&sql).unwrap().names(),
+        &["org_id", "user_id"]
+    );
+
+    // Unexpanded table without loaded columns still builds safely.
+    let unexpanded = build_delete_template_sql("public", "temp\"tbl", &[]).unwrap();
+    assert_eq!(
+        unexpanded,
+        "DELETE FROM \"public\".\"temp\"\"tbl\"\nWHERE /* add condition */ false;"
+    );
+}

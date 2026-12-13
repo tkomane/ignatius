@@ -805,6 +805,15 @@ single undoable edit without executing anything against PostgreSQL:
   in the Objects title at compact sizes.
 - `object-column-list` inserts `"col1", "col2", ...` for an object whose columns
   are loaded.
+- `object-update-template` drafts a parameterized `UPDATE "schema"."name" SET
+  ... WHERE ...;` for a table with loaded updatable columns, guarded by primary
+  keys (`WHERE "pk" = :pk`) or an explicit `WHERE /* add condition */ false;`
+  when no primary keys are loaded.
+- `object-delete-template` drafts a parameterized `DELETE FROM "schema"."name"
+  WHERE ...;` guarded by primary keys or `WHERE /* add condition */ false;`.
+- `object-insert-name` inserts the quoted `"schema"."name"` at the editor caret,
+  and `object-copy-name` stages an opt-in value-free OSC 52 confirmation to copy
+  it.
 
 Quick SQL and catalogue palette selections preserve the exact quoted identifier
 bytes at the caret. Embedded CR and CRLF stay inside their quoted name.
@@ -974,7 +983,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `object-select-preview`, `object-count-rows`,
-`object-insert-template`, `object-column-list`.
+`object-insert-template`, `object-update-template`, `object-delete-template`,
+`object-column-list`, `object-insert-name`, `object-copy-name`.
 
 Inside the in-memory Find & Replace bar (`Ctrl+F` / `Ctrl+H`), typing and paste edit the active field, `Enter` or `F3` jumps to the next match, `Up` or `Shift+F3` jumps to the previous match, `Tab` switches between Find and Replace, `Alt+C` toggles case sensitivity (`[Aa]` vs `[aa]`), `Alt+R` replaces the active match, `Alt+A` replaces all matches as one atomic undo step, and `Esc` closes without modifying buffer SQL.
 

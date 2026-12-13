@@ -3622,6 +3622,8 @@ pub enum CopyKind {
     TableMarkdown,
     /// Active SQL statement extracted from the editor buffer.
     StatementSql,
+    /// Double-quoted `"schema"."object"` name from Objects tree.
+    ObjectQualifiedName,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

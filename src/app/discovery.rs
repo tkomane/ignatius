@@ -508,7 +508,11 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectSelectPreview,
         Action::ObjectCountRows,
         Action::ObjectInsertTemplate,
+        Action::ObjectUpdateTemplate,
+        Action::ObjectDeleteTemplate,
         Action::ObjectColumnList,
+        Action::ObjectInsertQualifiedName,
+        Action::ObjectCopyQualifiedName,
         Action::SchemaDiagram,
         Action::ServerActivity,
         Action::SecurityAudit,
@@ -804,6 +808,29 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::ObjectInsertTemplate => {
             insert_template_availability(model).is_some_and(|available| available.is_ok())
         }
+        Action::ObjectUpdateTemplate => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, cols)| {
+                        crate::query::object_sql::is_insertable_relation(obj.kind)
+                            && cols
+                                .iter()
+                                .any(|c| !c.primary_key && !c.requires_default_on_insert)
+                    })
+        }
+        Action::ObjectDeleteTemplate => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, _)| {
+                        crate::query::object_sql::is_insertable_relation(obj.kind)
+                    })
+        }
         Action::ObjectColumnList => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
@@ -811,6 +838,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     .tree
                     .selected_object_with_columns()
                     .is_some_and(|(_, cols)| !cols.is_empty())
+        }
+        Action::ObjectInsertQualifiedName | Action::ObjectCopyQualifiedName => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model.tree.selected_object_with_columns().is_some()
         }
         Action::OpenHistory | Action::ToggleHistoryRecording => {
             ctx.history != HistoryPosture::Disabled
@@ -1113,6 +1145,33 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "select an expanded table or view with loaded columns".to_owned()
             }
         }
+        Action::ObjectUpdateTemplate => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on an expanded table".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a table with loaded updatable columns".to_owned()
+            }
+        }
+        Action::ObjectDeleteTemplate => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a table".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a table in Objects".to_owned()
+            }
+        }
+        Action::ObjectInsertQualifiedName | Action::ObjectCopyQualifiedName => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on an object".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select an object in Objects".to_owned()
+            }
+        }
         Action::OpenHistory | Action::ToggleHistoryRecording => {
             "history enabled in configuration".to_owned()
         }
@@ -1375,7 +1434,11 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectSelectPreview
         | Action::ObjectCountRows
         | Action::ObjectInsertTemplate
+        | Action::ObjectUpdateTemplate
+        | Action::ObjectDeleteTemplate
         | Action::ObjectColumnList
+        | Action::ObjectInsertQualifiedName
+        | Action::ObjectCopyQualifiedName
         | Action::SchemaDiagram => "Objects",
         Action::OpenQuery
         | Action::RemoveSavedQuery

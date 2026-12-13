@@ -55,6 +55,8 @@ pub enum ObjectSqlError {
         /// Configured cap.
         max: usize,
     },
+    /// The selected object has no updatable non-primary-key columns.
+    NoUpdatableColumns,
     /// The selected object kind does not support this SQL template.
     UnsupportedObjectKind {
         /// Human label of the object kind.
@@ -78,6 +80,12 @@ impl fmt::Display for ObjectSqlError {
                 write!(
                     f,
                     "generated SQL ({bytes} bytes) exceeds the {max}-byte cap"
+                )
+            }
+            Self::NoUpdatableColumns => {
+                write!(
+                    f,
+                    "no updatable non-key columns are available for this object"
                 )
             }
             Self::UnsupportedObjectKind { kind } => {
@@ -257,6 +265,126 @@ pub fn build_column_list_sql(columns: &[String]) -> Result<String, ObjectSqlErro
         .collect::<Vec<_>>()
         .join(", ");
     check_byte_cap(list)
+}
+
+/// Builds a double-quoted `"schema"."object"` identifier string.
+pub fn build_qualified_name_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    check_byte_cap(qualified_table(schema, name))
+}
+
+fn next_unique_placeholder(
+    column: &str,
+    one_based_index: usize,
+    used_placeholders: &mut HashSet<String>,
+) -> String {
+    let base = sanitize_placeholder(column, one_based_index);
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+    while !used_placeholders.insert(candidate.clone()) {
+        candidate = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
+/// Builds a parameterized `UPDATE` template guarded by loaded primary-key columns
+/// (`WHERE "pk" = :pk`) or an explicit safe placeholder (`WHERE /* add condition */ false;`).
+pub fn build_update_template_sql(
+    schema: &str,
+    name: &str,
+    columns: &[&ColumnInfo],
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), true)?;
+
+    let pk_cols: Vec<&ColumnInfo> = columns
+        .iter()
+        .copied()
+        .filter(|col| col.primary_key)
+        .collect();
+    let set_cols: Vec<&ColumnInfo> = columns
+        .iter()
+        .copied()
+        .filter(|col| !col.primary_key && !col.requires_default_on_insert)
+        .collect();
+    if set_cols.is_empty() {
+        return Err(ObjectSqlError::NoUpdatableColumns);
+    }
+
+    let param_count = set_cols.len() + pk_cols.len();
+    if param_count > MAX_DISTINCT_PARAMETERS {
+        return Err(ObjectSqlError::TooManyNamedParameters {
+            count: param_count,
+            max: MAX_DISTINCT_PARAMETERS,
+        });
+    }
+
+    let target = qualified_table(schema, name);
+    let mut used_placeholders = HashSet::with_capacity(param_count);
+    let mut set_assignments = Vec::with_capacity(set_cols.len());
+    for (idx, col) in set_cols.iter().enumerate() {
+        let placeholder = next_unique_placeholder(&col.name, idx + 1, &mut used_placeholders);
+        set_assignments.push(format!("{} = :{placeholder}", quote_identifier(&col.name)));
+    }
+
+    let where_clause = if pk_cols.is_empty() {
+        "/* add condition */ false".to_owned()
+    } else {
+        let mut predicates = Vec::with_capacity(pk_cols.len());
+        for (idx, col) in pk_cols.iter().enumerate() {
+            let placeholder = next_unique_placeholder(
+                &col.name,
+                set_cols.len() + idx + 1,
+                &mut used_placeholders,
+            );
+            predicates.push(format!("{} = :{placeholder}", quote_identifier(&col.name)));
+        }
+        predicates.join("\n  AND ")
+    };
+
+    check_byte_cap(format!(
+        "UPDATE {target}\nSET {}\nWHERE {where_clause};",
+        set_assignments.join(",\n    ")
+    ))
+}
+
+/// Builds a parameterized `DELETE` template guarded by loaded primary-key columns
+/// (`WHERE "pk" = :pk`) or an explicit safe placeholder (`WHERE /* add condition */ false;`).
+pub fn build_delete_template_sql(
+    schema: &str,
+    name: &str,
+    columns: &[&ColumnInfo],
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), false)?;
+
+    let pk_cols: Vec<&ColumnInfo> = columns
+        .iter()
+        .copied()
+        .filter(|col| col.primary_key)
+        .collect();
+    if pk_cols.len() > MAX_DISTINCT_PARAMETERS {
+        return Err(ObjectSqlError::TooManyNamedParameters {
+            count: pk_cols.len(),
+            max: MAX_DISTINCT_PARAMETERS,
+        });
+    }
+
+    let target = qualified_table(schema, name);
+    let where_clause = if pk_cols.is_empty() {
+        "/* add condition */ false".to_owned()
+    } else {
+        let mut used_placeholders = HashSet::with_capacity(pk_cols.len());
+        let mut predicates = Vec::with_capacity(pk_cols.len());
+        for (idx, col) in pk_cols.iter().enumerate() {
+            let placeholder = next_unique_placeholder(&col.name, idx + 1, &mut used_placeholders);
+            predicates.push(format!("{} = :{placeholder}", quote_identifier(&col.name)));
+        }
+        predicates.join("\n  AND ")
+    };
+
+    check_byte_cap(format!("DELETE FROM {target}\nWHERE {where_clause};"))
 }
 
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
