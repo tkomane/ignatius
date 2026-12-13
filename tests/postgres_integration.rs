@@ -6586,3 +6586,43 @@ fn interactive_session_timezone_and_application_name_controls_work_against_live_
         .expect("reset application_name");
     let _ = reset_app;
 }
+
+#[test]
+fn interactive_session_role_and_work_mem_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let wm = fx
+        .block_on(fx.session.set_work_mem(Some("64MB")))
+        .expect("set work_mem 64MB");
+    assert_eq!(wm, "64MB");
+
+    let reset_wm = fx
+        .block_on(fx.session.set_work_mem(None))
+        .expect("reset work_mem");
+    assert!(!reset_wm.is_empty());
+
+    let login_user = fx
+        .block_on(fx.session.set_session_role(None))
+        .expect("RESET ROLE");
+    assert!(!login_user.is_empty());
+
+    let same_role = fx
+        .block_on(fx.session.set_session_role(Some(&login_user)))
+        .expect("SET ROLE to login_user");
+    assert_eq!(same_role, login_user);
+
+    let reset_role = fx
+        .block_on(fx.session.set_session_role(None))
+        .expect("RESET ROLE again");
+    assert_eq!(reset_role, login_user);
+
+    let missing_role = fx.block_on(
+        fx.session
+            .set_session_role(Some("ignatius_nonexistent_role_088")),
+    );
+    assert!(missing_role.is_err());
+
+    let after = fx.block_on(fx.session.execute("SELECT 1", 1, JobId(9702)));
+    assert_eq!(after.status, ExecutionStatus::Succeeded);
+}

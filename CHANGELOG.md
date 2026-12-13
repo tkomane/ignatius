@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live session `ROLE` and `work_mem` controls (`set-session-role` and
+  `set-work-mem`) via `NamePrompt`, executing `SET ROLE` / `RESET ROLE` with
+  `SELECT current_user::text` read-back and parameterized
+  `pg_catalog.set_config('work_mem', ...)` / `RESET work_mem` (`64kB..16GB`)
+  under `user_sql_gate`, and surfacing conditional `Effective role` and
+  `work_mem` rows inside **Connection details** (`088`).
 - New: Offline editor buffer switcher (`switch-buffer`), buffer duplication
   (`duplicate-buffer`), safe cleanup (`close-other-buffers` preserving the
   active and pinned tabs), lexer-aware statement jumps (`next-statement`,

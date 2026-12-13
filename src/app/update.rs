@@ -75,6 +75,8 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_isolation = None;
     model.session_timezone = None;
     model.session_application_name = None;
+    model.session_role = None;
+    model.session_work_mem = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1836,6 +1838,34 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::SessionRoleUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    model.session_role = Some(confirmed);
+                    model.buffer_notice = Some(format!("Session ROLE set to {clean}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::WorkMemUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    model.session_work_mem = Some(confirmed);
+                    model.buffer_notice = Some(format!("Session work_mem set to {clean}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
         Message::TransactionControlFinished {
             generation,
             operation,
@@ -3160,6 +3190,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         ),
         Action::SetSessionTimezone => begin_set_session_timezone(model),
         Action::SetApplicationName => begin_set_application_name(model),
+        Action::SetSessionRole => begin_set_session_role(model),
+        Action::SetWorkMem => begin_set_work_mem(model),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -8171,6 +8203,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     purpose,
                     crate::app::model::NamePurpose::SetSessionTimezone
                         | crate::app::model::NamePurpose::SetApplicationName
+                        | crate::app::model::NamePurpose::SetSessionRole
+                        | crate::app::model::NamePurpose::SetWorkMem
                 )
             {
                 return Vec::new();
@@ -8277,6 +8311,38 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         Err(message) => {
                             model.buffer_notice =
                                 Some(format!("Invalid application_name: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetSessionRole => {
+                    if let Some(reason) = session_setting_guard(model, "session ROLE", false) {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_role_name_input(&name) {
+                        Ok(role) => vec![Effect::SetSessionRole {
+                            generation: model.connection_generation,
+                            role,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid ROLE: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetWorkMem => {
+                    if let Some(reason) = session_setting_guard(model, "session work_mem", false) {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_work_mem_input(&name) {
+                        Ok(work_mem) => vec![Effect::SetWorkMem {
+                            generation: model.connection_generation,
+                            work_mem,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid work_mem: {message}."));
                             Vec::new()
                         }
                     }
@@ -11702,6 +11768,8 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_isolation = None;
     model.session_timezone = None;
     model.session_application_name = None;
+    model.session_role = None;
+    model.session_work_mem = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -12068,6 +12136,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetApplicationName,
             "Set or reset live PostgreSQL session application_name",
+        ),
+        (
+            Action::SetSessionRole,
+            "Set or reset live PostgreSQL session ROLE",
+        ),
+        (
+            Action::SetWorkMem,
+            "Set or reset live PostgreSQL session work_mem",
         ),
         (
             Action::ToggleReadOnly,
@@ -13182,6 +13258,28 @@ fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
     }
     model.name_prompt = Some(crate::app::model::NamePrompt::for_application_name(
         model.session_application_name.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_session_role(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session ROLE", false) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_session_role(
+        model.session_role.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_work_mem(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session work_mem", false) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_work_mem(
+        model.session_work_mem.as_deref(),
     ));
     Vec::new()
 }

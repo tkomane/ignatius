@@ -740,6 +740,91 @@ pub fn validate_application_name_input(raw: &str) -> Result<Option<String>, &'st
     Ok(Some(trimmed.to_owned()))
 }
 
+/// Maximum byte length allowed for PostgreSQL role identifiers (`NAMEDATALEN - 1`).
+pub const MAX_ROLE_NAME_BYTES: usize = 63;
+
+/// Minimum allowed interactive PostgreSQL `work_mem` in kibibytes (`64kB`).
+pub const MIN_WORK_MEM_KB: u64 = 64;
+
+/// Maximum allowed interactive PostgreSQL `work_mem` in kibibytes (`16GB`).
+pub const MAX_WORK_MEM_KB: u64 = 16 * 1024 * 1024;
+
+/// Parses and validates an interactive PostgreSQL `SET ROLE` input.
+///
+/// Empty input or ASCII case-insensitive `"none"` / `"default"` / `"reset"`
+/// returns `Ok(None)` so the runtime runs `RESET ROLE`.
+pub fn parse_role_name_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("role name cannot contain NUL or control characters");
+    }
+    if trimmed.len() > MAX_ROLE_NAME_BYTES {
+        return Err("role name exceeds PostgreSQL's 63-byte identifier limit");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Parses and validates an interactive PostgreSQL `work_mem` memory budget.
+///
+/// Empty input or ASCII case-insensitive `"default"` / `"reset"` returns
+/// `Ok(None)` so the runtime runs `RESET work_mem`. Bare integers default to
+/// `kB`; explicit `kB`, `MB`, and `GB` suffixes are normalized within
+/// [`MIN_WORK_MEM_KB`]..=[`MAX_WORK_MEM_KB`] (`64kB`..=`16GB`).
+pub fn parse_work_mem_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("work_mem cannot contain NUL or control characters");
+    }
+    let digit_end = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    let digits = &trimmed[..digit_end];
+    if digits.is_empty() {
+        return Err("work_mem must start with a positive integer (e.g. 64MB, 256MB, 1GB)");
+    }
+    let unit = trimmed[digit_end..].trim();
+    let multiplier = if unit.is_empty() || unit.eq_ignore_ascii_case("kb") {
+        1u64
+    } else if unit.eq_ignore_ascii_case("mb") {
+        1024u64
+    } else if unit.eq_ignore_ascii_case("gb") {
+        1024u64 * 1024u64
+    } else {
+        return Err("work_mem must use kB, MB, or GB units (e.g. 64MB, 256MB, 1GB)");
+    };
+    let value = digits
+        .parse::<u64>()
+        .map_err(|_| "work_mem exceeds interactive 16GB cap")?;
+    let kb = value
+        .checked_mul(multiplier)
+        .ok_or("work_mem exceeds interactive 16GB cap")?;
+    if kb < MIN_WORK_MEM_KB {
+        return Err("work_mem must be at least 64kB");
+    }
+    if kb > MAX_WORK_MEM_KB {
+        return Err("work_mem exceeds interactive 16GB cap");
+    }
+    let normalized = if kb.is_multiple_of(1024 * 1024) {
+        format!("{}GB", kb / (1024 * 1024))
+    } else if kb.is_multiple_of(1024) {
+        format!("{}MB", kb / 1024)
+    } else {
+        format!("{kb}kB")
+    };
+    Ok(Some(normalized))
+}
+
 impl ConnectionTarget {
     /// The same target with a password the user has just supplied.
     #[must_use]

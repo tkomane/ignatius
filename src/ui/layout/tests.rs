@@ -5610,6 +5610,8 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
 
     model.session_timezone = Some("America/New_York".to_owned());
     model.session_application_name = Some("ignatius-ops".to_owned());
+    model.session_role = Some("readonly_analyst".to_owned());
+    model.session_work_mem = Some("64MB".to_owned());
     model.connection_details = true;
     let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
     for expected in [
@@ -5619,6 +5621,10 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "America/New_York",
         "App name",
         "ignatius-ops",
+        "Effective role",
+        "readonly_analyst",
+        "work_mem",
+        "64MB",
         "Transaction",
         "In transaction (1 savepoint)",
         "Isolation",

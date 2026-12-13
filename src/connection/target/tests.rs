@@ -1353,3 +1353,38 @@ fn timezone_and_application_name_validators_enforce_postgresql_bounds() {
     assert!(validate_application_name_input("ignatius\0").is_err());
     assert!(validate_application_name_input("ignatius\u{00e9}").is_err());
 }
+
+#[test]
+fn role_and_work_mem_validators_enforce_postgresql_bounds_and_normalization() {
+    assert_eq!(parse_role_name_input(""), Ok(None));
+    assert_eq!(parse_role_name_input("  none "), Ok(None));
+    assert_eq!(parse_role_name_input("default"), Ok(None));
+    assert_eq!(parse_role_name_input("RESET"), Ok(None));
+    assert_eq!(
+        parse_role_name_input("  readonly_analyst "),
+        Ok(Some("readonly_analyst".to_owned()))
+    );
+    let max_role = "r".repeat(MAX_ROLE_NAME_BYTES);
+    assert_eq!(parse_role_name_input(&max_role), Ok(Some(max_role)));
+    assert!(parse_role_name_input(&"r".repeat(MAX_ROLE_NAME_BYTES + 1)).is_err());
+    assert!(parse_role_name_input("bad\0role").is_err());
+    assert!(parse_role_name_input("bad\nrole").is_err());
+
+    assert_eq!(parse_work_mem_input(""), Ok(None));
+    assert_eq!(parse_work_mem_input(" default "), Ok(None));
+    assert_eq!(parse_work_mem_input("RESET"), Ok(None));
+    assert_eq!(parse_work_mem_input("64"), Ok(Some("64kB".to_owned())));
+    assert_eq!(parse_work_mem_input("4096kb"), Ok(Some("4MB".to_owned())));
+    assert_eq!(
+        parse_work_mem_input(" 256 mb "),
+        Ok(Some("256MB".to_owned()))
+    );
+    assert_eq!(parse_work_mem_input("1024MB"), Ok(Some("1GB".to_owned())));
+    assert_eq!(parse_work_mem_input("16gb"), Ok(Some("16GB".to_owned())));
+    assert!(parse_work_mem_input("63kB").is_err());
+    assert!(parse_work_mem_input("0MB").is_err());
+    assert!(parse_work_mem_input("17GB").is_err());
+    assert!(parse_work_mem_input("64TB").is_err());
+    assert!(parse_work_mem_input("-64MB").is_err());
+    assert!(parse_work_mem_input("bad\0mem").is_err());
+}

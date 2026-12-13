@@ -21665,3 +21665,118 @@ fn buffer_switcher_duplicate_close_others_statement_nav_and_delete_line_work_off
             .is_some_and(|n| n.contains("Closed 1 buffer") && n.contains("kept 1 pinned"))
     );
 }
+
+#[test]
+fn session_role_and_work_mem_prompts_emit_effects_reset_and_reject_stale_generations() {
+    let mut model = connected();
+    model.connection_generation = 2;
+    model.editor.set_text("SELECT current_user;");
+    let rev = model.editor.revision();
+
+    // 1. SetSessionRole: open prompt, type role, confirm -> Effect::SetSessionRole.
+    assert!(update(&mut model, Message::Action(Action::SetSessionRole)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::SetSessionRole)
+    );
+    for ch in "readonly_analyst".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetSessionRole {
+            generation: 2,
+            role: Some("readonly_analyst".to_owned()),
+        }]
+    );
+    assert!(model.name_prompt.is_none());
+
+    // Stale generation reply is ignored.
+    update(
+        &mut model,
+        Message::SessionRoleUpdated {
+            generation: 99,
+            result: Box::new(Ok("other_role".to_owned())),
+        },
+    );
+    assert_eq!(model.session_role, None);
+
+    // Matching generation confirms server current_user.
+    update(
+        &mut model,
+        Message::SessionRoleUpdated {
+            generation: 2,
+            result: Box::new(Ok("readonly_analyst".to_owned())),
+        },
+    );
+    assert_eq!(model.session_role.as_deref(), Some("readonly_analyst"));
+
+    // Clearing prompt to empty submits RESET ROLE cleanly.
+    assert!(update(&mut model, Message::Action(Action::SetSessionRole)).is_empty());
+    for _ in 0.."readonly_analyst".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetSessionRole {
+            generation: 2,
+            role: None,
+        }]
+    );
+
+    // Overlong role name reports notice without emitting effect.
+    assert!(update(&mut model, Message::Action(Action::SetSessionRole)).is_empty());
+    for _ in 0..70 {
+        update(&mut model, Message::Action(Action::Insert('r')));
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Invalid ROLE"))
+    );
+
+    // 2. SetWorkMem: normalize unit, confirm, reset on empty, reject out-of-range.
+    assert!(update(&mut model, Message::Action(Action::SetWorkMem)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::SetWorkMem)
+    );
+    for ch in "4096kb".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetWorkMem {
+            generation: 2,
+            work_mem: Some("4MB".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::WorkMemUpdated {
+            generation: 2,
+            result: Box::new(Ok("4MB".to_owned())),
+        },
+    );
+    assert_eq!(model.session_work_mem.as_deref(), Some("4MB"));
+
+    // Invalid unit / out-of-range refuses without emitting effect.
+    assert!(update(&mut model, Message::Action(Action::SetWorkMem)).is_empty());
+    for _ in 0.."4MB".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    for ch in "16kB".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Invalid work_mem"))
+    );
+    assert_eq!(model.editor.text(), "SELECT current_user;");
+    assert_eq!(model.editor.revision(), rev);
+}

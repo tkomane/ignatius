@@ -4,6 +4,40 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session ROLE and work_mem controls (`088`, M42) - 13 December 2026
+
+- Added `MAX_ROLE_NAME_BYTES = 63`, `MIN_WORK_MEM_KB = 64`,
+  `MAX_WORK_MEM_KB = 16 * 1024 * 1024`, `parse_role_name_input`, and
+  `parse_work_mem_input` in `src/connection/target.rs` (+ sidecar
+  `src/connection/target/tests.rs` and re-exports in `src/connection/mod.rs`),
+  plus `Session::set_session_role` (`SET ROLE` / `RESET ROLE` + `SELECT
+  current_user::text`) and `Session::set_work_mem`
+  (`apply_session_guc_setting("work_mem", ...)`) under `user_sql_gate` in
+  `src/postgres/session.rs`.
+- Wired `Action::{SetSessionRole, SetWorkMem}` (`set-session-role`,
+  `set-work-mem`), `Message::{SessionRoleUpdated, WorkMemUpdated}`,
+  `Effect::{SetSessionRole, SetWorkMem}`, `NamePurpose::{SetSessionRole,
+  SetWorkMem}`, prompt labels in `src/ui/widgets/overlays.rs`, conditional
+  `Effective role` and `work_mem` rows in **Connection details**
+  (`src/ui/widgets/palette.rs`), `"Session"` discovery, `src/app/update.rs`,
+  and `src/cli/interactive.rs`.
+- Focused checks: `role_and_work_mem` unit test (1/1),
+  `live_session_timeout_and_readonly` (2/2),
+  `session_role_and_work_mem_prompts_emit_effects_reset_and_reject_stale_generations`
+  (1/1), `connection_details` UI tests (7/7), `documentation_matches_the_build`
+  (26/26), `workflow_contract` (24/24), and live PostgreSQL 18.7
+  `interactive_session_role_and_work_mem_controls_work_against_live_postgresql`
+  (1/1 in 0.06s) passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,052` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
 ## Editor buffer switcher, statement navigation, and delete-line (`087`, M41) - 13 December 2026
 
 - Added `BufferManager::{switch_to_id, duplicate_active, close_others}` in

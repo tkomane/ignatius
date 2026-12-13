@@ -293,6 +293,10 @@ pub enum Action {
     SetSessionTimezone,
     /// Open a prompt to update PostgreSQL session `application_name` live.
     SetApplicationName,
+    /// Open a prompt to update or reset PostgreSQL session `ROLE` live.
+    SetSessionRole,
+    /// Open a prompt to update or reset PostgreSQL session `work_mem` live.
+    SetWorkMem,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -531,6 +535,8 @@ impl Action {
             Self::SetIdleInTxTimeout,
             Self::SetSessionTimezone,
             Self::SetApplicationName,
+            Self::SetSessionRole,
+            Self::SetWorkMem,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,
@@ -1180,6 +1186,20 @@ pub enum Message {
         /// Authoritative server `current_setting('search_path')`, or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// Session `ROLE` update finished on PostgreSQL.
+    SessionRoleUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Authoritative server `current_user`, or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Session `work_mem` update finished on PostgreSQL.
+    WorkMemUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Authoritative server `SHOW work_mem`, or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
     /// Updating `statement_timeout`, `lock_timeout`, or `idle_in_transaction_session_timeout` finished.
     SessionTimeoutUpdated {
         /// Connection generation that issued the request.
@@ -1699,6 +1719,20 @@ pub enum Effect {
         generation: u64,
         /// Validated printable ASCII name, or `None` to run `RESET application_name`.
         name: Option<String>,
+    },
+    /// Switch or reset effective session `ROLE` on the active PostgreSQL session.
+    SetSessionRole {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Validated role identifier, or `None` to run `RESET ROLE`.
+        role: Option<String>,
+    },
+    /// Update or reset session `work_mem` on the active PostgreSQL session.
+    SetWorkMem {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Normalized memory string (e.g. `"64MB"`), or `None` to run `RESET work_mem`.
+        work_mem: Option<String>,
     },
     /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
     ExecuteTransactionControl {
