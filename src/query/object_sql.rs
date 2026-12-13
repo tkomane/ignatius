@@ -119,6 +119,15 @@ pub const fn is_insertable_relation(kind: ObjectKind) -> bool {
     )
 }
 
+/// Returns `true` when `kind` supports PostgreSQL relation storage-size queries.
+#[must_use]
+pub const fn is_sized_relation(kind: ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Table | ObjectKind::MaterializedView | ObjectKind::PartitionedTable
+    )
+}
+
 fn validate_identifier(name: &str, what: &'static str) -> Result<(), ObjectSqlError> {
     if name.is_empty() {
         return Err(ObjectSqlError::EmptyIdentifier { what });
@@ -385,6 +394,97 @@ pub fn build_delete_template_sql(
     };
 
     check_byte_cap(format!("DELETE FROM {target}\nWHERE {where_clause};"))
+}
+
+/// Builds a quoted `SELECT ... FROM "schema"."name" ORDER BY ... DESC LIMIT N;`
+/// query ordered by `preferred_order_column`, all loaded primary-key columns,
+/// or the first loaded column.
+pub fn build_select_latest_sql(
+    schema: &str,
+    name: &str,
+    columns: &[&ColumnInfo],
+    preferred_order_column: Option<&str>,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), true)?;
+    if let Some(col) = preferred_order_column {
+        validate_identifier(col, "column")?;
+    }
+    let effective_limit = limit.max(1);
+    let target = qualified_table(schema, name);
+    let projection = columns
+        .iter()
+        .map(|col| quote_identifier(&col.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let order_by: Vec<String> = if let Some(col) = preferred_order_column {
+        vec![format!("{} DESC", quote_identifier(col))]
+    } else {
+        let pks: Vec<String> = columns
+            .iter()
+            .filter(|col| col.primary_key)
+            .map(|col| format!("{} DESC", quote_identifier(&col.name)))
+            .collect();
+        if !pks.is_empty() {
+            pks
+        } else {
+            vec![format!("{} DESC", quote_identifier(&columns[0].name))]
+        }
+    };
+
+    check_byte_cap(format!(
+        "SELECT {projection}\nFROM {target}\nORDER BY {}\nLIMIT {effective_limit};",
+        order_by.join(", ")
+    ))
+}
+
+/// Builds `SELECT "col", count(*) AS row_count FROM "schema"."name" GROUP BY "col" ORDER BY row_count DESC LIMIT N;`.
+pub fn build_column_distribution_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let effective_limit = limit.max(1);
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}, count(*) AS row_count\nFROM {target}\nGROUP BY {col}\nORDER BY row_count DESC\nLIMIT {effective_limit};"
+    ))
+}
+
+/// Builds `SELECT DISTINCT "col" FROM "schema"."name" ORDER BY "col" LIMIT N;`.
+pub fn build_column_distinct_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let effective_limit = limit.max(1);
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT DISTINCT {col}\nFROM {target}\nORDER BY {col}\nLIMIT {effective_limit};"
+    ))
+}
+
+/// Builds a `pg_size_pretty(...)` storage-breakdown query using a single-quote-escaped
+/// `::regclass` literal for `"schema"."name"`.
+pub fn build_relation_size_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = format!(
+        "'{}'::regclass",
+        qualified_table(schema, name).replace('\'', "''")
+    );
+    check_byte_cap(format!(
+        "SELECT pg_size_pretty(pg_total_relation_size({regclass})) AS total_size,\n       pg_size_pretty(pg_relation_size({regclass})) AS table_size,\n       pg_size_pretty(pg_indexes_size({regclass})) AS indexes_size;"
+    ))
 }
 
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {

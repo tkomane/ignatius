@@ -21860,3 +21860,112 @@ fn composable_cell_exclude_column_null_and_clear_filter_preserve_source_row() {
     assert_eq!(model.editor.text(), original_sql);
     assert_eq!(model.editor.revision(), rev);
 }
+
+#[test]
+fn object_column_analytics_and_size_actions_insert_quoted_sql_offline() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Analytics".to_owned(),
+        name: "o'connor".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![
+        Node::new(NodeKind::Column(ColumnInfo {
+            name: "id".to_owned(),
+            data_type: "bigint".to_owned(),
+            nullable: false,
+            primary_key: true,
+            default: None,
+            requires_default_on_insert: false,
+        })),
+        Node::new(NodeKind::Column(ColumnInfo {
+            name: "status".to_owned(),
+            data_type: "text".to_owned(),
+            nullable: true,
+            primary_key: false,
+            default: None,
+            requires_default_on_insert: false,
+        })),
+    ];
+    model.tree.roots = vec![table];
+
+    // 1. Table node selected: ObjectSelectLatest orders by PK DESC and focuses Editor.
+    model.focus = Focus::Objects;
+    model.tree.selected = 0;
+    assert!(update(&mut model, Message::Action(Action::ObjectSelectLatest)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("ORDER BY \"id\" DESC\nLIMIT 100;")
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 2. Column node selected: ObjectColumnDistribution & ObjectColumnDistinct use selected column.
+    model.focus = Focus::Objects;
+    model.tree.selected = 2; // "status"
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ObjectColumnDistribution)
+        )
+        .is_empty()
+    );
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("SELECT \"status\", count(*) AS row_count\nFROM \"Analytics\".\"o'connor\"")
+    );
+    model.editor.set_text("");
+
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectColumnDistinct)).is_empty());
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("SELECT DISTINCT \"status\"\nFROM \"Analytics\".\"o'connor\"")
+    );
+    model.editor.set_text("");
+
+    // 3. TableSize quotes/escapes ::regclass safely.
+    model.focus = Focus::Objects;
+    model.tree.selected = 0;
+    assert!(update(&mut model, Message::Action(Action::ObjectTableSize)).is_empty());
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("'\"Analytics\".\"o''connor\"'::regclass")
+    );
+    model.editor.set_text("");
+
+    // 4. Plain view refuses TableSize without mutating editor.
+    model.tree.roots = vec![Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }))];
+    model.focus = Focus::Objects;
+    model.tree.selected = 0;
+    assert!(update(&mut model, Message::Action(Action::ObjectTableSize)).is_empty());
+    assert!(model.editor.text().is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("not supported for view"))
+    );
+}

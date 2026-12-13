@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree column analytics and relation-size quick SQL builders
+  (`object-select-latest`, `object-column-distribution`,
+  `object-column-distinct`, and `object-table-size`) in
+  `src/query/object_sql.rs`, `src/app/tree.rs`, and `src/app/update.rs`,
+  inserting quoted read-only exploration queries and `regclass`-escaped size
+  inspection SQL into the active editor as a single undo step without
+  executing SQL (`090`).
 - New: Composable structured Results filter operators (`col:^prefix`,
   `col:$suffix`, `col:empty`, `col:!empty`, `col:min..max`) and zero-SQL
   actions (`exclude-by-cell`, `filter-column-null`, `filter-column-not-null`,

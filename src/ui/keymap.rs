@@ -217,6 +217,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("toggle-freeze-column", Action::ToggleFreezeFirstColumn),
     ("reset-result-view", Action::ResetResultView),
     ("object-select-preview", Action::ObjectSelectPreview),
+    ("object-select-latest", Action::ObjectSelectLatest),
+    (
+        "object-column-distribution",
+        Action::ObjectColumnDistribution,
+    ),
+    ("object-column-distinct", Action::ObjectColumnDistinct),
+    ("object-table-size", Action::ObjectTableSize),
     ("object-count-rows", Action::ObjectCountRows),
     ("object-insert-template", Action::ObjectInsertTemplate),
     ("object-update-template", Action::ObjectUpdateTemplate),
@@ -1384,6 +1391,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectSelectPreview) {
         return "Insert SELECT ... LIMIT 100 for selected object";
     }
+    if matches!(action, Action::ObjectSelectLatest) {
+        return "Draft SELECT ... ORDER BY DESC LIMIT 100 for selected object";
+    }
+    if matches!(action, Action::ObjectColumnDistribution) {
+        return "Draft GROUP BY value distribution SQL for selected column";
+    }
+    if matches!(action, Action::ObjectColumnDistinct) {
+        return "Draft SELECT DISTINCT SQL for selected column";
+    }
+    if matches!(action, Action::ObjectTableSize) {
+        return "Draft table/relation storage size SQL for selected object";
+    }
     if matches!(action, Action::ObjectCountRows) {
         return "Insert SELECT count(*) for selected object";
     }
@@ -1595,6 +1614,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::FilterColumnNotNull => "Filter NOT NULL",
         Action::ClearResultFilter => "Clear filter",
         Action::ObjectSelectPreview => "Select preview",
+        Action::ObjectSelectLatest => "Latest rows",
+        Action::ObjectColumnDistribution => "Value counts",
+        Action::ObjectColumnDistinct => "Distinct vals",
+        Action::ObjectTableSize => "Relation size",
         Action::ObjectCountRows => "Count rows SQL",
         Action::ObjectInsertTemplate => "Insert template",
         Action::ObjectUpdateTemplate => "Update template",

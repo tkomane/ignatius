@@ -587,6 +587,25 @@ impl ObjectTree {
             .collect();
         Some((object, columns))
     }
+
+    /// Returns the currently selected column node together with its parent
+    /// object summary, or `None` when a non-column node is selected.
+    #[must_use]
+    pub fn selected_column_with_parent(&self) -> Option<(&ObjectSummary, &ColumnInfo)> {
+        let row = self.selected_row()?;
+        let node = self.node(&row.path)?;
+        let NodeKind::Column(column) = &node.kind else {
+            return None;
+        };
+        if row.path.len() < 2 {
+            return None;
+        }
+        let parent_node = self.node(&row.path[..row.path.len() - 1])?;
+        let NodeKind::Object(object) = &parent_node.kind else {
+            return None;
+        };
+        Some((object, column))
+    }
 }
 
 /// Flattens a node and its visible descendants.

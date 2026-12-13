@@ -3045,6 +3045,16 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectSelectPreview => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::SelectPreview)
         }
+        Action::ObjectSelectLatest => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::SelectLatest)
+        }
+        Action::ObjectColumnDistribution => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDistribution)
+        }
+        Action::ObjectColumnDistinct => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDistinct)
+        }
+        Action::ObjectTableSize => insert_object_quick_sql(model, ObjectQuickSqlKind::TableSize),
         Action::ObjectCountRows => insert_object_quick_sql(model, ObjectQuickSqlKind::CountRows),
         Action::ObjectInsertTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::InsertTemplate)
@@ -9321,6 +9331,10 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectQuickSqlKind {
     SelectPreview,
+    SelectLatest,
+    ColumnDistribution,
+    ColumnDistinct,
+    TableSize,
     CountRows,
     InsertTemplate,
     UpdateTemplate,
@@ -9333,6 +9347,10 @@ impl ObjectQuickSqlKind {
     const fn label(self) -> &'static str {
         match self {
             Self::SelectPreview => "SELECT preview",
+            Self::SelectLatest => "latest-rows SELECT",
+            Self::ColumnDistribution => "column value distribution",
+            Self::ColumnDistinct => "distinct column values",
+            Self::TableSize => "relation size query",
             Self::CountRows => "SELECT count(*)",
             Self::InsertTemplate => "INSERT template",
             Self::UpdateTemplate => "UPDATE template",
@@ -9347,10 +9365,12 @@ impl ObjectQuickSqlKind {
 /// one undoable edit without executing any SQL against PostgreSQL.
 fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<Effect> {
     use crate::query::object_sql::{
-        DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_column_list_sql, build_count_sql,
+        DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_column_distinct_sql,
+        build_column_distribution_sql, build_column_list_sql, build_count_sql,
         build_delete_template_sql, build_insert_template_sql, build_qualified_name_sql,
-        build_select_preview_sql, build_update_template_sql, is_insertable_relation,
-        is_queryable_relation,
+        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
+        build_update_template_sql, is_insertable_relation, is_queryable_relation,
+        is_sized_relation,
     };
 
     let label = kind.label();
@@ -9360,6 +9380,10 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         ));
         return Vec::new();
     }
+    let selected_col = model
+        .tree
+        .selected_column_with_parent()
+        .map(|(_, col)| col.name.clone());
     let Some((object, columns)) = model.tree.selected_object_with_columns() else {
         model.buffer_notice = Some(format!(
             "Select an object or column in Objects to insert a {label}."
@@ -9386,6 +9410,62 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                     &column_names(),
                     DEFAULT_PREVIEW_LIMIT,
                 )
+            }
+        }
+        ObjectQuickSqlKind::SelectLatest => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_select_latest_sql(
+                    &object.schema,
+                    &object.name,
+                    &columns,
+                    selected_col.as_deref(),
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            }
+        }
+        ObjectQuickSqlKind::ColumnDistribution => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_distribution_sql(
+                    &object.schema,
+                    &object.name,
+                    col_name,
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::ColumnDistinct => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_distinct_sql(
+                    &object.schema,
+                    &object.name,
+                    col_name,
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableSize => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_relation_size_sql(&object.schema, &object.name)
             }
         }
         ObjectQuickSqlKind::CountRows => {
@@ -12317,6 +12397,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectSelectPreview,
             "Insert SELECT ... LIMIT 100 preview SQL for the selected object",
+        ),
+        (
+            Action::ObjectSelectLatest,
+            "Draft SELECT ... ORDER BY DESC LIMIT 100 for selected object",
+        ),
+        (
+            Action::ObjectColumnDistribution,
+            "Draft GROUP BY value distribution SQL for selected column",
+        ),
+        (
+            Action::ObjectColumnDistinct,
+            "Draft SELECT DISTINCT SQL for selected column",
+        ),
+        (
+            Action::ObjectTableSize,
+            "Draft table/relation storage size SQL for selected object",
         ),
         (
             Action::ObjectCountRows,

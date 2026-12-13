@@ -327,6 +327,14 @@ pub enum Action {
     ClearResultFilter,
     /// Insert a `SELECT ... LIMIT 100` preview query for the selected Object Tree relation.
     ObjectSelectPreview,
+    /// Insert a `SELECT ... ORDER BY ... DESC LIMIT 100` latest-rows query for the selected relation.
+    ObjectSelectLatest,
+    /// Insert a `GROUP BY` value-distribution query for the selected Object Tree column.
+    ObjectColumnDistribution,
+    /// Insert a `SELECT DISTINCT` query for the selected Object Tree column.
+    ObjectColumnDistinct,
+    /// Insert a `pg_size_pretty(...)` relation storage-size query for the selected table or materialized view.
+    ObjectTableSize,
     /// Insert a `SELECT count(*)` query for the selected Object Tree relation.
     ObjectCountRows,
     /// Insert an `INSERT INTO ... VALUES (:...)` template for the selected Object Tree table.
@@ -560,6 +568,10 @@ impl Action {
             Self::FilterColumnNotNull,
             Self::ClearResultFilter,
             Self::ObjectSelectPreview,
+            Self::ObjectSelectLatest,
+            Self::ObjectColumnDistribution,
+            Self::ObjectColumnDistinct,
+            Self::ObjectTableSize,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,
             Self::ObjectUpdateTemplate,

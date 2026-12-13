@@ -1121,3 +1121,72 @@ fn exclude_cell_column_null_and_clear_filter_actions_discover_in_results() {
     assert!(action_is_available(&model, &Action::ClearResultFilter));
     assert!(palette_actions(&model).contains(&Action::ClearResultFilter));
 }
+
+#[test]
+fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = Model::new(100);
+    connected(&mut model);
+    model.focus = Focus::Objects;
+
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".to_owned(),
+        name: "orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![table.clone()];
+    model.tree.selected = 0;
+
+    // Unexpanded table allows TableSize, not column-dependent actions.
+    assert!(action_is_available(&model, &Action::ObjectTableSize));
+    assert!(!action_is_available(&model, &Action::ObjectSelectLatest));
+    assert!(!action_is_available(
+        &model,
+        &Action::ObjectColumnDistribution
+    ));
+    assert!(!action_is_available(&model, &Action::ObjectColumnDistinct));
+    assert_eq!(palette_group(&Action::ObjectSelectLatest), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableSize), "Objects");
+
+    // Expanded table with column node selected enables all four.
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "status".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 0;
+    assert!(action_is_available(&model, &Action::ObjectSelectLatest));
+    assert!(!action_is_available(
+        &model,
+        &Action::ObjectColumnDistribution
+    ));
+
+    model.tree.selected = 1;
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnDistribution
+    ));
+    assert!(action_is_available(&model, &Action::ObjectColumnDistinct));
+
+    // Views support SelectLatest/Column* when expanded, never TableSize.
+    let view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![view];
+    model.tree.selected = 0;
+    assert!(!action_is_available(&model, &Action::ObjectTableSize));
+}

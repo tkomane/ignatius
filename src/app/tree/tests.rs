@@ -389,3 +389,30 @@ fn columns_report_their_type_and_key_membership_in_words() {
     assert_eq!(node.detail().as_deref(), Some("bigint, primary key"));
     assert!(!node.is_expandable());
 }
+
+#[test]
+fn selected_column_with_parent_resolves_only_child_column_nodes() {
+    let mut tree = ObjectTree::default();
+    let mut table = Node::new(NodeKind::Object(object("public", "orders", true)));
+    table.expanded = true;
+    table.loaded = true;
+    table.children.push(Node::new(NodeKind::Column(ColumnInfo {
+        name: "created_at".into(),
+        data_type: "timestamptz".into(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    })));
+    tree.roots = vec![table];
+
+    tree.selected = 0;
+    assert!(tree.selected_column_with_parent().is_none());
+
+    tree.selected = 1;
+    let (parent, col) = tree
+        .selected_column_with_parent()
+        .expect("column row resolves parent object and column");
+    assert_eq!(parent.name, "orders");
+    assert_eq!(col.name, "created_at");
+}

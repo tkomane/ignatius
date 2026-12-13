@@ -529,6 +529,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ShowDefinition,
         Action::ShowDependencies,
         Action::ObjectSelectPreview,
+        Action::ObjectSelectLatest,
+        Action::ObjectColumnDistribution,
+        Action::ObjectColumnDistinct,
+        Action::ObjectTableSize,
         Action::ObjectCountRows,
         Action::ObjectInsertTemplate,
         Action::ObjectUpdateTemplate,
@@ -872,6 +876,35 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     .is_some_and(|(obj, _)| {
                         crate::query::object_sql::is_queryable_relation(obj.kind)
                     })
+        }
+        Action::ObjectSelectLatest => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, cols)| {
+                        crate::query::object_sql::is_queryable_relation(obj.kind)
+                            && !cols.is_empty()
+                    })
+        }
+        Action::ObjectColumnDistribution | Action::ObjectColumnDistinct => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_column_with_parent()
+                    .is_some_and(|(obj, _)| {
+                        crate::query::object_sql::is_queryable_relation(obj.kind)
+                    })
+        }
+        Action::ObjectTableSize => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, _)| crate::query::object_sql::is_sized_relation(obj.kind))
         }
         Action::ObjectInsertTemplate => {
             insert_template_availability(model).is_some_and(|available| available.is_ok())
@@ -1241,6 +1274,33 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "select a table or view in Objects".to_owned()
             }
         }
+        Action::ObjectSelectLatest => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on an expanded relation".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select an expanded table or view with loaded columns".to_owned()
+            }
+        }
+        Action::ObjectColumnDistribution | Action::ObjectColumnDistinct => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a relation column".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a column inside an expanded table or view".to_owned()
+            }
+        }
+        Action::ObjectTableSize => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a table or materialized view".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a table or materialized view in Objects".to_owned()
+            }
+        }
         Action::ObjectInsertTemplate => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on an expanded table".to_owned()
@@ -1587,6 +1647,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ShowDefinition
         | Action::ShowDependencies
         | Action::ObjectSelectPreview
+        | Action::ObjectSelectLatest
+        | Action::ObjectColumnDistribution
+        | Action::ObjectColumnDistinct
+        | Action::ObjectTableSize
         | Action::ObjectCountRows
         | Action::ObjectInsertTemplate
         | Action::ObjectUpdateTemplate
