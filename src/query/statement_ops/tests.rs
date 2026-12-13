@@ -93,3 +93,104 @@ fn extract_statement_for_copy_includes_semicolon_lines_and_enforces_one_mib() {
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn wrap_statement_in_count_handles_select_values_with_comments_crlf_and_rejects_dml() {
+    let sql = concat!(
+        "-- @name: Orders\r\n",
+        "WITH recent AS (SELECT id FROM orders)\r\n",
+        "SELECT id\r\n",
+        "FROM recent;\r\n",
+        "SELECT 2;",
+    );
+    let cursor = sql.find("FROM recent").unwrap();
+    let edit = wrap_statement_in_count_at(sql, cursor).expect("wrap WITH query");
+    let mut out = sql.to_owned();
+    out.replace_range(edit.range, &edit.replacement);
+    assert_eq!(
+        out,
+        concat!(
+            "-- @name: Orders\r\n",
+            "SELECT count(*) AS row_count\r\n",
+            "FROM (\r\n",
+            "  WITH recent AS (SELECT id FROM orders)\r\n",
+            "  SELECT id\r\n",
+            "  FROM recent\r\n",
+            ") AS sub;\r\n",
+            "SELECT 2;",
+        )
+    );
+
+    assert!(wrap_statement_in_count_at("VALUES (1), (2);", 1).is_ok());
+    assert!(wrap_statement_in_count_at("SELECT 1", 0).is_ok());
+    assert_eq!(
+        wrap_statement_in_count_at("DELETE FROM orders WHERE id = 1;", 2),
+        Err(StatementOpError::NotWrappableInCount)
+    );
+}
+
+#[test]
+fn uppercase_and_lowercase_keywords_respect_strings_comments_quotes_dots_and_casts() {
+    let sql = concat!(
+        "select 1;\n",
+        "select \"select\", t.from, 'select from where', $q$select update$q$, E'\\nfrom', col::text -- select comment\n",
+        "/* where block */ from orders where id = 1;",
+    );
+    let cursor = sql.find("orders").unwrap();
+
+    let upper = uppercase_statement_keywords_at(sql, cursor).expect("uppercase second statement");
+    assert!(upper.changed);
+    let mut upper_out = sql.to_owned();
+    upper_out.replace_range(upper.range, &upper.replacement);
+    assert_eq!(
+        upper_out,
+        concat!(
+            "select 1;\n",
+            "SELECT \"select\", t.from, 'select from where', $q$select update$q$, E'\\nfrom', col::text -- select comment\n",
+            "/* where block */ FROM orders WHERE id = 1;",
+        )
+    );
+
+    let already_upper =
+        uppercase_statement_keywords_at(&upper_out, cursor).expect("idempotent uppercase");
+    assert!(!already_upper.changed);
+
+    let lower = lowercase_statement_keywords_at(&upper_out, cursor).expect("lowercase back");
+    assert!(lower.changed);
+    let mut lower_out = upper_out;
+    lower_out.replace_range(lower.range, &lower.replacement);
+    assert_eq!(lower_out, sql);
+}
+
+#[test]
+fn duplicate_statement_handles_terminated_unterminated_crlf_and_limit() {
+    let terminated = "SELECT 1;\r\nSELECT id FROM users;\r\nSELECT 3;";
+    let cursor = terminated.find("users").unwrap();
+    let edit = duplicate_statement_at(terminated, cursor).expect("duplicate middle statement");
+    let mut out = terminated.to_owned();
+    out.replace_range(edit.range, &edit.replacement);
+    assert_eq!(
+        out,
+        "SELECT 1;\r\nSELECT id FROM users;\r\n\r\nSELECT id FROM users;\r\nSELECT 3;"
+    );
+    assert_eq!(&out[edit.cursor..edit.cursor + 6], "SELECT");
+
+    let unterminated = "SELECT id\nFROM orders";
+    let unterm_edit = duplicate_statement_at(unterminated, 0).expect("duplicate unterminated");
+    let mut unterm_out = unterminated.to_owned();
+    unterm_out.replace_range(unterm_edit.range, &unterm_edit.replacement);
+    assert_eq!(
+        unterm_out,
+        "SELECT id\nFROM orders;\n\nSELECT id\nFROM orders"
+    );
+    assert_eq!(
+        &unterm_out[unterm_edit.cursor..unterm_edit.cursor + 6],
+        "SELECT"
+    );
+
+    let near_limit = "SELECT '".to_owned() + &"a".repeat(MAX_STATEMENT_OP_BYTES / 2 + 10) + "';";
+    assert_eq!(
+        duplicate_statement_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}

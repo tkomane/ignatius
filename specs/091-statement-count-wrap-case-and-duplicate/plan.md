@@ -1,0 +1,5 @@
+# Implementation Plan: Offline Statement Count Wrap, Keyword Casing, and Duplicate (`091`)
+
+1. Pure core (`src/query/statement_ops.rs` + sidecar `src/query/statement_ops/tests.rs`): add `StatementOpError::NotWrappableInCount`, `wrap_statement_in_count_at`, `uppercase_statement_keywords_at`, `lowercase_statement_keywords_at`, and `duplicate_statement_at`.
+2. TEA & discovery (`src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, `src/app/update.rs`): register `Action::{WrapStatementInCount, UppercaseStatementKeywords, LowercaseStatementKeywords, DuplicateStatement}` (`wrap-statement-in-count`, `uppercase-statement-keywords`, `lowercase-statement-keywords`, `duplicate-statement`), availability, prerequisites, palette entries, and single-undo reducer handling.
+3. Verification & docs: add discovery and reducer tests (`src/app/discovery/tests.rs`, `src/app/update/tests.rs`), sync all governed docs with zero em/en dashes, run `cargo fmt --all`, `cargo --locked xtask verify`, and `cargo --locked xtask security`.

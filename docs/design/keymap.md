@@ -733,9 +733,14 @@ or touching the database. For single-statement edits without altering neighborin
 queries, `format-statement` formats the active statement offline,
 `toggle-statement-comment` toggles `-- ` comments across the active statement
 (or uncomments a comment block), `wrap-statement-in-cte` wraps a `SELECT` or
-`VALUES` query in `WITH base AS (...) SELECT * FROM base`, and
-`copy-statement-sql` copies the active statement through the opt-in OSC 52
-confirmation review (`[clipboard] osc52 = true`).
+`VALUES` query in `WITH base AS (...) SELECT * FROM base`,
+`wrap-statement-in-count` wraps a `SELECT`, `VALUES`, or `WITH` query in `SELECT
+count(*) AS row_count FROM (...) AS sub`, `uppercase-statement-keywords` and
+`lowercase-statement-keywords` re-case only lexer-recognized SQL keywords while
+preserving strings, comments, quoted identifiers, dot-qualified members, and
+`::` casts, `duplicate-statement` duplicates only the active statement below a
+blank line, and `copy-statement-sql` copies the active statement through the
+opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`).
 
 When Results has focus, `Ctrl+K g` opens the same searchable palette over the
 current retained result. It lists direct result column/row jumps
@@ -1014,7 +1019,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `delete-word-left`, `move-line-start`, `move-line-end`, `move-buffer-start`,
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`, `prev-statement`, `delete-line`, `statement-outline`,
-`format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql`,
+`format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`,
+`wrap-statement-in-count`, `uppercase-statement-keywords`,
+`lowercase-statement-keywords`, `duplicate-statement`, `copy-statement-sql`,
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
 `toggle-freeze-column`, `reset-result-view`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,

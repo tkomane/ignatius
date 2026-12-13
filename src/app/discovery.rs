@@ -486,6 +486,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::FormatStatement,
         Action::ToggleStatementComment,
         Action::WrapStatementInCte,
+        Action::WrapStatementInCount,
+        Action::UppercaseStatementKeywords,
+        Action::LowercaseStatementKeywords,
+        Action::DuplicateStatement,
         Action::CopyStatementSql,
         Action::SwitchTheme,
         Action::OpenSetup,
@@ -769,7 +773,13 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::LintBuffer | Action::StatementOutline | Action::ToggleStatementComment => {
             !model.editor.text().trim().is_empty()
         }
-        Action::FormatStatement | Action::WrapStatementInCte | Action::CopyStatementSql => {
+        Action::FormatStatement
+        | Action::WrapStatementInCte
+        | Action::WrapStatementInCount
+        | Action::UppercaseStatementKeywords
+        | Action::LowercaseStatementKeywords
+        | Action::DuplicateStatement
+        | Action::CopyStatementSql => {
             !model.editor.text().trim().is_empty()
                 && crate::query::statements::statement_at(
                     model.editor.text(),
@@ -1391,9 +1401,13 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::LintBuffer | Action::StatementOutline | Action::ToggleStatementComment => {
             "text in the editor".to_owned()
         }
-        Action::FormatStatement | Action::WrapStatementInCte | Action::CopyStatementSql => {
-            "a SQL statement under the cursor".to_owned()
-        }
+        Action::FormatStatement
+        | Action::WrapStatementInCte
+        | Action::WrapStatementInCount
+        | Action::UppercaseStatementKeywords
+        | Action::LowercaseStatementKeywords
+        | Action::DuplicateStatement
+        | Action::CopyStatementSql => "a SQL statement under the cursor".to_owned(),
         Action::Undo | Action::Redo if ctx.focus != Focus::Editor => "focus the editor".to_owned(),
         Action::Undo => "make an edit in this buffer first".to_owned(),
         Action::Redo => "undo an edit in this buffer first".to_owned(),
@@ -1609,6 +1623,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::FormatStatement
         | Action::ToggleStatementComment
         | Action::WrapStatementInCte
+        | Action::WrapStatementInCount
+        | Action::UppercaseStatementKeywords
+        | Action::LowercaseStatementKeywords
+        | Action::DuplicateStatement
         | Action::CopyStatementSql
         | Action::SqlRunbook => "Editor",
         Action::OpenResultControls

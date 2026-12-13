@@ -790,6 +790,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::FormatStatement,
         Action::ToggleStatementComment,
         Action::WrapStatementInCte,
+        Action::WrapStatementInCount,
+        Action::UppercaseStatementKeywords,
+        Action::LowercaseStatementKeywords,
+        Action::DuplicateStatement,
         Action::CopyStatementSql,
     ];
     for action in &actions {
@@ -801,6 +805,16 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(action_is_available(&model, &Action::ToggleStatementComment));
     assert!(!action_is_available(&model, &Action::FormatStatement));
     assert!(!action_is_available(&model, &Action::WrapStatementInCte));
+    assert!(!action_is_available(&model, &Action::WrapStatementInCount));
+    assert!(!action_is_available(
+        &model,
+        &Action::UppercaseStatementKeywords
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::LowercaseStatementKeywords
+    ));
+    assert!(!action_is_available(&model, &Action::DuplicateStatement));
     assert!(!action_is_available(&model, &Action::CopyStatementSql));
 
     model.editor.set_text("SELECT 1;");

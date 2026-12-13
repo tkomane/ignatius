@@ -2161,6 +2161,10 @@ enum StatementTransformKind {
     Format,
     ToggleComment,
     WrapInCte,
+    WrapInCount,
+    UppercaseKeywords,
+    LowercaseKeywords,
+    Duplicate,
 }
 
 fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) -> Vec<Effect> {
@@ -2176,6 +2180,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::WrapInCte => {
             crate::query::statement_ops::wrap_statement_in_cte_at(source, cursor)
         }
+        StatementTransformKind::WrapInCount => {
+            crate::query::statement_ops::wrap_statement_in_count_at(source, cursor)
+        }
+        StatementTransformKind::UppercaseKeywords => {
+            crate::query::statement_ops::uppercase_statement_keywords_at(source, cursor)
+        }
+        StatementTransformKind::LowercaseKeywords => {
+            crate::query::statement_ops::lowercase_statement_keywords_at(source, cursor)
+        }
+        StatementTransformKind::Duplicate => {
+            crate::query::statement_ops::duplicate_statement_at(source, cursor)
+        }
     };
     let edit = match outcome {
         Ok(edit) => edit,
@@ -2185,7 +2201,19 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
     };
     if !edit.changed {
-        model.buffer_notice = Some("Statement is already formatted.".to_owned());
+        model.buffer_notice = Some(
+            match kind {
+                StatementTransformKind::Format => "Statement is already formatted.",
+                StatementTransformKind::UppercaseKeywords => {
+                    "Statement keywords are already uppercase."
+                }
+                StatementTransformKind::LowercaseKeywords => {
+                    "Statement keywords are already lowercase."
+                }
+                _ => "Active SQL statement is already unchanged.",
+            }
+            .to_owned(),
+        );
         return Vec::new();
     }
     let replacement = edit.replacement;
@@ -2203,6 +2231,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::WrapInCte => {
             "Wrapped active SQL query in WITH base CTE (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInCount => {
+            "Wrapped active SQL query in SELECT count(*) (not executed).".to_owned()
+        }
+        StatementTransformKind::UppercaseKeywords => {
+            "Uppercased SQL keywords in active statement (not executed).".to_owned()
+        }
+        StatementTransformKind::LowercaseKeywords => {
+            "Lowercased SQL keywords in active statement (not executed).".to_owned()
+        }
+        StatementTransformKind::Duplicate => {
+            "Duplicated active SQL statement (not executed).".to_owned()
         }
     });
     Vec::new()
@@ -3082,6 +3122,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::WrapStatementInCte => {
             apply_statement_transform(model, StatementTransformKind::WrapInCte)
+        }
+        Action::WrapStatementInCount => {
+            apply_statement_transform(model, StatementTransformKind::WrapInCount)
+        }
+        Action::UppercaseStatementKeywords => {
+            apply_statement_transform(model, StatementTransformKind::UppercaseKeywords)
+        }
+        Action::LowercaseStatementKeywords => {
+            apply_statement_transform(model, StatementTransformKind::LowercaseKeywords)
+        }
+        Action::DuplicateStatement => {
+            apply_statement_transform(model, StatementTransformKind::Duplicate)
         }
         Action::CopyStatementSql => begin_copy_statement_sql(model),
         Action::RunBuffer => {
@@ -12457,6 +12509,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::WrapStatementInCte,
             "Wrap the active SELECT or VALUES query in a CTE",
+        ),
+        (
+            Action::WrapStatementInCount,
+            "Wrap the active SELECT, VALUES, or WITH query in SELECT count(*)",
+        ),
+        (
+            Action::UppercaseStatementKeywords,
+            "Uppercase SQL keywords in the active statement",
+        ),
+        (
+            Action::LowercaseStatementKeywords,
+            "Lowercase SQL keywords in the active statement",
+        ),
+        (
+            Action::DuplicateStatement,
+            "Duplicate the active SQL statement below",
         ),
         (
             Action::CopyStatementSql,

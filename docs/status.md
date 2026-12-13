@@ -4,6 +4,37 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Offline statement count wrap, keyword casing, and duplicate (`091`, M45) - 13 December 2026
+
+Implemented `091-statement-count-wrap-case-and-duplicate` (`M45`) on
+`feat/m45-statement-count-wrap-case-and-duplicate`:
+
+- Added `StatementOpError::NotWrappableInCount`,
+  `wrap_statement_in_count_at`, `uppercase_statement_keywords_at`,
+  `lowercase_statement_keywords_at`, and `duplicate_statement_at` in
+  `src/query/statement_ops.rs` (+ sidecar `src/query/statement_ops/tests.rs`),
+  bounded to `MAX_STATEMENT_OP_BYTES = 1 MiB` and preserving leading comments,
+  neighbor statements, LF/CRLF endings, string literals, quoted identifiers,
+  comments, dot-qualified members, and `::` casts.
+- Wired `Action::{WrapStatementInCount, UppercaseStatementKeywords,
+  LowercaseStatementKeywords, DuplicateStatement}` (`wrap-statement-in-count`,
+  `uppercase-statement-keywords`, `lowercase-statement-keywords`,
+  `duplicate-statement`) across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, plus discovery/reducer
+  tests in `src/app/discovery/tests.rs` and `src/app/update/tests.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (7), `app::discovery::tests` (34),
+  `statement_count_wrap_case_and_duplicate_work_offline_as_single_undo` (1),
+  and `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,064 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
 ## Object Tree latest-rows, column distribution/distinct, and relation-size SQL builders (`090`, M44) - 13 December 2026
 
 Implemented `090-object-column-analytics-and-size-sql` (`M44`) on

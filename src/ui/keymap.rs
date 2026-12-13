@@ -173,6 +173,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("format-statement", Action::FormatStatement),
     ("toggle-statement-comment", Action::ToggleStatementComment),
     ("wrap-statement-in-cte", Action::WrapStatementInCte),
+    ("wrap-statement-in-count", Action::WrapStatementInCount),
+    (
+        "uppercase-statement-keywords",
+        Action::UppercaseStatementKeywords,
+    ),
+    (
+        "lowercase-statement-keywords",
+        Action::LowercaseStatementKeywords,
+    ),
+    ("duplicate-statement", Action::DuplicateStatement),
     ("copy-statement-sql", Action::CopyStatementSql),
     ("toggle-column-stats", Action::ToggleColumnStats),
     ("insert-where-clause", Action::InsertCellWhereClause),
@@ -1370,6 +1380,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::WrapStatementInCte) {
         return "Wrap the active SELECT or VALUES statement in a CTE";
     }
+    if matches!(action, Action::WrapStatementInCount) {
+        return "Wrap the active SELECT, VALUES, or WITH query in SELECT count(*)";
+    }
+    if matches!(action, Action::UppercaseStatementKeywords) {
+        return "Uppercase SQL keywords in the active statement";
+    }
+    if matches!(action, Action::LowercaseStatementKeywords) {
+        return "Lowercase SQL keywords in the active statement";
+    }
+    if matches!(action, Action::DuplicateStatement) {
+        return "Duplicate the active SQL statement below";
+    }
     if matches!(action, Action::CopyStatementSql) {
         return "Copy the active editor SQL statement via OSC 52 review";
     }
@@ -1573,6 +1595,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::FormatStatement => "Format stmt",
         Action::ToggleStatementComment => "Comment stmt",
         Action::WrapStatementInCte => "Wrap CTE",
+        Action::WrapStatementInCount => "Wrap count(*)",
+        Action::UppercaseStatementKeywords => "UPPER keywords",
+        Action::LowercaseStatementKeywords => "lower keywords",
+        Action::DuplicateStatement => "Dup stmt",
         Action::CopyStatementSql => "Copy stmt",
         Action::ToggleColumnStats => "Column stats",
         Action::JumpToResultColumn => "Jump to column",

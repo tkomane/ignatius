@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Offline statement-level SQL transforms (`wrap-statement-in-count`,
+  `uppercase-statement-keywords`, `lowercase-statement-keywords`, and
+  `duplicate-statement`) in `src/query/statement_ops.rs` and
+  `src/app/update.rs`, wrapping `SELECT`/`VALUES`/`WITH` queries in `SELECT
+  count(*) AS row_count`, re-casing only lexer-recognized SQL keywords
+  (preserving dot-qualified members, `::` casts, strings, quoted identifiers,
+  and comments), and duplicating the active statement cleanly as a single undo
+  step without executing SQL (`091`).
 - New: Object Tree column analytics and relation-size quick SQL builders
   (`object-select-latest`, `object-column-distribution`,
   `object-column-distinct`, and `object-table-size`) in

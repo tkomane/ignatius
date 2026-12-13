@@ -245,6 +245,14 @@ pub enum Action {
     ToggleStatementComment,
     /// Wrap the active `SELECT` or `VALUES` statement in a `WITH base AS (...)` CTE.
     WrapStatementInCte,
+    /// Wrap the active `SELECT`, `VALUES`, or `WITH` statement in `SELECT count(*)`.
+    WrapStatementInCount,
+    /// Uppercase lexer-recognized SQL keywords in the active statement.
+    UppercaseStatementKeywords,
+    /// Lowercase lexer-recognized SQL keywords in the active statement.
+    LowercaseStatementKeywords,
+    /// Duplicate the active SQL statement immediately below itself.
+    DuplicateStatement,
     /// Copy the active editor SQL statement via opt-in value-free OSC 52 review.
     CopyStatementSql,
     /// Show or hide the live column quick-stats summary bar in Results.
@@ -527,6 +535,10 @@ impl Action {
             Self::FormatStatement,
             Self::ToggleStatementComment,
             Self::WrapStatementInCte,
+            Self::WrapStatementInCount,
+            Self::UppercaseStatementKeywords,
+            Self::LowercaseStatementKeywords,
+            Self::DuplicateStatement,
             Self::CopyStatementSql,
             Self::ToggleColumnStats,
             Self::JumpToResultColumn,
