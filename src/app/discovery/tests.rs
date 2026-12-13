@@ -231,6 +231,34 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         action_prerequisite(&disconnected, &Action::AnalyzePlan),
         Some("connect first".to_owned())
     );
+
+    // Local plan navigation and summary copy track ready plan, collapsed state, and mismatches.
+    for action in [
+        Action::PlanJumpHotspot,
+        Action::PlanJumpEstimateMismatch,
+        Action::PlanExpandAll,
+        Action::PlanCollapseAll,
+        Action::CopyPlanSummary,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+        assert_eq!(palette_group(&action), "Results");
+    }
+
+    let json = r#"[{"Plan":{"Node Type":"Nested Loop","Total Cost":15.0,"Plan Rows":5,"Actual Total Time":10.0,"Actual Rows":5,"Actual Loops":1,"Plans":[{"Node Type":"Hash Join","Total Cost":5.0,"Plan Rows":1,"Actual Total Time":5.0,"Actual Rows":100,"Actual Loops":1,"Plans":[{"Node Type":"Seq Scan"}]}]}}]"#;
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(json, true).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpHotspot));
+    assert!(action_is_available(
+        &model,
+        &Action::PlanJumpEstimateMismatch
+    ));
+    assert!(action_is_available(&model, &Action::PlanCollapseAll));
+    assert!(action_is_available(&model, &Action::CopyPlanSummary));
+    assert!(!action_is_available(&model, &Action::PlanExpandAll));
+
+    model.plan.collapse_all();
+    assert!(action_is_available(&model, &Action::PlanExpandAll));
 }
 
 #[test]

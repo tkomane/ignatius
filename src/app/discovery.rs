@@ -449,6 +449,11 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::RunStatement,
         Action::ExplainPlan,
         Action::AnalyzePlan,
+        Action::PlanJumpHotspot,
+        Action::PlanJumpEstimateMismatch,
+        Action::PlanExpandAll,
+        Action::PlanCollapseAll,
+        Action::CopyPlanSummary,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -646,6 +651,16 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::ExplainPlan => plan_action_is_available(model, false),
         Action::AnalyzePlan => plan_action_is_available(model, true),
+        Action::PlanJumpHotspot | Action::PlanCollapseAll | Action::CopyPlanSummary => {
+            model.plan.document().is_some()
+        }
+        Action::PlanExpandAll => {
+            model.plan.document().is_some() && !model.plan.collapsed.is_empty()
+        }
+        Action::PlanJumpEstimateMismatch => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.estimate_mismatch_paths().is_empty()),
         Action::CopyValue
         | Action::InsertCellWhereClause
         | Action::FilterBySelectedCell
@@ -1140,6 +1155,23 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             .unwrap_or_else(|| "place the cursor in a SQL statement".to_owned()),
         Action::ExplainPlan | Action::AnalyzePlan => {
             plan_action_prerequisite(model, matches!(action, Action::AnalyzePlan), connection)
+        }
+        Action::PlanJumpHotspot | Action::PlanCollapseAll | Action::CopyPlanSummary => {
+            "a ready query plan".to_owned()
+        }
+        Action::PlanExpandAll => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "at least one collapsed query plan branch".to_owned()
+            }
+        }
+        Action::PlanJumpEstimateMismatch => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node with a row-estimate mismatch".to_owned()
+            }
         }
         Action::FormatBuffer => "SQL in the editor".to_owned(),
         Action::OpenConnectionPicker => {
@@ -1735,6 +1767,11 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::RefreshResult
         | Action::ToggleExpandedRow
         | Action::ToggleInspector
+        | Action::PlanJumpHotspot
+        | Action::PlanJumpEstimateMismatch
+        | Action::PlanExpandAll
+        | Action::PlanCollapseAll
+        | Action::CopyPlanSummary
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

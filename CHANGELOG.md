@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan Explorer local navigation and bounded summary copy
+  (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
+  `plan-collapse-all`, and `copy-plan-summary`) in `src/query/plan.rs`,
+  `src/app/plan.rs`, `src/ui/review.rs`, and `src/app/update.rs`, jumping
+  directly to bottleneck/mismatch nodes while expanding collapsed ancestors and
+  staging a sanitized <= 1 MiB plain-text plan summary through the opt-in
+  OSC 52 confirmation review without re-executing SQL (`094`).
 - New: Live PostgreSQL session planner diagnostic controls (`set-session-jit`,
   `set-enable-seqscan`, and `set-parallel-workers`) using parameterized
   `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under

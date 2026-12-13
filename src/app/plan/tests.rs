@@ -52,3 +52,37 @@ fn leaves_have_no_expand_action() {
     view.toggle_selected();
     assert!(view.collapsed.is_empty());
 }
+
+#[test]
+fn jump_hotspot_mismatch_expand_all_and_collapse_all_work_locally() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Nested Loop","Total Cost":15.0,"Plan Rows":5,"Actual Total Time":5.0,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Hash Join","Total Cost":20.0,"Plan Rows":2,"Actual Total Time":10.0,"Actual Rows":100,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Total Cost":90.0,"Plan Rows":1,"Actual Total Time":50.0,"Actual Rows":1,"Actual Loops":1}"#,
+        r#"]},"#,
+        r#"{"Node Type":"Index Scan","Total Cost":5.0,"Plan Rows":100,"Actual Total Time":1.0,"Actual Rows":1,"Actual Loops":1}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    view.ready(PlanDocument::parse(json, true).expect("plan with hotspot and mismatches"));
+
+    assert_eq!(view.collapse_all(), 1);
+    assert_eq!(view.visible_paths(), vec![vec![], vec![0], vec![1]]);
+
+    let hotspot = view.jump_to_hotspot().expect("hotspot node");
+    assert_eq!(hotspot.node_type, "Seq Scan");
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert!(view.collapsed.is_empty());
+
+    view.selected_path = Vec::new();
+    assert_eq!(view.jump_to_next_mismatch(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert_eq!(view.jump_to_next_mismatch(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![1]);
+    assert_eq!(view.jump_to_next_mismatch(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.collapse_all(), 1);
+    assert_eq!(view.expand_all(), 1);
+    assert_eq!(view.visible_paths().len(), 4);
+}

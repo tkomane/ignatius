@@ -3093,6 +3093,11 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ExplainPlan => begin_plan(model, false),
         Action::AnalyzePlan => begin_plan(model, true),
+        Action::PlanJumpHotspot => plan_jump_hotspot(model),
+        Action::PlanJumpEstimateMismatch => plan_jump_mismatch(model),
+        Action::PlanExpandAll => plan_expand_all(model),
+        Action::PlanCollapseAll => plan_collapse_all(model),
+        Action::CopyPlanSummary => begin_copy_plan_summary(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -8999,7 +9004,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableJson
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::StatementSql
-        | crate::app::model::CopyKind::ObjectQualifiedName => {
+        | crate::app::model::CopyKind::ObjectQualifiedName
+        | crate::app::model::CopyKind::PlanSummary => {
             unreachable!("handled before row serializer")
         }
     };
@@ -9765,6 +9771,115 @@ fn begin_copy_object_qualified_name(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+fn plan_jump_hotspot(model: &mut Model) -> Vec<Effect> {
+    if let Some(node) = model.plan.jump_to_hotspot() {
+        let label = crate::query::value::sanitize_for_display(&node.node_type);
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to plan hotspot ({label})."));
+    } else {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to the hotspot.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_mismatch(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to estimate mismatches.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_mismatch() {
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to estimate mismatch {index} of {total}."));
+    } else {
+        model.buffer_notice =
+            Some("No row-estimate mismatches (>= 10x) in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_expand_all(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice = Some("Open a ready query plan before expanding branches.".to_owned());
+        return Vec::new();
+    }
+    let expanded = model.plan.expand_all();
+    model.focus = Focus::Results;
+    model.buffer_notice = Some(if expanded == 0 {
+        "All query plan branches are already expanded.".to_owned()
+    } else {
+        format!(
+            "Expanded {expanded} query plan branch{}.",
+            if expanded == 1 { "" } else { "es" }
+        )
+    });
+    Vec::new()
+}
+
+fn plan_collapse_all(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before collapsing branches.".to_owned());
+        return Vec::new();
+    }
+    let collapsed = model.plan.collapse_all();
+    model.focus = Focus::Results;
+    model.buffer_notice = Some(if collapsed == 0 {
+        "Query plan branches are already collapsed.".to_owned()
+    } else {
+        format!(
+            "Collapsed {collapsed} query plan branch{}.",
+            if collapsed == 1 { "" } else { "es" }
+        )
+    });
+    Vec::new()
+}
+
+fn begin_copy_plan_summary(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let analyzed = usize::from(doc.analyzed);
+    let Ok(summary) = doc.render_summary() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    if !model.clipboard_osc52 {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+        return Vec::new();
+    }
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(summary) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    let bytes = payload.len();
+    let characters = payload.characters();
+    drop(payload);
+
+    model.clipboard_notice = None;
+    model.review_scroll = 0;
+    model.pending_copy_kind = crate::app::model::CopyKind::PlanSummary;
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: crate::query::JobId(model.connection_generation),
+        source_row: node_count,
+        column: analyzed,
+        bytes,
+        characters,
+    });
+    Vec::new()
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -9793,6 +9908,18 @@ fn copy_payload_for_candidate(
             }
             let (object, _) = model.tree.selected_object_with_columns()?;
             crate::query::object_sql::build_qualified_name_sql(&object.schema, &object.name).ok()?
+        }
+        crate::app::model::CopyKind::PlanSummary => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_summary().ok()?
         }
         other => {
             if model.focus != Focus::Results
@@ -9846,7 +9973,8 @@ fn copy_payload_for_candidate(
                     .ok()?
                 }
                 crate::app::model::CopyKind::StatementSql
-                | crate::app::model::CopyKind::ObjectQualifiedName => return None,
+                | crate::app::model::CopyKind::ObjectQualifiedName
+                | crate::app::model::CopyKind::PlanSummary => return None,
             }
         }
     };
@@ -12466,6 +12594,26 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CompareResultSnapshot,
             "Compare the pinned baseline against the current result set",
+        ),
+        (
+            Action::PlanJumpHotspot,
+            "Jump to the bottleneck hotspot node in the active query plan",
+        ),
+        (
+            Action::PlanJumpEstimateMismatch,
+            "Jump to the next row-estimate mismatch in the active query plan",
+        ),
+        (
+            Action::PlanExpandAll,
+            "Expand all collapsed branches in the active query plan",
+        ),
+        (
+            Action::PlanCollapseAll,
+            "Collapse nested branches in the active query plan",
+        ),
+        (
+            Action::CopyPlanSummary,
+            "Copy the active query plan summary via OSC 52 review",
         ),
         (
             Action::ToggleColumnStats,

@@ -25,6 +25,16 @@ pub enum Action {
     ExplainPlan,
     /// Execute the statement under the cursor while collecting plan metrics.
     AnalyzePlan,
+    /// Jump directly to the highest-cost or slowest hotspot node in the active query plan.
+    PlanJumpHotspot,
+    /// Cycle to the next node with a row-estimate mismatch (`>= 10x`) in the active query plan.
+    PlanJumpEstimateMismatch,
+    /// Expand all collapsed branches in the active query plan.
+    PlanExpandAll,
+    /// Collapse nested branches in the active query plan.
+    PlanCollapseAll,
+    /// Copy the sanitized active query plan summary via opt-in value-free OSC 52 review.
+    CopyPlanSummary,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -434,6 +444,11 @@ impl Action {
             Self::RunStatement,
             Self::ExplainPlan,
             Self::AnalyzePlan,
+            Self::PlanJumpHotspot,
+            Self::PlanJumpEstimateMismatch,
+            Self::PlanExpandAll,
+            Self::PlanCollapseAll,
+            Self::CopyPlanSummary,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

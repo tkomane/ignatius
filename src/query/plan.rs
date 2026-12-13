@@ -175,6 +175,118 @@ impl PlanDocument {
     pub fn has_attention(&self) -> bool {
         self.root.attention_path(self.analyzed).is_some()
     }
+
+    /// Depth-first paths of every retained node whose row estimate diverges by `>= 10x`.
+    #[must_use]
+    pub fn estimate_mismatch_paths(&self) -> Vec<Vec<usize>> {
+        fn visit(node: &PlanNode, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            if node.estimate_mismatch() {
+                out.push(path.clone());
+            }
+            for (index, child) in node.children.iter().enumerate() {
+                path.push(index);
+                visit(child, path, out);
+                path.pop();
+            }
+        }
+        let mut out = Vec::new();
+        visit(&self.root, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text outline.
+    pub fn render_summary(&self) -> Result<String, &'static str> {
+        let mut out = String::from(if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        });
+        if let Some(planning) = self.planning_time_ms {
+            out.push_str(&format!(" | planning={planning:.2}ms"));
+        }
+        if let Some(execution) = self.execution_time_ms {
+            out.push_str(&format!(" | execution={execution:.2}ms"));
+        }
+        out.push_str(&format!(
+            " | {} node{}",
+            self.node_count,
+            if self.node_count == 1 { "" } else { "s" }
+        ));
+        if self.truncated {
+            out.push_str(" [truncated]");
+        }
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan summary exceeds the 1 MiB limit");
+        }
+
+        append_node_summary(self, &self.root, &mut Vec::new(), &mut out)?;
+        Ok(out)
+    }
+}
+
+fn append_node_summary(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    out.push('\n');
+    for _ in 0..path.len() {
+        out.push_str("  ");
+    }
+    out.push_str("-> ");
+    out.push_str(&crate::query::value::sanitize_for_display(&node.node_type));
+    if let Some(relation) = &node.relation {
+        out.push_str(" on ");
+        out.push_str(&crate::query::value::sanitize_for_display(relation));
+    }
+    if let Some(index) = &node.index {
+        out.push_str(" using ");
+        out.push_str(&crate::query::value::sanitize_for_display(index));
+    }
+
+    let mut metrics = Vec::new();
+    if let Some(cost) = node.total_cost.filter(|c| c.is_finite()) {
+        metrics.push(format!("cost={cost:.2}"));
+    }
+    if let Some(plan_rows) = node.plan_rows.filter(|r| r.is_finite()) {
+        metrics.push(format!("rows={plan_rows:.0}"));
+    }
+    if doc.analyzed {
+        if let Some(actual_ms) = node.actual_total_time.filter(|t| t.is_finite()) {
+            metrics.push(format!("actual={actual_ms:.3}ms"));
+        }
+        if let Some(actual_rows) = node.actual_rows.filter(|r| r.is_finite()) {
+            metrics.push(format!("actual_rows={actual_rows:.0}"));
+        }
+        if let Some(loops) = node.actual_loops.filter(|l| l.is_finite()) {
+            metrics.push(format!("loops={loops:.0}"));
+        }
+        if let Some(self_ms) = node.exclusive_time_ms() {
+            metrics.push(format!("self={self_ms:.3}ms"));
+        }
+    }
+    if !metrics.is_empty() {
+        out.push_str(" (");
+        out.push_str(&metrics.join(", "));
+        out.push(')');
+    }
+    if doc.is_attention_path(path) {
+        out.push_str(" [hotspot]");
+    }
+    if node.estimate_mismatch() {
+        out.push_str(" [estimate mismatch]");
+    }
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan summary exceeds the 1 MiB limit");
+    }
+
+    for (index, child) in node.children.iter().enumerate() {
+        path.push(index);
+        append_node_summary(doc, child, path, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 /// One operation in a PostgreSQL plan tree.
