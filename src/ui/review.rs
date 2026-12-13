@@ -308,6 +308,19 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     };
                     push(&mut rows, span, Token::Text);
                 }
+                crate::app::model::CopyKind::ObjectQualifiedName => {
+                    doc.title = "Confirm copy qualified object name";
+                    push(
+                        &mut rows,
+                        "Send one quoted object identifier through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        "Source: selected object in Objects tree",
+                        Token::Text,
+                    );
+                }
             }
             push(
                 &mut rows,

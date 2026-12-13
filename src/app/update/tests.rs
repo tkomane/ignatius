@@ -21125,3 +21125,109 @@ fn session_isolation_and_begin_with_isolation_flow_cleanly() {
         Some(IsolationLevel::RepeatableRead)
     );
 }
+
+#[test]
+fn object_quick_update_delete_and_qualified_name_work_with_undo_and_osc52_staleness() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Sales".to_owned(),
+        name: "orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.loaded = true;
+    table.children = vec![
+        Node::new(NodeKind::Column(ColumnInfo {
+            name: "id".to_owned(),
+            data_type: "bigint".to_owned(),
+            nullable: false,
+            primary_key: true,
+            default: None,
+            requires_default_on_insert: true,
+        })),
+        Node::new(NodeKind::Column(ColumnInfo {
+            name: "status".to_owned(),
+            data_type: "text".to_owned(),
+            nullable: false,
+            primary_key: false,
+            default: None,
+            requires_default_on_insert: false,
+        })),
+    ];
+    let second_table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".to_owned(),
+        name: "customers".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![table, second_table];
+    model.tree.selected = 0;
+
+    // 1. UPDATE template inserts as one undo step without running SQL.
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectUpdateTemplate)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "UPDATE \"Sales\".\"orders\"\nSET \"status\" = :status\nWHERE \"id\" = :id;"
+    );
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), "");
+
+    // 2. DELETE template inserts with PK WHERE predicate and reverts on Undo.
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectDeleteTemplate)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "DELETE FROM \"Sales\".\"orders\"\nWHERE \"id\" = :id;"
+    );
+    update(&mut model, Message::Action(Action::Undo));
+    assert_eq!(model.editor.text(), "");
+
+    // 3. Qualified name inserts `"Sales"."orders"` at caret.
+    model.focus = Focus::Objects;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ObjectInsertQualifiedName)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "\"Sales\".\"orders\"");
+    assert_eq!(model.focus, Focus::Editor);
+
+    // 4. Qualified name copy enforces opt-in OSC 52, confirmation, and selection staleness.
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectCopyQualifiedName)).is_empty());
+    assert!(model.pending_copy.is_none());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::ObjectCopyQualifiedName)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ObjectQualifiedName
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(model.pending_copy.is_none());
+    let [Effect::CopyValue { payload }] = effects.as_slice() else {
+        panic!("expected Effect::CopyValue, got {effects:?}");
+    };
+    assert_eq!(payload.clone().into_inner(), "\"Sales\".\"orders\"");
+
+    // Moving object-tree selection before confirming rejects candidate as stale.
+    assert!(update(&mut model, Message::Action(Action::ObjectCopyQualifiedName)).is_empty());
+    assert!(model.pending_copy.is_some());
+    model.tree.selected = 1;
+    let stale = update(&mut model, Message::Action(Action::Activate));
+    assert!(stale.is_empty());
+    assert!(model.pending_copy.is_none());
+}

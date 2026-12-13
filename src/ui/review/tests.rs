@@ -512,4 +512,26 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
         .join("\n");
     assert!(stmt_text.contains("Statement: lines 1-3"), "{stmt_text}");
     assert!(!stmt_text.contains("hidden_secret_sql"), "{stmt_text}");
+
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: JobId(1),
+        source_row: 0,
+        column: 0,
+        bytes: 17,
+        characters: 17,
+    });
+    model.pending_copy_kind = crate::app::model::CopyKind::ObjectQualifiedName;
+    let obj_review = view(&model, Kind::Copy, 80, 24);
+    assert!(obj_review.ready);
+    assert_eq!(obj_review.title, "Confirm copy qualified object name");
+    let obj_text: String = obj_review
+        .rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(obj_text.contains("Objects tree"), "{obj_text}");
+    let compact_obj = view(&model, Kind::Copy, 40, 8);
+    assert!(compact_obj.outer.width <= 40);
+    assert!(compact_obj.outer.height <= 8);
 }

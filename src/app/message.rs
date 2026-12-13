@@ -285,8 +285,16 @@ pub enum Action {
     ObjectCountRows,
     /// Insert an `INSERT INTO ... VALUES (:...)` template for the selected Object Tree table.
     ObjectInsertTemplate,
+    /// Insert a parameterized `UPDATE ... SET ... WHERE ...` template for the selected Object Tree table.
+    ObjectUpdateTemplate,
+    /// Insert a parameterized `DELETE FROM ... WHERE ...` template for the selected Object Tree table.
+    ObjectDeleteTemplate,
     /// Insert a quoted comma-separated column list for the selected Object Tree relation.
     ObjectColumnList,
+    /// Insert a double-quoted `"schema"."object"` name at the active editor caret.
+    ObjectInsertQualifiedName,
+    /// Copy a double-quoted `"schema"."object"` name via opt-in OSC 52 review.
+    ObjectCopyQualifiedName,
 }
 
 /// Slot targeted by an extended EXPLAIN load for A/B plan comparison.
@@ -485,7 +493,11 @@ impl Action {
             Self::ObjectSelectPreview,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,
+            Self::ObjectUpdateTemplate,
+            Self::ObjectDeleteTemplate,
             Self::ObjectColumnList,
+            Self::ObjectInsertQualifiedName,
+            Self::ObjectCopyQualifiedName,
         ]
     }
 }

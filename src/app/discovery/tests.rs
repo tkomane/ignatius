@@ -850,3 +850,93 @@ fn transaction_isolation_actions_require_autocommit_and_discover_cleanly() {
         &Action::BeginTransactionWithIsolation
     ));
 }
+
+#[test]
+fn object_quick_update_delete_and_name_actions_discover_safely() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = Model::new(100);
+    connected(&mut model);
+    model.focus = Focus::Editor;
+    for action in [
+        Action::ObjectUpdateTemplate,
+        Action::ObjectDeleteTemplate,
+        Action::ObjectInsertQualifiedName,
+        Action::ObjectCopyQualifiedName,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+        assert_eq!(palette_group(&action), "Objects");
+    }
+
+    model.focus = Focus::Objects;
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".to_owned(),
+        name: "orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![table.clone()];
+    model.tree.selected = 0;
+
+    // Unexpanded table allows DELETE, insert-name, copy-name, not UPDATE.
+    assert!(!action_is_available(&model, &Action::ObjectUpdateTemplate));
+    assert!(action_is_available(&model, &Action::ObjectDeleteTemplate));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectInsertQualifiedName
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectCopyQualifiedName
+    ));
+
+    // PK-only table still has no updatable non-key columns for UPDATE.
+    table.loaded = true;
+    table.expanded = true;
+    let id_col = ColumnInfo {
+        name: "id".to_owned(),
+        data_type: "bigint".to_owned(),
+        nullable: false,
+        primary_key: true,
+        default: None,
+        requires_default_on_insert: true,
+    };
+    table.children = vec![Node::new(NodeKind::Column(id_col.clone()))];
+    model.tree.roots = vec![table.clone()];
+    assert!(!action_is_available(&model, &Action::ObjectUpdateTemplate));
+
+    // Adding an updatable non-PK column enables UPDATE template.
+    let status_col = ColumnInfo {
+        name: "status".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    };
+    table.children.push(Node::new(NodeKind::Column(status_col)));
+    model.tree.roots = vec![table];
+    assert!(action_is_available(&model, &Action::ObjectUpdateTemplate));
+
+    // Views support name insert/copy, not UPDATE or DELETE.
+    let view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![view];
+    assert!(!action_is_available(&model, &Action::ObjectUpdateTemplate));
+    assert!(!action_is_available(&model, &Action::ObjectDeleteTemplate));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectInsertQualifiedName
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectCopyQualifiedName
+    ));
+}
