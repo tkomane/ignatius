@@ -2652,6 +2652,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::OpenResultControls if model.plan.is_visible() => Vec::new(),
         Action::OpenResultControls => open_result_controls(model),
+        Action::JumpToResultColumn if model.plan.is_visible() => Vec::new(),
+        Action::JumpToResultColumn => apply_grid_command(model, GridCommand::JumpToColumn),
+        Action::JumpToResultRow if model.plan.is_visible() => Vec::new(),
+        Action::JumpToResultRow => apply_grid_command(model, GridCommand::JumpToRow),
+        Action::SortResultColumn if model.plan.is_visible() => Vec::new(),
+        Action::SortResultColumn => apply_grid_command(model, GridCommand::SortSelected),
+        Action::ToggleFreezeFirstColumn if model.plan.is_visible() => Vec::new(),
+        Action::ToggleFreezeFirstColumn => {
+            apply_grid_command(model, GridCommand::ToggleFreezeFirst)
+        }
+        Action::ResetResultView if model.plan.is_visible() => Vec::new(),
+        Action::ResetResultView => apply_grid_command(model, GridCommand::Reset),
         Action::ToggleColumnStats if model.plan.is_visible() => Vec::new(),
         Action::ToggleColumnStats => apply_grid_command(model, GridCommand::ToggleColumnStats),
         Action::NarrowColumn if model.plan.is_visible() => Vec::new(),
@@ -8033,6 +8045,28 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 return Vec::new();
             }
+            if purpose == crate::app::model::NamePurpose::JumpToResultRow {
+                let raw = prompt.typed.clone();
+                model.name_prompt = None;
+                let visible_rows = model.displayed_rows().len();
+                match crate::app::grid::parse_row_jump(&raw, visible_rows) {
+                    Ok(row_idx) => {
+                        let focus_changed = model.focus != Focus::Results;
+                        reveal_palette_results(model);
+                        model.selected_row = row_idx;
+                        model.result_grid.note = None;
+                        model.buffer_notice = None;
+                        if focus_changed && model.allows_motion() {
+                            model.motion.begin_focus_pulse();
+                        }
+                    }
+                    Err(message) => {
+                        model.result_grid.note = Some(message.clone());
+                        model.buffer_notice = Some(message);
+                    }
+                }
+                return Vec::new();
+            }
             let name = prompt.typed.trim().to_owned();
             if let crate::app::model::NamePurpose::SaveQuery { source, .. } = purpose {
                 return saved_queries::submit_save(model, name, source);
@@ -8158,6 +8192,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     submit_savepoint_prompt(model, purpose, &name)
                 }
                 crate::app::model::NamePurpose::JumpToLine
+                | crate::app::model::NamePurpose::JumpToResultRow
                 | crate::app::model::NamePurpose::SaveQuery { .. }
                 | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
@@ -10428,6 +10463,37 @@ fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
                 model.result_grid.note = None;
             }
         }
+        GridCommand::JumpToColumn => {
+            let entries = result_column_jump_entries(model);
+            let total_columns = model.visible_result().map_or(0, |set| set.columns.len());
+            let selected = selected_grid_column(model).unwrap_or(0);
+            let context_note =
+                (total_columns > crate::app::grid::MAX_COLUMN_JUMP_ENTRIES).then(|| {
+                    format!(
+                        "Showing first {} of {} source columns.",
+                        crate::app::grid::MAX_COLUMN_JUMP_ENTRIES,
+                        total_columns
+                    )
+                });
+            model.palette = Some(crate::app::palette::Palette::over_result_column_jump(
+                entries,
+                selected,
+                context_note,
+            ));
+        }
+        GridCommand::JumpToRow => {
+            let visible_rows = model.displayed_rows().len();
+            if visible_rows == 0 {
+                model.result_grid.note = Some("There are no visible rows to jump to.".into());
+            } else {
+                let current_row = model.selected_row.saturating_add(1).min(visible_rows);
+                model.result_grid.note = None;
+                model.name_prompt = Some(crate::app::model::NamePrompt::for_jump_to_result_row(
+                    current_row,
+                    visible_rows,
+                ));
+            }
+        }
         GridCommand::Reset => {
             let selected_source_row = model.selected_source_row();
             model.result_grid.reset_view();
@@ -10467,6 +10533,51 @@ fn toggle_result_column(model: &mut Model, index: usize) {
         let new_position = old_position.min(after.len().saturating_sub(1));
         model.selected_column = after[new_position];
         model.result_grid.horizontal_start = new_position;
+    }
+}
+
+/// Focuses Results and clears covered overlays before jumping within the grid.
+fn reveal_palette_results(model: &mut Model) {
+    model.focus = Focus::Results;
+    model.inspector = None;
+    model.definition = None;
+    model.completion.menu = None;
+    model.tree.filtering = false;
+    model.result_filtering = false;
+}
+
+/// Jumps directly to a source column, unhiding it if hidden without rerunning SQL.
+fn jump_to_result_column(model: &mut Model, index: usize) {
+    let Some(set) = model.visible_result() else {
+        model.result_grid.note = Some("There is no retained result to change.".into());
+        return;
+    };
+    let count = set.columns.len();
+    let Some(col_name) = set.columns.get(index) else {
+        model.result_grid.note = Some("That result column is no longer available.".into());
+        return;
+    };
+    let col_label = crate::query::value::sanitize_for_display(col_name);
+    let was_hidden = model.result_grid.hidden_columns.remove(&index);
+    let visible = model.result_grid.visible_columns(count);
+    let focus_changed = model.focus != Focus::Results;
+    reveal_palette_results(model);
+    model.selected_column = index;
+    model.result_grid.horizontal_start = visible
+        .iter()
+        .position(|candidate| *candidate == index)
+        .unwrap_or(0);
+    model.result_grid.note = if was_hidden {
+        Some(format!(
+            "Shown and jumped to column {}: {col_label}.",
+            index + 1
+        ))
+    } else {
+        None
+    };
+    model.buffer_notice = None;
+    if focus_changed && model.allows_motion() {
+        model.motion.begin_focus_pulse();
     }
 }
 
@@ -10521,6 +10632,18 @@ fn grid_control_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry>
     };
     let selected_detail = format!("selected column {}: {selected_name}", selected + 1);
     vec![
+        PaletteEntry {
+            label: "Jump to result column".into(),
+            detail: format!("{} source columns", set.columns.len()),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::JumpToColumn),
+        },
+        PaletteEntry {
+            label: "Jump to result row".into(),
+            detail: format!("{} rows shown", model.displayed_rows().len()),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::JumpToRow),
+        },
         PaletteEntry {
             label: "Sort selected column".into(),
             detail: sort_detail,
@@ -10600,6 +10723,51 @@ fn result_column_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry
                 detail: format!("{visibility}  {type_name}"),
                 group: "Result columns",
                 command: PaletteCommand::ResultColumn(index),
+            }
+        })
+        .collect()
+}
+
+/// Palette entries for jumping directly to any source column in the retained result.
+fn result_column_jump_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
+    use crate::app::palette::{PaletteCommand, PaletteEntry};
+    let Some(set) = model.visible_result() else {
+        return Vec::new();
+    };
+    let selected_source_row = model.selected_source_row();
+    let selected_col = selected_grid_column(model);
+    set.columns
+        .iter()
+        .enumerate()
+        .take(crate::app::grid::MAX_COLUMN_JUMP_ENTRIES)
+        .map(|(index, name)| {
+            let type_name = set.column_type(index).map_or_else(
+                || "type unavailable".to_owned(),
+                crate::query::value::sanitize_for_display,
+            );
+            let status = if model.result_grid.hidden_columns.contains(&index) {
+                " (hidden)"
+            } else if selected_col == Some(index) {
+                " (selected)"
+            } else {
+                ""
+            };
+            let cell = selected_source_row
+                .and_then(|row_idx| set.rows.get(row_idx))
+                .and_then(|row| row.get(index));
+            let detail = match crate::app::grid::column_jump_preview(cell) {
+                Some(preview) => format!("{type_name}{status}  {preview}"),
+                None => format!("{type_name}{status}"),
+            };
+            PaletteEntry {
+                label: format!(
+                    "Column {}: {}",
+                    index + 1,
+                    crate::query::value::sanitize_for_display(name)
+                ),
+                detail,
+                group: "Result columns",
+                command: PaletteCommand::JumpToResultColumn(index),
             }
         })
         .collect()
@@ -10884,6 +11052,10 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 Some(crate::app::palette::PaletteCommand::ResultColumn(index)) => {
                     toggle_result_column(model, index);
+                    Vec::new()
+                }
+                Some(crate::app::palette::PaletteCommand::JumpToResultColumn(index)) => {
+                    jump_to_result_column(model, index);
                     Vec::new()
                 }
                 None => Vec::new(),
@@ -11636,6 +11808,23 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleColumnStats,
             "Show or hide live column quick-stats in Results",
+        ),
+        (
+            Action::JumpToResultColumn,
+            "Jump to a source column in Results",
+        ),
+        (Action::JumpToResultRow, "Jump to a visible row in Results"),
+        (
+            Action::SortResultColumn,
+            "Sort the selected column in Results",
+        ),
+        (
+            Action::ToggleFreezeFirstColumn,
+            "Freeze or unfreeze the first column in Results",
+        ),
+        (
+            Action::ResetResultView,
+            "Reset result grid widths, hidden columns, and order",
         ),
         (
             Action::InsertCellWhereClause,

@@ -2884,6 +2884,8 @@ pub enum NamePurpose {
     RenameBuffer,
     /// Jumping the editor caret to a 1-based line number.
     JumpToLine,
+    /// Jumping the Results cursor to a 1-based visible row number.
+    JumpToResultRow,
     /// Updating the active PostgreSQL session `search_path`.
     SetSearchPath,
     /// Updating one live PostgreSQL session timeout setting.
@@ -3256,6 +3258,21 @@ impl NamePrompt {
             subject: format!("Jump to line (1-{total_lines}, currently {current_line})"),
             purpose: NamePurpose::JumpToLine,
             note: "Enter a 1-based line number; lines past the end clamp to the last line."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for jumping to a 1-based visible row in the active Results view.
+    #[must_use]
+    pub fn for_jump_to_result_row(current_row_1based: usize, total_rows: usize) -> Self {
+        Self {
+            typed: String::new(),
+            caret: None,
+            subject: format!("Jump to result row (1-{total_rows}, currently {current_row_1based})"),
+            purpose: NamePurpose::JumpToResultRow,
+            note: "Enter a 1-based visible row number (commas allowed, e.g. 1,420). Moves selection without rerunning SQL."
                 .to_owned(),
             export_format: None,
             prepare_picker: None,

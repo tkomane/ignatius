@@ -21436,3 +21436,147 @@ fn session_timezone_and_application_name_prompts_emit_effects_reset_and_reject_s
     assert_eq!(model.editor.text(), "SELECT now();");
     assert_eq!(model.editor.revision(), rev);
 }
+
+#[test]
+fn result_grid_column_and_row_jump_and_direct_controls_work_without_sql() {
+    let mut model = with_grid(
+        &["id", "email", "notes"],
+        &[
+            &[
+                Cell::Text("1".into()),
+                Cell::Text("ada@example.com".into()),
+                Cell::Text("first\nnote".into()),
+            ],
+            &[
+                Cell::Text("2".into()),
+                Cell::Null,
+                Cell::Text("second".into()),
+            ],
+            &[
+                Cell::Text("3".into()),
+                Cell::Text("grace@example.com".into()),
+                Cell::Text("third".into()),
+            ],
+        ],
+    );
+    if let Some(exec) = model.last_execution.as_mut()
+        && let Some(set) = exec.statements[0].result_set.as_mut()
+    {
+        set.column_types = vec![
+            Some("int8".to_owned()),
+            Some("text".to_owned()),
+            Some("text".to_owned()),
+        ];
+    }
+    let rev = model.editor.revision();
+    let original_sql = model.editor.text().to_owned();
+
+    model.selected_row = 1;
+    model.selected_column = 1;
+    assert!(model.result_grid.toggle_column(2, 3));
+
+    // 1. Open JumpToResultColumn: pre-selects column 1, shows type, status, and cell preview.
+    assert!(update(&mut model, Message::Action(Action::JumpToResultColumn)).is_empty());
+    let palette = model.palette.as_ref().expect("column jump palette");
+    assert_eq!(
+        palette.purpose,
+        crate::app::palette::Purpose::ResultColumnJump
+    );
+    assert_eq!(palette.selected, 1);
+    assert_eq!(palette.entries.len(), 3);
+    assert!(palette.entries[1].detail.contains("text (selected)  NULL"));
+    assert!(palette.entries[2].detail.contains("text (hidden)  second"));
+
+    // Jumping to hidden column `notes` automatically unhides it and selects it.
+    model.palette.as_mut().expect("palette").query = "notes".into();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.palette.is_none());
+    assert_eq!(model.selected_column, 2);
+    assert!(!model.result_grid.hidden_columns.contains(&2));
+    assert_eq!(model.result_grid.horizontal_start, 2);
+    assert!(
+        model
+            .result_grid
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("Shown and jumped to column 3: notes"))
+    );
+
+    // 2. Open JumpToResultRow, cancel with Esc, reopen, jump via `#3`, then test validation.
+    assert!(update(&mut model, Message::Action(Action::JumpToResultRow)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::JumpToResultRow)
+    );
+    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert_eq!(model.selected_row, 1);
+
+    assert!(update(&mut model, Message::Action(Action::JumpToResultRow)).is_empty());
+    for ch in "#3".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.selected_row, 2);
+    assert!(model.name_prompt.is_none());
+
+    // Invalid / out-of-range row keeps selection unchanged and records notice.
+    for bad in ["0", "99", "abc", ""] {
+        assert!(update(&mut model, Message::Action(Action::JumpToResultRow)).is_empty());
+        for ch in bad.chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert_eq!(model.selected_row, 2, "invalid input {bad:?} moved row");
+        assert!(model.buffer_notice.is_some(), "expected notice for {bad:?}");
+        assert!(model.result_grid.note.is_some());
+    }
+
+    // 3. OpenResultControls includes jump to row/column and transitions to JumpToResultRow.
+    assert!(update(&mut model, Message::Action(Action::OpenResultControls)).is_empty());
+    model.palette.as_mut().expect("controls").query = "jump to result row".into();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(
+        model.name_prompt.as_ref().map(|p| p.purpose),
+        Some(crate::app::model::NamePurpose::JumpToResultRow)
+    );
+    for ch in "1".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.selected_row, 0);
+
+    // 4. Direct SortResultColumn, ToggleFreezeFirstColumn, ResetResultView work without SQL I/O.
+    model.selected_column = 0;
+    model.selected_row = 2; // source row 2 ("3")
+    assert!(update(&mut model, Message::Action(Action::SortResultColumn)).is_empty()); // ascending
+    assert!(update(&mut model, Message::Action(Action::SortResultColumn)).is_empty()); // descending -> "3" moves to display row 0
+    assert_eq!(model.selected_source_row(), Some(2));
+    assert_eq!(model.selected_row, 0);
+
+    assert!(!model.result_grid.freeze_first);
+    assert!(update(&mut model, Message::Action(Action::ToggleFreezeFirstColumn)).is_empty());
+    assert!(model.result_grid.freeze_first);
+
+    assert!(update(&mut model, Message::Action(Action::ResetResultView)).is_empty());
+    assert!(model.result_grid.sort.is_none());
+    assert_eq!(model.selected_source_row(), Some(2));
+    assert_eq!(model.selected_row, 2);
+
+    // Plan view blocks all 5 direct actions.
+    model.plan = crate::app::plan::PlanView::loading(JobId(55), false);
+    for action in [
+        Action::JumpToResultColumn,
+        Action::JumpToResultRow,
+        Action::SortResultColumn,
+        Action::ToggleFreezeFirstColumn,
+        Action::ResetResultView,
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(model.palette.is_none());
+        assert!(model.name_prompt.is_none());
+    }
+    assert!(model.result_grid.sort.is_none());
+    assert_eq!(model.editor.text(), original_sql);
+    assert_eq!(model.editor.revision(), rev);
+}

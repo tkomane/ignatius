@@ -4,6 +4,35 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Result-grid navigation and quick controls (`086`, M40) - 13 December 2026
+
+- Added `MAX_COLUMN_JUMP_ENTRIES = 512`, `MAX_COLUMN_JUMP_PREVIEW_WIDTH = 40`,
+  `GridCommand::{JumpToColumn, JumpToRow}`, `parse_row_jump`, and
+  `column_jump_preview` in `src/app/grid.rs` (+ sidecar
+  `src/app/grid/tests.rs`).
+- Wired `Action::{JumpToResultColumn, JumpToResultRow, SortResultColumn,
+  ToggleFreezeFirstColumn, ResetResultView}` (`jump-to-column`, `jump-to-row`,
+  `sort-result-column`, `toggle-freeze-column`, `reset-result-view`),
+  `Purpose::ResultColumnJump`, `PaletteCommand::JumpToResultColumn(usize)`,
+  `NamePurpose::JumpToResultRow`, `src/ui/widgets/overlays.rs`,
+  `src/ui/widgets/palette.rs`, `"Results"` discovery, and zero-effect
+  `OpenResultControls` / reducer transitions in `src/app/update.rs` without
+  rerunning SQL or touching editor buffers.
+- Focused checks: 24 `app::grid::tests` unit tests (including 2 new parser/preview
+  tests), 31 `app::discovery::tests` (including M40 discovery coverage), 4
+  `grid_controls` tests, `result_grid_column_and_row_jump_and_direct_controls_work_without_sql`,
+  26 `documentation_matches_the_build` tests, and 24 `workflow_contract` tests
+  passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,044` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
 ## Live session TimeZone and application_name controls (`085`, M39) - 13 December 2026
 
 - Added `MAX_TIMEZONE_BYTES = 128`, `MAX_APPLICATION_NAME_BYTES = 63`,

@@ -8,7 +8,7 @@
 //! new execution unsurprising.
 
 use crate::query::result::ResultSet;
-use crate::query::value::{Cell, display_width, sanitize_for_display};
+use crate::query::value::{Cell, display_width, sanitize_for_display, truncate_to_width};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -20,6 +20,10 @@ pub const MAX_COLUMN_WIDTH: usize = 80;
 pub const COLUMN_WIDTH_STEP: usize = 2;
 /// Maximum number of distinct non-NULL values tracked for column quick-stats.
 pub const MAX_QUICK_STATS_DISTINCT: usize = 10_000;
+/// Maximum number of source columns listed in the quick column-jump picker.
+pub const MAX_COLUMN_JUMP_ENTRIES: usize = 512;
+/// Maximum display width of each cell preview inside the column-jump picker.
+pub const MAX_COLUMN_JUMP_PREVIEW_WIDTH: usize = 40;
 
 /// Numeric aggregates computed only when every non-NULL cell in a column
 /// parses cleanly as a finite `f64`.
@@ -261,6 +265,10 @@ pub enum GridCommand {
     ToggleColumnStats,
     /// Pin the first visible source column while moving across the rest.
     ToggleFreezeFirst,
+    /// Open the searchable source-column jump picker without rerunning SQL.
+    JumpToColumn,
+    /// Open a 1-based visible row jump prompt without rerunning SQL.
+    JumpToRow,
     /// Restore automatic widths, visibility, order, and horizontal position.
     Reset,
 }
@@ -736,6 +744,73 @@ impl PartialOrd for DecimalKey {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
+}
+
+/// Parses a 1-based visible row jump request (allowing optional leading `#`
+/// and cleanly placed `,` thousands separators) into a zero-based index.
+pub fn parse_row_jump(raw: &str, visible_rows: usize) -> Result<usize, String> {
+    if visible_rows == 0 {
+        return Err("There are no visible rows to jump to.".to_owned());
+    }
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix('#').unwrap_or(trimmed).trim();
+    if stripped.is_empty() {
+        return Err("Invalid row number; enter a positive integer (1 or greater).".to_owned());
+    }
+
+    let mut digits = String::with_capacity(stripped.len());
+    let mut prev_comma = false;
+    let mut saw_digit = false;
+    for byte in stripped.bytes() {
+        match byte {
+            b'0'..=b'9' => {
+                digits.push(char::from(byte));
+                prev_comma = false;
+                saw_digit = true;
+            }
+            b',' if saw_digit && !prev_comma => {
+                prev_comma = true;
+            }
+            _ => {
+                return Err(
+                    "Invalid row number; enter a positive integer (1 or greater).".to_owned(),
+                );
+            }
+        }
+    }
+    if prev_comma || digits.is_empty() {
+        return Err("Invalid row number; enter a positive integer (1 or greater).".to_owned());
+    }
+
+    let Ok(row) = digits.parse::<usize>() else {
+        return Err(format!("Row {digits} is out of range (1-{visible_rows})."));
+    };
+    if row == 0 {
+        return Err("Row number must be 1 or greater.".to_owned());
+    }
+    if row > visible_rows {
+        return Err(format!("Row {row} is out of range (1-{visible_rows})."));
+    }
+    Ok(row - 1)
+}
+
+/// Formats a compact, sanitized single-line preview of a cell for column jump entries.
+#[must_use]
+pub fn column_jump_preview(cell: Option<&Cell>) -> Option<String> {
+    let cell = cell?;
+    if cell.is_null() {
+        return Some("NULL".to_owned());
+    }
+    let sanitized = sanitize_for_display(&cell.display());
+    let collapsed = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    Some(truncate_to_width(
+        &collapsed,
+        MAX_COLUMN_JUMP_PREVIEW_WIDTH,
+        false,
+    ))
 }
 
 #[cfg(test)]

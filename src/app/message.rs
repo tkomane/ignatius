@@ -237,6 +237,16 @@ pub enum Action {
     CopyStatementSql,
     /// Show or hide the live column quick-stats summary bar in Results.
     ToggleColumnStats,
+    /// Open the searchable result column jump palette without rerunning SQL.
+    JumpToResultColumn,
+    /// Open a 1-based visible result row jump prompt without rerunning SQL.
+    JumpToResultRow,
+    /// Sort the currently selected result column in the retained Results view.
+    SortResultColumn,
+    /// Freeze or unfreeze the first visible column in the retained Results view.
+    ToggleFreezeFirstColumn,
+    /// Restore default result grid widths, hidden columns, and server row order.
+    ResetResultView,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
     InsertCellWhereClause,
     /// Insert a query-ready `IN (...)` predicate over visible distinct non-NULL values of the selected column.
@@ -481,6 +491,11 @@ impl Action {
             Self::WrapStatementInCte,
             Self::CopyStatementSql,
             Self::ToggleColumnStats,
+            Self::JumpToResultColumn,
+            Self::JumpToResultRow,
+            Self::SortResultColumn,
+            Self::ToggleFreezeFirstColumn,
+            Self::ResetResultView,
             Self::InsertCellWhereClause,
             Self::InsertColumnInList,
             Self::CopyRowAsJson,

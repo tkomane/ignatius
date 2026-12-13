@@ -97,6 +97,8 @@ pub enum PaletteCommand {
     Grid(GridCommand),
     /// Toggle one result source column by position.
     ResultColumn(usize),
+    /// Jump to one result source column by position without rerunning SQL.
+    JumpToResultColumn(usize),
     /// Update `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`.
     SetSessionIsolation(crate::query::tx::IsolationLevel),
     /// Start an explicit transaction via `BEGIN ISOLATION LEVEL ...`.
@@ -294,6 +296,8 @@ pub enum Purpose {
     ResultControls,
     /// Source columns in the focused result grid.
     ResultColumns,
+    /// Searchable column jump picker for the focused result grid.
+    ResultColumnJump,
     /// Named profiles and the default connection route.
     Connections,
     /// File shapes for the retained interactive result.
@@ -325,6 +329,7 @@ impl Purpose {
             Self::RemovePsql => " Remove psql command ",
             Self::ResultControls => " Result grid  Enter applies, Esc to cancel ",
             Self::ResultColumns => " Result columns  Enter toggles, Esc to cancel ",
+            Self::ResultColumnJump => " Jump to column  Enter jumps, Esc to cancel ",
             Self::Connections => " Connection picker  Enter to connect, Esc to cancel ",
             Self::ExportFormats => " Export format  Enter to choose, Esc to cancel ",
             Self::StatementOutline => {
@@ -355,6 +360,7 @@ impl Purpose {
             Self::RemovePsql => " No edit matches that. ",
             Self::ResultControls => " No result-grid controls are available here.",
             Self::ResultColumns => " This result has no source columns.",
+            Self::ResultColumnJump => " No result column matches that.",
             Self::Connections => {
                 " No named connections are configured. The default route remains available."
             }
@@ -395,6 +401,9 @@ impl Purpose {
             Self::ResultColumns => {
                 Some("Enter toggles one source column. At least one column must remain shown.")
             }
+            Self::ResultColumnJump => Some(
+                "Jumps to any source column in the current result without rerunning SQL. Hidden columns are shown automatically.",
+            ),
             Self::Connections => Some(
                 "Profiles show safe hints only; passwords and provider tokens are never stored here. Choose the default row to use ordinary resolution.",
             ),
@@ -684,6 +693,22 @@ impl Palette {
     pub fn over_result_columns(entries: Vec<PaletteEntry>) -> Self {
         Self {
             purpose: Purpose::ResultColumns,
+            ..Self::new(entries)
+        }
+    }
+
+    /// Opens the searchable result-column jump picker.
+    #[must_use]
+    pub fn over_result_column_jump(
+        entries: Vec<PaletteEntry>,
+        selected: usize,
+        context_note: Option<String>,
+    ) -> Self {
+        let initial = selected.min(entries.len().saturating_sub(1));
+        Self {
+            purpose: Purpose::ResultColumnJump,
+            selected: initial,
+            context_note,
             ..Self::new(entries)
         }
     }

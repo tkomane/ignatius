@@ -199,6 +199,11 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("rollback-to-savepoint", Action::RollbackToSavepoint),
     ("release-savepoint", Action::ReleaseSavepoint),
     ("filter-by-cell", Action::FilterBySelectedCell),
+    ("jump-to-column", Action::JumpToResultColumn),
+    ("jump-to-row", Action::JumpToResultRow),
+    ("sort-result-column", Action::SortResultColumn),
+    ("toggle-freeze-column", Action::ToggleFreezeFirstColumn),
+    ("reset-result-view", Action::ResetResultView),
     ("object-select-preview", Action::ObjectSelectPreview),
     ("object-count-rows", Action::ObjectCountRows),
     ("object-insert-template", Action::ObjectInsertTemplate),
@@ -1217,6 +1222,21 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleColumnStats) {
         return "Show or hide column quick-stats";
     }
+    if matches!(action, Action::JumpToResultColumn) {
+        return "Jump to a result column in the retained Results view";
+    }
+    if matches!(action, Action::JumpToResultRow) {
+        return "Jump to a visible row in the retained Results view";
+    }
+    if matches!(action, Action::SortResultColumn) {
+        return "Sort the selected result column";
+    }
+    if matches!(action, Action::ToggleFreezeFirstColumn) {
+        return "Freeze or unfreeze the first visible result column";
+    }
+    if matches!(action, Action::ResetResultView) {
+        return "Reset result grid widths, hidden columns, and order";
+    }
     if matches!(action, Action::InsertCellWhereClause) {
         return "Insert WHERE clause for selected cell into SQL editor";
     }
@@ -1482,6 +1502,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInCte => "Wrap CTE",
         Action::CopyStatementSql => "Copy stmt",
         Action::ToggleColumnStats => "Column stats",
+        Action::JumpToResultColumn => "Jump to column",
+        Action::JumpToResultRow => "Jump to row",
+        Action::SortResultColumn => "Sort column",
+        Action::ToggleFreezeFirstColumn => "Freeze column",
+        Action::ResetResultView => "Reset grid view",
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertColumnInList => "Insert IN list",
         Action::CopyRowAsJson => "Copy row JSON",

@@ -980,3 +980,57 @@ fn result_table_csv_json_column_values_and_values_cte_discover_in_results() {
     assert!(!action_is_available(&model, &Action::CopyColumnValues));
     assert!(action_is_available(&model, &Action::CopyTableAsCsv));
 }
+
+#[test]
+fn result_grid_navigation_and_quick_controls_discover_in_results() {
+    let mut model = Model::new(100);
+    connected(&mut model);
+    let col_actions = [
+        Action::JumpToResultColumn,
+        Action::SortResultColumn,
+        Action::ToggleFreezeFirstColumn,
+        Action::ResetResultView,
+    ];
+    let all_actions = [
+        Action::JumpToResultColumn,
+        Action::JumpToResultRow,
+        Action::SortResultColumn,
+        Action::ToggleFreezeFirstColumn,
+        Action::ResetResultView,
+    ];
+
+    for action in &all_actions {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(palette_group(action), "Results");
+        assert_eq!(
+            action_prerequisite(&model, action),
+            Some("focus the Results pane".to_owned())
+        );
+    }
+
+    model.focus = Focus::Results;
+    model.last_execution = Some(rows_execution());
+    for action in &all_actions {
+        assert!(action_is_available(&model, action), "{action:?}");
+        assert!(palette_actions(&model).contains(action), "{action:?}");
+        assert_eq!(action_prerequisite(&model, action), None);
+    }
+
+    // Filtered-empty hides row jump while keeping column actions available.
+    model.result_filter = "no-such-row-value".to_owned();
+    assert!(!action_is_available(&model, &Action::JumpToResultRow));
+    for action in &col_actions {
+        assert!(action_is_available(&model, action), "{action:?}");
+    }
+    model.result_filter.clear();
+
+    // Open plan view disables all Results grid actions with plan guidance.
+    model.plan = crate::app::plan::PlanView::loading(JobId(99), false);
+    for action in &all_actions {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(
+            action_prerequisite(&model, action),
+            Some("close the query plan first".to_owned())
+        );
+    }
+}

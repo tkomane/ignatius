@@ -968,6 +968,16 @@ ASCII separators when colour or Unicode styling is unavailable.
 
 ## Result-grid quick-stats and query-ready copy
 
+- **Result-grid navigation and direct controls (`jump-to-column`, `jump-to-row`,
+  `sort-result-column`, `toggle-freeze-column`, `reset-result-view`)**: Purely
+  client-side Result grid navigation and view controls operate over the current
+  retained rows without rerunning SQL. `jump-to-column` lists up to
+  `MAX_COLUMN_JUMP_ENTRIES = 512` source columns with type names and sanitized
+  single-line cell previews from the selected row (bounded to
+  `MAX_COLUMN_JUMP_PREVIEW_WIDTH = 40`) and automatically unhides a jumped
+  column; `jump-to-row` accepts 1-based visible row numbers (with optional `#`
+  prefix and `,` separators such as `1,420`) over currently filtered and
+  sorted rows.
 - **Column quick-stats (`ColumnQuickStats`)**: When enabled (`toggle-column-stats`
   via the Command Palette, `[keys]`, or `Ctrl+K g`), the Results pane displays a
   1-line summary bar over currently visible retained rows with total rows,

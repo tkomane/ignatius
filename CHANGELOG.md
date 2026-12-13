@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Result-grid direct navigation and quick controls (`jump-to-column`,
+  `jump-to-row`, `sort-result-column`, `toggle-freeze-column`, and
+  `reset-result-view`) plus **Jump to result column** and **Jump to result row**
+  entries inside Result grid controls (`Ctrl+K g`), enabling searchable
+  column jumping with cell previews (`MAX_COLUMN_JUMP_ENTRIES = 512`,
+  auto-unhiding hidden columns) and 1-based visible row jumping without
+  rerunning SQL (`086`).
 - New: Live session `TimeZone` and `application_name` controls
   (`set-session-timezone` and `set-application-name`) via `NamePrompt`,
   validating IANA/POSIX zones (`<= 128` bytes) and printable-ASCII names
