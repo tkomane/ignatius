@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Retained-result table CSV/JSON copy, column values copy, and `VALUES`
+  CTE builder (`copy-table-csv`, `copy-table-json`, `copy-column-values`, and
+  `insert-values-cte`) in `src/query/copy_sql.rs`, honoring visible columns,
+  active structured filters, and local grid sort within `MAX_TABLE_COPY_ROWS = 200`
+  and `1 MiB` via opt-in value-free OSC 52 confirmation or single-undo editor
+  insertion (`084`).
 - New: Object Tree quick `UPDATE`, `DELETE`, and qualified `"schema"."object"`
   actions (`object-update-template`, `object-delete-template`,
   `object-insert-name`, and opt-in OSC 52 `object-copy-name`) in

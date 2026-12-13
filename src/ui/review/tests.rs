@@ -534,4 +534,46 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
     let compact_obj = view(&model, Kind::Copy, 40, 8);
     assert!(compact_obj.outer.width <= 40);
     assert!(compact_obj.outer.height <= 8);
+
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: job,
+        source_row: 0,
+        column: 0,
+        bytes: 42,
+        characters: 42,
+    });
+    for (kind, expected_title, expected_snippet) in [
+        (
+            crate::app::model::CopyKind::TableCsv,
+            "Confirm copy table CSV",
+            "CSV through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableJson,
+            "Confirm copy table JSON",
+            "JSON through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnValues,
+            "Confirm copy column values",
+            "non-NULL values from one column",
+        ),
+    ] {
+        model.pending_copy_kind = kind;
+        let wide = view(&model, Kind::Copy, 80, 24);
+        assert!(wide.ready);
+        assert_eq!(wide.title, expected_title);
+        let text: String = wide
+            .rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains(expected_snippet), "{text}");
+        assert!(!text.contains("top_secret_val"), "{text}");
+
+        let compact = view(&model, Kind::Copy, 40, 8);
+        assert!(compact.outer.width <= 40);
+        assert!(compact.outer.height <= 8);
+    }
 }

@@ -176,6 +176,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-csv", Action::CopyRowAsCsv),
     ("copy-row-markdown", Action::CopyRowAsMarkdown),
     ("copy-table-markdown", Action::CopyTableAsMarkdown),
+    ("copy-table-csv", Action::CopyTableAsCsv),
+    ("copy-table-json", Action::CopyTableAsJson),
+    ("copy-column-values", Action::CopyColumnValues),
+    ("insert-values-cte", Action::InsertValuesCte),
     ("set-search-path", Action::SetSearchPath),
     ("set-statement-timeout", Action::SetStatementTimeout),
     ("set-lock-timeout", Action::SetLockTimeout),
@@ -1232,6 +1236,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyTableAsMarkdown) {
         return "Copy visible retained result rows as Markdown table via OSC 52 review";
     }
+    if matches!(action, Action::CopyTableAsCsv) {
+        return "Copy visible retained result rows as CSV via OSC 52 review";
+    }
+    if matches!(action, Action::CopyTableAsJson) {
+        return "Copy visible retained result rows as JSON via OSC 52 review";
+    }
+    if matches!(action, Action::CopyColumnValues) {
+        return "Copy visible non-NULL column values via OSC 52 review";
+    }
+    if matches!(action, Action::InsertValuesCte) {
+        return "Draft VALUES CTE query from visible Results rows";
+    }
     if matches!(action, Action::SetSearchPath) {
         return "Set PostgreSQL session search_path";
     }
@@ -1465,6 +1481,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyRowAsCsv => "Copy row CSV",
         Action::CopyRowAsMarkdown => "Copy row Markdown",
         Action::CopyTableAsMarkdown => "Copy table Markdown",
+        Action::CopyTableAsCsv => "Copy table CSV",
+        Action::CopyTableAsJson => "Copy table JSON",
+        Action::CopyColumnValues => "Copy col values",
+        Action::InsertValuesCte => "VALUES CTE",
         Action::SetSearchPath => "Search path",
         Action::SetStatementTimeout => "Statement timeout",
         Action::SetLockTimeout => "Lock timeout",

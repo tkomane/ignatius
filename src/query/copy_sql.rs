@@ -17,6 +17,9 @@ pub const DEFAULT_IN_LIST_MAX_VALUES: usize = 200;
 /// Maximum data rows admitted into a copied Markdown table.
 pub const MAX_MARKDOWN_COPY_ROWS: usize = 200;
 
+/// Maximum data rows or values admitted into multi-row table/column copy or CTE builders.
+pub const MAX_TABLE_COPY_ROWS: usize = MAX_MARKDOWN_COPY_ROWS;
+
 fn ensure_within_copy_limit(payload: &str, message: &'static str) -> Result<(), &'static str> {
     if payload.len() > MAX_COPY_SQL_BYTES {
         Err(message)
@@ -326,6 +329,236 @@ pub fn build_markdown_table(
     }
 
     Ok((lines.join("\n"), included, truncated))
+}
+
+fn validate_table_copy_inputs(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+    empty_cols_msg: &'static str,
+    zero_limit_msg: &'static str,
+    empty_rows_msg: &'static str,
+) -> Result<(), &'static str> {
+    if columns.is_empty() {
+        return Err(empty_cols_msg);
+    }
+    if max_rows == 0 {
+        return Err(zero_limit_msg);
+    }
+    if rows.is_empty() {
+        return Err(empty_rows_msg);
+    }
+    for column in columns {
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+    }
+    Ok(())
+}
+
+/// Builds an RFC 4180 CSV document (`header\nrow1\n...`) over retained rows
+/// capped at `max_rows`.
+///
+/// Distinguishes SQL `NULL` (empty unquoted field) from empty strings (`""`)
+/// and refuses NUL bytes or payloads exceeding [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_csv(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for CSV export",
+        "CSV row limit must be at least 1",
+        "no retained rows are available for CSV export",
+    )?;
+
+    let mut header_fields = Vec::with_capacity(columns.len());
+    for column in columns {
+        header_fields.push(format_csv_field(column, true)?);
+    }
+    let header_line = header_fields.join(",");
+    let mut byte_count = header_line.len();
+    ensure_within_copy_limit(&header_line, "table CSV exceeds the 1 MiB limit")?;
+
+    let mut lines = Vec::with_capacity(rows.len().min(max_rows) + 1);
+    lines.push(header_line);
+
+    let truncated = rows.len() > max_rows;
+    let mut included = 0usize;
+    for row in rows.iter().take(max_rows) {
+        let mut fields = Vec::with_capacity(columns.len());
+        for index in 0..columns.len() {
+            let field = match row.get(index) {
+                Some(Cell::Text(raw)) => format_csv_field(raw, true)?,
+                Some(Cell::Null) | None => String::new(),
+            };
+            fields.push(field);
+        }
+        let line = fields.join(",");
+        byte_count = byte_count.saturating_add(1 + line.len());
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("table CSV exceeds the 1 MiB limit");
+        }
+        lines.push(line);
+        included += 1;
+    }
+
+    Ok((lines.join("\n"), included, truncated))
+}
+
+/// Builds a compact deterministic JSON array (`[{...}, ...]`) over retained rows
+/// capped at `max_rows`.
+///
+/// Distinguishes SQL `NULL` (`null`) from empty strings (`""`) and refuses NUL
+/// bytes or payloads exceeding [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_json(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for JSON export",
+        "JSON row limit must be at least 1",
+        "no retained rows are available for JSON export",
+    )?;
+
+    let truncated = rows.len() > max_rows;
+    let mut items = Vec::with_capacity(rows.len().min(max_rows));
+    let mut running_bytes = 2usize;
+
+    for row in rows.iter().take(max_rows) {
+        let mut map = serde_json::Map::new();
+        for (index, column) in columns.iter().enumerate() {
+            let value = match row.get(index) {
+                Some(Cell::Text(text)) => {
+                    if text.contains('\0') {
+                        return Err("cell value contains a NUL byte");
+                    }
+                    running_bytes = running_bytes.saturating_add(column.len() + text.len() + 6);
+                    if running_bytes > MAX_COPY_SQL_BYTES {
+                        return Err("table JSON exceeds the 1 MiB limit");
+                    }
+                    serde_json::Value::String(text.clone())
+                }
+                Some(Cell::Null) | None => {
+                    running_bytes = running_bytes.saturating_add(column.len() + 8);
+                    serde_json::Value::Null
+                }
+            };
+            map.insert(column.clone(), value);
+        }
+        items.push(serde_json::Value::Object(map));
+    }
+
+    let json = serde_json::to_string(&serde_json::Value::Array(items))
+        .map_err(|_| "failed to serialize table as JSON")?;
+    ensure_within_copy_limit(&json, "table JSON exceeds the 1 MiB limit")?;
+    Ok((json, rows.len().min(max_rows), truncated))
+}
+
+/// Joins up to `max_values` non-NULL raw values from one column with `\n`.
+///
+/// Preserves encounter order (including duplicates/empty strings while skipping
+/// SQL `NULL`), and refuses when `max_values == 0`, 0 non-NULL values exist, NUL
+/// bytes appear, or output exceeds [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_values(
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if max_values == 0 {
+        return Err("column copy limit must be at least 1");
+    }
+
+    let mut values: Vec<&str> = Vec::new();
+    let mut truncated = false;
+    let mut byte_count = 0usize;
+
+    for cell in cells {
+        let Some(raw) = cell.raw() else {
+            continue;
+        };
+        if raw.contains('\0') {
+            return Err("cell value contains a NUL byte");
+        }
+        if values.len() >= max_values {
+            truncated = true;
+            continue;
+        }
+        let added = if values.is_empty() {
+            raw.len()
+        } else {
+            1 + raw.len()
+        };
+        byte_count = byte_count.saturating_add(added);
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("column values exceed the 1 MiB limit");
+        }
+        values.push(raw);
+    }
+
+    if values.is_empty() {
+        return Err("no non-NULL values are available in this column");
+    }
+
+    Ok((values.join("\n"), values.len(), truncated))
+}
+
+/// Builds a standalone PostgreSQL `WITH sample (...) AS (VALUES ...) SELECT * FROM sample;`
+/// CTE over retained rows capped at `max_rows`.
+pub fn build_values_cte(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for a VALUES CTE",
+        "VALUES CTE row limit must be at least 1",
+        "no retained rows are available for a VALUES CTE",
+    )?;
+
+    let quoted_cols: Vec<String> = columns.iter().map(|col| quote_identifier(col)).collect();
+    let header = format!(
+        "WITH sample ({}) AS (\n    VALUES\n",
+        quoted_cols.join(", ")
+    );
+    let footer = "\n)\nSELECT *\nFROM sample;";
+    let mut byte_count = header.len() + footer.len();
+    if byte_count > MAX_COPY_SQL_BYTES {
+        return Err("generated VALUES CTE exceeds the 1 MiB limit");
+    }
+
+    let truncated = rows.len() > max_rows;
+    let mut tuples = Vec::with_capacity(rows.len().min(max_rows));
+    for row in rows.iter().take(max_rows) {
+        let mut exprs = Vec::with_capacity(columns.len());
+        for index in 0..columns.len() {
+            let expr = match row.get(index) {
+                Some(Cell::Text(raw)) => escape_sql_literal(raw)?,
+                Some(Cell::Null) | None => "NULL".to_owned(),
+            };
+            exprs.push(expr);
+        }
+        let line = format!("        ({})", exprs.join(", "));
+        let sep = if tuples.is_empty() { 0 } else { 2 };
+        byte_count = byte_count.saturating_add(sep + line.len());
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("generated VALUES CTE exceeds the 1 MiB limit");
+        }
+        tuples.push(line);
+    }
+
+    let sql = format!("{header}{}{footer}", tuples.join(",\n"));
+    ensure_within_copy_limit(&sql, "generated VALUES CTE exceeds the 1 MiB limit")?;
+    Ok((sql, tuples.len(), truncated))
 }
 
 #[cfg(test)]

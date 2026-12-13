@@ -251,6 +251,14 @@ pub enum Action {
     CopyRowAsMarkdown,
     /// Copy visible retained result rows as a bounded Markdown table via the opt-in OSC 52 confirmation review.
     CopyTableAsMarkdown,
+    /// Copy visible retained result rows as bounded RFC 4180 CSV via the opt-in OSC 52 confirmation review.
+    CopyTableAsCsv,
+    /// Copy visible retained result rows as a bounded JSON array via the opt-in OSC 52 confirmation review.
+    CopyTableAsJson,
+    /// Copy newline-separated visible non-NULL values from the selected column via the opt-in OSC 52 review.
+    CopyColumnValues,
+    /// Insert a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE from visible retained rows.
+    InsertValuesCte,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
     SetSearchPath,
     /// Open a prompt to update PostgreSQL session `statement_timeout` live.
@@ -476,6 +484,10 @@ impl Action {
             Self::CopyRowAsCsv,
             Self::CopyRowAsMarkdown,
             Self::CopyTableAsMarkdown,
+            Self::CopyTableAsCsv,
+            Self::CopyTableAsJson,
+            Self::CopyColumnValues,
+            Self::InsertValuesCte,
             Self::SetSearchPath,
             Self::SetStatementTimeout,
             Self::SetLockTimeout,

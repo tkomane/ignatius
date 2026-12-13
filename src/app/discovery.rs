@@ -455,6 +455,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyRowAsCsv,
         Action::CopyRowAsMarkdown,
         Action::CopyTableAsMarkdown,
+        Action::CopyTableAsCsv,
+        Action::CopyTableAsJson,
+        Action::CopyColumnValues,
+        Action::InsertValuesCte,
         Action::FilterBySelectedCell,
         Action::InsertCellWhereClause,
         Action::InsertColumnInList,
@@ -611,7 +615,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::CopyValue | Action::InsertCellWhereClause | Action::FilterBySelectedCell => {
             copy_action_is_available(model)
         }
-        Action::InsertColumnInList => {
+        Action::InsertColumnInList | Action::CopyColumnValues => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -639,7 +643,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     .filter(|set| set.is_available())
                     .is_some_and(|set| !set.columns.is_empty())
         }
-        Action::CopyTableAsMarkdown => {
+        Action::CopyTableAsMarkdown
+        | Action::CopyTableAsCsv
+        | Action::CopyTableAsJson
+        | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -1039,7 +1046,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a selected retained result cell".to_owned()
             }
         }
-        Action::InsertColumnInList => {
+        Action::InsertColumnInList | Action::CopyColumnValues => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained column".to_owned()
             } else if model.phase.is_busy() {
@@ -1064,7 +1071,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a selected retained result row".to_owned()
             }
         }
-        Action::CopyTableAsMarkdown => {
+        Action::CopyTableAsMarkdown
+        | Action::CopyTableAsCsv
+        | Action::CopyTableAsJson
+        | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
             } else if model.phase.is_busy() {
@@ -1419,6 +1429,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyRowAsCsv
         | Action::CopyRowAsMarkdown
         | Action::CopyTableAsMarkdown
+        | Action::CopyTableAsCsv
+        | Action::CopyTableAsJson
+        | Action::CopyColumnValues
+        | Action::InsertValuesCte
         | Action::FilterBySelectedCell
         | Action::InsertCellWhereClause
         | Action::InsertColumnInList

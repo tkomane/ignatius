@@ -940,3 +940,41 @@ fn object_quick_update_delete_and_name_actions_discover_safely() {
         &Action::ObjectCopyQualifiedName
     ));
 }
+
+#[test]
+fn result_table_csv_json_column_values_and_values_cte_discover_in_results() {
+    let mut model = Model::new(100);
+    connected(&mut model);
+    let actions = [
+        Action::CopyTableAsCsv,
+        Action::CopyTableAsJson,
+        Action::CopyColumnValues,
+        Action::InsertValuesCte,
+    ];
+    for action in &actions {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(palette_group(action), "Results");
+        assert!(action_prerequisite(&model, action).is_some());
+    }
+
+    model.focus = Focus::Results;
+    model.last_execution = Some(rows_execution());
+    for action in &actions {
+        assert!(action_is_available(&model, action), "{action:?}");
+        assert!(palette_actions(&model).contains(action), "{action:?}");
+    }
+
+    // Hiding selected column in a 2-column result disables CopyColumnValues while table actions stay ready.
+    let mut two_cols = ResultSet::new(vec!["id".into(), "value".into()], 100);
+    two_cols.push(vec![Cell::Text("1".into()), Cell::Text("one".into())]);
+    let mut exec = rows_execution();
+    exec.statements[0].result_set = Some(two_cols);
+    model.last_execution = Some(exec);
+    model
+        .result_grid
+        .reset_for_result(&["id".into(), "value".into()]);
+    model.selected_column = 0;
+    assert!(model.result_grid.toggle_column(0, 2));
+    assert!(!action_is_available(&model, &Action::CopyColumnValues));
+    assert!(action_is_available(&model, &Action::CopyTableAsCsv));
+}
