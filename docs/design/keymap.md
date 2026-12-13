@@ -836,6 +836,18 @@ single undoable edit without executing anything against PostgreSQL:
   when no primary keys are loaded.
 - `object-delete-template` drafts a parameterized `DELETE FROM "schema"."name"
   WHERE ...;` guarded by primary keys or `WHERE /* add condition */ false;`.
+- `object-select-latest` drafts a column-sorted `SELECT * FROM "schema"."name"
+  ORDER BY "column" DESC NULLS LAST LIMIT 100;` when a column row is selected.
+- `object-column-distribution` drafts a grouped frequency `SELECT "column",
+  COUNT(*) AS "row_count" FROM "schema"."name" GROUP BY "column" ORDER BY 2
+  DESC, 1 ASC LIMIT 100;` query when a column row is selected.
+- `object-column-distinct` drafts `SELECT DISTINCT "column" FROM
+  "schema"."name" ORDER BY "column" ASC NULLS LAST LIMIT 100;` when a column row
+  is selected.
+- `object-table-size` drafts `SELECT pg_size_pretty(pg_total_relation_size(...)),
+  pg_size_pretty(pg_relation_size(...)), pg_size_pretty(pg_indexes_size(...))`
+  when a table, partitioned table, or materialized view (or one of its column
+  rows) is selected.
 - `object-insert-name` inserts the quoted `"schema"."name"` at the editor caret,
   and `object-copy-name` stages an opt-in value-free OSC 52 confirmation to copy
   it.
@@ -1011,7 +1023,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, `filter-column-not-null`, `clear-result-filter`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-update-template`, `object-delete-template`,
-`object-column-list`, `object-insert-name`, `object-copy-name`.
+`object-column-list`, `object-select-latest`, `object-column-distribution`,
+`object-column-distinct`, `object-table-size`, `object-insert-name`,
+`object-copy-name`.
 
 Inside the in-memory Find & Replace bar (`Ctrl+F` / `Ctrl+H`), typing and paste edit the active field, `Enter` or `F3` jumps to the next match, `Up` or `Shift+F3` jumps to the previous match, `Tab` switches between Find and Replace, `Alt+C` toggles case sensitivity (`[Aa]` vs `[aa]`), `Alt+R` replaces the active match, `Alt+A` replaces all matches as one atomic undo step, and `Esc` closes without modifying buffer SQL.
 

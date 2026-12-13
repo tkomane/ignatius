@@ -4,6 +4,42 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree latest-rows, column distribution/distinct, and relation-size SQL builders (`090`, M44) - 13 December 2026
+
+Implemented `090-object-column-analytics-and-size-sql` (`M44`) on
+`feat/m44-object-column-analytics-and-size-sql`:
+
+- Added `ObjectTree::selected_column_with_parent` in `src/app/tree.rs` (+
+  sidecar `src/app/tree/tests.rs`) so Objects selection on a child column row
+  resolves both the parent `ObjectSummary` and the selected `ColumnInfo`.
+- Added `is_sized_relation`, `build_select_latest_sql`,
+  `build_column_distribution_sql`, `build_column_distinct_sql`, and
+  `build_relation_size_sql` in `src/query/object_sql.rs` (+ sidecar
+  `src/query/object_sql/tests.rs`), enforcing `MAX_OBJECT_SQL_COLUMNS = 200`,
+  `MAX_OBJECT_SQL_BYTES = 1 MiB`, identifier/NUL validation, `ORDER BY`
+  selected-column -> primary-key -> first-column preference for
+  `object-select-latest`, and `'{}'::regclass` single-quote escaping for
+  tables, partitioned tables, and materialized views.
+- Wired `Action::{ObjectSelectLatest, ObjectColumnDistribution,
+  ObjectColumnDistinct, ObjectTableSize}` (`object-select-latest`,
+  `object-column-distribution`, `object-column-distinct`,
+  `object-table-size`) through `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, plus discovery/reducer tests
+  in `src/app/discovery/tests.rs` and `src/app/update/tests.rs`, without touching
+  PostgreSQL or breaking `"Insert INSERT INTO"` Command Palette uniqueness.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `app::tree::tests`
+  (17), `query::object_sql::tests` (17), `app::discovery::tests` (34),
+  `object_column_analytics_and_size_actions_insert_quoted_sql_offline` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,060 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
 ## Composable result filters, cell exclude, and column NULL filters (`089`, M43) - 13 December 2026
 
 - Extended `ColumnFilterOp` (`StartsWith`, `EndsWith`, `IsEmpty`,

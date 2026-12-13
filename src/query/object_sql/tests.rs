@@ -396,3 +396,59 @@ fn delete_template_guards_with_primary_keys_or_safe_false_condition() {
         "DELETE FROM \"public\".\"temp\"\"tbl\"\nWHERE /* add condition */ false;"
     );
 }
+
+#[test]
+fn select_latest_column_distribution_distinct_and_relation_size_quote_safely() {
+    let pk = pk_column("id");
+    let created = column("created_at", false);
+    let status = column("status", false);
+    let cols = [&pk, &created, &status];
+
+    // Defaults to PK DESC ordering when no preferred column is provided.
+    let by_pk = build_select_latest_sql("public", "orders", &cols, None, 100).unwrap();
+    assert_eq!(
+        by_pk,
+        "SELECT \"id\", \"created_at\", \"status\"\nFROM \"public\".\"orders\"\nORDER BY \"id\" DESC\nLIMIT 100;"
+    );
+
+    // Preferred column overrides PK ordering.
+    let by_col =
+        build_select_latest_sql("public", "orders", &cols, Some("created_at"), 50).unwrap();
+    assert!(by_col.contains("ORDER BY \"created_at\" DESC\nLIMIT 50;"));
+
+    // Table without PK falls back to first column DESC.
+    let no_pk_cols = [&created, &status];
+    let fallback = build_select_latest_sql("public", "events", &no_pk_cols, None, 100).unwrap();
+    assert!(fallback.contains("ORDER BY \"created_at\" DESC"));
+
+    let dist = build_column_distribution_sql("Analytics", "o'connor", "user name", 100).unwrap();
+    assert_eq!(
+        dist,
+        "SELECT \"user name\", count(*) AS row_count\nFROM \"Analytics\".\"o'connor\"\nGROUP BY \"user name\"\nORDER BY row_count DESC\nLIMIT 100;"
+    );
+
+    let distinct = build_column_distinct_sql("public", "orders", "status", 0).unwrap();
+    assert_eq!(
+        distinct,
+        "SELECT DISTINCT \"status\"\nFROM \"public\".\"orders\"\nORDER BY \"status\"\nLIMIT 1;"
+    );
+
+    let size = build_relation_size_sql("Analytics", "o'connor\"v1").unwrap();
+    assert!(size.contains("'\"Analytics\".\"o''connor\"\"v1\"'::regclass"));
+    assert!(size.contains("pg_total_relation_size"));
+    assert!(size.contains("pg_relation_size"));
+    assert!(size.contains("pg_indexes_size"));
+
+    assert_eq!(
+        build_select_latest_sql("public", "orders", &[], None, 100),
+        Err(ObjectSqlError::NoColumns)
+    );
+    assert_eq!(
+        build_column_distribution_sql("public", "orders", "", 100),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_relation_size_sql("public", "bad\0name"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+}
