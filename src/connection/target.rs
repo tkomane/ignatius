@@ -682,6 +682,64 @@ pub const fn format_set_read_only_sql(read_only: bool) -> &'static str {
     }
 }
 
+/// Maximum byte length allowed for interactive PostgreSQL `TimeZone` inputs.
+pub const MAX_TIMEZONE_BYTES: usize = 128;
+
+/// Maximum byte length allowed for PostgreSQL `application_name` (`NAMEDATALEN - 1`).
+pub const MAX_APPLICATION_NAME_BYTES: usize = 63;
+
+/// Parses and validates an interactive PostgreSQL `TimeZone` input.
+///
+/// Empty input or ASCII case-insensitive `"default"` / `"reset"` returns
+/// `Ok(None)` so the runtime runs `RESET TimeZone`. Valid IANA/POSIX names allow
+/// `[A-Za-z0-9/_+:\-. ]` within [`MAX_TIMEZONE_BYTES`].
+pub fn parse_timezone_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("time zone cannot contain NUL or control characters");
+    }
+    if trimmed.len() > MAX_TIMEZONE_BYTES {
+        return Err("time zone exceeds 128-byte limit");
+    }
+    if !trimmed.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-' | b':' | b'.' | b' ')
+    }) {
+        return Err("invalid characters in time zone name (expected e.g. UTC or America/New_York)");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Validates an interactive PostgreSQL `application_name` input.
+///
+/// Empty input or ASCII case-insensitive `"default"` / `"reset"` returns
+/// `Ok(None)` so the runtime runs `RESET application_name`. Non-reset values must
+/// be printable ASCII within [`MAX_APPLICATION_NAME_BYTES`] (63 bytes).
+pub fn validate_application_name_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("application_name cannot contain NUL or control characters");
+    }
+    if trimmed.len() > MAX_APPLICATION_NAME_BYTES {
+        return Err("application_name exceeds PostgreSQL's 63-byte printable ASCII limit");
+    }
+    if !trimmed.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return Err("application_name must contain only printable ASCII characters");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 impl ConnectionTarget {
     /// The same target with a password the user has just supplied.
     #[must_use]

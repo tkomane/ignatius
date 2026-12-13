@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live session `TimeZone` and `application_name` controls
+  (`set-session-timezone` and `set-application-name`) via `NamePrompt`,
+  validating IANA/POSIX zones (`<= 128` bytes) and printable-ASCII names
+  (`<= 63` bytes) or empty/`default`/`reset` resets, executing parameterized
+  `pg_catalog.set_config(...)` / `RESET` under `user_sql_gate` with `SHOW`
+  read-back, and surfacing `Time zone` and `App name` in **Connection details**
+  (`085`).
 - New: Retained-result table CSV/JSON copy, column values copy, and `VALUES`
   CTE builder (`copy-table-csv`, `copy-table-json`, `copy-column-values`, and
   `insert-values-cte`) in `src/query/copy_sql.rs`, honoring visible columns,

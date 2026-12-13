@@ -4,6 +4,37 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session TimeZone and application_name controls (`085`, M39) - 13 December 2026
+
+- Added `MAX_TIMEZONE_BYTES = 128`, `MAX_APPLICATION_NAME_BYTES = 63`,
+  `parse_timezone_input`, and `validate_application_name_input` in
+  `src/connection/target.rs` (+ sidecar `src/connection/target/tests.rs` and
+  re-exports in `src/connection/mod.rs`), plus `Session::set_session_timezone`
+  and `Session::set_application_name` in `src/postgres/session.rs` serialized
+  under `user_sql_gate` using parameterized `pg_catalog.set_config(...)` or
+  `RESET` with `SHOW` read-back (`row.get(0)`).
+- Wired `Action::{SetSessionTimezone, SetApplicationName}`
+  (`set-session-timezone`, `set-application-name`),
+  `NamePurpose::{SetSessionTimezone, SetApplicationName}` (allowing empty,
+  `default`, or `reset` inputs to reset), prompt labels in
+  `src/ui/widgets/overlays.rs`, conditional `Time zone` and `App name` rows in
+  `Connection details` (`src/ui/widgets/palette.rs`), `"Session"` discovery,
+  `src/app/update.rs`, and `src/cli/interactive.rs`.
+- Focused checks: 1 `connection::target` unit test, 2 `live_session_timeout_and_readonly`
+  unit/discovery tests, 1 `app::update` reducer test, 7 `connection_details` UI
+  tests, 26 `documentation_matches_the_build` tests, and live PostgreSQL 18.7
+  `interactive_session_timezone_and_application_name_controls_work_against_live_postgresql`
+  passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed (`3,040` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
 ## Result table CSV/JSON copy, column values copy, and VALUES CTE (`084`, M38) - 13 December 2026
 
 - Extended `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`)

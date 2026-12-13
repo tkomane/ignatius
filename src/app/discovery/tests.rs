@@ -750,6 +750,8 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetStatementTimeout,
         Action::SetLockTimeout,
         Action::SetIdleInTxTimeout,
+        Action::SetSessionTimezone,
+        Action::SetApplicationName,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

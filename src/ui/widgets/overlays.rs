@@ -80,6 +80,8 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         NamePurpose::JumpToLine => "Line: ",
         NamePurpose::SetSearchPath => "Schemas: ",
         NamePurpose::SetSessionTimeout(_) => "Timeout: ",
+        NamePurpose::SetSessionTimezone => "Time zone: ",
+        NamePurpose::SetApplicationName => "App name: ",
         NamePurpose::CreateSavepoint
         | NamePurpose::RollbackToSavepoint
         | NamePurpose::ReleaseSavepoint => "Savepoint: ",
@@ -164,6 +166,8 @@ pub(crate) fn render_name_prompt(
                 ("Set idle_in_transaction_session_timeout", "Apply")
             }
         },
+        NamePurpose::SetSessionTimezone => ("Set session TimeZone", "Apply"),
+        NamePurpose::SetApplicationName => ("Set session application_name", "Apply"),
         NamePurpose::CreateSavepoint => ("Create savepoint", "Create"),
         NamePurpose::RollbackToSavepoint => ("Rollback to savepoint", "Rollback"),
         NamePurpose::ReleaseSavepoint => ("Release savepoint", "Release"),

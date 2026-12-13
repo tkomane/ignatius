@@ -792,6 +792,9 @@ disabling read-only on `[PROD]`). `set-session-isolation` updates session defaul
 `BEGIN ISOLATION LEVEL` (`Read Committed`, `Repeatable Read`, or `Serializable`)
 in `Autocommit` via Command Palette pickers with `SHOW` read-back, surfacing an
 `[iso: RR]` or `[iso: SER]` header badge while active and elevated.
+`set-session-timezone` and `set-application-name` update or reset live session
+`TimeZone` and `application_name` via parameterized `pg_catalog.set_config(...)`
+/ `RESET` with `SHOW` read-back whenever not busy or in a failed transaction.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -986,7 +989,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
 `copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
-`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
+`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-update-template`, `object-delete-template`,

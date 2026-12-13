@@ -2888,6 +2888,10 @@ pub enum NamePurpose {
     SetSearchPath,
     /// Updating one live PostgreSQL session timeout setting.
     SetSessionTimeout(crate::connection::SessionTimeoutKind),
+    /// Updating or resetting PostgreSQL session `TimeZone`.
+    SetSessionTimezone,
+    /// Updating or resetting PostgreSQL session `application_name`.
+    SetApplicationName,
     /// Defining a named savepoint inside an active transaction.
     CreateSavepoint,
     /// Rolling back to a named savepoint inside an active or failed transaction.
@@ -3298,6 +3302,42 @@ impl NamePrompt {
             note: format!(
                 "Use 0 to disable, integer seconds, or ms/s/m/h up to 24h; sent as SET {setting} = <ms>."
             ),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset PostgreSQL session `TimeZone`.
+    #[must_use]
+    pub fn for_session_timezone(current: Option<&str>) -> Self {
+        Self {
+            typed: current.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session TimeZone (currently {})",
+                current.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetSessionTimezone,
+            note: "Enter IANA/POSIX zone (e.g. UTC, America/New_York) or leave empty/default to RESET TimeZone."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset PostgreSQL session `application_name`.
+    #[must_use]
+    pub fn for_application_name(current: Option<&str>) -> Self {
+        Self {
+            typed: current.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session application_name (currently {})",
+                current.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetApplicationName,
+            note: "Enter up to 63 printable ASCII bytes or leave empty/default to RESET application_name."
+                .to_owned(),
             export_format: None,
             prepare_picker: None,
         }
@@ -4535,6 +4575,10 @@ pub struct Model {
     pub savepoints: Vec<String>,
     /// Last server-confirmed session default isolation level (`default_transaction_isolation`).
     pub session_isolation: Option<crate::query::tx::IsolationLevel>,
+    /// Server-confirmed session `TimeZone` when explicitly updated via session controls.
+    pub session_timezone: Option<String>,
+    /// Server-confirmed session `application_name` when explicitly updated via session controls.
+    pub session_application_name: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

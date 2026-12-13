@@ -73,6 +73,8 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.savepoints.clear();
     model.active_tx_isolation = None;
     model.session_isolation = None;
+    model.session_timezone = None;
+    model.session_application_name = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1801,6 +1803,39 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::SessionTimezoneUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    model.session_timezone = Some(confirmed);
+                    model.buffer_notice = Some(format!("Session TimeZone set to {clean}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::ApplicationNameUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let display = if confirmed.is_empty() {
+                        "<empty>".to_owned()
+                    } else {
+                        crate::query::value::sanitize_for_display(&confirmed)
+                    };
+                    model.session_application_name = Some(confirmed);
+                    model.buffer_notice =
+                        Some(format!("Session application_name set to {display}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
         Message::TransactionControlFinished {
             generation,
             operation,
@@ -3022,6 +3057,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model,
             crate::connection::SessionTimeoutKind::IdleInTransaction,
         ),
+        Action::SetSessionTimezone => begin_set_session_timezone(model),
+        Action::SetApplicationName => begin_set_application_name(model),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -8000,7 +8037,13 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if let crate::app::model::NamePurpose::SaveQuery { source, .. } = purpose {
                 return saved_queries::submit_save(model, name, source);
             }
-            if name.is_empty() {
+            if name.is_empty()
+                && !matches!(
+                    purpose,
+                    crate::app::model::NamePurpose::SetSessionTimezone
+                        | crate::app::model::NamePurpose::SetApplicationName
+                )
+            {
                 return Vec::new();
             }
             if purpose == crate::app::model::NamePurpose::RenameBuffer
@@ -8070,6 +8113,41 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }],
                         Err(message) => {
                             model.buffer_notice = Some(format!("Invalid timeout: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetSessionTimezone => {
+                    if let Some(reason) = session_setting_guard(model, "session TimeZone", false) {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_timezone_input(&name) {
+                        Ok(timezone) => vec![Effect::SetSessionTimezone {
+                            generation: model.connection_generation,
+                            timezone,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid TimeZone: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetApplicationName => {
+                    if let Some(reason) =
+                        session_setting_guard(model, "session application_name", false)
+                    {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::validate_application_name_input(&name) {
+                        Ok(valid) => vec![Effect::SetApplicationName {
+                            generation: model.connection_generation,
+                            name: valid,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice =
+                                Some(format!("Invalid application_name: {message}."));
                             Vec::new()
                         }
                     }
@@ -11275,6 +11353,8 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.savepoints.clear();
     model.active_tx_isolation = None;
     model.session_isolation = None;
+    model.session_timezone = None;
+    model.session_application_name = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -11616,6 +11696,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetIdleInTxTimeout,
             "Set live PostgreSQL session idle_in_transaction_session_timeout",
+        ),
+        (
+            Action::SetSessionTimezone,
+            "Set or reset live PostgreSQL session TimeZone",
+        ),
+        (
+            Action::SetApplicationName,
+            "Set or reset live PostgreSQL session application_name",
         ),
         (
             Action::ToggleReadOnly,
@@ -12698,4 +12786,26 @@ fn dispatch_begin_with_isolation(
         model,
         crate::query::tx::TxOperation::BeginWithIsolation(level),
     )
+}
+
+fn begin_set_session_timezone(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session TimeZone", false) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_session_timezone(
+        model.session_timezone.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session application_name", false) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_application_name(
+        model.session_application_name.as_deref(),
+    ));
+    Vec::new()
 }

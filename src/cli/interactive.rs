@@ -1609,6 +1609,27 @@ async fn event_loop(
                         level,
                     );
                 }
+                Effect::SetSessionTimezone {
+                    generation,
+                    timezone,
+                } => {
+                    spawn_set_session_timezone(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        timezone,
+                    );
+                }
+                Effect::SetApplicationName { generation, name } => {
+                    spawn_set_application_name(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        name,
+                    );
+                }
                 Effect::ExecuteTransactionControl {
                     generation,
                     operation,
@@ -4207,6 +4228,64 @@ fn spawn_set_session_isolation(
             Message::SessionIsolationUpdated {
                 generation: request_generation,
                 level,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_session_timezone(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    timezone: Option<String>,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_session_timezone(timezone.as_deref()).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::SessionTimezoneUpdated {
+                generation: request_generation,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_application_name(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    name: Option<String>,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_application_name(name.as_deref()).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::ApplicationNameUpdated {
+                generation: request_generation,
                 result: Box::new(result),
             },
         ));

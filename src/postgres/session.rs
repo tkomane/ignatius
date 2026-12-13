@@ -813,6 +813,75 @@ impl Session {
         Ok(ro || in_recovery)
     }
 
+    async fn apply_session_guc_setting(
+        &self,
+        setting: &'static str,
+        validated: Option<String>,
+    ) -> Result<String, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        match validated {
+            Some(value) => {
+                self.client
+                    .query_one(
+                        "SELECT pg_catalog.set_config($1, $2, false)",
+                        &[&setting, &value],
+                    )
+                    .await
+                    .map_err(|err| from_query_error(&err, 0))?;
+            }
+            None => {
+                let reset_sql = format!("RESET {setting}");
+                self.client
+                    .batch_execute(&reset_sql)
+                    .await
+                    .map_err(|err| from_query_error(&err, 0))?;
+            }
+        }
+        let show_sql = format!("SHOW {setting}");
+        let row = single_row(&self.client, &show_sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    format!("PostgreSQL did not report updated {setting}"),
+                    format!("reading updated {setting}"),
+                )
+            })?;
+        Ok(row.get(0).unwrap_or_default().to_owned())
+    }
+
+    /// Updates or resets PostgreSQL's session `TimeZone` under `user_sql_gate`
+    /// and reads back PostgreSQL's authoritative `SHOW TimeZone` setting.
+    pub async fn set_session_timezone(&self, timezone: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match timezone {
+            Some(raw) => crate::connection::parse_timezone_input(raw).map_err(|reason| {
+                Diagnostic::new(DiagnosticKind::Usage, reason, "updating session TimeZone")
+            })?,
+            None => None,
+        };
+        self.apply_session_guc_setting("TimeZone", validated).await
+    }
+
+    /// Updates or resets PostgreSQL's session `application_name` under
+    /// `user_sql_gate` and reads back `SHOW application_name`.
+    pub async fn set_application_name(&self, name: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match name {
+            Some(raw) => {
+                crate::connection::validate_application_name_input(raw).map_err(|reason| {
+                    Diagnostic::new(
+                        DiagnosticKind::Usage,
+                        reason,
+                        "updating session application_name",
+                    )
+                })?
+            }
+            None => None,
+        };
+        self.apply_session_guc_setting("application_name", validated)
+            .await
+    }
+
     /// Payload-only compatibility boundary for idle notices. Does not drain
     /// active operations or erase cumulative accounting. First-party consumers
     /// use [`Self::take_connection_notice_report`] instead.
