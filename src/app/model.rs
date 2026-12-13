@@ -2894,6 +2894,10 @@ pub enum NamePurpose {
     SetSessionTimezone,
     /// Updating or resetting PostgreSQL session `application_name`.
     SetApplicationName,
+    /// Updating or resetting effective PostgreSQL session `ROLE`.
+    SetSessionRole,
+    /// Updating or resetting PostgreSQL session `work_mem`.
+    SetWorkMem,
     /// Defining a named savepoint inside an active transaction.
     CreateSavepoint,
     /// Rolling back to a named savepoint inside an active or failed transaction.
@@ -3355,6 +3359,43 @@ impl NamePrompt {
             purpose: NamePurpose::SetApplicationName,
             note: "Enter up to 63 printable ASCII bytes or leave empty/default to RESET application_name."
                 .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to switch or reset PostgreSQL effective session `ROLE`.
+    #[must_use]
+    pub fn for_session_role(current_role: Option<&str>) -> Self {
+        Self {
+            typed: current_role.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session ROLE (currently {})",
+                current_role.unwrap_or("login role")
+            ),
+            purpose: NamePurpose::SetSessionRole,
+            note: "Enter target PostgreSQL role name (<= 63 bytes) or leave empty/none/reset to RESET ROLE."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset PostgreSQL session `work_mem`.
+    #[must_use]
+    pub fn for_work_mem(current_work_mem: Option<&str>) -> Self {
+        Self {
+            typed: current_work_mem.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session work_mem (currently {})",
+                current_work_mem.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetWorkMem,
+            note:
+                "Enter memory budget (64kB..16GB, e.g. 64MB, 256MB, 1GB) or empty/default to RESET."
+                    .to_owned(),
             export_format: None,
             prepare_picker: None,
         }
@@ -4596,6 +4637,10 @@ pub struct Model {
     pub session_timezone: Option<String>,
     /// Server-confirmed session `application_name` when explicitly updated via session controls.
     pub session_application_name: Option<String>,
+    /// Server-confirmed effective `current_user` when updated via session `ROLE` controls.
+    pub session_role: Option<String>,
+    /// Server-confirmed session `work_mem` when updated via session controls.
+    pub session_work_mem: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

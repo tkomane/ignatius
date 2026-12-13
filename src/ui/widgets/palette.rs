@@ -2071,6 +2071,27 @@ pub(crate) fn render_connection_details(
                 theme.style(Token::Text),
             );
         }
+        if let Some(role) = &model.session_role {
+            let elevated = role != &info.user;
+            push_detail(
+                &mut lines,
+                "Effective role",
+                sanitize_for_display(role),
+                theme.style(if elevated {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
+        if let Some(work_mem) = &model.session_work_mem {
+            push_detail(
+                &mut lines,
+                "work_mem",
+                sanitize_for_display(work_mem),
+                theme.style(Token::Text),
+            );
+        }
         if matches!(
             model.transaction,
             crate::query::result::TransactionState::Open

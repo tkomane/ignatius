@@ -83,6 +83,8 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         NamePurpose::SetSessionTimeout(_) => "Timeout: ",
         NamePurpose::SetSessionTimezone => "Time zone: ",
         NamePurpose::SetApplicationName => "App name: ",
+        NamePurpose::SetSessionRole => "Role: ",
+        NamePurpose::SetWorkMem => "work_mem: ",
         NamePurpose::CreateSavepoint
         | NamePurpose::RollbackToSavepoint
         | NamePurpose::ReleaseSavepoint => "Savepoint: ",
@@ -170,6 +172,8 @@ pub(crate) fn render_name_prompt(
         },
         NamePurpose::SetSessionTimezone => ("Set session TimeZone", "Apply"),
         NamePurpose::SetApplicationName => ("Set session application_name", "Apply"),
+        NamePurpose::SetSessionRole => ("Set session ROLE", "Apply"),
+        NamePurpose::SetWorkMem => ("Set session work_mem", "Apply"),
         NamePurpose::CreateSavepoint => ("Create savepoint", "Create"),
         NamePurpose::RollbackToSavepoint => ("Rollback to savepoint", "Rollback"),
         NamePurpose::ReleaseSavepoint => ("Release savepoint", "Release"),

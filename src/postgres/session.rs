@@ -882,6 +882,49 @@ impl Session {
             .await
     }
 
+    /// Switches or resets PostgreSQL's effective session `ROLE` under
+    /// `user_sql_gate` and reads back `SELECT current_user::text`.
+    pub async fn set_session_role(&self, role: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match role {
+            Some(raw) => crate::connection::parse_role_name_input(raw).map_err(|reason| {
+                Diagnostic::new(DiagnosticKind::Usage, reason, "updating session ROLE")
+            })?,
+            None => None,
+        };
+        let _guard = self.user_sql_gate.lock().await;
+        let sql = match validated {
+            Some(name) => format!("SET ROLE {}", crate::query::quote_identifier(&name)),
+            None => "RESET ROLE".to_owned(),
+        };
+        self.client
+            .batch_execute(&sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?;
+        let row = single_row(&self.client, "SELECT current_user::text")
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    "PostgreSQL did not report effective session role",
+                    "reading updated current_user",
+                )
+            })?;
+        Ok(row.get(0).unwrap_or_default().to_owned())
+    }
+
+    /// Updates or resets PostgreSQL's session `work_mem` under `user_sql_gate`
+    /// and reads back `SHOW work_mem`.
+    pub async fn set_work_mem(&self, work_mem: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match work_mem {
+            Some(raw) => crate::connection::parse_work_mem_input(raw).map_err(|reason| {
+                Diagnostic::new(DiagnosticKind::Usage, reason, "updating session work_mem")
+            })?,
+            None => None,
+        };
+        self.apply_session_guc_setting("work_mem", validated).await
+    }
+
     /// Payload-only compatibility boundary for idle notices. Does not drain
     /// active operations or erase cumulative accounting. First-party consumers
     /// use [`Self::take_connection_notice_report`] instead.

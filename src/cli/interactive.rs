@@ -1630,6 +1630,27 @@ async fn event_loop(
                         name,
                     );
                 }
+                Effect::SetSessionRole { generation, role } => {
+                    spawn_set_session_role(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        role,
+                    );
+                }
+                Effect::SetWorkMem {
+                    generation,
+                    work_mem,
+                } => {
+                    spawn_set_work_mem(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        Arc::clone(&connection_generation),
+                        generation,
+                        work_mem,
+                    );
+                }
                 Effect::ExecuteTransactionControl {
                     generation,
                     operation,
@@ -4285,6 +4306,64 @@ fn spawn_set_application_name(
         let _ = tx.send(connection_message(
             request_generation,
             Message::ApplicationNameUpdated {
+                generation: request_generation,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_session_role(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    role: Option<String>,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_session_role(role.as_deref()).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::SessionRoleUpdated {
+                generation: request_generation,
+                result: Box::new(result),
+            },
+        ));
+    });
+}
+
+fn spawn_set_work_mem(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    request_generation: u64,
+    work_mem: Option<String>,
+) {
+    tokio::spawn(async move {
+        let opened = {
+            let held = slot.read().await;
+            held.clone()
+        };
+        let Some(session) = opened else {
+            return;
+        };
+        let result = session.set_work_mem(work_mem.as_deref()).await;
+        if !connection_generation_is_current(&generation, request_generation) {
+            return;
+        }
+        let _ = tx.send(connection_message(
+            request_generation,
+            Message::WorkMemUpdated {
                 generation: request_generation,
                 result: Box::new(result),
             },

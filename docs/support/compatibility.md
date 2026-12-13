@@ -232,7 +232,12 @@ conditional `Transaction`, and `Isolation` rows. `set-session-timezone` and
 128`) and printable-ASCII names (`MAX_APPLICATION_NAME_BYTES = 63`, or empty /
 `default` / `reset` to `RESET`), execute parameterized `pg_catalog.set_config`
 with `SHOW` read-back under `user_sql_gate`, and surface `Time zone` and `App
-name` rows in **Connection details**.
+name` rows in **Connection details**. `set-session-role` (`<= 63` byte role
+name or empty/`none`/`default`/`reset` to `RESET ROLE` with `SELECT
+current_user::text` read-back) and `set-work-mem` (`64kB..=16GB` normalized
+across `kB`/`MB`/`GB` or empty/`default`/`reset` to `RESET work_mem` with
+`SHOW work_mem` read-back) operate under the same `user_sql_gate` guard and
+surface conditional `Effective role` and `work_mem` rows in **Connection details**.
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
