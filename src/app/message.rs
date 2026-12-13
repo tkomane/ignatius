@@ -267,6 +267,14 @@ pub enum Action {
     ToggleFreezeFirstColumn,
     /// Restore default result grid widths, hidden columns, and server row order.
     ResetResultView,
+    /// Hide the currently selected visible column in Results.
+    HideResultColumn,
+    /// Restore all hidden columns in Results without resetting sort, widths, or freeze.
+    ShowAllResultColumns,
+    /// Paste the PostgreSQL-quoted name of the selected Results column into the editor.
+    InsertResultColumnName,
+    /// Paste the comma-separated PostgreSQL-quoted list of visible Results columns into the editor.
+    InsertVisibleColumnList,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
     InsertCellWhereClause,
     /// Insert a query-ready `IN (...)` predicate over visible distinct non-NULL values of the selected column.
@@ -546,6 +554,10 @@ impl Action {
             Self::SortResultColumn,
             Self::ToggleFreezeFirstColumn,
             Self::ResetResultView,
+            Self::HideResultColumn,
+            Self::ShowAllResultColumns,
+            Self::InsertResultColumnName,
+            Self::InsertVisibleColumnList,
             Self::InsertCellWhereClause,
             Self::InsertColumnInList,
             Self::CopyRowAsJson,

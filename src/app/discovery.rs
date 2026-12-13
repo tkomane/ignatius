@@ -459,6 +459,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTableAsJson,
         Action::CopyColumnValues,
         Action::InsertValuesCte,
+        Action::InsertResultColumnName,
+        Action::InsertVisibleColumnList,
         Action::FilterBySelectedCell,
         Action::ExcludeBySelectedCell,
         Action::FilterColumnNull,
@@ -527,6 +529,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SortResultColumn,
         Action::ToggleFreezeFirstColumn,
         Action::ResetResultView,
+        Action::HideResultColumn,
+        Action::ShowAllResultColumns,
         Action::ToggleColumnStats,
         Action::ToggleExpandedRow,
         Action::ToggleInspector,
@@ -709,6 +713,20 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                             .is_empty()
                     })
         }
+        Action::InsertResultColumnName | Action::InsertVisibleColumnList => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && model
+                    .visible_result()
+                    .filter(|set| set.is_available())
+                    .is_some_and(|set| {
+                        !model
+                            .result_grid
+                            .visible_columns(set.columns.len())
+                            .is_empty()
+                    })
+        }
         Action::GenerateCellUpdate => cell_update_action_is_available(model),
         Action::RefreshResult => retained_result_refresh_source(model).is_ok(),
         Action::FormatBuffer => ctx.editor_has_text,
@@ -852,6 +870,22 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ResetResultView => {
             ctx.focus == Focus::Results
                 && !model.plan.is_visible()
+                && model
+                    .visible_result()
+                    .is_some_and(|set| set.is_available() && !set.columns.is_empty())
+        }
+        Action::HideResultColumn => {
+            ctx.focus == Focus::Results
+                && !model.plan.is_visible()
+                && model.visible_result().is_some_and(|set| {
+                    set.is_available()
+                        && model.result_grid.visible_columns(set.columns.len()).len() > 1
+                })
+        }
+        Action::ShowAllResultColumns => {
+            ctx.focus == Focus::Results
+                && !model.plan.is_visible()
+                && !model.result_grid.hidden_columns.is_empty()
                 && model
                     .visible_result()
                     .is_some_and(|set| set.is_available() && !set.columns.is_empty())
@@ -1143,6 +1177,24 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a retained result with columns".to_owned()
             }
         }
+        Action::HideResultColumn => {
+            if ctx.focus != Focus::Results {
+                "focus the Results pane".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "at least two visible result columns".to_owned()
+            }
+        }
+        Action::ShowAllResultColumns => {
+            if ctx.focus != Focus::Results {
+                "focus the Results pane".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "at least one hidden result column".to_owned()
+            }
+        }
         Action::JumpToResultRow => {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
@@ -1232,6 +1284,17 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "close the query plan first".to_owned()
             } else {
                 "a retained result with visible rows".to_owned()
+            }
+        }
+        Action::InsertResultColumnName | Action::InsertVisibleColumnList => {
+            if ctx.focus != Focus::Results {
+                "focus the Results pane".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "a retained result with columns".to_owned()
             }
         }
         Action::GenerateCellUpdate => {
@@ -1635,6 +1698,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SortResultColumn
         | Action::ToggleFreezeFirstColumn
         | Action::ResetResultView
+        | Action::HideResultColumn
+        | Action::ShowAllResultColumns
         | Action::ToggleColumnStats
         | Action::NarrowColumn
         | Action::WidenColumn
@@ -1648,6 +1713,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTableAsJson
         | Action::CopyColumnValues
         | Action::InsertValuesCte
+        | Action::InsertResultColumnName
+        | Action::InsertVisibleColumnList
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell
         | Action::FilterColumnNull

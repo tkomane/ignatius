@@ -985,9 +985,13 @@ ASCII separators when colour or Unicode styling is unavailable.
 ## Result-grid quick-stats and query-ready copy
 
 - **Result-grid navigation and direct controls (`jump-to-column`, `jump-to-row`,
-  `sort-result-column`, `toggle-freeze-column`, `reset-result-view`)**: Purely
+  `sort-result-column`, `toggle-freeze-column`, `reset-result-view`,
+  `hide-result-column`, `show-all-result-columns`)**: Purely
   client-side Result grid navigation and view controls operate over the current
-  retained rows without rerunning SQL. `jump-to-column` lists up to
+  retained rows without rerunning SQL. `hide-result-column` hides the selected
+  column cleanly while keeping at least one visible column, and
+  `show-all-result-columns` restores all hidden columns without resetting sort,
+  widths, or freeze state. `jump-to-column` lists up to
   `MAX_COLUMN_JUMP_ENTRIES = 512` source columns with type names and sanitized
   single-line cell previews from the selected row (bounded to
   `MAX_COLUMN_JUMP_PREVIEW_WIDTH = 40`) and automatically unhides a jumped
@@ -1016,7 +1020,11 @@ ASCII separators when colour or Unicode styling is unavailable.
   retained data cleanly and route strictly through the value-free opt-in
   `[clipboard] osc52 = true` confirmation review, while `insert-values-cte`
   drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM
-  sample;` CTE over up to `200` visible retained rows.
+  sample;` CTE over up to `200` visible retained rows, and
+  `insert-result-column-name` / `insert-visible-column-list` paste quoted
+  column names or visible projection lists (including 0-row results with
+  columns) into the active editor as a single undo step (`MAX_COPY_SQL_BYTES = 1
+  MiB`).
 
 ## Structured result filtering and object quick SQL
 

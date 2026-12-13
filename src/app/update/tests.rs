@@ -22057,3 +22057,84 @@ fn statement_count_wrap_case_and_duplicate_work_offline_as_single_undo() {
             .is_some_and(|n| n.contains("SELECT, VALUES, or WITH"))
     );
 }
+
+#[test]
+fn result_column_visibility_and_projection_sql_work_offline() {
+    let mut model = connected();
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(81),
+        statements: vec![StatementResult {
+            result_set: Some(ResultSet::new(
+                vec!["id".into(), "user name".into(), "status".into()],
+                100,
+            )),
+            rows_affected: Some(0),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    model.focus = Focus::Results;
+    model.selected_column = 1; // "user name"
+    model.editor.set_text("SELECT ");
+    model.editor.set_cursor("SELECT ".len());
+
+    // 1. HideResultColumn hides selected column and advances selection cleanly.
+    assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    assert_eq!(model.result_grid.visible_columns(3), vec![0, 2]);
+    assert_eq!(model.selected_column, 2);
+
+    // 2. InsertVisibleColumnList respects hidden columns and undoes in one step.
+    assert!(update(&mut model, Message::Action(Action::InsertVisibleColumnList)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.text(), "SELECT \"id\", \"status\"");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT ");
+
+    // 3. Cannot hide below 1 remaining visible column.
+    model.focus = Focus::Results;
+    assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    assert_eq!(model.result_grid.visible_columns(3), vec![0]);
+    assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    assert_eq!(model.result_grid.visible_columns(3), vec![0]);
+    assert!(
+        model
+            .result_grid
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("one result column"))
+    );
+
+    // 4. ShowAllResultColumns restores all hidden columns while keeping sort and freeze.
+    model.result_grid.toggle_sort(0);
+    model.result_grid.freeze_first = true;
+    assert!(update(&mut model, Message::Action(Action::ShowAllResultColumns)).is_empty());
+    assert_eq!(model.result_grid.visible_columns(3), vec![0, 1, 2]);
+    assert!(model.result_grid.sort.is_some());
+    assert!(model.result_grid.freeze_first);
+
+    // 5. InsertResultColumnName inserts quoted selected column cleanly as one undo step.
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::InsertResultColumnName)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.text(), "SELECT \"user name\"");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT ");
+
+    // 6. Plan view blocks all four actions with zero effects.
+    model.focus = Focus::Results;
+    model.plan = crate::app::plan::PlanView::loading(JobId(82), false);
+    for action in [
+        Action::HideResultColumn,
+        Action::ShowAllResultColumns,
+        Action::InsertResultColumnName,
+        Action::InsertVisibleColumnList,
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+    }
+    assert_eq!(model.editor.text(), "SELECT ");
+}

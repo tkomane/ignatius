@@ -1204,3 +1204,58 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     model.tree.selected = 0;
     assert!(!action_is_available(&model, &Action::ObjectTableSize));
 }
+
+#[test]
+fn result_column_visibility_and_projection_actions_discover_by_state() {
+    let mut model = Model::new(100);
+    connected(&mut model);
+    model.focus = Focus::Results;
+    for action in [
+        Action::HideResultColumn,
+        Action::ShowAllResultColumns,
+        Action::InsertResultColumnName,
+        Action::InsertVisibleColumnList,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+        assert_eq!(palette_group(&action), "Results");
+    }
+
+    // 0-row result with two columns allows HideResultColumn and both paste actions, not ShowAll.
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(11),
+        statements: vec![StatementResult {
+            result_set: Some(ResultSet::new(vec!["id".into(), "email".into()], 100)),
+            rows_affected: Some(0),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(action_is_available(&model, &Action::HideResultColumn));
+    assert!(!action_is_available(&model, &Action::ShowAllResultColumns));
+    assert!(action_is_available(&model, &Action::InsertResultColumnName));
+    assert!(action_is_available(
+        &model,
+        &Action::InsertVisibleColumnList
+    ));
+
+    // Hiding one of two columns flips availability to ShowAllResultColumns only.
+    model.result_grid.toggle_column(1, 2);
+    assert!(!action_is_available(&model, &Action::HideResultColumn));
+    assert!(action_is_available(&model, &Action::ShowAllResultColumns));
+
+    // Query plan view blocks all four.
+    model.plan = crate::app::plan::PlanView::loading(crate::query::result::JobId(12), false);
+    for action in [
+        Action::HideResultColumn,
+        Action::ShowAllResultColumns,
+        Action::InsertResultColumnName,
+        Action::InsertVisibleColumnList,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+    }
+}

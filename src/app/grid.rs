@@ -269,6 +269,10 @@ pub enum GridCommand {
     JumpToColumn,
     /// Open a 1-based visible row jump prompt without rerunning SQL.
     JumpToRow,
+    /// Hide the currently selected visible result column.
+    HideSelected,
+    /// Restore all hidden result columns without resetting sort, widths, or freeze.
+    ShowAllColumns,
     /// Restore automatic widths, visibility, order, and horizontal position.
     Reset,
 }
@@ -376,6 +380,18 @@ impl ResultGridState {
         self.hidden_columns.insert(index);
         self.note = None;
         true
+    }
+
+    /// Restores any hidden columns without altering sort order, widths, or freeze state.
+    pub fn show_all_columns(&mut self) -> usize {
+        let restored = self.hidden_columns.len();
+        self.hidden_columns.clear();
+        self.note = if restored == 0 {
+            Some("All result columns are already shown.".to_owned())
+        } else {
+            None
+        };
+        restored
     }
 
     /// Returns an explicit width, clamped to the supported range, or the

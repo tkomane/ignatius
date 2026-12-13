@@ -490,3 +490,32 @@ fn column_jump_preview_sanitizes_collapses_and_truncates() {
     assert!(display_width(&preview) <= MAX_COLUMN_JUMP_PREVIEW_WIDTH);
     assert_ne!(preview, "a".repeat(MAX_COLUMN_JUMP_PREVIEW_WIDTH + 20));
 }
+
+#[test]
+fn show_all_columns_restores_hidden_columns_and_preserves_other_view_settings() {
+    let mut grid = ResultGridState::new();
+    grid.freeze_first = true;
+    grid.sort = Some(SortSpec {
+        column: 1,
+        direction: SortDirection::Descending,
+    });
+    grid.widths.insert(1, 24);
+    assert!(grid.toggle_column(0, 3));
+    assert!(grid.toggle_column(2, 3));
+    assert_eq!(grid.visible_columns(3), vec![1]);
+
+    assert_eq!(grid.show_all_columns(), 2);
+    assert!(grid.hidden_columns.is_empty());
+    assert!(grid.note.is_none());
+    assert_eq!(grid.visible_columns(3), vec![0, 1, 2]);
+    assert!(grid.freeze_first);
+    assert!(grid.sort.is_some());
+    assert_eq!(grid.widths.get(&1), Some(&24));
+
+    assert_eq!(grid.show_all_columns(), 0);
+    assert!(
+        grid.note
+            .as_deref()
+            .is_some_and(|note| note.contains("already shown"))
+    );
+}
