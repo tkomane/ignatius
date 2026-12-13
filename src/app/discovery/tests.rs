@@ -754,6 +754,9 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetApplicationName,
         Action::SetSessionRole,
         Action::SetWorkMem,
+        Action::SetSessionJit,
+        Action::SetEnableSeqscan,
+        Action::SetParallelWorkers,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

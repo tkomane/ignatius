@@ -2092,6 +2092,42 @@ pub(crate) fn render_connection_details(
                 theme.style(Token::Text),
             );
         }
+        if let Some(jit) = &model.session_jit {
+            push_detail(
+                &mut lines,
+                "JIT",
+                sanitize_for_display(jit),
+                theme.style(if jit == "off" {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
+        if let Some(seqscan) = &model.session_enable_seqscan {
+            push_detail(
+                &mut lines,
+                "Seq scan",
+                sanitize_for_display(seqscan),
+                theme.style(if seqscan == "off" {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
+        if let Some(workers) = &model.session_parallel_workers {
+            push_detail(
+                &mut lines,
+                "Parallel workers",
+                sanitize_for_display(workers),
+                theme.style(if workers == "0" {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
         if matches!(
             model.transaction,
             crate::query::result::TransactionState::Open

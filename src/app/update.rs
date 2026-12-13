@@ -77,6 +77,9 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_application_name = None;
     model.session_role = None;
     model.session_work_mem = None;
+    model.session_jit = None;
+    model.session_enable_seqscan = None;
+    model.session_parallel_workers = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1866,6 +1869,35 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::PlannerGucUpdated {
+            generation,
+            kind,
+            result,
+        } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    match kind {
+                        crate::connection::SessionPlannerGuc::Jit => {
+                            model.session_jit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableSeqscan => {
+                            model.session_enable_seqscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelWorkers => {
+                            model.session_parallel_workers = Some(confirmed);
+                        }
+                    }
+                    model.buffer_notice =
+                        Some(format!("Session {} set to {clean}.", kind.guc_name()));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
         Message::TransactionControlFinished {
             generation,
             operation,
@@ -3264,6 +3296,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetApplicationName => begin_set_application_name(model),
         Action::SetSessionRole => begin_set_session_role(model),
         Action::SetWorkMem => begin_set_work_mem(model),
+        Action::SetSessionJit => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::Jit)
+        }
+        Action::SetEnableSeqscan => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableSeqscan)
+        }
+        Action::SetParallelWorkers => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
+        }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -8277,6 +8318,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         | crate::app::model::NamePurpose::SetApplicationName
                         | crate::app::model::NamePurpose::SetSessionRole
                         | crate::app::model::NamePurpose::SetWorkMem
+                        | crate::app::model::NamePurpose::SetPlannerGuc(_)
                 )
             {
                 return Vec::new();
@@ -8415,6 +8457,25 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }],
                         Err(message) => {
                             model.buffer_notice = Some(format!("Invalid work_mem: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetPlannerGuc(kind) => {
+                    if let Some(reason) =
+                        session_setting_guard(model, &format!("session {}", kind.guc_name()), false)
+                    {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match kind.parse_input(&name) {
+                        Ok(value) => vec![Effect::SetPlannerGuc {
+                            generation: model.connection_generation,
+                            kind,
+                            value,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(message);
                             Vec::new()
                         }
                     }
@@ -12125,6 +12186,9 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_application_name = None;
     model.session_role = None;
     model.session_work_mem = None;
+    model.session_jit = None;
+    model.session_enable_seqscan = None;
+    model.session_parallel_workers = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -12515,6 +12579,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetWorkMem,
             "Set or reset live PostgreSQL session work_mem",
+        ),
+        (
+            Action::SetSessionJit,
+            "Set or reset live PostgreSQL session jit (on/off)",
+        ),
+        (
+            Action::SetEnableSeqscan,
+            "Set or reset live PostgreSQL session enable_seqscan (on/off)",
+        ),
+        (
+            Action::SetParallelWorkers,
+            "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
         ),
         (
             Action::ToggleReadOnly,
@@ -13696,6 +13772,31 @@ fn begin_set_work_mem(model: &mut Model) -> Vec<Effect> {
     }
     model.name_prompt = Some(crate::app::model::NamePrompt::for_work_mem(
         model.session_work_mem.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_planner_guc(
+    model: &mut Model,
+    kind: crate::connection::SessionPlannerGuc,
+) -> Vec<Effect> {
+    if let Some(reason) =
+        session_setting_guard(model, &format!("session {}", kind.guc_name()), false)
+    {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    let current = match kind {
+        crate::connection::SessionPlannerGuc::Jit => model.session_jit.as_deref(),
+        crate::connection::SessionPlannerGuc::EnableSeqscan => {
+            model.session_enable_seqscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelWorkers => {
+            model.session_parallel_workers.as_deref()
+        }
+    };
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
+        kind, current,
     ));
     Vec::new()
 }

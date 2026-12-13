@@ -1388,3 +1388,53 @@ fn role_and_work_mem_validators_enforce_postgresql_bounds_and_normalization() {
     assert!(parse_work_mem_input("-64MB").is_err());
     assert!(parse_work_mem_input("bad\0mem").is_err());
 }
+
+#[test]
+fn planner_guc_validators_normalize_aliases_and_enforce_bounds() {
+    assert_eq!(SessionPlannerGuc::Jit.parse_input(""), Ok(None));
+    assert_eq!(SessionPlannerGuc::Jit.parse_input(" default "), Ok(None));
+    assert_eq!(SessionPlannerGuc::Jit.parse_input("RESET"), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::Jit.parse_input("true"),
+        Ok(Some("on".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableSeqscan.parse_input("FALSE"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableSeqscan.parse_input("1"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EnableSeqscan
+            .parse_input("maybe")
+            .is_err()
+    );
+    assert!(SessionPlannerGuc::Jit.parse_input("bad\0jit").is_err());
+
+    assert_eq!(SessionPlannerGuc::ParallelWorkers.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::ParallelWorkers.parse_input("0"),
+        Ok(Some("0".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelWorkers.parse_input("64"),
+        Ok(Some("64".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::ParallelWorkers
+            .parse_input("65")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::ParallelWorkers
+            .parse_input("-1")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::ParallelWorkers
+            .parse_input("2\nworkers")
+            .is_err()
+    );
+}

@@ -67,7 +67,7 @@ skips the reveal, and `ui.reduced-motion = true` shows the resting frame.
 
 The top rail keeps your active role, host, database, `[PROD]` / `[STAGING]` environment label, `[READ ONLY]` mode, and `[TX ACTIVE]` / `[TX FAILED]` state visible at a glance. Open **Connection and auth details** from the command palette to inspect the exact TLS mode (`require` vs `verify-full`) and cipher reported by PostgreSQL, or run `begin-transaction`, `commit-transaction`, `rollback-transaction`, named savepoint actions (`create-savepoint`, `rollback-to-savepoint`, `release-savepoint`), live session timeouts (`set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`), and autocommit read-only toggles (`toggle-read-only`), live `TimeZone` and
 `application_name` updates (`set-session-timezone`, `set-application-name`),
-live effective `ROLE` and `work_mem` updates (`set-session-role`, `set-work-mem`), plus live isolation
+live effective `ROLE` and `work_mem` updates (`set-session-role`, `set-work-mem`), live planner diagnostic toggles (`set-session-jit`, `set-enable-seqscan`, `set-parallel-workers`), plus live isolation
 level pickers (`set-session-isolation`, `begin-transaction-isolation`, with an
 `[iso: RR]` or `[iso: SER]` header badge when elevated and backend PID/version
 plus isolation status inside **Connection and auth details**) directly from the

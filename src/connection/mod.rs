@@ -9,10 +9,12 @@ pub use passfile::Lookup as PassfileLookup;
 pub use service::ServiceFile;
 pub use target::{
     ConnectionArgs, ConnectionTarget, DEFAULT_PORT, Endpoint, EnvSnapshot, Environment, Host,
-    MAX_APPLICATION_NAME_BYTES, MAX_ENDPOINTS, MAX_ROLE_NAME_BYTES, MAX_SEARCH_PATH_SCHEMAS,
-    MAX_TIMEOUT_DURATION, MAX_TIMEZONE_BYTES, MAX_WORK_MEM_KB, MIN_WORK_MEM_KB, ResolutionNote,
-    SessionTimeoutKind, SslMode, TargetSessionAttrs, format_set_read_only_sql,
-    format_set_search_path_sql, format_timeout_duration, format_timeout_input,
-    parse_connection_string, parse_role_name_input, parse_search_path, parse_timeout_duration,
-    parse_timezone_input, parse_work_mem_input, resolve, validate_application_name_input,
+    MAX_APPLICATION_NAME_BYTES, MAX_ENDPOINTS, MAX_PARALLEL_WORKERS_PER_GATHER,
+    MAX_ROLE_NAME_BYTES, MAX_SEARCH_PATH_SCHEMAS, MAX_TIMEOUT_DURATION, MAX_TIMEZONE_BYTES,
+    MAX_WORK_MEM_KB, MIN_WORK_MEM_KB, ResolutionNote, SessionPlannerGuc, SessionTimeoutKind,
+    SslMode, TargetSessionAttrs, format_set_read_only_sql, format_set_search_path_sql,
+    format_timeout_duration, format_timeout_input, parse_connection_string,
+    parse_parallel_workers_input, parse_pg_bool_guc_input, parse_role_name_input,
+    parse_search_path, parse_timeout_duration, parse_timezone_input, parse_work_mem_input, resolve,
+    validate_application_name_input,
 };

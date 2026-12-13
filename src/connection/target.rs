@@ -825,6 +825,133 @@ pub fn parse_work_mem_input(raw: &str) -> Result<Option<String>, &'static str> {
     Ok(Some(normalized))
 }
 
+/// Interactive cap for PostgreSQL `max_parallel_workers_per_gather`.
+pub const MAX_PARALLEL_WORKERS_PER_GATHER: u32 = 64;
+
+/// PostgreSQL session planner diagnostic GUC configurable at runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPlannerGuc {
+    /// Session `jit` (`on`/`off`).
+    Jit,
+    /// Session `enable_seqscan` (`on`/`off`).
+    EnableSeqscan,
+    /// Session `max_parallel_workers_per_gather` (`0..=64`).
+    ParallelWorkers,
+}
+
+impl SessionPlannerGuc {
+    /// Canonical PostgreSQL GUC identifier.
+    #[must_use]
+    pub const fn guc_name(self) -> &'static str {
+        match self {
+            Self::Jit => "jit",
+            Self::EnableSeqscan => "enable_seqscan",
+            Self::ParallelWorkers => "max_parallel_workers_per_gather",
+        }
+    }
+
+    /// Display label in Connection details and notices.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Jit => "JIT",
+            Self::EnableSeqscan => "enable_seqscan",
+            Self::ParallelWorkers => "max_parallel_workers_per_gather",
+        }
+    }
+
+    /// Prompt field prefix shown inside `NamePrompt`.
+    #[must_use]
+    pub const fn prompt_label(self) -> &'static str {
+        match self {
+            Self::Jit => "JIT: ",
+            Self::EnableSeqscan => "Seq scan: ",
+            Self::ParallelWorkers => "Parallel workers: ",
+        }
+    }
+
+    /// Modal title shown inside `NamePrompt`.
+    #[must_use]
+    pub const fn prompt_title(self) -> &'static str {
+        match self {
+            Self::Jit => "Set session jit",
+            Self::EnableSeqscan => "Set enable_seqscan",
+            Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
+        }
+    }
+
+    /// Parses and validates an interactive user input for this GUC (`Ok(None)` means `RESET`).
+    pub fn parse_input(self, raw: &str) -> Result<Option<String>, String> {
+        match self {
+            Self::Jit | Self::EnableSeqscan => parse_pg_bool_guc_input(raw, self.guc_name()),
+            Self::ParallelWorkers => parse_parallel_workers_input(raw),
+        }
+    }
+}
+
+/// Parses a boolean PostgreSQL GUC input (`on`/`off` aliases, or empty/`default`/`reset` for `RESET`).
+pub fn parse_pg_bool_guc_input(raw: &str, guc_name: &str) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("yes")
+        || trimmed == "1"
+    {
+        return Ok(Some("on".to_owned()));
+    }
+    if trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed == "0"
+    {
+        return Ok(Some("off".to_owned()));
+    }
+    Err(format!(
+        "Invalid {guc_name} value: use on, off, or empty/default to RESET"
+    ))
+}
+
+/// Parses `max_parallel_workers_per_gather` (`0..=64`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(
+            "max_parallel_workers_per_gather must not contain control characters".to_owned(),
+        );
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "Invalid max_parallel_workers_per_gather: use 0..={MAX_PARALLEL_WORKERS_PER_GATHER} or empty/default to RESET"
+        ));
+    }
+    let workers: u32 = trimmed.parse().map_err(|_| {
+        format!(
+            "Invalid max_parallel_workers_per_gather: use 0..={MAX_PARALLEL_WORKERS_PER_GATHER} or empty/default to RESET"
+        )
+    })?;
+    if workers > MAX_PARALLEL_WORKERS_PER_GATHER {
+        return Err(format!(
+            "Invalid max_parallel_workers_per_gather: use 0..={MAX_PARALLEL_WORKERS_PER_GATHER} or empty/default to RESET"
+        ));
+    }
+    Ok(Some(workers.to_string()))
+}
+
 impl ConnectionTarget {
     /// The same target with a password the user has just supplied.
     #[must_use]

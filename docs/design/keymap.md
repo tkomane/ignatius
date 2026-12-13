@@ -819,10 +819,13 @@ in `Autocommit` via Command Palette pickers with `SHOW` read-back, surfacing an
 `TimeZone` and `application_name` via parameterized `pg_catalog.set_config(...)`
 / `RESET` with `SHOW` read-back whenever not busy or in a failed transaction.
 `set-session-role` switches or resets effective session `ROLE` (`SET ROLE` /
-`RESET ROLE` with `SELECT current_user::text` read-back) and `set-work-mem`
-updates or resets session `work_mem` (`64kB..16GB`, normalized across `kB`/`MB`/`GB`)
-under `user_sql_gate`, surfacing conditional `Effective role` and `work_mem` rows
-in **Connection details**.
+`RESET ROLE` with `SELECT current_user::text` read-back), `set-work-mem`
+updates or resets session `work_mem` (`64kB..16GB`, normalized across `kB`/`MB`/`GB`),
+and `set-session-jit`, `set-enable-seqscan`, and `set-parallel-workers` update
+or reset live PostgreSQL session `jit` (`on`/`off`), `enable_seqscan`
+(`on`/`off`), and `max_parallel_workers_per_gather` (`0..=64`) under
+`user_sql_gate`, surfacing conditional `Effective role`, `work_mem`, `JIT`,
+`Seq scan`, and `Parallel workers` rows in **Connection details**.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -1034,7 +1037,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `insert-result-column-name`, `insert-visible-column-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
 `copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
-`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
+`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-parallel-workers`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, `filter-column-not-null`, `clear-result-filter`, `object-select-preview`, `object-count-rows`,
 `object-insert-template`, `object-update-template`, `object-delete-template`,

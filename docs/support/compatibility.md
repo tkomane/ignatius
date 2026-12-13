@@ -238,6 +238,13 @@ current_user::text` read-back) and `set-work-mem` (`64kB..=16GB` normalized
 across `kB`/`MB`/`GB` or empty/`default`/`reset` to `RESET work_mem` with
 `SHOW work_mem` read-back) operate under the same `user_sql_gate` guard and
 surface conditional `Effective role` and `work_mem` rows in **Connection details**.
+`set-session-jit`, `set-enable-seqscan`, and `set-parallel-workers` validate
+boolean aliases (`on`/`off`/`true`/`false`/`1`/`0`) or integer worker counts
+(`0..=64` via `MAX_PARALLEL_WORKERS_PER_GATHER`, plus empty/`default`/`reset`
+to `RESET`), execute parameterized `pg_catalog.set_config` with `SHOW`
+read-back under `user_sql_gate`, and surface `JIT`, `Seq scan`, and `Parallel
+workers` rows in **Connection details** (highlighted with `Token::Warning` when
+`off` or `0`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
