@@ -734,12 +734,15 @@ queries, `format-statement` formats the active statement offline,
 confirmation review (`[clipboard] osc52 = true`).
 
 When Results has focus, `Ctrl+K g` opens the same searchable palette over the
-current retained result. It lists local sorting, visible-column selection,
-bounded width controls, type-label visibility, live column quick-stats
-visibility (`toggle-column-stats`), frozen-first-column layout, and reset.
-Choosing a column opens a second searchable palette; duplicate labels
-remain separate because each entry carries its source position. These actions
-never rerun SQL.
+current retained result. It lists direct result column/row jumps
+(`jump-to-column`, `jump-to-row`), local sorting (`sort-result-column`),
+visible-column selection, bounded width controls, type-label visibility, live
+column quick-stats visibility (`toggle-column-stats`), frozen-first-column
+layout (`toggle-freeze-column`), and reset (`reset-result-view`).
+Choosing **Choose visible columns** or **Jump to result column** opens a second
+searchable palette; duplicate labels remain separate because each entry carries
+its source position, and jumping to a hidden column makes it visible again.
+These actions never rerun SQL.
 
 From the Command Palette (or configurable `[keys]` bindings), operators can also
 generate query-ready SQL or copy a row as JSON from the focused Results grid
@@ -986,7 +989,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `statement-outline`,
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql`,
-`toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
+`toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
+`toggle-freeze-column`, `reset-result-view`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
 `copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,

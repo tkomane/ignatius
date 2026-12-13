@@ -506,6 +506,11 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ReloadObjects,
         Action::Complete,
         Action::OpenResultControls,
+        Action::JumpToResultColumn,
+        Action::JumpToResultRow,
+        Action::SortResultColumn,
+        Action::ToggleFreezeFirstColumn,
+        Action::ResetResultView,
         Action::ToggleColumnStats,
         Action::ToggleExpandedRow,
         Action::ToggleInspector,
@@ -781,12 +786,21 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::OpenResultControls
         | Action::NarrowColumn
         | Action::WidenColumn
-        | Action::ToggleColumnStats => {
+        | Action::ToggleColumnStats
+        | Action::JumpToResultColumn
+        | Action::SortResultColumn
+        | Action::ToggleFreezeFirstColumn
+        | Action::ResetResultView => {
             ctx.focus == Focus::Results
                 && !model.plan.is_visible()
                 && model
                     .visible_result()
                     .is_some_and(|set| set.is_available() && !set.columns.is_empty())
+        }
+        Action::JumpToResultRow => {
+            ctx.focus == Focus::Results
+                && !model.plan.is_visible()
+                && !model.displayed_rows().is_empty()
         }
         Action::SaveQuery => ctx.editor_has_text,
         Action::ExportRows => {
@@ -1025,11 +1039,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             .map(str::to_owned)
             .unwrap_or_else(|| "the object tree must not already be loading".to_owned()),
         Action::Complete => "focus the editor".to_owned(),
-        Action::OpenResultControls | Action::ToggleColumnStats => {
+        Action::OpenResultControls
+        | Action::ToggleColumnStats
+        | Action::JumpToResultColumn
+        | Action::SortResultColumn
+        | Action::ToggleFreezeFirstColumn
+        | Action::ResetResultView => {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
             } else {
                 "a retained result with columns".to_owned()
+            }
+        }
+        Action::JumpToResultRow => {
+            if ctx.focus != Focus::Results {
+                "focus the Results pane".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "a retained result with visible rows".to_owned()
             }
         }
         Action::NarrowColumn | Action::WidenColumn => {
@@ -1426,6 +1456,11 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyStatementSql
         | Action::SqlRunbook => "Editor",
         Action::OpenResultControls
+        | Action::JumpToResultColumn
+        | Action::JumpToResultRow
+        | Action::SortResultColumn
+        | Action::ToggleFreezeFirstColumn
+        | Action::ResetResultView
         | Action::ToggleColumnStats
         | Action::NarrowColumn
         | Action::WidenColumn

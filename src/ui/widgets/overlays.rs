@@ -78,6 +78,7 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
             "Name: "
         }
         NamePurpose::JumpToLine => "Line: ",
+        NamePurpose::JumpToResultRow => "Row: ",
         NamePurpose::SetSearchPath => "Schemas: ",
         NamePurpose::SetSessionTimeout(_) => "Timeout: ",
         NamePurpose::SetSessionTimezone => "Time zone: ",
@@ -158,6 +159,7 @@ pub(crate) fn render_name_prompt(
         NamePurpose::SaveQuery { .. } | NamePurpose::ExportRows => ("Save", "Save"),
         NamePurpose::RenameBuffer => ("Rename buffer", "Apply"),
         NamePurpose::JumpToLine => ("Jump to line", "Jump"),
+        NamePurpose::JumpToResultRow => ("Jump to result row", "Jump"),
         NamePurpose::SetSearchPath => ("Set search_path", "Apply"),
         NamePurpose::SetSessionTimeout(kind) => match kind {
             crate::connection::SessionTimeoutKind::Statement => ("Set statement_timeout", "Apply"),
