@@ -39,9 +39,14 @@ enum ColumnFilterOp {
     Contains(String),
     Equals(String),
     NotEquals(String),
+    StartsWith(String),
+    EndsWith(String),
     IsNull,
     IsNotNull,
+    IsEmpty,
+    IsNotEmpty,
     Numeric { cmp: NumericCmp, value: f64 },
+    NumericRange { min: f64, max: f64 },
 }
 
 impl ColumnFilterOp {
@@ -56,13 +61,30 @@ impl ColumnFilterOp {
                 Cell::Text(raw) => raw.to_lowercase() != *needle,
                 Cell::Null => true,
             },
+            Self::StartsWith(prefix) => match cell {
+                Cell::Text(raw) => raw.to_lowercase().starts_with(prefix),
+                Cell::Null => false,
+            },
+            Self::EndsWith(suffix) => match cell {
+                Cell::Text(raw) => raw.to_lowercase().ends_with(suffix),
+                Cell::Null => false,
+            },
             Self::IsNull => matches!(cell, Cell::Null),
             Self::IsNotNull => !matches!(cell, Cell::Null),
+            Self::IsEmpty => matches!(cell, Cell::Text(raw) if raw.is_empty()),
+            Self::IsNotEmpty => matches!(cell, Cell::Text(raw) if !raw.is_empty()),
             Self::Numeric { cmp, value } => match cell {
                 Cell::Text(raw) => raw
                     .trim()
                     .parse::<f64>()
                     .is_ok_and(|parsed| parsed.is_finite() && cmp.matches(parsed, *value)),
+                Cell::Null => false,
+            },
+            Self::NumericRange { min, max } => match cell {
+                Cell::Text(raw) => raw
+                    .trim()
+                    .parse::<f64>()
+                    .is_ok_and(|parsed| parsed.is_finite() && (*min..=*max).contains(&parsed)),
                 Cell::Null => false,
             },
         }
@@ -230,6 +252,59 @@ pub fn build_cell_filter_expression(column: &str, cell: &Cell) -> String {
     }
 }
 
+/// Builds a structured exclusion expression for the selected cell (`col:!=val`
+/// or `col:!null`).
+#[must_use]
+pub fn build_cell_exclude_expression(column: &str, cell: &Cell) -> String {
+    let col_part = format_filter_atom(column, true);
+    match cell {
+        Cell::Null => format!("{col_part}:!null"),
+        Cell::Text(raw) => {
+            let val_part = format_filter_atom(raw, false);
+            format!("{col_part}:!={val_part}")
+        }
+    }
+}
+
+/// Builds a `col:null` or `col:!null` filter expression for a column.
+#[must_use]
+pub fn build_column_null_expression(column: &str, is_null: bool) -> String {
+    let col_part = format_filter_atom(column, true);
+    if is_null {
+        format!("{col_part}:null")
+    } else {
+        format!("{col_part}:!null")
+    }
+}
+
+/// Appends `term` to `existing` idempotently within [`MAX_FILTER_TERMS`] and
+/// [`MAX_FILTER_LEN`].
+pub fn append_filter_term(existing: &str, term: &str) -> Result<String, &'static str> {
+    let trimmed_existing = existing.trim();
+    let trimmed_term = term.trim();
+    if trimmed_term.is_empty() {
+        return Ok(trimmed_existing.to_owned());
+    }
+    if trimmed_existing.is_empty() {
+        if trimmed_term.len() > MAX_FILTER_LEN {
+            return Err("filter exceeds 1024-byte limit");
+        }
+        return Ok(trimmed_term.to_owned());
+    }
+    let existing_tokens = tokenize_filter(trimmed_existing);
+    if existing_tokens.iter().any(|tok| tok.raw == trimmed_term) {
+        return Ok(trimmed_existing.to_owned());
+    }
+    if existing_tokens.len() >= MAX_FILTER_TERMS {
+        return Err("filter already has the maximum 16 terms");
+    }
+    let combined = format!("{trimmed_existing} {trimmed_term}");
+    if combined.len() > MAX_FILTER_LEN {
+        return Err("filter exceeds 1024-byte limit");
+    }
+    Ok(combined)
+}
+
 fn format_filter_atom(value: &str, is_column: bool) -> String {
     let needs_quotes = value.is_empty()
         || value
@@ -347,14 +422,29 @@ fn split_column_token(raw: &str) -> Option<(String, &str, bool)> {
     Some((lhs.to_owned(), rhs, false))
 }
 
+fn parse_numeric_range(rhs: &str) -> Option<(f64, f64)> {
+    let (left, right) = rhs.split_once("..")?;
+    let min = left.trim().parse::<f64>().ok()?;
+    let max = right.trim().parse::<f64>().ok()?;
+    (min.is_finite() && max.is_finite() && min <= max).then_some((min, max))
+}
+
 fn has_explicit_column_operator(rhs: &str) -> bool {
     if rhs.starts_with('=')
         || rhs.starts_with("!=")
+        || rhs.strip_prefix('^').is_some_and(|rest| !rest.is_empty())
+        || rhs.strip_prefix('$').is_some_and(|rest| !rest.is_empty())
         || rhs.eq_ignore_ascii_case("null")
         || rhs.eq_ignore_ascii_case("is:null")
         || rhs.eq_ignore_ascii_case("!null")
         || rhs.eq_ignore_ascii_case("notnull")
         || rhs.eq_ignore_ascii_case("is:notnull")
+        || rhs.eq_ignore_ascii_case("empty")
+        || rhs.eq_ignore_ascii_case("is:empty")
+        || rhs.eq_ignore_ascii_case("!empty")
+        || rhs.eq_ignore_ascii_case("notempty")
+        || rhs.eq_ignore_ascii_case("is:notempty")
+        || parse_numeric_range(rhs).is_some()
     {
         return true;
     }
@@ -378,11 +468,33 @@ fn parse_column_op(rhs: &str) -> ColumnFilterOp {
     {
         return ColumnFilterOp::IsNotNull;
     }
+    if rhs.eq_ignore_ascii_case("empty") || rhs.eq_ignore_ascii_case("is:empty") {
+        return ColumnFilterOp::IsEmpty;
+    }
+    if rhs.eq_ignore_ascii_case("!empty")
+        || rhs.eq_ignore_ascii_case("notempty")
+        || rhs.eq_ignore_ascii_case("is:notempty")
+    {
+        return ColumnFilterOp::IsNotEmpty;
+    }
     if let Some(val) = rhs.strip_prefix("!=") {
         return ColumnFilterOp::NotEquals(unquote_value(val).to_lowercase());
     }
     if let Some(val) = rhs.strip_prefix('=') {
         return ColumnFilterOp::Equals(unquote_value(val).to_lowercase());
+    }
+    if let Some(prefix) = rhs.strip_prefix('^')
+        && !prefix.is_empty()
+    {
+        return ColumnFilterOp::StartsWith(unquote_value(prefix).to_lowercase());
+    }
+    if let Some(suffix) = rhs.strip_prefix('$')
+        && !suffix.is_empty()
+    {
+        return ColumnFilterOp::EndsWith(unquote_value(suffix).to_lowercase());
+    }
+    if let Some((min, max)) = parse_numeric_range(rhs) {
+        return ColumnFilterOp::NumericRange { min, max };
     }
     for (prefix, cmp) in [
         (">=", NumericCmp::Ge),

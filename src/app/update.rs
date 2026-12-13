@@ -3036,6 +3036,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertValuesCte => insert_values_cte(model),
         Action::FilterBySelectedCell => filter_by_selected_cell(model),
+        Action::ExcludeBySelectedCell => exclude_by_selected_cell(model),
+        Action::FilterColumnNull => filter_selected_column_null(model, true),
+        Action::FilterColumnNotNull => filter_selected_column_null(model, false),
+        Action::ClearResultFilter => clear_result_filter(model),
         Action::InsertCellWhereClause => insert_cell_where_clause(model),
         Action::InsertColumnInList => insert_column_in_list(model),
         Action::ObjectSelectPreview => {
@@ -8920,6 +8924,118 @@ fn filter_by_selected_cell(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+fn apply_composed_result_filter(model: &mut Model, term: &str) {
+    match crate::app::result_filter::append_filter_term(&model.result_filter, term) {
+        Ok(next) => {
+            model.result_filter = next;
+            model.result_filtering = false;
+            model.selected_row = 0;
+            model.buffer_notice = Some(format!(
+                "Updated Results filter with {}.",
+                crate::query::value::sanitize_for_display(term)
+            ));
+        }
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Could not append filter: {reason}."));
+        }
+    }
+}
+
+fn exclude_by_selected_cell(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on a retained cell to exclude by cell.".to_owned());
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice = Some("Select a retained result cell to exclude by cell.".to_owned());
+        return Vec::new();
+    };
+    let expr = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let col_name = set.columns.get(model.selected_column)?;
+        let cell = set.rows.get(source_row)?.get(model.selected_column)?;
+        Some(crate::app::result_filter::build_cell_exclude_expression(
+            col_name, cell,
+        ))
+    });
+    let Some(expr) = expr else {
+        model.buffer_notice = Some("Select a retained result cell to exclude by cell.".to_owned());
+        return Vec::new();
+    };
+    apply_composed_result_filter(model, &expr);
+    Vec::new()
+}
+
+fn filter_selected_column_null(model: &mut Model, is_null: bool) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(
+            "Focus Results on a retained column to filter NULL or NOT NULL values.".to_owned(),
+        );
+        return Vec::new();
+    }
+    let expr = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let col_name = set.columns.get(model.selected_column)?;
+        Some(crate::app::result_filter::build_column_null_expression(
+            col_name, is_null,
+        ))
+    });
+    let Some(expr) = expr else {
+        model.buffer_notice =
+            Some("Select a visible column to filter NULL or NOT NULL values.".to_owned());
+        return Vec::new();
+    };
+    apply_composed_result_filter(model, &expr);
+    Vec::new()
+}
+
+fn clear_result_filter(model: &mut Model) -> Vec<Effect> {
+    if model.plan.is_visible() {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results || model.phase.is_busy() {
+        model.buffer_notice = Some("Focus Results to clear the active filter.".to_owned());
+        return Vec::new();
+    }
+    if model.result_filter.is_empty() {
+        model.buffer_notice = Some("No Results filter is active.".to_owned());
+        return Vec::new();
+    }
+    let selected_source_row = model.selected_source_row();
+    model.result_filter.clear();
+    model.result_filtering = false;
+    restore_selected_source_row(model, selected_source_row);
+    model.buffer_notice = Some("Cleared Results filter.".to_owned());
+    Vec::new()
+}
+
 /// Inserts a query-ready `WHERE` clause for the selected retained cell into the
 /// active SQL editor as a single undoable edit without executing any SQL.
 fn insert_cell_where_clause(model: &mut Model) -> Vec<Effect> {
@@ -12185,6 +12301,19 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             Action::FilterBySelectedCell,
             "Filter Results by the selected retained cell value",
         ),
+        (
+            Action::ExcludeBySelectedCell,
+            "Exclude selected cell value from Results",
+        ),
+        (
+            Action::FilterColumnNull,
+            "Filter Results where selected column is NULL",
+        ),
+        (
+            Action::FilterColumnNotNull,
+            "Filter Results where selected column is NOT NULL",
+        ),
+        (Action::ClearResultFilter, "Clear active Results filter"),
         (
             Action::ObjectSelectPreview,
             "Insert SELECT ... LIMIT 100 preview SQL for the selected object",

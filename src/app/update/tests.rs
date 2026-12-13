@@ -21780,3 +21780,83 @@ fn session_role_and_work_mem_prompts_emit_effects_reset_and_reject_stale_generat
     assert_eq!(model.editor.text(), "SELECT current_user;");
     assert_eq!(model.editor.revision(), rev);
 }
+
+#[test]
+fn composable_cell_exclude_column_null_and_clear_filter_preserve_source_row() {
+    let mut model = with_grid(
+        &["id", "status", "note"],
+        &[
+            &[
+                Cell::Text("1".into()),
+                Cell::Text("failed".into()),
+                Cell::Null,
+            ],
+            &[Cell::Text("2".into()), Cell::Text("ok".into()), Cell::Null],
+            &[
+                Cell::Text("3".into()),
+                Cell::Text("ok".into()),
+                Cell::Text("kept".into()),
+            ],
+            &[
+                Cell::Text("4".into()),
+                Cell::Text("queued".into()),
+                Cell::Text("waiting".into()),
+            ],
+        ],
+    );
+    let rev = model.editor.revision();
+    let original_sql = model.editor.text().to_owned();
+
+    // 1. Exclude row 0's status="failed", leaving rows [1, 2, 3].
+    model.selected_row = 0;
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::ExcludeBySelectedCell)).is_empty());
+    assert_eq!(model.result_filter, "status:!=failed");
+    assert_eq!(model.displayed_rows(), vec![1, 2, 3]);
+
+    // Idempotent re-application leaves filter unchanged.
+    model.result_filter = "status:!=failed".into();
+    assert!(update(&mut model, Message::Action(Action::FilterColumnNotNull)).is_empty()); // selected_column is still 1 ("status")
+    assert_eq!(model.result_filter, "status:!=failed status:!null");
+
+    // 2. Stack FilterColumnNotNull on column 2 ("note") -> rows [2, 3].
+    model.selected_column = 2;
+    assert!(update(&mut model, Message::Action(Action::FilterColumnNotNull)).is_empty());
+    assert_eq!(
+        model.result_filter,
+        "status:!=failed status:!null note:!null"
+    );
+    assert_eq!(model.displayed_rows(), vec![2, 3]);
+
+    // 3. Select row 1 ("4", waiting -> source row 3), clear filter -> stays on source row 3 (display row 3).
+    model.selected_row = 1;
+    assert_eq!(model.selected_source_row(), Some(3));
+    assert!(update(&mut model, Message::Action(Action::ClearResultFilter)).is_empty());
+    assert!(model.result_filter.is_empty());
+    assert_eq!(model.displayed_rows(), vec![0, 1, 2, 3]);
+    assert_eq!(model.selected_source_row(), Some(3));
+    assert_eq!(model.selected_row, 3);
+
+    // 4. FilterColumnNull on column 2 selects rows [0, 1].
+    assert!(update(&mut model, Message::Action(Action::FilterColumnNull)).is_empty());
+    assert_eq!(model.result_filter, "note:null");
+    assert_eq!(model.displayed_rows(), vec![0, 1]);
+
+    // 5. At 16 terms, appending a 17th leaves existing filter untouched with a notice.
+    let full = (0..crate::app::result_filter::MAX_FILTER_TERMS)
+        .map(|i| format!("c{i}:1"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    model.result_filter = full.clone();
+    assert!(update(&mut model, Message::Action(Action::FilterColumnNull)).is_empty());
+    assert_eq!(model.result_filter, full);
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Could not append filter"))
+    );
+
+    assert_eq!(model.editor.text(), original_sql);
+    assert_eq!(model.editor.revision(), rev);
+}

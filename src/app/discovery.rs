@@ -460,6 +460,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyColumnValues,
         Action::InsertValuesCte,
         Action::FilterBySelectedCell,
+        Action::ExcludeBySelectedCell,
+        Action::FilterColumnNull,
+        Action::FilterColumnNotNull,
+        Action::ClearResultFilter,
         Action::InsertCellWhereClause,
         Action::InsertColumnInList,
         Action::GenerateCellUpdate,
@@ -627,8 +631,29 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::ExplainPlan => plan_action_is_available(model, false),
         Action::AnalyzePlan => plan_action_is_available(model, true),
-        Action::CopyValue | Action::InsertCellWhereClause | Action::FilterBySelectedCell => {
-            copy_action_is_available(model)
+        Action::CopyValue
+        | Action::InsertCellWhereClause
+        | Action::FilterBySelectedCell
+        | Action::ExcludeBySelectedCell => copy_action_is_available(model),
+        Action::FilterColumnNull | Action::FilterColumnNotNull => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && model
+                    .visible_result()
+                    .filter(|set| set.is_available())
+                    .is_some_and(|set| {
+                        model
+                            .result_grid
+                            .visible_columns(set.columns.len())
+                            .contains(&model.selected_column)
+                    })
+        }
+        Action::ClearResultFilter => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && !model.result_filter.is_empty()
         }
         Action::InsertColumnInList | Action::CopyColumnValues => {
             model.focus == Focus::Results
@@ -1091,7 +1116,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a retained result column to resize".to_owned()
             }
         }
-        Action::CopyValue | Action::InsertCellWhereClause | Action::FilterBySelectedCell => {
+        Action::CopyValue
+        | Action::InsertCellWhereClause
+        | Action::FilterBySelectedCell
+        | Action::ExcludeBySelectedCell => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained cell".to_owned()
             } else if model.phase.is_busy() {
@@ -1100,6 +1128,28 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "close the query plan first".to_owned()
             } else {
                 "a selected retained result cell".to_owned()
+            }
+        }
+        Action::FilterColumnNull | Action::FilterColumnNotNull => {
+            if ctx.focus != Focus::Results {
+                "focus Results on a retained column".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "a retained result with visible columns".to_owned()
+            }
+        }
+        Action::ClearResultFilter => {
+            if ctx.focus != Focus::Results {
+                "focus Results to clear an active filter".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "an active Results filter".to_owned()
             }
         }
         Action::InsertColumnInList | Action::CopyColumnValues => {
@@ -1521,6 +1571,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyColumnValues
         | Action::InsertValuesCte
         | Action::FilterBySelectedCell
+        | Action::ExcludeBySelectedCell
+        | Action::FilterColumnNull
+        | Action::FilterColumnNotNull
+        | Action::ClearResultFilter
         | Action::InsertCellWhereClause
         | Action::InsertColumnInList
         | Action::GenerateCellUpdate

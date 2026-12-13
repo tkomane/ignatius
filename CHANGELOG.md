@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Composable structured Results filter operators (`col:^prefix`,
+  `col:$suffix`, `col:empty`, `col:!empty`, `col:min..max`) and zero-SQL
+  actions (`exclude-by-cell`, `filter-column-null`, `filter-column-not-null`,
+  and `clear-result-filter`) in `src/app/result_filter.rs` and
+  `src/app/update.rs`, stacking terms idempotently within `MAX_FILTER_TERMS =
+  16` and `1024` bytes and preserving the selected source row on filter clear
+  (`089`).
 - New: Live session `ROLE` and `work_mem` controls (`set-session-role` and
   `set-work-mem`) via `NamePrompt`, executing `SET ROLE` / `RESET ROLE` with
   `SELECT current_user::text` read-back and parameterized

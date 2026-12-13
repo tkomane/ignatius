@@ -130,3 +130,74 @@ fn bang_prefix_windows_paths_and_unknown_null_column_behave_accurately() {
     let parsed = ParsedResultFilter::parse("missing_col:null", &set.columns);
     assert_eq!(parsed.unknown_columns, vec!["missing_col"]);
 }
+
+#[test]
+fn prefix_suffix_empty_and_numeric_range_operators_filter_accurately() {
+    let mut set = ResultSet::new(vec!["email".into(), "note".into(), "delta".into()], 20);
+    set.push(vec![
+        Cell::Text("Ada@example.com".into()),
+        Cell::Text("".into()),
+        Cell::Text("-5.5".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("Grace@corp.org".into()),
+        Cell::Text("urgent item".into()),
+        Cell::Text("12".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("linus@example.com".into()),
+        Cell::Null,
+        Cell::Text("100".into()),
+    ]);
+
+    assert_eq!(filter_rows(&set, "email:^ada"), vec![0]);
+    assert_eq!(filter_rows(&set, "email:$example.com"), vec![0, 2]);
+    assert_eq!(filter_rows(&set, "note:empty"), vec![0]);
+    assert_eq!(filter_rows(&set, "note:!empty"), vec![1]);
+    assert_eq!(filter_rows(&set, "delta:-10..20"), vec![0, 1]);
+    assert_eq!(filter_rows(&set, "delta:12..12"), vec![1]);
+
+    // Unknown column with new operators reports unknown_columns with zero matches.
+    let unknown = ParsedResultFilter::parse("nope:^ada nope:empty nope:1..5", &set.columns);
+    assert_eq!(unknown.unknown_columns, vec!["nope"]);
+    assert!(filter_rows(&set, "nope:1..5").is_empty());
+
+    // Reversed range never matches anything as NumericRange.
+    assert!(filter_rows(&set, "delta:20..10").is_empty());
+}
+
+#[test]
+fn cell_exclude_column_null_and_append_filter_term_compose_cleanly() {
+    assert_eq!(
+        build_cell_exclude_expression("status", &Cell::Text("failed".into())),
+        "status:!=failed"
+    );
+    assert_eq!(
+        build_cell_exclude_expression("deleted_at", &Cell::Null),
+        "deleted_at:!null"
+    );
+    assert_eq!(build_column_null_expression("note", true), "note:null");
+    assert_eq!(build_column_null_expression("note", false), "note:!null");
+
+    let first = append_filter_term("", "status:!=failed").unwrap();
+    assert_eq!(first, "status:!=failed");
+    // Idempotent duplicate term does not grow filter.
+    assert_eq!(
+        append_filter_term(&first, "status:!=failed").unwrap(),
+        "status:!=failed"
+    );
+    let second = append_filter_term(&first, "note:!null").unwrap();
+    assert_eq!(second, "status:!=failed note:!null");
+
+    // 16-term limit rejects a 17th distinct term cleanly.
+    let full = (0..MAX_FILTER_TERMS)
+        .map(|i| format!("c{i}:1"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(append_filter_term(&full, "extra:2").is_err());
+
+    // Byte limit rejects oversized term cleanly.
+    let huge = "x".repeat(MAX_FILTER_LEN + 1);
+    assert!(append_filter_term("", &huge).is_err());
+    assert!(append_filter_term("a", &"y".repeat(MAX_FILTER_LEN)).is_err());
+}

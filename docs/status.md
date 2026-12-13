@@ -4,6 +4,36 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Composable result filters, cell exclude, and column NULL filters (`089`, M43) - 13 December 2026
+
+- Extended `ColumnFilterOp` (`StartsWith`, `EndsWith`, `IsEmpty`,
+  `IsNotEmpty`, `NumericRange`) and added `build_cell_exclude_expression`,
+  `build_column_null_expression`, and `append_filter_term` in
+  `src/app/result_filter.rs` (+ sidecar `src/app/result_filter/tests.rs`),
+  distinguishing empty strings from SQL `NULL`, reporting unknown columns with
+  explicit operators, and stacking filter terms idempotently within
+  `MAX_FILTER_TERMS = 16` and `MAX_FILTER_LEN = 1024`.
+- Wired `Action::{ExcludeBySelectedCell, FilterColumnNull,
+  FilterColumnNotNull, ClearResultFilter}` (`exclude-by-cell`,
+  `filter-column-null`, `filter-column-not-null`, `clear-result-filter`) across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, preserving selected source row on clear without database
+  or editor mutations.
+- Focused checks: 8 `app::result_filter::tests`, 33 `app::discovery::tests`,
+  `composable_cell_exclude_column_null_and_clear_filter_preserve_source_row`,
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`,
+  26 `documentation_matches_the_build` tests, and 24 `workflow_contract` tests
+  passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,056` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
 ## Live session ROLE and work_mem controls (`088`, M42) - 13 December 2026
 
 - Added `MAX_ROLE_NAME_BYTES = 63`, `MIN_WORK_MEM_KB = 64`,

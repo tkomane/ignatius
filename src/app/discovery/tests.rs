@@ -1089,3 +1089,35 @@ fn buffer_switcher_statement_nav_and_delete_line_discover_in_editor() {
             .contains("16")
     );
 }
+
+#[test]
+fn exclude_cell_column_null_and_clear_filter_actions_discover_in_results() {
+    let mut model = Model::new(100);
+    connected(&mut model);
+    let actions = [
+        Action::ExcludeBySelectedCell,
+        Action::FilterColumnNull,
+        Action::FilterColumnNotNull,
+        Action::ClearResultFilter,
+    ];
+    for action in &actions {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(palette_group(action), "Results");
+        assert!(action_prerequisite(&model, action).is_some());
+    }
+
+    model.focus = Focus::Results;
+    model.last_execution = Some(rows_execution());
+    assert!(action_is_available(&model, &Action::ExcludeBySelectedCell));
+    assert!(action_is_available(&model, &Action::FilterColumnNull));
+    assert!(action_is_available(&model, &Action::FilterColumnNotNull));
+    assert!(!action_is_available(&model, &Action::ClearResultFilter));
+    assert_eq!(
+        action_prerequisite(&model, &Action::ClearResultFilter),
+        Some("an active Results filter".to_owned())
+    );
+
+    model.result_filter = "id:!=1".to_owned();
+    assert!(action_is_available(&model, &Action::ClearResultFilter));
+    assert!(palette_actions(&model).contains(&Action::ClearResultFilter));
+}
