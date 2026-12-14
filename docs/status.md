@@ -4,6 +4,50 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Column <> ALL, Negated WHERE, Table YAML & Column JSON Array (`122`, M76) - 14 December 2026
+
+Implemented `122-results-column-not-any-cell-not-equal-table-yaml-and-column-json-array`
+(`M76`) on
+`feat/m76-results-column-not-any-cell-not-equal-table-yaml-and-column-json-array`:
+
+- Implemented `build_column_not_any_clause`, `build_not_where_clause`,
+  `build_table_yaml`, and `build_column_json_array` in
+  `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), sharing
+  `build_cell_where_clause` and `build_column_array_predicate` helpers and
+  enforcing identifier quoting, empty/NUL refusal, SQL literal escaping, YAML
+  1.2 quoting, JSON `null` preservation in row order, `DEFAULT_IN_LIST_MAX_VALUES`
+  / `MAX_TABLE_COPY_ROWS` caps, and `MAX_COPY_SQL_BYTES`.
+- Wired `Action::{InsertColumnNotAnyClause, InsertCellNotEqualClause,
+  CopyTableAsYaml, CopyColumnJsonArray}` (`insert-column-not-any-clause`,
+  `insert-cell-not-equal-clause`, `copy-table-yaml`, `copy-column-json-array`),
+  `CopyKind::{TableYaml, ColumnJsonArray}`,
+  `ColumnCollectionSqlKind::NotAnyClause`, and `insert_cell_where_predicate`
+  across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`, and
+  `src/app/update/tests.rs`), drafting SQL into the active editor as a single
+  undoable edit without executing and routing YAML/JSON exports through opt-in
+  OSC 52 confirmation review with stale-selection rejection.
+- Added live PostgreSQL integration test
+  `results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `<> ALL(ARRAY[...])`,
+  negated `WHERE` (`<>` and `IS NOT NULL`), and `jsonb_array_elements_text`
+  round-tripping plus table YAML generation against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::copy_sql::tests` (18),
+  `app::discovery::tests` (39), `ui::keymap::tests` (40), `ui::review::tests`
+  (122), `results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_end_to_end`
+  (1), live PostgreSQL 18.7
+  `results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,168 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Object Rules, Sequences, Dependencies & Column Percentiles SQL (`121`, M75) - 14 December 2026
 
 Implemented `121-object-rules-sequences-dependencies-and-column-percentiles-sql`

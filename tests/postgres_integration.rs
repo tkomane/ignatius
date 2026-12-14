@@ -8999,3 +8999,111 @@ fn object_rules_sequences_dependencies_and_column_percentiles_sql_work_against_l
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
 }
+
+#[test]
+fn results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_column_json_array,
+        build_column_not_any_clause, build_not_where_clause, build_table_yaml,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let source_sql = "SELECT id, label, flag FROM (VALUES \
+         (1, 'alpha', 'true'), \
+         (2, 'O''Reilly', 'a: b'), \
+         (3, 'alpha', 'plain_ok'), \
+         (4, NULL::text, 'done')) AS t(id, label, flag) \
+         ORDER BY id";
+    let seed = fx.block_on(fx.session.execute(source_sql, 100, JobId(10019)));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 4);
+
+    let label_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let not_any_cells: Vec<&Cell> = vec![&set.rows[0][1], &set.rows[1][1], &set.rows[3][1]];
+
+    // 1. Live <> ALL(ARRAY[...]) exclusion query.
+    let (not_any_pred, not_any_count, not_any_trunc) =
+        build_column_not_any_clause("label", &not_any_cells, DEFAULT_IN_LIST_MAX_VALUES)
+            .expect("not-any predicate");
+    assert_eq!(not_any_count, 2);
+    assert!(!not_any_trunc);
+    let exclude_sql = format!(
+        "SELECT id FROM (VALUES (1, 'alpha'), (2, 'O''Reilly'), (5, 'gamma')) AS u(id, label) WHERE {not_any_pred}"
+    );
+    let exclude_res = fx.block_on(fx.session.execute(&exclude_sql, 100, JobId(10020)));
+    assert_eq!(
+        exclude_res.status,
+        ExecutionStatus::Succeeded,
+        "{exclude_res:?}"
+    );
+    let exclude_set = exclude_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(exclude_set.rows, vec![vec![Cell::Text("5".to_owned())]]);
+
+    // 2. Live negated WHERE clause for text and NULL cells.
+    let where_not_oreilly = build_not_where_clause("label", &set.rows[1][1]).expect("not-eq WHERE");
+    let not_eq_sql = format!(
+        "SELECT id FROM (VALUES (1, 'alpha'), (2, 'O''Reilly')) AS u(id, label) {where_not_oreilly}"
+    );
+    let not_eq_res = fx.block_on(fx.session.execute(&not_eq_sql, 100, JobId(10021)));
+    assert_eq!(
+        not_eq_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_eq_res:?}"
+    );
+    assert_eq!(
+        not_eq_res.statements[0].result_set.as_ref().unwrap().rows,
+        vec![vec![Cell::Text("1".to_owned())]]
+    );
+
+    let where_not_null = build_not_where_clause("label", &set.rows[3][1]).expect("IS NOT NULL");
+    let not_null_sql = format!(
+        "SELECT id FROM (VALUES (1, 'alpha'), (4, NULL::text)) AS u(id, label) {where_not_null}"
+    );
+    let not_null_res = fx.block_on(fx.session.execute(&not_null_sql, 100, JobId(10022)));
+    assert_eq!(
+        not_null_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_null_res:?}"
+    );
+    assert_eq!(
+        not_null_res.statements[0].result_set.as_ref().unwrap().rows,
+        vec![vec![Cell::Text("1".to_owned())]]
+    );
+
+    // 3. Live JSON array parsing via jsonb_array_elements_text preserves order and SQL NULL.
+    let (json_array, json_count, json_trunc) =
+        build_column_json_array(&label_cells, MAX_TABLE_COPY_ROWS).expect("column json array");
+    assert_eq!(json_count, 4);
+    assert!(!json_trunc);
+    let escaped_json_literal = json_array.replace('\'', "''");
+    let json_probe_sql = format!(
+        "SELECT elem FROM jsonb_array_elements_text('{escaped_json_literal}'::jsonb) WITH ORDINALITY AS j(elem, ord) ORDER BY ord"
+    );
+    let json_res = fx.block_on(fx.session.execute(&json_probe_sql, 100, JobId(10023)));
+    assert_eq!(json_res.status, ExecutionStatus::Succeeded, "{json_res:?}");
+    let json_set = json_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        json_set.rows,
+        vec![
+            vec![Cell::Text("alpha".to_owned())],
+            vec![Cell::Text("O'Reilly".to_owned())],
+            vec![Cell::Text("alpha".to_owned())],
+            vec![Cell::Null],
+        ]
+    );
+
+    // 4. Table YAML sequence built from live PostgreSQL rows.
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (yaml, yaml_count, yaml_trunc) =
+        build_table_yaml(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("table yaml");
+    assert_eq!(yaml_count, 4);
+    assert!(!yaml_trunc);
+    assert_eq!(
+        yaml,
+        "- id: \"1\"\n  label: alpha\n  flag: \"true\"\n- id: \"2\"\n  label: \"O'Reilly\"\n  flag: \"a: b\"\n- id: \"3\"\n  label: alpha\n  flag: plain_ok\n- id: \"4\"\n  label: null\n  flag: done"
+    );
+}

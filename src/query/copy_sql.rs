@@ -55,27 +55,54 @@ fn escape_sql_literal(raw: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
+fn build_cell_where_clause(
+    column: &str,
+    cell: &Cell,
+    negated: bool,
+) -> Result<String, &'static str> {
+    if negated && column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let quoted_col = quote_identifier(column);
+    let sql = match cell {
+        Cell::Null => {
+            let pred = if negated { "IS NOT NULL" } else { "IS NULL" };
+            format!("WHERE {quoted_col} {pred}")
+        }
+        Cell::Text(raw) => {
+            let literal = escape_sql_literal(raw)?;
+            let op = if negated { "<>" } else { "=" };
+            format!("WHERE {quoted_col} {op} {literal}")
+        }
+    };
+    let limit_err = if negated {
+        "generated negated WHERE clause exceeds the 1 MiB limit"
+    } else {
+        "generated WHERE clause exceeds the 1 MiB limit"
+    };
+    ensure_within_copy_limit(&sql, limit_err)?;
+    Ok(sql)
+}
+
 /// Builds a query-ready `WHERE` clause for one retained result cell.
 ///
 /// Emits `WHERE "col" = 'escaped'` for non-NULL values (including empty
 /// strings as `''`) and `WHERE "col" IS NULL` for SQL NULL. Refuses NUL bytes
 /// and payloads exceeding 1 MiB.
 pub fn build_where_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    if column.contains('\0') {
-        return Err("column name contains a NUL byte");
-    }
-    let quoted_col = quote_identifier(column);
-    let sql = match cell {
-        Cell::Null => format!("WHERE {quoted_col} IS NULL"),
-        Cell::Text(raw) => {
-            let literal = escape_sql_literal(raw)?;
-            format!("WHERE {quoted_col} = {literal}")
-        }
-    };
-    if sql.len() > MAX_COPY_SQL_BYTES {
-        return Err("generated WHERE clause exceeds the 1 MiB limit");
-    }
-    Ok(sql)
+    build_cell_where_clause(column, cell, false)
+}
+
+/// Builds a query-ready negated `WHERE` clause for one retained result cell.
+///
+/// Emits `WHERE "col" <> 'escaped'` for non-NULL values (including empty
+/// strings as `''`) and `WHERE "col" IS NOT NULL` for SQL NULL. Refuses empty
+/// column names, NUL bytes, and payloads exceeding 1 MiB.
+pub fn build_not_where_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_where_clause(column, cell, true)
 }
 
 /// Builds a query-ready `"col" IN ('a', 'b', ...)` list over distinct non-NULL
@@ -1059,12 +1086,12 @@ pub fn build_row_tsv(columns: &[String], row: &[Cell]) -> Result<String, &'stati
     Ok(tsv)
 }
 
-/// Builds a PostgreSQL `"col" = ANY(ARRAY[...])` predicate from visible deduplicated
-/// non-NULL column values capped at `max_values` and [`MAX_COPY_SQL_BYTES`].
-pub fn build_column_any_clause(
+fn build_column_array_predicate(
     column: &str,
     cells: &[&Cell],
     max_values: usize,
+    operator: &str,
+    limit_err: &'static str,
 ) -> Result<(String, usize, bool), &'static str> {
     if column.is_empty() {
         return Err("column name must not be empty");
@@ -1074,9 +1101,42 @@ pub fn build_column_any_clause(
     }
     let (array_sql, count, truncated) = build_column_array_literal(cells, max_values)?;
     let quoted_col = quote_identifier(column);
-    let sql = format!("{quoted_col} = ANY({array_sql})");
-    ensure_within_copy_limit(&sql, "generated = ANY predicate exceeds the 1 MiB limit")?;
+    let sql = format!("{quoted_col} {operator}({array_sql})");
+    ensure_within_copy_limit(&sql, limit_err)?;
     Ok((sql, count, truncated))
+}
+
+/// Builds a PostgreSQL `"col" = ANY(ARRAY[...])` predicate from visible deduplicated
+/// non-NULL column values capped at `max_values` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_any_clause(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    build_column_array_predicate(
+        column,
+        cells,
+        max_values,
+        "= ANY",
+        "generated = ANY predicate exceeds the 1 MiB limit",
+    )
+}
+
+/// Builds a PostgreSQL `"col" <> ALL(ARRAY[...])` predicate from visible
+/// deduplicated non-NULL column values capped at `max_values` and
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_not_any_clause(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    build_column_array_predicate(
+        column,
+        cells,
+        max_values,
+        "<> ALL",
+        "generated <> ALL predicate exceeds the 1 MiB limit",
+    )
 }
 
 /// Builds a SQL `"col" NOT IN (...)` predicate from visible deduplicated non-NULL column
@@ -1190,6 +1250,86 @@ pub fn build_row_yaml(columns: &[String], row: &[Cell]) -> Result<String, &'stat
     let yaml = lines.join("\n");
     ensure_within_copy_limit(&yaml, "row YAML exceeds the 1 MiB limit")?;
     Ok(yaml)
+}
+
+/// Formats visible retained result rows as a bounded YAML 1.2 sequence of mappings.
+pub fn build_table_yaml(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if max_rows == 0 {
+        return Err("YAML export row limit must be at least 1");
+    }
+    if columns.is_empty() {
+        return Err("no columns are available for YAML export");
+    }
+    if rows.is_empty() {
+        return Err("no visible rows are available for YAML export");
+    }
+    let keys = columns
+        .iter()
+        .map(|column| format_yaml_key(column))
+        .collect::<Result<Vec<_>, _>>()?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut yaml = String::new();
+    for (row_index, row) in rows[..included].iter().enumerate() {
+        if row_index > 0 {
+            yaml.push('\n');
+        }
+        for (col_index, key) in keys.iter().enumerate() {
+            if col_index > 0 {
+                yaml.push('\n');
+            }
+            let prefix = if col_index == 0 { "- " } else { "  " };
+            let value = format_yaml_value(row.get(col_index))?;
+            yaml.push_str(prefix);
+            yaml.push_str(key);
+            yaml.push_str(": ");
+            yaml.push_str(&value);
+        }
+        ensure_within_copy_limit(&yaml, "table YAML exceeds the 1 MiB limit")?;
+    }
+    Ok((yaml, included, truncated))
+}
+
+/// Formats visible cells of one selected result column as a compact JSON array,
+/// preserving row order and SQL `NULL` as `null`, bounded by `max_values` and
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_json_array(
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if max_values == 0 {
+        return Err("JSON array value limit must be at least 1");
+    }
+    if cells.is_empty() {
+        return Err("no visible values are available for JSON array export");
+    }
+    let truncated = cells.len() > max_values;
+    let included = cells.len().min(max_values);
+    let mut json = String::from("[");
+    for (index, cell) in cells[..included].iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        match cell {
+            Cell::Null => json.push_str("null"),
+            Cell::Text(raw) => {
+                if raw.contains('\0') {
+                    return Err("cell value contains a NUL byte");
+                }
+                let encoded =
+                    serde_json::to_string(raw).map_err(|_| "failed to format JSON array value")?;
+                json.push_str(&encoded);
+            }
+        }
+        ensure_within_copy_limit(&json, "column JSON array exceeds the 1 MiB limit")?;
+    }
+    json.push(']');
+    ensure_within_copy_limit(&json, "column JSON array exceeds the 1 MiB limit")?;
+    Ok((json, included, truncated))
 }
 
 #[cfg(test)]

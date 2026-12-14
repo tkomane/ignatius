@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid `<> ALL(ARRAY[...])` column exclusion and negated cell
+  `WHERE` (`<>` / `IS NOT NULL`) predicate drafts plus opt-in OSC 52
+  visible-table YAML 1.2 sequence and row-ordered JSON array column copy
+  (`insert-column-not-any-clause`, `insert-cell-not-equal-clause`,
+  `copy-table-yaml`, `copy-column-json-array`) in `src/query/copy_sql.rs`,
+  `src/app/`, `src/ui/keymap.rs`, and `src/ui/review.rs`, preserving NULLs
+  where appropriate, enforcing 1 MiB bounds, and drafting SQL into the active
+  editor as one undoable edit (`122`).
 - New: Object Tree rewrite rules, owned/identity sequences, dependent
   views/relations, and discrete column percentile (`p05`..`p99`) SQL builders
   (`object-table-rules`, `object-table-sequences`, `object-table-dependencies`,

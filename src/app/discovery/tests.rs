@@ -1739,8 +1739,12 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyColumnDistinctValues,
         Action::CopyRowAsTsv,
         Action::InsertColumnAnyClause,
+        Action::InsertColumnNotAnyClause,
         Action::InsertColumnNotInList,
+        Action::InsertCellNotEqualClause,
         Action::CopyTableValuesCte,
+        Action::CopyTableAsYaml,
+        Action::CopyColumnJsonArray,
         Action::CopyRowAsYaml,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1761,8 +1765,12 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyColumnDistinctValues,
         Action::CopyRowAsTsv,
         Action::InsertColumnAnyClause,
+        Action::InsertColumnNotAnyClause,
         Action::InsertColumnNotInList,
+        Action::InsertCellNotEqualClause,
         Action::CopyTableValuesCte,
+        Action::CopyTableAsYaml,
+        Action::CopyColumnJsonArray,
         Action::CopyRowAsYaml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

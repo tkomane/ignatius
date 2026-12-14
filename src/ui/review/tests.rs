@@ -633,6 +633,16 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "Confirm copy query plan as TSV",
             "active query plan TSV table",
         ),
+        (
+            crate::app::model::CopyKind::TableYaml,
+            "Confirm copy table as YAML",
+            "YAML sequence through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnJsonArray,
+            "Confirm copy column as JSON array",
+            "preserving NULL",
+        ),
     ] {
         model.pending_copy_kind = kind;
         let wide = view(&model, Kind::Copy, 80, 24);
