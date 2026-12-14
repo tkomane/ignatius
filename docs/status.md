@@ -4,6 +4,42 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results TSV, row WHERE, JSONB literal, and IN-list copy (`102`, M56) - 14 December 2026
+
+Implemented `102-results-tsv-row-where-jsonb-literal-and-in-list-copy` (`M56`)
+on `feat/m56-results-tsv-row-where-jsonb-literal-and-in-list-copy`:
+
+- Added `format_tsv_field`, `build_table_tsv`, `build_row_where_clause`, and
+  `build_row_jsonb_literal` in `src/query/copy_sql.rs` (+
+  `src/query/copy_sql/tests.rs`).
+- Wired `Action::{CopyTableAsTsv, InsertRowWhereClause, InsertRowJsonbLiteral,
+  CopyColumnInList}` (`copy-table-tsv`, `insert-row-where-clause`,
+  `insert-row-jsonb-literal`, `copy-column-in-list`) and
+  `CopyKind::{TableTsv, ColumnInList}` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (sharing
+  `insert_visible_row_sql`), with discovery, review, and reducer tests.
+- Added live PostgreSQL integration test
+  `results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying TSV tab/newline sanitization,
+  live composite `WHERE` (`= ... AND ... IS NULL`), `::jsonb` round-trip
+  extraction, and deduplicated `IN (...)` predicate execution.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (15), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly` (1), and
+  live PostgreSQL 18.7
+  `results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,105 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Object constraints, triggers, policies, and vacuum SQL (`101`, M55) - 14 December 2026
 
 Implemented `101-object-constraints-triggers-policies-and-vacuum-sql` (`M55`) on

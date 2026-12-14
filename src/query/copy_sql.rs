@@ -613,5 +613,125 @@ pub fn build_order_by_clause(column: &str, ascending: bool) -> Result<String, &'
     Ok(sql)
 }
 
+fn format_tsv_field(raw: &str) -> Result<String, &'static str> {
+    if raw.contains('\0') {
+        return Err("cell value contains a NUL byte");
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            '\n' | '\t' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+/// Builds a bounded tab-separated values (`header\nrow1\n...`) table over retained rows
+/// capped at `max_rows` with embedded tabs, CR, and LF flattened to single spaces.
+pub fn build_table_tsv(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for TSV export",
+        "TSV row limit must be at least 1",
+        "no retained rows are available for TSV export",
+    )?;
+
+    let mut header_fields = Vec::with_capacity(columns.len());
+    for column in columns {
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        header_fields.push(format_tsv_field(column)?);
+    }
+    let header_line = header_fields.join("\t");
+    let mut byte_count = header_line.len();
+    ensure_within_copy_limit(&header_line, "table TSV exceeds the 1 MiB limit")?;
+
+    let mut lines = Vec::with_capacity(rows.len().min(max_rows) + 1);
+    lines.push(header_line);
+
+    let truncated = rows.len() > max_rows;
+    let mut included = 0usize;
+    for row in rows.iter().take(max_rows) {
+        let mut fields = Vec::with_capacity(columns.len());
+        for index in 0..columns.len() {
+            let field = match row.get(index) {
+                Some(Cell::Text(raw)) => format_tsv_field(raw)?,
+                Some(Cell::Null) | None => String::new(),
+            };
+            fields.push(field);
+        }
+        let line = fields.join("\t");
+        byte_count = byte_count.saturating_add(1 + line.len());
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("table TSV exceeds the 1 MiB limit");
+        }
+        lines.push(line);
+        included += 1;
+    }
+
+    Ok((lines.join("\n"), included, truncated))
+}
+
+/// Formats all visible columns of one retained result row as a composite
+/// PostgreSQL `WHERE "col1" = ... AND "col2" IS NULL` clause.
+pub fn build_row_where_clause(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for a row WHERE clause");
+    }
+    let mut predicates = Vec::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        let quoted_col = build_quoted_column_name(column)?;
+        let predicate = match row.get(index) {
+            Some(Cell::Text(raw)) => {
+                let literal = escape_sql_literal(raw)?;
+                format!("{quoted_col} = {literal}")
+            }
+            Some(Cell::Null) | None => format!("{quoted_col} IS NULL"),
+        };
+        predicates.push(predicate);
+    }
+    let sql = format!("WHERE {}", predicates.join("\n  AND "));
+    ensure_within_copy_limit(&sql, "generated row WHERE clause exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
+/// Formats all visible columns of one retained result row as an escaped
+/// PostgreSQL `'{"col":...}'::jsonb` literal.
+pub fn build_row_jsonb_literal(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for a row JSONB literal");
+    }
+    for (index, column) in columns.iter().enumerate() {
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        if let Some(Cell::Text(raw)) = row.get(index)
+            && raw.contains('\0')
+        {
+            return Err("cell value contains a NUL byte");
+        }
+    }
+    let json = build_row_json(columns, row)?;
+    let literal = escape_sql_literal(&json)?;
+    let sql = format!("{literal}::jsonb");
+    ensure_within_copy_limit(&sql, "generated row JSONB literal exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
 #[cfg(test)]
 mod tests;

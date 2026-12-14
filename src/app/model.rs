@@ -3766,8 +3766,12 @@ pub enum CopyKind {
     TableCsv,
     /// Visible retained result rows serialized as a compact JSON array.
     TableJson,
+    /// Visible retained result rows serialized as bounded TSV.
+    TableTsv,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
+    /// Visible distinct non-NULL `"col" IN (...)` predicate for the selected column.
+    ColumnInList,
     /// Plain-text quick-stats summary of the selected result column.
     ColumnStats,
     /// Active SQL statement extracted from the editor buffer.

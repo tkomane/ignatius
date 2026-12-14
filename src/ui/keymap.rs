@@ -193,6 +193,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-statement-sql", Action::CopyStatementSql),
     ("toggle-column-stats", Action::ToggleColumnStats),
     ("insert-where-clause", Action::InsertCellWhereClause),
+    ("insert-row-where-clause", Action::InsertRowWhereClause),
+    ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
     (
         "insert-filter-where-clause",
         Action::InsertFilterWhereClause,
@@ -200,6 +202,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("insert-result-order-by", Action::InsertResultOrderBy),
     ("insert-cell-sql-literal", Action::InsertCellSqlLiteral),
     ("insert-in-list", Action::InsertColumnInList),
+    ("copy-column-in-list", Action::CopyColumnInList),
     ("copy-row-json", Action::CopyRowAsJson),
     ("insert-row-sql", Action::InsertRowSql),
     ("copy-row-csv", Action::CopyRowAsCsv),
@@ -207,6 +210,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-table-markdown", Action::CopyTableAsMarkdown),
     ("copy-table-csv", Action::CopyTableAsCsv),
     ("copy-table-json", Action::CopyTableAsJson),
+    ("copy-table-tsv", Action::CopyTableAsTsv),
     ("copy-column-values", Action::CopyColumnValues),
     ("copy-column-stats", Action::CopyColumnStats),
     ("insert-values-cte", Action::InsertValuesCte),
@@ -1361,6 +1365,12 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellWhereClause) {
         return "Insert WHERE clause for selected cell into SQL editor";
     }
+    if matches!(action, Action::InsertRowWhereClause) {
+        return "Draft a composite WHERE clause for the selected result row";
+    }
+    if matches!(action, Action::InsertRowJsonbLiteral) {
+        return "Draft the selected result row as a PostgreSQL jsonb literal";
+    }
     if matches!(action, Action::InsertFilterWhereClause) {
         return "Draft WHERE clause from active Results filter in SQL editor";
     }
@@ -1372,6 +1382,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::InsertColumnInList) {
         return "Insert IN (...) list for selected column into SQL editor";
+    }
+    if matches!(action, Action::CopyColumnInList) {
+        return "Copy visible distinct non-NULL IN (...) list for the selected column via OSC 52 review";
     }
     if matches!(action, Action::CopyRowAsJson) {
         return "Copy selected result row as JSON";
@@ -1393,6 +1406,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyTableAsJson) {
         return "Copy visible retained result rows as JSON via OSC 52 review";
+    }
+    if matches!(action, Action::CopyTableAsTsv) {
+        return "Copy visible retained rows as bounded TSV via OSC 52 review";
     }
     if matches!(action, Action::CopyColumnValues) {
         return "Copy visible non-NULL column values via OSC 52 review";
@@ -1800,10 +1816,13 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertResultColumnName => "Paste col name",
         Action::InsertVisibleColumnList => "Paste col list",
         Action::InsertCellWhereClause => "Insert WHERE",
+        Action::InsertRowWhereClause => "Row WHERE",
+        Action::InsertRowJsonbLiteral => "Row JSONB",
         Action::InsertFilterWhereClause => "Filter WHERE",
         Action::InsertResultOrderBy => "Sort ORDER BY",
         Action::InsertCellSqlLiteral => "Paste literal",
         Action::InsertColumnInList => "Insert IN list",
+        Action::CopyColumnInList => "Copy IN list",
         Action::CopyRowAsJson => "Copy row JSON",
         Action::InsertRowSql => "Insert row SQL",
         Action::CopyRowAsCsv => "Copy row CSV",
@@ -1811,6 +1830,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTableAsMarkdown => "Copy table Markdown",
         Action::CopyTableAsCsv => "Copy table CSV",
         Action::CopyTableAsJson => "Copy table JSON",
+        Action::CopyTableAsTsv => "Table TSV",
         Action::CopyColumnValues => "Copy col values",
         Action::CopyColumnStats => "Copy col stats",
         Action::InsertValuesCte => "VALUES CTE",
