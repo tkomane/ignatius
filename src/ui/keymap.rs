@@ -236,6 +236,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-statement-sql", Action::CopyStatementSql),
     ("toggle-column-stats", Action::ToggleColumnStats),
     ("insert-where-clause", Action::InsertCellWhereClause),
+    (
+        "insert-cell-not-equal-clause",
+        Action::InsertCellNotEqualClause,
+    ),
     ("insert-row-where-clause", Action::InsertRowWhereClause),
     ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
     ("copy-table-ndjson", Action::CopyTableAsNdjson),
@@ -245,6 +249,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::InsertColumnArrayLiteral,
     ),
     ("insert-column-any-clause", Action::InsertColumnAnyClause),
+    (
+        "insert-column-not-any-clause",
+        Action::InsertColumnNotAnyClause,
+    ),
     ("insert-column-not-in-list", Action::InsertColumnNotInList),
     ("insert-row-update-sql", Action::InsertRowUpdateSql),
     ("insert-row-delete-sql", Action::InsertRowDeleteSql),
@@ -270,6 +278,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-column-stats", Action::CopyColumnStats),
     ("copy-table-values-cte", Action::CopyTableValuesCte),
     ("copy-row-yaml", Action::CopyRowAsYaml),
+    ("copy-table-yaml", Action::CopyTableAsYaml),
+    ("copy-column-json-array", Action::CopyColumnJsonArray),
     ("insert-values-cte", Action::InsertValuesCte),
     ("set-search-path", Action::SetSearchPath),
     ("set-statement-timeout", Action::SetStatementTimeout),
@@ -1530,6 +1540,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellWhereClause) {
         return "Insert WHERE clause for selected cell into SQL editor";
     }
+    if matches!(action, Action::InsertCellNotEqualClause) {
+        return "Draft negated WHERE clause (<> or IS NOT NULL) for selected cell in SQL editor";
+    }
     if matches!(action, Action::InsertRowWhereClause) {
         return "Draft a composite WHERE clause for the selected result row";
     }
@@ -1548,6 +1561,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertColumnAnyClause) {
         return "Draft selected column = ANY(ARRAY[...]) predicate in SQL editor";
     }
+    if matches!(action, Action::InsertColumnNotAnyClause) {
+        return "Draft selected column <> ALL(ARRAY[...]) predicate in SQL editor";
+    }
     if matches!(action, Action::InsertColumnNotInList) {
         return "Draft selected column NOT IN (...) predicate in SQL editor";
     }
@@ -1556,6 +1572,12 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyRowAsYaml) {
         return "Copy selected Results row as YAML mapping via OSC 52";
+    }
+    if matches!(action, Action::CopyTableAsYaml) {
+        return "Copy visible Results rows as YAML sequence via OSC 52";
+    }
+    if matches!(action, Action::CopyColumnJsonArray) {
+        return "Copy visible Results column values as JSON array via OSC 52";
     }
     if matches!(action, Action::InsertRowUpdateSql) {
         return "Draft a PostgreSQL UPDATE statement for the selected result row";
@@ -2193,15 +2215,19 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertResultColumnName => "Paste col name",
         Action::InsertVisibleColumnList => "Paste col list",
         Action::InsertCellWhereClause => "Insert WHERE",
+        Action::InsertCellNotEqualClause => "Insert WHERE <>",
         Action::InsertRowWhereClause => "Row WHERE",
         Action::InsertRowJsonbLiteral => "Row JSONB",
         Action::CopyTableAsNdjson => "Table NDJSON",
         Action::CopyTableAsInsertSql => "Table INSERT",
         Action::InsertColumnArrayLiteral => "Column ARRAY",
         Action::InsertColumnAnyClause => "Column = ANY",
+        Action::InsertColumnNotAnyClause => "Column <> ALL",
         Action::InsertColumnNotInList => "Column NOT IN",
         Action::CopyTableValuesCte => "Copy VALUES CTE",
         Action::CopyRowAsYaml => "Copy row YAML",
+        Action::CopyTableAsYaml => "Copy table YAML",
+        Action::CopyColumnJsonArray => "Copy col JSON",
         Action::InsertRowUpdateSql => "Row UPDATE",
         Action::InsertRowDeleteSql => "Row DELETE",
         Action::InsertRowUpsertSql => "Row UPSERT",

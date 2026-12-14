@@ -468,6 +468,28 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     };
                     push(&mut rows, summary, Token::Text);
                 }
+                crate::app::model::CopyKind::TableYaml => {
+                    doc.title = "Confirm copy table as YAML";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a YAML sequence through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
                 crate::app::model::CopyKind::ColumnValues => {
                     doc.title = "Confirm copy column values";
                     let column = model
@@ -524,6 +546,26 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         format!(
                             "Column: {column} (up to {} distinct non-NULL value(s))",
                             crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnJsonArray => {
+                    doc.title = "Confirm copy column as JSON array";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send visible values from one column as a JSON array through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} value(s), preserving NULL)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
                         ),
                         Token::Text,
                     );

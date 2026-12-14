@@ -3815,12 +3815,16 @@ pub enum CopyKind {
     TableInsertSql,
     /// Visible retained result rows serialized as a PostgreSQL `WITH sample (VALUES ...)` CTE.
     TableValuesCte,
+    /// Visible retained result rows serialized as a bounded YAML 1.2 sequence of mappings.
+    TableYaml,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
     ColumnDistinctValues,
     /// Visible distinct non-NULL `"col" IN (...)` predicate for the selected column.
     ColumnInList,
+    /// Visible values of the selected result column serialized as a compact JSON array preserving NULL.
+    ColumnJsonArray,
     /// Plain-text quick-stats summary of the selected result column.
     ColumnStats,
     /// Active SQL statement extracted from the editor buffer.

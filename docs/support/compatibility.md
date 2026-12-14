@@ -1103,20 +1103,25 @@ ASCII separators when colour or Unicode styling is unavailable.
   `copy-table-json`, `copy-table-tsv` (sanitizing embedded tabs, CR, and LF to
   spaces for safe spreadsheet paste), `copy-table-ndjson`,
   `copy-table-insert-sql`, `copy-table-values-cte` (PostgreSQL
-  `WITH sample (...) AS (VALUES ...)` CTE), `copy-column-values`,
-  `copy-column-distinct-values` (encounter-order deduplicated non-NULL column
-  values), and `copy-column-in-list` (capped at `MAX_TABLE_COPY_ROWS = 200` /
-  `DEFAULT_IN_LIST_MAX_VALUES = 200` and 1 MiB) serialize retained data cleanly
-  and route strictly through the value-free opt-in `[clipboard] osc52 = true`
-  confirmation review, while `insert-row-where-clause`,
-  `insert-row-jsonb-literal`, `insert-column-array-literal`,
-  `insert-column-any-clause`, `insert-column-not-in-list`,
+  `WITH sample (...) AS (VALUES ...)` CTE), `copy-table-yaml` (bounded YAML
+  1.2 sequence of mappings across visible rows and columns),
+  `copy-column-values`, `copy-column-distinct-values` (encounter-order
+  deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
+  JSON array preserving SQL `NULL` as JSON `null`), and `copy-column-in-list`
+  (capped at `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200`
+  and 1 MiB) serialize retained data cleanly and route strictly through the
+  value-free opt-in `[clipboard] osc52 = true` confirmation review, while
+  `insert-cell-not-equal-clause` (negated cell `WHERE "col" <> ...` or `IS NOT
+  NULL`), `insert-row-where-clause`, `insert-row-jsonb-literal`,
+  `insert-column-array-literal`, `insert-column-any-clause`,
+  `insert-column-not-any-clause`, `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and
   `insert-row-upsert-sql` draft composite visible-column `WHERE` predicates,
   `'{"col":...}'::jsonb` literals, deduplicated `ARRAY[...]` /
-  `= ANY(ARRAY[...])` / `NOT IN (...)` column predicates, or keyed single-row
-  `UPDATE` / `DELETE` / `ON CONFLICT` upsert statements as a
-  single undo step without executing SQL, `insert-values-cte`
+  `= ANY(ARRAY[...])` / `<> ALL(ARRAY[...])` / `NOT IN (...)` column
+  predicates, negated cell predicates, or keyed single-row `UPDATE` /
+  `DELETE` / `ON CONFLICT` upsert statements as a single undo step without
+  executing SQL, `insert-values-cte`
   drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM
   sample;` CTE over up to `200` visible retained rows, and
   `insert-result-column-name` / `insert-visible-column-list` paste quoted

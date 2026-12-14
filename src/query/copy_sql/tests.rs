@@ -559,3 +559,102 @@ fn column_any_not_in_and_row_yaml_quote_escape_and_validate() {
     assert!(build_row_yaml(&["bad\0".to_owned()], &[Cell::Null]).is_err());
     assert!(build_row_yaml(&["id".to_owned()], &[Cell::Text("bad\0".to_owned())]).is_err());
 }
+
+#[test]
+fn column_not_any_negated_where_table_yaml_and_column_json_array_validate_and_cap() {
+    let col = "tag \"name\"";
+    let c_alpha = Cell::Text("alpha".to_owned());
+    let c_oreilly = Cell::Text("O'Reilly".to_owned());
+    let c_beta = Cell::Text("beta".to_owned());
+    let cells = vec![&c_alpha, &Cell::Null, &c_oreilly, &c_alpha, &c_beta];
+
+    let (not_any_sql, not_any_count, not_any_trunc) =
+        build_column_not_any_clause(col, &cells, 2).unwrap();
+    assert_eq!(not_any_count, 2);
+    assert!(not_any_trunc);
+    assert_eq!(
+        not_any_sql,
+        "\"tag \"\"name\"\"\" <> ALL(ARRAY['alpha', 'O''Reilly'])"
+    );
+    assert!(build_column_not_any_clause("", &cells, 5).is_err());
+    assert!(build_column_not_any_clause("bad\0", &cells, 5).is_err());
+    assert!(build_column_not_any_clause(col, &[&Cell::Null], 5).is_err());
+    assert!(build_column_not_any_clause(col, &cells, 0).is_err());
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES));
+    assert!(build_column_not_any_clause("c", &[&oversized_cell], 5).is_err());
+
+    assert_eq!(
+        build_not_where_clause(col, &c_oreilly),
+        Ok("WHERE \"tag \"\"name\"\"\" <> 'O''Reilly'".to_owned())
+    );
+    assert_eq!(
+        build_not_where_clause("empty_col", &Cell::Text(String::new())),
+        Ok("WHERE \"empty_col\" <> ''".to_owned())
+    );
+    assert_eq!(
+        build_not_where_clause("note", &Cell::Null),
+        Ok("WHERE \"note\" IS NOT NULL".to_owned())
+    );
+    assert!(build_not_where_clause("", &Cell::Null).is_err());
+    assert!(build_not_where_clause("bad\0", &Cell::Null).is_err());
+    assert!(build_not_where_clause("c", &Cell::Text("bad\0".to_owned())).is_err());
+    assert!(build_not_where_clause("c", &oversized_cell).is_err());
+
+    let yaml_cols = vec![
+        "id".to_owned(),
+        "flag".to_owned(),
+        "tag \"name\"".to_owned(),
+        "note".to_owned(),
+    ];
+    let row_one = vec![
+        Cell::Text("42".to_owned()),
+        Cell::Text("true".to_owned()),
+        Cell::Text("hello: world\nnext".to_owned()),
+        Cell::Text("plain_ok".to_owned()),
+    ];
+    let row_two = vec![Cell::Text("43".to_owned()), Cell::Null];
+    let row_three = vec![Cell::Text("44".to_owned())];
+    let rows = vec![row_one.as_slice(), row_two.as_slice(), row_three.as_slice()];
+
+    let (table_yaml, yaml_rows, yaml_trunc) = build_table_yaml(&yaml_cols, &rows, 2).unwrap();
+    assert_eq!(yaml_rows, 2);
+    assert!(yaml_trunc);
+    assert_eq!(
+        table_yaml,
+        "- id: \"42\"\n  flag: \"true\"\n  \"tag \\\"name\\\"\": \"hello: world\\nnext\"\n  note: plain_ok\n- id: \"43\"\n  flag: null\n  \"tag \\\"name\\\"\": null\n  note: null"
+    );
+    assert!(build_table_yaml(&yaml_cols, &rows, 0).is_err());
+    assert!(build_table_yaml(&[], &rows, 5).is_err());
+    assert!(build_table_yaml(&yaml_cols, &[], 5).is_err());
+    assert!(build_table_yaml(&["bad\0".to_owned()], &[row_two.as_slice()], 5).is_err());
+    let nul_row = [Cell::Text("bad\0".to_owned())];
+    assert!(build_table_yaml(&["id".to_owned()], &[nul_row.as_slice()], 5).is_err());
+    let oversized_row = [oversized_cell.clone()];
+    assert!(build_table_yaml(&["id".to_owned()], &[oversized_row.as_slice()], 5).is_err());
+
+    let c_escaped = Cell::Text("line1\n\"quoted\"\\tail".to_owned());
+    let json_cells = vec![&c_alpha, &Cell::Null, &c_oreilly, &c_alpha, &c_escaped];
+    let (json_array, json_count, json_trunc) = build_column_json_array(&json_cells, 4).unwrap();
+    assert_eq!(json_count, 4);
+    assert!(json_trunc);
+    assert_eq!(json_array, "[\"alpha\",null,\"O'Reilly\",\"alpha\"]");
+
+    let (full_json, full_count, full_trunc) = build_column_json_array(&json_cells, 10).unwrap();
+    assert_eq!(full_count, 5);
+    assert!(!full_trunc);
+    let parsed: Vec<Option<String>> = serde_json::from_str(&full_json).expect("valid JSON array");
+    assert_eq!(
+        parsed,
+        vec![
+            Some("alpha".to_owned()),
+            None,
+            Some("O'Reilly".to_owned()),
+            Some("alpha".to_owned()),
+            Some("line1\n\"quoted\"\\tail".to_owned()),
+        ]
+    );
+    assert!(build_column_json_array(&json_cells, 0).is_err());
+    assert!(build_column_json_array(&[], 5).is_err());
+    assert!(build_column_json_array(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
+    assert!(build_column_json_array(&[&oversized_cell], 5).is_err());
+}

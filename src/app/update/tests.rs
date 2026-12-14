@@ -24882,3 +24882,153 @@ fn plan_merge_join_materialize_append_jumps_and_tsv_copy_work_cleanly() {
     model.connection_generation += 1;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_end_to_end() {
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let job = JobId(191);
+    let mut set = ResultSet::new(
+        vec![
+            "id".to_owned(),
+            "tag".to_owned(),
+            "secret".to_owned(),
+            "note".to_owned(),
+        ],
+        10,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("alpha".to_owned()),
+        Cell::Text("hide-me".to_owned()),
+        Cell::Null,
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("O'Reilly".to_owned()),
+        Cell::Text("hide-two".to_owned()),
+        Cell::Text("line1\nline2".to_owned()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".to_owned()),
+        Cell::Null,
+        Cell::Text("hide-three".to_owned()),
+        Cell::Text("true".to_owned()),
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job,
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(2),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(2),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+
+    // Hide column 2 ("secret") to prove projections exclude hidden columns.
+    assert!(model.result_grid.toggle_column(2, 4));
+
+    model.selected_column = 1;
+    model.selected_row = 1;
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+
+    // 1. InsertColumnNotAnyClause drafts <> ALL(ARRAY[...]) as a single undoable edit without executing.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertColumnNotAnyClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "\"tag\" <> ALL(ARRAY['alpha', 'O''Reilly'])"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 2. InsertCellNotEqualClause drafts negated WHERE clause for text and NULL cells without executing.
+    model.focus = Focus::Results;
+    model.selected_column = 1;
+    model.selected_row = 1;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellNotEqualClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(model.editor.text(), "WHERE \"tag\" <> 'O''Reilly'");
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    model.selected_column = 1;
+    model.selected_row = 2;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellNotEqualClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "WHERE \"tag\" IS NOT NULL");
+
+    // 3. CopyTableAsYaml respects OSC 52 opt-in, omits hidden column 2, and confirms YAML sequence.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsYaml)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsYaml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableYaml
+    );
+    let table_yaml_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(table_yaml_effects.len(), 1);
+    match &table_yaml_effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(
+                payload.clone().into_inner(),
+                "- id: \"1\"\n  tag: alpha\n  note: null\n- id: \"2\"\n  tag: \"O'Reilly\"\n  note: \"line1\\nline2\"\n- id: \"3\"\n  tag: null\n  note: \"true\""
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyColumnJsonArray preserves NULLs and rejects stale column change before confirmation.
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnJsonArray)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ColumnJsonArray
+    );
+    let col_json_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(col_json_effects.len(), 1);
+    match &col_json_effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(
+                payload.clone().into_inner(),
+                "[\"alpha\",\"O'Reilly\",null]"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnJsonArray)).is_empty());
+    model.selected_column = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
