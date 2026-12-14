@@ -244,26 +244,31 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
 `set-enable-incremental-sort`, `set-enable-gathermerge`,
 `set-enable-parallel-hash`, `set-enable-partition-pruning`,
-`set-parallel-workers`, `set-join-collapse-limit`,
-`set-from-collapse-limit`, `set-maintenance-work-mem`,
-`set-effective-cache-size`, `set-seq-page-cost`, and `set-random-page-cost`
-validate boolean aliases (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`),
-integer bounds (`0..=64` via `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
+`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+`set-enable-partitionwise-aggregate`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
+and `set-random-page-cost` validate boolean aliases
+(`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), integer bounds (`0..=64` via
+`MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
 `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and
-`MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`),
-PostgreSQL memory sizes (`1MB..=64GB` for `maintenance_work_mem`,
-`1MB..=1024GB` for `effective_cache_size`, normalized across `kB`/`MB`/`GB`),
-or finite `seq_page_cost` / `random_page_cost` values (`0.1..=100.0`, plus
+`MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, and `2..=1000` via
+`MIN_GEQO_THRESHOLD..=MAX_GEQO_THRESHOLD`), PostgreSQL memory sizes
+(`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
+`effective_cache_size`, normalized across `kB`/`MB`/`GB`), or finite
+`seq_page_cost` / `random_page_cost` values (`0.1..=100.0`, plus
 empty/`default`/`reset` to `RESET`), execute parameterized
 `pg_catalog.set_config` with `SHOW` read-back under `user_sql_gate`, and surface
 `JIT`, `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`,
 `Hash join`, `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`,
 `Memoize`, `Incremental sort`, `Gather merge`, `Parallel hash`,
-`Partition pruning`, `Parallel workers`, `Join collapse`, `From collapse`,
-`Maint work_mem`, `Effective cache`, `Random page cost`, and `Seq page cost`
-rows in **Connection details** (highlighted with `Token::Warning` when `off`,
-`0`, non-`8` join or `FROM` collapse limit, non-`4` random page cost, or
-non-`1` seq page cost).
+`Partition pruning`, `Parallel append`, `Partitionwise join`,
+`Partitionwise agg`, `Parallel workers`, `Join collapse`, `From collapse`,
+`GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
+`Seq page cost` rows in **Connection details** (highlighted with
+`Token::Warning` when default-on booleans are `off`, partitionwise defaults are
+`on`, workers are `0`, join/FROM collapse limit is non-`8`, GEQO threshold is
+non-`12`, random page cost is non-`4`, or seq page cost is non-`1`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

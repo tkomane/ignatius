@@ -497,6 +497,14 @@ pub enum Action {
     SetJoinCollapseLimit,
     /// Open a prompt to update or reset PostgreSQL session `from_collapse_limit` (`1..=1000`) live.
     SetFromCollapseLimit,
+    /// Open a prompt to update or reset PostgreSQL session `enable_parallel_append` (`on`/`off`) live.
+    SetEnableParallelAppend,
+    /// Open a prompt to update or reset PostgreSQL session `enable_partitionwise_join` (`on`/`off`) live.
+    SetEnablePartitionwiseJoin,
+    /// Open a prompt to update or reset PostgreSQL session `enable_partitionwise_aggregate` (`on`/`off`) live.
+    SetEnablePartitionwiseAggregate,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_threshold` (`2..=1000`) live.
+    SetGeqoThreshold,
     /// Open a prompt to update or reset PostgreSQL session `seq_page_cost` live.
     SetSeqPageCost,
     /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
@@ -919,6 +927,10 @@ impl Action {
             Self::SetParallelWorkers,
             Self::SetJoinCollapseLimit,
             Self::SetFromCollapseLimit,
+            Self::SetEnableParallelAppend,
+            Self::SetEnablePartitionwiseJoin,
+            Self::SetEnablePartitionwiseAggregate,
+            Self::SetGeqoThreshold,
             Self::SetSeqPageCost,
             Self::SetRandomPageCost,
             Self::SetMaintenanceWorkMem,

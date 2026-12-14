@@ -330,6 +330,19 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-parallel-workers", Action::SetParallelWorkers),
     ("set-join-collapse-limit", Action::SetJoinCollapseLimit),
     ("set-from-collapse-limit", Action::SetFromCollapseLimit),
+    (
+        "set-enable-parallel-append",
+        Action::SetEnableParallelAppend,
+    ),
+    (
+        "set-enable-partitionwise-join",
+        Action::SetEnablePartitionwiseJoin,
+    ),
+    (
+        "set-enable-partitionwise-aggregate",
+        Action::SetEnablePartitionwiseAggregate,
+    ),
+    ("set-geqo-threshold", Action::SetGeqoThreshold),
     ("set-seq-page-cost", Action::SetSeqPageCost),
     ("set-random-page-cost", Action::SetRandomPageCost),
     ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
@@ -1763,6 +1776,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetFromCollapseLimit) {
         return "Set PostgreSQL session from_collapse_limit";
     }
+    if matches!(action, Action::SetEnableParallelAppend) {
+        return "Set or reset PostgreSQL session enable_parallel_append (on/off)";
+    }
+    if matches!(action, Action::SetEnablePartitionwiseJoin) {
+        return "Set or reset PostgreSQL session enable_partitionwise_join (on/off)";
+    }
+    if matches!(action, Action::SetEnablePartitionwiseAggregate) {
+        return "Set or reset PostgreSQL session enable_partitionwise_aggregate (on/off)";
+    }
+    if matches!(action, Action::SetGeqoThreshold) {
+        return "Set or reset PostgreSQL session geqo_threshold (2..=1000)";
+    }
     if matches!(action, Action::SetSeqPageCost) {
         return "Set or reset PostgreSQL session seq_page_cost live";
     }
@@ -2308,6 +2333,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetParallelWorkers => "Parallel workers",
         Action::SetJoinCollapseLimit => "Join collapse",
         Action::SetFromCollapseLimit => "From collapse",
+        Action::SetEnableParallelAppend => "Parallel append",
+        Action::SetEnablePartitionwiseJoin => "Partwise join",
+        Action::SetEnablePartitionwiseAggregate => "Partwise agg",
+        Action::SetGeqoThreshold => "GEQO threshold",
         Action::SetSeqPageCost => "Seq page cost",
         Action::SetRandomPageCost => "Random page cost",
         Action::SetMaintenanceWorkMem => "Maint work_mem",

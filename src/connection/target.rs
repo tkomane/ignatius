@@ -864,6 +864,12 @@ pub const MIN_FROM_COLLAPSE_LIMIT: u32 = 1;
 /// Maximum allowed PostgreSQL `from_collapse_limit` for interactive tuning.
 pub const MAX_FROM_COLLAPSE_LIMIT: u32 = 1000;
 
+/// Minimum allowed PostgreSQL `geqo_threshold` for interactive tuning.
+pub const MIN_GEQO_THRESHOLD: u32 = 2;
+
+/// Maximum allowed PostgreSQL `geqo_threshold` for interactive tuning.
+pub const MAX_GEQO_THRESHOLD: u32 = 1000;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -899,12 +905,20 @@ pub enum SessionPlannerGuc {
     EnableParallelHash,
     /// Session `enable_partition_pruning` (`on`/`off`).
     EnablePartitionPruning,
+    /// Session `enable_parallel_append` (`on`/`off`).
+    EnableParallelAppend,
+    /// Session `enable_partitionwise_join` (`on`/`off`).
+    EnablePartitionwiseJoin,
+    /// Session `enable_partitionwise_aggregate` (`on`/`off`).
+    EnablePartitionwiseAggregate,
     /// Session `max_parallel_workers_per_gather` (`0..=64`).
     ParallelWorkers,
     /// Session `join_collapse_limit` (`1..=1000`).
     JoinCollapseLimit,
     /// Session `from_collapse_limit` (`1..=1000`).
     FromCollapseLimit,
+    /// Session `geqo_threshold` (`2..=1000`).
+    GeqoThreshold,
     /// Session `seq_page_cost` (`0.1..=100.0`).
     SeqPageCost,
     /// Session `random_page_cost` (`0.1..=100.0`).
@@ -936,9 +950,13 @@ impl SessionPlannerGuc {
             Self::EnableGathermerge => "enable_gathermerge",
             Self::EnableParallelHash => "enable_parallel_hash",
             Self::EnablePartitionPruning => "enable_partition_pruning",
+            Self::EnableParallelAppend => "enable_parallel_append",
+            Self::EnablePartitionwiseJoin => "enable_partitionwise_join",
+            Self::EnablePartitionwiseAggregate => "enable_partitionwise_aggregate",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
             Self::JoinCollapseLimit => "join_collapse_limit",
             Self::FromCollapseLimit => "from_collapse_limit",
+            Self::GeqoThreshold => "geqo_threshold",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -966,9 +984,13 @@ impl SessionPlannerGuc {
             Self::EnableGathermerge => "enable_gathermerge",
             Self::EnableParallelHash => "enable_parallel_hash",
             Self::EnablePartitionPruning => "enable_partition_pruning",
+            Self::EnableParallelAppend => "enable_parallel_append",
+            Self::EnablePartitionwiseJoin => "enable_partitionwise_join",
+            Self::EnablePartitionwiseAggregate => "enable_partitionwise_aggregate",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
             Self::JoinCollapseLimit => "join_collapse_limit",
             Self::FromCollapseLimit => "from_collapse_limit",
+            Self::GeqoThreshold => "geqo_threshold",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -996,9 +1018,13 @@ impl SessionPlannerGuc {
             Self::EnableGathermerge => "Gather merge: ",
             Self::EnableParallelHash => "Parallel hash: ",
             Self::EnablePartitionPruning => "Partition pruning: ",
+            Self::EnableParallelAppend => "Parallel append: ",
+            Self::EnablePartitionwiseJoin => "Partitionwise join: ",
+            Self::EnablePartitionwiseAggregate => "Partitionwise agg: ",
             Self::ParallelWorkers => "Parallel workers: ",
             Self::JoinCollapseLimit => "Join collapse: ",
             Self::FromCollapseLimit => "From collapse: ",
+            Self::GeqoThreshold => "GEQO threshold: ",
             Self::SeqPageCost => "Seq page cost: ",
             Self::RandomPageCost => "Random page cost: ",
             Self::MaintenanceWorkMem => "Maint work_mem: ",
@@ -1026,9 +1052,13 @@ impl SessionPlannerGuc {
             Self::EnableGathermerge => "Set enable_gathermerge",
             Self::EnableParallelHash => "Set enable_parallel_hash",
             Self::EnablePartitionPruning => "Set enable_partition_pruning",
+            Self::EnableParallelAppend => "Set enable_parallel_append",
+            Self::EnablePartitionwiseJoin => "Set enable_partitionwise_join",
+            Self::EnablePartitionwiseAggregate => "Set enable_partitionwise_aggregate",
             Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
             Self::JoinCollapseLimit => "Set join_collapse_limit",
             Self::FromCollapseLimit => "Set from_collapse_limit",
+            Self::GeqoThreshold => "Set geqo_threshold",
             Self::SeqPageCost => "Set seq_page_cost",
             Self::RandomPageCost => "Set random_page_cost",
             Self::MaintenanceWorkMem => "Set maintenance_work_mem",
@@ -1054,10 +1084,14 @@ impl SessionPlannerGuc {
             | Self::EnableIncrementalSort
             | Self::EnableGathermerge
             | Self::EnableParallelHash
-            | Self::EnablePartitionPruning => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::EnablePartitionPruning
+            | Self::EnableParallelAppend
+            | Self::EnablePartitionwiseJoin
+            | Self::EnablePartitionwiseAggregate => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
+            Self::GeqoThreshold => parse_geqo_threshold_input(raw),
             Self::SeqPageCost => parse_seq_page_cost_input(raw),
             Self::RandomPageCost => parse_random_page_cost_input(raw),
             Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
@@ -1241,6 +1275,16 @@ pub fn parse_from_collapse_limit_input(raw: &str) -> Result<Option<String>, Stri
         "from_collapse_limit",
         MIN_FROM_COLLAPSE_LIMIT,
         MAX_FROM_COLLAPSE_LIMIT,
+    )
+}
+
+/// Parses `geqo_threshold` (`2..=1000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_threshold_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "geqo_threshold",
+        MIN_GEQO_THRESHOLD,
+        MAX_GEQO_THRESHOLD,
     )
 }
 

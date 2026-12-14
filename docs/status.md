@@ -4,6 +4,53 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session Parallel Append, Partitionwise & GEQO Threshold Controls (`124`, M78) - 14 December 2026
+
+Implemented `124-live-session-parallel-append-partitionwise-and-geqo-threshold-controls`
+(`M78`) on
+`feat/m78-live-session-parallel-append-partitionwise-and-geqo-threshold-controls`:
+
+- Extended `SessionPlannerGuc` in `src/connection/target.rs` and
+  `src/connection/mod.rs` (+ `src/connection/target/tests.rs`) with
+  `EnableParallelAppend`, `EnablePartitionwiseJoin`,
+  `EnablePartitionwiseAggregate`, and `GeqoThreshold` (`MIN_GEQO_THRESHOLD = 2`,
+  `MAX_GEQO_THRESHOLD = 1000`, `parse_geqo_threshold_input`), validating bool
+  aliases, bounded integers (`2..=1000`), and `RESET` aliases before executing
+  parameterized `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW`
+  read-back under `user_sql_gate`.
+- Wired `Action::{SetEnableParallelAppend, SetEnablePartitionwiseJoin,
+  SetEnablePartitionwiseAggregate, SetGeqoThreshold}`
+  (`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+  `set-enable-partitionwise-aggregate`, `set-geqo-threshold`) plus `Model`
+  session fields, disconnect/reset cleanup, and conditional `Parallel append`,
+  `Partitionwise join`, `Partitionwise agg`, and `GEQO threshold` rows in
+  **Connection details** (`overlay_box` max height `62`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live round-trips and `RESET`
+  defaults (`on`/`off`/`off`/`12`) plus `DiagnosticKind::Usage` rejections
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `connection::target::tests` (42),
+  `app::discovery::tests` (39), `ui::keymap::tests` (40),
+  `header_shows_elevated_isolation_badge_and_connection_details_surface_backend_and_isolation`
+  (1),
+  `session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_and_clear_on_disconnect`
+  (1), live PostgreSQL 18.7
+  `live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,174 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Statement NOT EXISTS, jsonb_pretty, EXPLAIN JSON & FETCH FIRST Ops (`123`, M77) - 14 December 2026
 
 Implemented `123-statement-not-exists-json-pretty-explain-json-and-fetch-first-ops`

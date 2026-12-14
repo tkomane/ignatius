@@ -894,28 +894,32 @@ and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
 `set-enable-incremental-sort`, `set-enable-gathermerge`,
 `set-enable-parallel-hash`, `set-enable-partition-pruning`,
-`set-parallel-workers`, `set-join-collapse-limit`,
-`set-from-collapse-limit`, `set-maintenance-work-mem`,
-`set-effective-cache-size`, `set-seq-page-cost`, and `set-random-page-cost`
-update or reset live PostgreSQL session `jit` (`on`/`off`),
-`enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
+`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+`set-enable-partitionwise-aggregate`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
+and `set-random-page-cost` update or reset live PostgreSQL session `jit`
+(`on`/`off`), `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
 `enable_indexonlyscan` (`on`/`off`), `enable_sort` (`on`/`off`),
 `enable_hashagg` (`on`/`off`), `enable_hashjoin` (`on`/`off`),
 `enable_nestloop` (`on`/`off`), `enable_bitmapscan` (`on`/`off`),
 `enable_mergejoin` (`on`/`off`), `enable_material` (`on`/`off`),
 `enable_memoize` (`on`/`off`), `enable_incremental_sort` (`on`/`off`),
 `enable_gathermerge` (`on`/`off`), `enable_parallel_hash` (`on`/`off`),
-`enable_partition_pruning` (`on`/`off`), `max_parallel_workers_per_gather`
-(`0..=64`), `join_collapse_limit` (`1..=1000`), `from_collapse_limit`
-(`1..=1000`), `maintenance_work_mem` (`1MB..=64GB`), `effective_cache_size`
-(`1MB..=1024GB`), `seq_page_cost` (`0.1..=100.0`), and `random_page_cost`
-(`0.1..=100.0`) under `user_sql_gate`, surfacing conditional
+`enable_partition_pruning` (`on`/`off`), `enable_parallel_append` (`on`/`off`),
+`enable_partitionwise_join` (`on`/`off`), `enable_partitionwise_aggregate`
+(`on`/`off`), `max_parallel_workers_per_gather` (`0..=64`),
+`join_collapse_limit` (`1..=1000`), `from_collapse_limit` (`1..=1000`),
+`geqo_threshold` (`2..=1000`), `maintenance_work_mem` (`1MB..=64GB`),
+`effective_cache_size` (`1MB..=1024GB`), `seq_page_cost` (`0.1..=100.0`), and
+`random_page_cost` (`0.1..=100.0`) under `user_sql_gate`, surfacing conditional
 `Effective role`, `work_mem`, `Maint work_mem`, `Effective cache`, `JIT`,
 `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`, `Hash join`,
 `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`, `Memoize`,
 `Incremental sort`, `Gather merge`, `Parallel hash`, `Partition pruning`,
-`Parallel workers`, `Join collapse`, `From collapse`, `Seq page cost`, and
-`Random page cost` rows in **Connection details**.
+`Parallel append`, `Partitionwise join`, `Partitionwise agg`,
+`Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
+`Seq page cost`, and `Random page cost` rows in **Connection details**.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -1240,8 +1244,10 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
 `set-enable-incremental-sort`, `set-enable-gathermerge`,
 `set-enable-parallel-hash`, `set-enable-partition-pruning`,
-`set-parallel-workers`, `set-join-collapse-limit`,
-`set-from-collapse-limit`, `set-maintenance-work-mem`,
+`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+`set-enable-partitionwise-aggregate`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-maintenance-work-mem`,
 `set-effective-cache-size`, `set-seq-page-cost`, `set-random-page-cost`,
 `toggle-read-only`,
 `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`,

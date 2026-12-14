@@ -9231,3 +9231,75 @@ fn statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_li
         150
     );
 }
+
+#[test]
+fn live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let par_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EnableParallelAppend, Some("off")),
+        )
+        .expect("disable enable_parallel_append");
+    assert_eq!(par_off, "off");
+    let par_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EnableParallelAppend, None),
+        )
+        .expect("reset enable_parallel_append");
+    assert_eq!(par_reset, "on");
+
+    for kind in [
+        SessionPlannerGuc::EnablePartitionwiseJoin,
+        SessionPlannerGuc::EnablePartitionwiseAggregate,
+    ] {
+        let on = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("on")))
+            .expect("enable partitionwise GUC");
+        assert_eq!(on, "on");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset partitionwise GUC");
+        assert_eq!(reset, "off");
+    }
+
+    let geqo = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoThreshold, Some("6")),
+        )
+        .expect("set geqo_threshold 6");
+    assert_eq!(geqo, "6");
+    let geqo_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoThreshold, None),
+        )
+        .expect("reset geqo_threshold");
+    assert_eq!(geqo_reset, "12");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableParallelAppend, "maybe"),
+        (SessionPlannerGuc::EnablePartitionwiseJoin, "on\n"),
+        (SessionPlannerGuc::EnablePartitionwiseAggregate, "off\0"),
+        (SessionPlannerGuc::GeqoThreshold, "1"),
+        (SessionPlannerGuc::GeqoThreshold, "1001"),
+        (SessionPlannerGuc::GeqoThreshold, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
