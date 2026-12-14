@@ -599,3 +599,50 @@ fn constraints_triggers_policies_and_vacuum_builders_quote_and_filter_safely() {
         Err(ObjectSqlError::EmbeddedNul { what: "schema" })
     );
 }
+
+#[test]
+fn grants_io_partitions_and_column_stats_builders_quote_escape_and_validate() {
+    let grants = build_table_grants_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(grants.contains("pg_catalog.aclexplode"));
+    assert!(grants.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(grants.contains("pg_catalog.pg_get_userbyid"));
+
+    let io_stats = build_table_io_stats_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(io_stats.contains("FROM pg_catalog.pg_statio_user_tables"));
+    assert!(io_stats.contains("WHERE schemaname = 'Analytics'"));
+    assert!(io_stats.contains("AND relname = 'o''connor\"1'"));
+    assert!(io_stats.contains("AS heap_hit_pct"));
+
+    let parts = build_table_partitions_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(parts.contains("FROM pg_catalog.pg_inherits i"));
+    assert!(parts.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(parts.contains("pg_catalog.pg_get_expr(c.relpartbound, c.oid)"));
+
+    let stats = build_column_stats_sql("Analytics", "o'connor\"1", "item's_key").unwrap();
+    assert!(stats.contains("FROM pg_catalog.pg_stats"));
+    assert!(stats.contains("WHERE schemaname = 'Analytics'"));
+    assert!(stats.contains("AND tablename = 'o''connor\"1'"));
+    assert!(stats.contains("AND attname = 'item''s_key'"));
+    assert!(stats.contains("most_common_vals::text AS most_common_vals"));
+
+    assert_eq!(
+        build_table_grants_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_io_stats_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_partitions_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_column_stats_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_stats_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}

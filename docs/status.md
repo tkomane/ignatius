@@ -4,6 +4,42 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree grants, I/O stats, partitions, and column stats SQL (`106`, M60) - 14 December 2026
+
+Implemented `106-object-grants-io-partitions-and-column-stats-sql` (`M60`) on
+`feat/m60-object-grants-io-partitions-and-column-stats-sql`:
+
+- Added `build_table_grants_sql`, `build_table_io_stats_sql`,
+  `build_table_partitions_sql`, and `build_column_stats_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  identifier validation, string/regclass escaping, and `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableGrants, ObjectTableIoStats, ObjectTablePartitions,
+  ObjectColumnStats}` (`object-table-grants`, `object-table-io-stats`,
+  `object-table-partitions`, `object-column-stats`) and `ObjectQuickSqlKind`
+  variants across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, with discovery and reducer
+  tests (`src/app/discovery/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `object_grants_io_partitions_and_column_stats_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution against a
+  partitioned table, child partitions, explicit `PUBLIC` grant, and `ANALYZE`d
+  `pg_stats` rows.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::object_sql::tests` (21), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `object_grants_io_partitions_and_column_stats_draft_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `object_grants_io_partitions_and_column_stats_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,117 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Query plan Nested Loop, index scan, parallel jumps, and Markdown copy (`105`, M59) - 14 December 2026
 
 Implemented `105-plan-nested-loop-index-parallel-jumps-and-markdown-copy`

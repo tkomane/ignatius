@@ -304,6 +304,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("object-table-constraints", Action::ObjectTableConstraints),
     ("object-table-triggers", Action::ObjectTableTriggers),
     ("object-table-policies", Action::ObjectTablePolicies),
+    ("object-table-grants", Action::ObjectTableGrants),
+    ("object-table-io-stats", Action::ObjectTableIoStats),
+    ("object-table-partitions", Action::ObjectTablePartitions),
+    ("object-column-stats", Action::ObjectColumnStats),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -1665,6 +1669,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectTablePolicies) {
         return "Draft pg_policies RLS query for selected table";
     }
+    if matches!(action, Action::ObjectTableGrants) {
+        return "Draft pg_class ACL grants query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableIoStats) {
+        return "Draft pg_statio_user_tables buffer hit ratio query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTablePartitions) {
+        return "Draft pg_inherits child partitions and bounds query for the selected table";
+    }
+    if matches!(action, Action::ObjectColumnStats) {
+        return "Draft pg_stats planner statistics query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -1945,6 +1961,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableConstraints => "Constraints",
         Action::ObjectTableTriggers => "Triggers",
         Action::ObjectTablePolicies => "RLS policies",
+        Action::ObjectTableGrants => "Grants",
+        Action::ObjectTableIoStats => "I/O stats",
+        Action::ObjectTablePartitions => "Partitions",
+        Action::ObjectColumnStats => "Col stats",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",
