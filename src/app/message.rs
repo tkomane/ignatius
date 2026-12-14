@@ -391,6 +391,16 @@ pub enum Action {
     ObjectColumnNullCheck,
     /// Draft an `ANALYZE VERBOSE` statement for the selected table or materialized view.
     ObjectAnalyzeTemplate,
+    /// Collapse all expanded branches in the Objects tree.
+    ObjectCollapseAll,
+    /// Clear the active Objects tree filter while keeping selection centered.
+    ClearObjectFilter,
+    /// Draft a duplicate-values `GROUP BY ... HAVING count(*) > 1` query for the selected column.
+    ObjectColumnDuplicates,
+    /// Draft a `pg_locks` active locks query for the selected table or materialized view.
+    ObjectTableLocks,
+    /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
+    ObjectCreateIndexTemplate,
     /// Insert a `SELECT count(*)` query for the selected Object Tree relation.
     ObjectCountRows,
     /// Insert an `INSERT INTO ... VALUES (:...)` template for the selected Object Tree table.
@@ -656,6 +666,11 @@ impl Action {
             Self::ObjectIndexUsage,
             Self::ObjectColumnNullCheck,
             Self::ObjectAnalyzeTemplate,
+            Self::ObjectCollapseAll,
+            Self::ClearObjectFilter,
+            Self::ObjectColumnDuplicates,
+            Self::ObjectTableLocks,
+            Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,
             Self::ObjectUpdateTemplate,

@@ -3189,6 +3189,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectAnalyzeTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::AnalyzeTemplate)
         }
+        Action::ObjectCollapseAll => object_collapse_all(model),
+        Action::ClearObjectFilter => clear_object_filter(model),
+        Action::ObjectColumnDuplicates => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDuplicates)
+        }
+        Action::ObjectTableLocks => insert_object_quick_sql(model, ObjectQuickSqlKind::TableLocks),
+        Action::ObjectCreateIndexTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::CreateIndexTemplate)
+        }
         Action::ObjectCountRows => insert_object_quick_sql(model, ObjectQuickSqlKind::CountRows),
         Action::ObjectInsertTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::InsertTemplate)
@@ -9795,6 +9804,9 @@ enum ObjectQuickSqlKind {
     IndexUsage,
     ColumnNullCheck,
     AnalyzeTemplate,
+    ColumnDuplicates,
+    TableLocks,
+    CreateIndexTemplate,
     CountRows,
     InsertTemplate,
     UpdateTemplate,
@@ -9815,6 +9827,9 @@ impl ObjectQuickSqlKind {
             Self::IndexUsage => "index usage query",
             Self::ColumnNullCheck => "column NULL check",
             Self::AnalyzeTemplate => "ANALYZE VERBOSE template",
+            Self::ColumnDuplicates => "duplicate column values query",
+            Self::TableLocks => "relation locks query",
+            Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
             Self::InsertTemplate => "INSERT template",
             Self::UpdateTemplate => "UPDATE template",
@@ -9830,10 +9845,11 @@ impl ObjectQuickSqlKind {
 fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<Effect> {
     use crate::query::object_sql::{
         DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
-        build_column_distinct_sql, build_column_distribution_sql, build_column_list_sql,
-        build_column_null_check_sql, build_count_sql, build_delete_template_sql,
-        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
-        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
+        build_column_distinct_sql, build_column_distribution_sql, build_column_duplicates_sql,
+        build_column_list_sql, build_column_null_check_sql, build_count_sql,
+        build_create_index_template_sql, build_delete_template_sql, build_index_usage_sql,
+        build_insert_template_sql, build_qualified_name_sql, build_relation_size_sql,
+        build_select_latest_sql, build_select_preview_sql, build_table_locks_sql,
         build_table_stats_sql, build_update_template_sql, is_insertable_relation,
         is_queryable_relation, is_sized_relation,
     };
@@ -9971,6 +9987,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 build_analyze_template_sql(&object.schema, &object.name)
             }
         }
+        ObjectQuickSqlKind::ColumnDuplicates => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_duplicates_sql(
+                    &object.schema,
+                    &object.name,
+                    col_name,
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableLocks => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_locks_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::CreateIndexTemplate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                let partitioned =
+                    object.kind == crate::postgres::metadata::ObjectKind::PartitionedTable;
+                build_create_index_template_sql(&object.schema, &object.name, col_name, partitioned)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
         ObjectQuickSqlKind::CountRows => {
             if !is_queryable_relation(object.kind) {
                 Err(ObjectSqlError::UnsupportedObjectKind {
@@ -10031,6 +10085,46 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
     model.buffer_notice = Some(format!(
         "Inserted {label} for {obj_display} into SQL editor (not executed)."
     ));
+    Vec::new()
+}
+
+fn object_collapse_all(model: &mut Model) -> Vec<Effect> {
+    if !model.sidebar_visible {
+        model.buffer_notice =
+            Some("Show the Objects tree sidebar before collapsing branches.".to_owned());
+        return Vec::new();
+    }
+    if model.focus != Focus::Objects {
+        model.buffer_notice = Some("Focus the Objects pane before collapsing branches.".to_owned());
+        return Vec::new();
+    }
+    let collapsed = model.tree.collapse_all();
+    model.buffer_notice = Some(if collapsed == 0 {
+        "All Objects tree branches are already collapsed.".to_owned()
+    } else {
+        format!(
+            "Collapsed {collapsed} Objects tree branch{}.",
+            if collapsed == 1 { "" } else { "es" }
+        )
+    });
+    Vec::new()
+}
+
+fn clear_object_filter(model: &mut Model) -> Vec<Effect> {
+    if !model.sidebar_visible {
+        model.buffer_notice =
+            Some("Show the Objects tree sidebar before clearing its filter.".to_owned());
+        return Vec::new();
+    }
+    if model.focus != Focus::Objects {
+        model.buffer_notice = Some("Focus the Objects pane to clear the tree filter.".to_owned());
+        return Vec::new();
+    }
+    model.buffer_notice = Some(if model.tree.clear_filter() {
+        "Cleared Objects tree filter.".to_owned()
+    } else {
+        "No Objects tree filter is active.".to_owned()
+    });
     Vec::new()
 }
 
@@ -13163,6 +13257,26 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectAnalyzeTemplate,
             "Draft ANALYZE VERBOSE statement for selected relation",
+        ),
+        (
+            Action::ObjectCollapseAll,
+            "Collapse all expanded branches in Objects",
+        ),
+        (
+            Action::ClearObjectFilter,
+            "Clear the active Objects tree filter",
+        ),
+        (
+            Action::ObjectColumnDuplicates,
+            "Draft duplicate values query for selected column",
+        ),
+        (
+            Action::ObjectTableLocks,
+            "Draft pg_locks active locks query for selected table",
+        ),
+        (
+            Action::ObjectCreateIndexTemplate,
+            "Draft CREATE INDEX template for selected column",
         ),
         (
             Action::ObjectCountRows,

@@ -4,6 +4,47 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree controls, duplicate values, active locks, and CREATE INDEX SQL (`098`, M52) - 14 December 2026
+
+Implemented `098-object-tree-controls-duplicates-locks-and-index-sql` (`M52`) on
+`feat/m52-object-tree-controls-duplicates-locks-and-index-sql`:
+
+- Added `ObjectTree::{has_expanded_nodes, collapse_all, clear_filter}` in
+  `src/app/tree.rs` (+ sidecar `src/app/tree/tests.rs`), collapsing expanded
+  branches cleanly with root focus preservation and clearing `/` filters while
+  keeping the selected node or its closest visible ancestor focused.
+- Added `build_column_duplicates_sql`, `build_table_locks_sql`, and
+  `build_create_index_template_sql` in `src/query/object_sql.rs` (+ sidecar
+  `src/query/object_sql/tests.rs`), enforcing 63-byte PostgreSQL index name
+  bounds, omitting `CONCURRENTLY` for partitioned parent tables, and
+  escaping identifiers/regclass literals cleanly within 1 MiB.
+- Added live PostgreSQL integration test
+  `object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying duplicate queries, `pg_locks`
+  joins, `CREATE INDEX CONCURRENTLY`, and partitioned `CREATE INDEX` end to end.
+- Wired `Action::{ObjectCollapseAll, ClearObjectFilter, ObjectColumnDuplicates,
+  ObjectTableLocks, ObjectCreateIndexTemplate}` (`object-collapse-all`,
+  `clear-object-filter`, `object-column-duplicates`, `object-table-locks`,
+  `object-create-index-template`) across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with
+  discovery and single-undo reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `app::tree::tests` (18),
+  `query::object_sql::tests` (19), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `object_collapse_clear_filter_duplicates_locks_and_create_index_work_offline`
+  (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,093 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS
+  `object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
 ## Statement LIMIT toggle, transaction wrap, comment strip, and minify (`097`, M51) - 14 December 2026
 
 Implemented `097-statement-limit-tx-wrap-strip-comments-and-minify` (`M51`) on

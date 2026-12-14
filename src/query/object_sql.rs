@@ -536,6 +536,90 @@ pub fn build_analyze_template_sql(schema: &str, name: &str) -> Result<String, Ob
     ))
 }
 
+/// Builds a duplicate-value detection query for one selected relation column.
+pub fn build_column_duplicates_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let effective_limit = if limit == 0 {
+        DEFAULT_PREVIEW_LIMIT
+    } else {
+        limit
+    };
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}, count(*) AS duplicate_count\nFROM {target}\nGROUP BY {col}\nHAVING count(*) > 1\nORDER BY duplicate_count DESC, {col} ASC\nLIMIT {effective_limit};"
+    ))
+}
+
+/// Builds an active lock inspection query over `pg_locks` and `pg_stat_activity`
+/// filtered by `"schema"."name"::regclass`.
+pub fn build_table_locks_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = format!(
+        "{}::regclass",
+        escape_sql_string(&qualified_table(schema, name))
+    );
+    check_byte_cap(format!(
+        "SELECT a.pid, a.usename, a.state, l.mode, l.granted,\n       a.wait_event_type, a.wait_event, left(a.query, 120) AS query\nFROM pg_locks l\nJOIN pg_stat_activity a ON a.pid = l.pid\nWHERE l.relation = {regclass}\nORDER BY l.granted ASC, a.pid ASC;"
+    ))
+}
+
+fn sanitize_index_segment(raw: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Builds a PostgreSQL `CREATE INDEX` template for `(schema, name, column)` capped
+/// cleanly to PostgreSQL's 63-byte identifier limit (`NAMEDATALEN - 1`).
+pub fn build_create_index_template_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    partitioned: bool,
+) -> Result<String, ObjectSqlError> {
+    const MAX_PG_INDEX_NAME_BYTES: usize = 63;
+
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let tbl_seg = sanitize_index_segment(name, "tbl");
+    let col_seg = sanitize_index_segment(column, "col");
+    let mut raw_idx = format!("idx_{tbl_seg}_{col_seg}");
+    if raw_idx.len() > MAX_PG_INDEX_NAME_BYTES {
+        raw_idx.truncate(MAX_PG_INDEX_NAME_BYTES);
+        while raw_idx.ends_with('_') && raw_idx.len() > 3 {
+            raw_idx.pop();
+        }
+    }
+    let idx_name = quote_identifier(&raw_idx);
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    let concurrently = if partitioned { "" } else { " CONCURRENTLY" };
+    check_byte_cap(format!(
+        "CREATE INDEX{concurrently} {idx_name} ON {target} ({col});"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {
