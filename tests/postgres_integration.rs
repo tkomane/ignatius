@@ -8620,3 +8620,114 @@ fn results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresq
     let yaml = build_row_yaml(&set.columns, &set.rows[1]).expect("row yaml");
     assert_eq!(yaml, "id: \"2\"\ntag: \"true\"\nnote: \"line1\\nline2\"");
 }
+
+#[test]
+fn statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_against_live_postgresql()
+{
+    use ignatius::query::statement_ops::{
+        toggle_statement_on_conflict_do_nothing_at, wrap_statement_in_not_materialized_cte_at,
+        wrap_statement_in_prepare_at, wrap_statement_in_row_number_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m72_probe (id integer PRIMARY KEY, label text NOT NULL);
+         INSERT INTO m72_probe VALUES (1, 'alpha'), (2, 'beta');",
+        100,
+        JobId(10003),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let base_select = "SELECT id, label FROM m72_probe ORDER BY id;";
+
+    // 1. NOT MATERIALIZED CTE wrap executes cleanly as an inlined CTE fence.
+    let cte_edit =
+        wrap_statement_in_not_materialized_cte_at(base_select, 0).expect("not materialized cte");
+    let mut cte_sql = base_select.to_owned();
+    cte_sql.replace_range(cte_edit.range, &cte_edit.replacement);
+    let cte_res = fx.block_on(fx.session.execute(&cte_sql, 100, JobId(10004)));
+    assert_eq!(cte_res.status, ExecutionStatus::Succeeded, "{cte_res:?}");
+    let cte_set = cte_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(cte_set.rows.len(), 2);
+    assert_eq!(cte_set.rows[0][0], Cell::Text("1".into()));
+    assert_eq!(cte_set.rows[1][0], Cell::Text("2".into()));
+
+    // 2. row_number() wrap adds row_num alongside projected columns cleanly.
+    let rn_edit = wrap_statement_in_row_number_at(base_select, 0).expect("row_number wrap");
+    let mut rn_sql = base_select.to_owned();
+    rn_sql.replace_range(rn_edit.range, &rn_edit.replacement);
+    let rn_res = fx.block_on(fx.session.execute(&rn_sql, 100, JobId(10005)));
+    assert_eq!(rn_res.status, ExecutionStatus::Succeeded, "{rn_res:?}");
+    let rn_set = rn_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rn_set.columns, vec!["row_num", "id", "label"]);
+    assert_eq!(rn_set.rows.len(), 2);
+    assert_eq!(
+        rn_set.rows[0],
+        vec![
+            Cell::Text("1".into()),
+            Cell::Text("1".into()),
+            Cell::Text("alpha".into()),
+        ]
+    );
+    assert_eq!(
+        rn_set.rows[1],
+        vec![
+            Cell::Text("2".into()),
+            Cell::Text("2".into()),
+            Cell::Text("beta".into()),
+        ]
+    );
+
+    // 3. PREPARE wrap prepares and executes ignatius_stmt cleanly on live PostgreSQL.
+    let filter_select = "SELECT id FROM m72_probe WHERE id = 2;";
+    let prep_edit = wrap_statement_in_prepare_at(filter_select, 0).expect("prepare wrap");
+    let mut prep_sql = filter_select.to_owned();
+    prep_sql.replace_range(prep_edit.range, &prep_edit.replacement);
+    let prep_res = fx.block_on(fx.session.execute(
+        &format!("{prep_sql}\nEXECUTE ignatius_stmt;\nDEALLOCATE ignatius_stmt;"),
+        100,
+        JobId(10006),
+    ));
+    assert_eq!(prep_res.status, ExecutionStatus::Succeeded, "{prep_res:?}");
+    let prep_set = prep_res.statements[1].result_set.as_ref().unwrap();
+    assert_eq!(prep_set.rows.len(), 1);
+    assert_eq!(prep_set.rows[0][0], Cell::Text("2".into()));
+
+    // 4. ON CONFLICT DO NOTHING lands before RETURNING id and skips duplicate key errors cleanly.
+    let insert_sql =
+        "INSERT INTO m72_probe (id, label) VALUES (1, 'dup'), (3, 'gamma') RETURNING id;";
+    let conflict_edit =
+        toggle_statement_on_conflict_do_nothing_at(insert_sql, 0).expect("on conflict toggle");
+    let mut conflict_sql = insert_sql.to_owned();
+    conflict_sql.replace_range(conflict_edit.range, &conflict_edit.replacement);
+    assert_eq!(
+        conflict_sql,
+        "INSERT INTO m72_probe (id, label) VALUES (1, 'dup'), (3, 'gamma') ON CONFLICT DO NOTHING RETURNING id;"
+    );
+    let conflict_res = fx.block_on(fx.session.execute(&conflict_sql, 100, JobId(10007)));
+    assert_eq!(
+        conflict_res.status,
+        ExecutionStatus::Succeeded,
+        "{conflict_res:?}"
+    );
+    let inserted_set = conflict_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(inserted_set.rows.len(), 1);
+    assert_eq!(inserted_set.rows[0][0], Cell::Text("3".into()));
+
+    let count_res = fx.block_on(fx.session.execute(
+        "SELECT count(*) FROM m72_probe;",
+        100,
+        JobId(10008),
+    ));
+    assert_eq!(
+        count_res.status,
+        ExecutionStatus::Succeeded,
+        "{count_res:?}"
+    );
+    assert_eq!(
+        count_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+}

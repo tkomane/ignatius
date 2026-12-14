@@ -475,7 +475,16 @@ literal search/replace with zero disk I/O and zero database calls:
   `WITH base AS MATERIALIZED (...) SELECT * FROM base`),
   `toggle-statement-for-update` (toggling trailing `FOR UPDATE SKIP LOCKED` on
   `SELECT`/`TABLE`/`WITH SELECT` queries while stripping `FOR UPDATE`/`NOWAIT`
-  and refusing `FOR SHARE` or `OF ...` clauses), `toggle-statement-limit` (appending or
+  and refusing `FOR SHARE` or `OF ...` clauses),
+  `wrap-statement-in-not-materialized-cte` (wrapping queries in
+  `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`),
+  `wrap-statement-in-row-number` (wrapping queries with
+  `SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`),
+  `wrap-statement-in-prepare` (wrapping `SELECT`/`VALUES`/`WITH`/`TABLE`/`INSERT`/`UPDATE`/`DELETE`/`MERGE`
+  statements in `PREPARE ignatius_stmt AS ...`),
+  `toggle-statement-on-conflict-do-nothing` (toggling untargeted
+  `ON CONFLICT DO NOTHING` on `INSERT` statements before any `RETURNING` clause
+  while refusing targeted or `DO UPDATE` conflict clauses), `toggle-statement-limit` (appending or
   removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
   `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
   `EXPLAIN (ANALYZE, BUFFERS)` or stripping modern `EXPLAIN (...)` and legacy

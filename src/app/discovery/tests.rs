@@ -923,6 +923,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInTempView,
         Action::WrapStatementInMaterializedCte,
         Action::ToggleStatementForUpdate,
+        Action::WrapStatementInNotMaterializedCte,
+        Action::WrapStatementInRowNumber,
+        Action::WrapStatementInPrepare,
+        Action::ToggleStatementOnConflictDoNothing,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -983,6 +987,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::ToggleStatementForUpdate
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInNotMaterializedCte
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInRowNumber
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInPrepare
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementOnConflictDoNothing
     ));
     assert!(!action_is_available(
         &model,

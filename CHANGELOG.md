@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `NOT MATERIALIZED` CTE wrap, `row_number() OVER ()`
+  wrap, `PREPARE ignatius_stmt AS` wrap, and `ON CONFLICT DO NOTHING` toggle
+  (`wrap-statement-in-not-materialized-cte`, `wrap-statement-in-row-number`,
+  `wrap-statement-in-prepare`, `toggle-statement-on-conflict-do-nothing`) in
+  `src/query/statement_ops.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  operating offline on only the active statement under the cursor as a single
+  undoable edit (`118`).
 - New: Results Grid `= ANY(ARRAY[...])` and `NOT IN (...)` column predicate
   drafts plus opt-in OSC 52 visible-table `WITH sample (VALUES ...)` CTE and
   YAML 1.2 row mapping copy (`insert-column-any-clause`,

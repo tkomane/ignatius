@@ -4,6 +4,46 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement NOT MATERIALIZED CTE, row_number, PREPARE & ON CONFLICT Toggle (`118`, M72) - 14 December 2026
+
+Implemented `118-statement-not-materialized-cte-row-number-prepare-and-on-conflict` (`M72`) on
+`feat/m72-statement-not-materialized-cte-row-number-prepare-and-on-conflict`:
+
+- Implemented `wrap_statement_in_not_materialized_cte_at`,
+  `wrap_statement_in_row_number_at`, `wrap_statement_in_prepare_at`, and
+  `toggle_statement_on_conflict_do_nothing_at` in `src/query/statement_ops.rs`
+  (+ `src/query/statement_ops/tests.rs`), isolating only the active statement
+  with leading comment, CRLF, sibling statement, `RETURNING`, `JOIN ... ON`,
+  `ComplexOnConflictClause`, and `MAX_STATEMENT_OP_BYTES` protections.
+- Wired `Action::{WrapStatementInNotMaterializedCte, WrapStatementInRowNumber,
+  WrapStatementInPrepare, ToggleStatementOnConflictDoNothing}`
+  (`wrap-statement-in-not-materialized-cte`, `wrap-statement-in-row-number`,
+  `wrap-statement-in-prepare`, `toggle-statement-on-conflict-do-nothing`) and
+  `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/app/update/tests.rs`) as single-undo
+  offline transforms.
+- Added live PostgreSQL integration test
+  `statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of
+  `NOT MATERIALIZED` CTEs, `row_number() OVER ()`, `PREPARE ignatius_stmt AS`
+  + `EXECUTE`, and `ON CONFLICT DO NOTHING RETURNING id` against disposable
+  PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::statement_ops::tests` (16),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `statement_not_materialized_cte_row_number_prepare_and_on_conflict` (1), live
+  PostgreSQL 18.7
+  `statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,155 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Results Column = ANY, NOT IN, VALUES CTE & Row YAML Copy (`117`, M71) - 14 December 2026
 
 Implemented `117-results-column-any-not-in-values-cte-and-row-yaml-copy` (`M71`) on
