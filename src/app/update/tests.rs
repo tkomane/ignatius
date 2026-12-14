@@ -24674,3 +24674,80 @@ fn session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_control
     assert_eq!(model.session_enable_partition_pruning, None);
     assert_eq!(model.session_from_collapse_limit, None);
 }
+
+#[test]
+fn plan_merge_join_materialize_append_jumps_and_tsv_copy_work_cleanly() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpMergeJoin,
+        Action::PlanJumpMaterialize,
+        Action::PlanJumpAppend,
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Open a ready query plan"))
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Merge Join","Total Cost":120.0,"Plan Rows":50,"Plans":["#,
+        r#"{"Node Type":"Materialize","Total Cost":80.0,"Plan Rows":50,"Plans":["#,
+        r#"{"Node Type":"Append","Total Cost":40.0,"Plan Rows":50,"Plans":["#,
+        r#"{"Node Type":"Memoize","Total Cost":12.0,"Plan Rows":25}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpMaterialize)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Materialize 1/2: Materialize.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpMaterialize)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0, 0]);
+    assert!(update(&mut model, Message::Action(Action::PlanJumpAppend)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(model.buffer_notice.as_deref(), Some("Append 1/1: Append."));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpMergeJoin)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Merge join 1/1: Merge Join.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTsv)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTsv)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanTsv
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), doc.render_tsv().unwrap());
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTsv)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

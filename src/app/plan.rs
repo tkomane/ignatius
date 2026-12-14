@@ -275,6 +275,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Merge Join` node.
+    pub fn jump_to_next_merge_join(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.merge_join_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Materialize` or `Memoize` node.
+    pub fn jump_to_next_materialize(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.materialize_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Append`, `Merge Append`, or `Recursive Union` node.
+    pub fn jump_to_next_append(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.append_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

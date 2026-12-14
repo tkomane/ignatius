@@ -8789,3 +8789,118 @@ fn session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_control
         );
     }
 }
+
+#[test]
+fn plan_merge_join_materialize_append_jumps_and_tsv_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Merge Join node + TSV export.
+    for guc in [
+        SessionPlannerGuc::EnableHashjoin,
+        SessionPlannerGuc::EnableNestloop,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, Some("off")))
+            .expect("force merge join plan");
+    }
+    let merge_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+         SELECT a.x
+         FROM generate_series(1, 5) AS a(x)
+         JOIN generate_series(1, 5) AS b(x) ON a.x = b.x",
+        10,
+        JobId(10009),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableHashjoin,
+        SessionPlannerGuc::EnableNestloop,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, None))
+            .expect("reset planner GUC");
+    }
+    assert_eq!(
+        merge_exec.status,
+        ExecutionStatus::Succeeded,
+        "{merge_exec:?}"
+    );
+    let Cell::Text(merge_json) = &merge_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let merge_doc = PlanDocument::parse(merge_json, true).expect("parse merge join plan");
+    assert!(!merge_doc.merge_join_paths().is_empty(), "{merge_json}");
+    let mut merge_view = PlanView::default();
+    merge_view.ready(merge_doc.clone());
+    assert!(merge_view.jump_to_next_merge_join().is_some());
+    assert!(merge_view.selected_node().unwrap().is_merge_join());
+    let merge_tsv = merge_doc.render_tsv().expect("render merge join TSV");
+    assert!(
+        merge_tsv.starts_with(
+            "index\tdepth\tnode_type\trelation\tindex_name\ttotal_cost\tself_cost\tplan_rows\tactual_rows\tactual_loops\tactual_total_time_ms\tself_time_ms\tshare_pct\tflags\n"
+        ),
+        "{merge_tsv}"
+    );
+    assert!(
+        merge_tsv.contains("Merge Join") && merge_tsv.contains("merge-join"),
+        "{merge_tsv}"
+    );
+
+    // 2. Live Materialize node.
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m74_a (x int);
+         INSERT INTO m74_a SELECT generate_series(1, 50);
+         CREATE TEMP TABLE m74_b (y int);
+         INSERT INTO m74_b SELECT generate_series(1, 50);",
+        10,
+        JobId(10010),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+    let mat_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM m74_a CROSS JOIN m74_b",
+        10,
+        JobId(10011),
+    ));
+    assert_eq!(mat_exec.status, ExecutionStatus::Succeeded, "{mat_exec:?}");
+    let Cell::Text(mat_json) = &mat_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let mat_doc = PlanDocument::parse(mat_json, true).expect("parse materialize plan");
+    assert!(!mat_doc.materialize_node_paths().is_empty(), "{mat_json}");
+    let mut mat_view = PlanView::default();
+    mat_view.ready(mat_doc.clone());
+    assert!(mat_view.jump_to_next_materialize().is_some());
+    assert!(mat_view.selected_node().unwrap().is_materialize_node());
+    let mat_tsv = mat_doc.render_tsv().expect("render materialize TSV");
+    assert!(
+        mat_tsv.contains("Materialize") && mat_tsv.contains("materialize"),
+        "{mat_tsv}"
+    );
+
+    // 3. Live Append node.
+    let app_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1 UNION ALL SELECT 2",
+        10,
+        JobId(10012),
+    ));
+    assert_eq!(app_exec.status, ExecutionStatus::Succeeded, "{app_exec:?}");
+    let Cell::Text(app_json) = &app_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let app_doc = PlanDocument::parse(app_json, true).expect("parse append plan");
+    assert!(!app_doc.append_node_paths().is_empty(), "{app_json}");
+    let mut app_view = PlanView::default();
+    app_view.ready(app_doc.clone());
+    assert!(app_view.jump_to_next_append().is_some());
+    assert!(app_view.selected_node().unwrap().is_append_node());
+    let app_tsv = app_doc.render_tsv().expect("render append TSV");
+    assert!(
+        app_tsv.contains("Append") && app_tsv.contains("append"),
+        "{app_tsv}"
+    );
+}
