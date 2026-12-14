@@ -464,6 +464,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "CSV through the terminal?",
         ),
         (
+            crate::app::model::CopyKind::RowTsv,
+            "Confirm copy row TSV",
+            "TSV through the terminal?",
+        ),
+        (
             crate::app::model::CopyKind::RowMarkdown,
             "Confirm copy row Markdown",
             "Markdown through the terminal?",
@@ -572,6 +577,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             crate::app::model::CopyKind::ColumnValues,
             "Confirm copy column values",
             "non-NULL values from one column",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnDistinctValues,
+            "Confirm copy distinct column values",
+            "unique visible non-NULL values",
         ),
         (
             crate::app::model::CopyKind::ColumnInList,

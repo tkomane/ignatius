@@ -8175,3 +8175,76 @@ fn object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_li
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        MAX_TABLE_COPY_ROWS, build_column_distinct_values, build_row_delete_sql, build_row_tsv,
+        build_row_upsert_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m66_items (id int PRIMARY KEY, tag text, note text); \
+         INSERT INTO m66_items VALUES \
+           (1, 'alpha', 'first\trow'), \
+           (2, 'alpha', NULL), \
+           (3, 'beta', 'line1\nline2');",
+        100,
+        JobId(9980),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let sel = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m66_items ORDER BY id;",
+        100,
+        JobId(9981),
+    ));
+    let set = sel.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    // 1. Live ON CONFLICT upsert updates existing row 2 cleanly.
+    let updated_row = vec![
+        Cell::Text("2".into()),
+        Cell::Text("gamma".into()),
+        Cell::Text("upserted 'note'".into()),
+    ];
+    let upsert_sql = build_row_upsert_sql(Some((None, "m66_items")), &set.columns, &updated_row, 0)
+        .expect("build upsert");
+    let upsert_res = fx.block_on(fx.session.execute(&upsert_sql, 100, JobId(9982)));
+    assert_eq!(
+        upsert_res.status,
+        ExecutionStatus::Succeeded,
+        "{upsert_res:?}"
+    );
+
+    // 2. Live keyed DELETE removes row 1 cleanly.
+    let delete_sql = build_row_delete_sql(Some((None, "m66_items")), &set.columns, &set.rows[0], 0)
+        .expect("build delete");
+    let del_res = fx.block_on(fx.session.execute(&delete_sql, 100, JobId(9983)));
+    assert_eq!(del_res.status, ExecutionStatus::Succeeded, "{del_res:?}");
+
+    let verify = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m66_items ORDER BY id;",
+        100,
+        JobId(9984),
+    ));
+    let verify_set = verify.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(verify_set.rows.len(), 2);
+    assert_eq!(verify_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(verify_set.rows[0][1], Cell::Text("gamma".into()));
+    assert_eq!(verify_set.rows[0][2], Cell::Text("upserted 'note'".into()));
+
+    // 3. Distinct column values and sanitized row TSV match live values.
+    let tag_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let (distinct, dist_count, dist_trunc) =
+        build_column_distinct_values(&tag_cells, MAX_TABLE_COPY_ROWS).expect("distinct tags");
+    assert_eq!(dist_count, 2);
+    assert!(!dist_trunc);
+    assert_eq!(distinct, "alpha\nbeta");
+
+    let tsv = build_row_tsv(&set.columns, &set.rows[2]).expect("row tsv");
+    assert_eq!(tsv, "id\ttag\tnote\n3\tbeta\tline1 line2");
+}

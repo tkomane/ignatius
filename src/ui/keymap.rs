@@ -219,6 +219,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::InsertColumnArrayLiteral,
     ),
     ("insert-row-update-sql", Action::InsertRowUpdateSql),
+    ("insert-row-delete-sql", Action::InsertRowDeleteSql),
+    ("insert-row-upsert-sql", Action::InsertRowUpsertSql),
     (
         "insert-filter-where-clause",
         Action::InsertFilterWhereClause,
@@ -230,6 +232,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-json", Action::CopyRowAsJson),
     ("insert-row-sql", Action::InsertRowSql),
     ("copy-row-csv", Action::CopyRowAsCsv),
+    ("copy-row-tsv", Action::CopyRowAsTsv),
     ("copy-row-markdown", Action::CopyRowAsMarkdown),
     ("copy-table-markdown", Action::CopyTableAsMarkdown),
     ("copy-table-csv", Action::CopyTableAsCsv),
@@ -1455,6 +1458,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertRowUpdateSql) {
         return "Draft a PostgreSQL UPDATE statement for the selected result row";
     }
+    if matches!(action, Action::InsertRowDeleteSql) {
+        return "Draft DELETE statement for the selected Results row keyed by the selected column";
+    }
+    if matches!(action, Action::InsertRowUpsertSql) {
+        return "Draft PostgreSQL ON CONFLICT upsert for the selected Results row";
+    }
+    if matches!(action, Action::CopyColumnDistinctValues) {
+        return "Copy unique non-NULL values from the selected Results column via OSC 52";
+    }
+    if matches!(action, Action::CopyRowAsTsv) {
+        return "Copy the selected Results row as TSV through the terminal";
+    }
     if matches!(action, Action::InsertFilterWhereClause) {
         return "Draft WHERE clause from active Results filter in SQL editor";
     }
@@ -1994,6 +2009,8 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTableAsInsertSql => "Table INSERT",
         Action::InsertColumnArrayLiteral => "Column ARRAY",
         Action::InsertRowUpdateSql => "Row UPDATE",
+        Action::InsertRowDeleteSql => "Row DELETE",
+        Action::InsertRowUpsertSql => "Row UPSERT",
         Action::InsertFilterWhereClause => "Filter WHERE",
         Action::InsertResultOrderBy => "Sort ORDER BY",
         Action::InsertCellSqlLiteral => "Paste literal",
@@ -2002,12 +2019,14 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyRowAsJson => "Copy row JSON",
         Action::InsertRowSql => "Insert row SQL",
         Action::CopyRowAsCsv => "Copy row CSV",
+        Action::CopyRowAsTsv => "Row TSV",
         Action::CopyRowAsMarkdown => "Copy row Markdown",
         Action::CopyTableAsMarkdown => "Copy table Markdown",
         Action::CopyTableAsCsv => "Copy table CSV",
         Action::CopyTableAsJson => "Copy table JSON",
         Action::CopyTableAsTsv => "Table TSV",
         Action::CopyColumnValues => "Copy col values",
+        Action::CopyColumnDistinctValues => "Copy distinct",
         Action::CopyColumnStats => "Copy col stats",
         Action::InsertValuesCte => "VALUES CTE",
         Action::SetSearchPath => "Search path",

@@ -451,4 +451,54 @@ fn table_ndjson_insert_array_literal_and_row_update_escape_and_bound_cleanly() {
     );
     assert!(build_row_update_sql(None, &cols, &r1, 9).is_err());
     assert!(build_row_update_sql(None, &[], &r1, 0).is_err());
+
+    let delete_sql =
+        build_row_delete_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, 0).unwrap();
+    assert_eq!(
+        delete_sql,
+        "DELETE FROM \"Analytics\".\"o'connor\"\nWHERE \"id\" = '1';"
+    );
+    let delete_null = build_row_delete_sql(None, &cols, &[Cell::Null], 0).unwrap();
+    assert_eq!(
+        delete_null,
+        "DELETE FROM \"table_name\"\nWHERE \"id\" IS NULL;"
+    );
+    assert!(build_row_delete_sql(None, &cols, &r1, 9).is_err());
+    assert!(build_row_delete_sql(None, &[], &r1, 0).is_err());
+
+    let upsert_sql =
+        build_row_upsert_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, 0).unwrap();
+    assert_eq!(
+        upsert_sql,
+        "INSERT INTO \"Analytics\".\"o'connor\" (\"id\", \"tag \"\"name\"\"\", \"note\")\nVALUES ('1', 'O''Reilly', NULL)\nON CONFLICT (\"id\") DO UPDATE\nSET \"tag \"\"name\"\"\" = EXCLUDED.\"tag \"\"name\"\"\",\n    \"note\" = EXCLUDED.\"note\";"
+    );
+    let single_upsert =
+        build_row_upsert_sql(None, &["id".to_owned()], &[Cell::Text("7".to_owned())], 0).unwrap();
+    assert_eq!(
+        single_upsert,
+        "INSERT INTO \"table_name\" (\"id\")\nVALUES ('7')\nON CONFLICT (\"id\") DO NOTHING;"
+    );
+    assert!(build_row_upsert_sql(None, &cols, &r1, 9).is_err());
+    assert!(build_row_upsert_sql(None, &[], &r1, 0).is_err());
+
+    let (distinct_vals, dist_count, dist_trunc) = build_column_distinct_values(&cells, 2).unwrap();
+    assert_eq!(dist_count, 2);
+    assert!(dist_trunc);
+    assert_eq!(distinct_vals, "O'Reilly\nalpha");
+    assert!(build_column_distinct_values(&cells, 0).is_err());
+    assert!(build_column_distinct_values(&[&Cell::Null], 5).is_err());
+    assert!(build_column_distinct_values(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
+
+    let tsv_row = build_row_tsv(
+        &cols,
+        &[
+            Cell::Text("1".to_owned()),
+            Cell::Text("a\tb".to_owned()),
+            Cell::Text("line1\r\nline2".to_owned()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(tsv_row, "id\ttag \"name\"\tnote\n1\ta b\tline1 line2");
+    assert!(build_row_tsv(&[], &r1).is_err());
+    assert!(build_row_tsv(&cols, &[Cell::Text("bad\0".to_owned())]).is_err());
 }

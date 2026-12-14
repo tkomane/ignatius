@@ -4,6 +4,45 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Row DELETE/UPSERT, Distinct Column & Row TSV Copy (`112`, M66) - 14 December 2026
+
+Implemented `112-results-row-delete-upsert-tsv-and-distinct-column-copy` (`M66`) on
+`feat/m66-results-row-delete-upsert-tsv-and-distinct-column-copy`:
+
+- Added `build_row_delete_sql`, `build_row_upsert_sql`,
+  `build_column_distinct_values`, and `build_row_tsv` in `src/query/copy_sql.rs`
+  (+ `src/query/copy_sql/tests.rs`), enforcing NUL refusal, identifier quoting,
+  single-quote escaping, TSV tab/CR/LF sanitization, encounter-order
+  deduplication, and `MAX_COPY_SQL_BYTES`.
+- Extracted shared `insert_row_keyed_sql` helper in `src/app/update.rs` and
+  wired `Action::{InsertRowDeleteSql, InsertRowUpsertSql,
+  CopyColumnDistinctValues, CopyRowAsTsv}` (`insert-row-delete-sql`,
+  `insert-row-upsert-sql`, `copy-column-distinct-values`, `copy-row-tsv`) and
+  `CopyKind::{RowTsv, ColumnDistinctValues}` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/ui/review.rs` (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `ON CONFLICT`
+  upsert, keyed `DELETE`, deduplicated column copy, and sanitized row TSV.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (16), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_row_delete_upsert_tsv_and_distinct_column_copy_work_cleanly` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,134 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Object Tree Foreign Keys, Table Options, TOAST & Column Min/Max SQL (`111`, M65) - 14 December 2026
 
 Implemented `111-object-foreign-keys-table-options-toast-and-column-minmax-sql`

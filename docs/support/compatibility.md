@@ -1066,19 +1066,22 @@ ASCII separators when colour or Unicode styling is unavailable.
   placeholder) insert escaped SQL into the active editor as one undo step
   without executing SQL, quoting identifiers and refusing NUL bytes or payloads
   over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
+  `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`,
   `copy-table-json`, `copy-table-tsv` (sanitizing embedded tabs, CR, and LF to
   spaces for safe spreadsheet paste), `copy-table-ndjson`,
-  `copy-table-insert-sql`, `copy-column-values`, and
-  `copy-column-in-list` (capped at `MAX_TABLE_COPY_ROWS = 200` /
+  `copy-table-insert-sql`, `copy-column-values`,
+  `copy-column-distinct-values` (encounter-order deduplicated non-NULL column
+  values), and `copy-column-in-list` (capped at `MAX_TABLE_COPY_ROWS = 200` /
   `DEFAULT_IN_LIST_MAX_VALUES = 200` and 1 MiB) serialize retained data cleanly
   and route strictly through the value-free opt-in `[clipboard] osc52 = true`
   confirmation review, while `insert-row-where-clause`,
-  `insert-row-jsonb-literal`, `insert-column-array-literal`, and
-  `insert-row-update-sql` draft composite visible-column `WHERE` predicates,
+  `insert-row-jsonb-literal`, `insert-column-array-literal`,
+  `insert-row-update-sql`, `insert-row-delete-sql`, and
+  `insert-row-upsert-sql` draft composite visible-column `WHERE` predicates,
   `'{"col":...}'::jsonb` literals, deduplicated `ARRAY[...]` literals, or
-  selected-row `UPDATE` statements as a single undo step without executing
-  SQL, `insert-values-cte`
+  keyed single-row `UPDATE` / `DELETE` / `ON CONFLICT` upsert statements as a
+  single undo step without executing SQL, `insert-values-cte`
   drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM
   sample;` CTE over up to `200` visible retained rows, and
   `insert-result-column-name` / `insert-visible-column-list` paste quoted

@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid keyed row `DELETE` SQL drafting, `ON CONFLICT` upsert
+  SQL drafting, encounter-order deduplicated non-NULL column copy, and
+  sanitized two-line row TSV copy (`insert-row-delete-sql`,
+  `insert-row-upsert-sql`, `copy-column-distinct-values`, `copy-row-tsv`) in
+  `src/query/copy_sql.rs`, `src/ui/review.rs`, and `src/app/update.rs`,
+  extracting a shared `insert_row_keyed_sql` helper for single-undo
+  non-executing row drafts and routing bounded TSV/distinct-value copies
+  through opt-in OSC 52 confirmation review (`112`).
 - New: Object Tree outgoing/incoming foreign keys, table options
   (`reloptions`/persistence/replica identity/RLS/tablespace), TOAST storage
   breakdown, and column `min`/`max`/distinct SQL builders
