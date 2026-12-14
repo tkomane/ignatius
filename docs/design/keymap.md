@@ -789,20 +789,22 @@ without executing SQL automatically:
   statement for the selected retained row into the active SQL editor as one
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
-- `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`,
-  `copy-table-json`, `copy-table-tsv`, `copy-table-ndjson`,
-  `copy-table-insert-sql`, `copy-column-values`, and
-  `copy-column-in-list` format the selected row, visible retained table slice,
-  visible non-NULL column values, or deduplicated `"col" IN (...)` predicate
-  (capped at `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200`
-  and `1 MiB`, flattening embedded tabs/CR/LF to spaces in TSV) through the
-  same value-free opt-in OSC 52 confirmation review.
+- `copy-row-csv`, `copy-row-tsv`, `copy-row-markdown`, `copy-table-markdown`,
+  `copy-table-csv`, `copy-table-json`, `copy-table-tsv`, `copy-table-ndjson`,
+  `copy-table-insert-sql`, `copy-column-values`,
+  `copy-column-distinct-values`, and `copy-column-in-list` format the
+  selected row, visible retained table slice, visible non-NULL or deduplicated
+  column values, or deduplicated `"col" IN (...)` predicate (capped at
+  `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200` and `1 MiB`,
+  flattening embedded tabs/CR/LF to spaces in TSV) through the same value-free
+  opt-in OSC 52 confirmation review.
 - `insert-row-where-clause`, `insert-row-jsonb-literal`,
-  `insert-column-array-literal`, and `insert-row-update-sql` draft a composite
+  `insert-column-array-literal`, `insert-row-update-sql`,
+  `insert-row-delete-sql`, and `insert-row-upsert-sql` draft a composite
   `WHERE "col1" = ... AND "col2" IS NULL` clause, `'{"col":...}'::jsonb`
-  literal, deduplicated `ARRAY[...]` literal, or `UPDATE ... SET ... WHERE ...;`
-  statement across visible columns of the selected row into the active SQL
-  editor as one undo step without executing SQL.
+  literal, deduplicated `ARRAY[...]` literal, or keyed `UPDATE` / `DELETE` /
+  `ON CONFLICT` upsert statement across visible columns of the selected row into
+  the active SQL editor as one undo step without executing SQL.
 - `insert-values-cte` drafts a standalone `WITH sample ("col1", ...) AS
   (VALUES ...) SELECT * FROM sample;` CTE from up to `200` visible retained
   rows into the active SQL editor as one undo step without running SQL.
@@ -1148,14 +1150,14 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
 `copy-plan-markdown`, `copy-plan-json`,
 `show-all-result-columns`, `insert-where-clause`, `insert-row-where-clause`,
-`insert-row-jsonb-literal`, `insert-row-update-sql`,
-`insert-filter-where-clause`, `insert-result-order-by`,
+`insert-row-jsonb-literal`, `insert-row-update-sql`, `insert-row-delete-sql`,
+`insert-row-upsert-sql`, `insert-filter-where-clause`, `insert-result-order-by`,
 `insert-cell-sql-literal`, `insert-in-list`, `insert-column-array-literal`,
 `copy-column-in-list`, `insert-result-column-name`, `insert-visible-column-list`,
-`copy-row-json`, `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`,
-`copy-table-markdown`, `copy-table-csv`, `copy-table-json`, `copy-table-tsv`,
-`copy-table-ndjson`, `copy-table-insert-sql`,
-`copy-column-values`, `copy-column-stats`,
+`copy-row-json`, `insert-row-sql`, `copy-row-csv`, `copy-row-tsv`,
+`copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`, `copy-table-json`,
+`copy-table-tsv`, `copy-table-ndjson`, `copy-table-insert-sql`,
+`copy-column-values`, `copy-column-distinct-values`, `copy-column-stats`,
 `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,

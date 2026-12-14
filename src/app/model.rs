@@ -3777,6 +3777,8 @@ pub enum CopyKind {
     RowJson,
     /// A full selected result row serialized as RFC 4180 CSV with header.
     RowCsv,
+    /// A full selected result row serialized as sanitized TSV with header.
+    RowTsv,
     /// A full selected result row serialized as a Markdown table.
     RowMarkdown,
     /// Visible retained result rows serialized as a bounded Markdown table.
@@ -3793,6 +3795,8 @@ pub enum CopyKind {
     TableInsertSql,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
+    /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
+    ColumnDistinctValues,
     /// Visible distinct non-NULL `"col" IN (...)` predicate for the selected column.
     ColumnInList,
     /// Plain-text quick-stats summary of the selected result column.

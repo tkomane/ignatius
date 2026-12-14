@@ -252,6 +252,26 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         Token::Text,
                     );
                 }
+                crate::app::model::CopyKind::RowTsv => {
+                    doc.title = "Confirm copy row TSV";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as TSV through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
                 crate::app::model::CopyKind::RowMarkdown => {
                     doc.title = "Confirm copy row Markdown";
                     let col_count = model.visible_result().map_or(0, |set| set.columns.len());
@@ -421,6 +441,26 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         &mut rows,
                         format!(
                             "Column: {column} (up to {} non-NULL value(s))",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnDistinctValues => {
+                    doc.title = "Confirm copy distinct column values";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send unique visible non-NULL values from one column through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} unique non-NULL value(s))",
                             crate::query::copy_sql::MAX_TABLE_COPY_ROWS
                         ),
                         Token::Text,

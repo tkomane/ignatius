@@ -920,5 +920,155 @@ pub fn build_row_update_sql(
     Ok(sql)
 }
 
+/// Builds a `DELETE FROM ... WHERE ...;` statement for one retained row keyed by
+/// `columns[key_col_index]`.
+pub fn build_row_delete_sql(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    row: &[Cell],
+    key_col_index: usize,
+) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for a DELETE statement");
+    }
+    if key_col_index >= columns.len() {
+        return Err("selected key column is unavailable");
+    }
+    let target = format_sql_target(table)?;
+    let quoted_key = build_quoted_column_name(&columns[key_col_index])?;
+    let where_clause = match row.get(key_col_index) {
+        Some(Cell::Text(raw)) => format!("{quoted_key} = {}", escape_sql_literal(raw)?),
+        Some(Cell::Null) | None => format!("{quoted_key} IS NULL"),
+    };
+    let sql = format!("DELETE FROM {target}\nWHERE {where_clause};");
+    ensure_within_copy_limit(&sql, "generated DELETE statement exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
+/// Builds an idempotent `INSERT INTO ... VALUES (...) ON CONFLICT (...) DO UPDATE SET ...;`
+/// statement for one retained row keyed by `columns[key_col_index]`.
+pub fn build_row_upsert_sql(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    row: &[Cell],
+    key_col_index: usize,
+) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for an UPSERT statement");
+    }
+    if key_col_index >= columns.len() {
+        return Err("selected key column is unavailable");
+    }
+    let target = format_sql_target(table)?;
+
+    let mut quoted_cols = Vec::with_capacity(columns.len());
+    let mut literals = Vec::with_capacity(columns.len());
+    let mut updates = Vec::new();
+    let mut conflict_col = None;
+
+    for (index, column) in columns.iter().enumerate() {
+        let quoted_col = build_quoted_column_name(column)?;
+        let literal = match row.get(index) {
+            Some(Cell::Text(raw)) => escape_sql_literal(raw)?,
+            Some(Cell::Null) | None => "NULL".to_owned(),
+        };
+        if index == key_col_index {
+            conflict_col = Some(quoted_col.clone());
+        } else {
+            updates.push(format!("{quoted_col} = EXCLUDED.{quoted_col}"));
+        }
+        quoted_cols.push(quoted_col);
+        literals.push(literal);
+    }
+
+    let conflict_key = conflict_col.ok_or("selected key column is unavailable")?;
+    let on_conflict = if updates.is_empty() {
+        format!("ON CONFLICT ({conflict_key}) DO NOTHING")
+    } else {
+        format!(
+            "ON CONFLICT ({conflict_key}) DO UPDATE\nSET {}",
+            updates.join(",\n    ")
+        )
+    };
+    let sql = format!(
+        "INSERT INTO {target} ({})\nVALUES ({})\n{on_conflict};",
+        quoted_cols.join(", "),
+        literals.join(", ")
+    );
+    ensure_within_copy_limit(&sql, "generated UPSERT statement exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
+/// Joins up to `max_values` deduplicated non-NULL values from one column in encounter
+/// order with `\n`, enforcing [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_distinct_values(
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if max_values == 0 {
+        return Err("column copy limit must be at least 1");
+    }
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut values: Vec<&str> = Vec::new();
+    let mut truncated = false;
+    let mut byte_count = 0usize;
+
+    for cell in cells {
+        let Some(raw) = cell.raw() else {
+            continue;
+        };
+        if raw.contains('\0') {
+            return Err("cell value contains a NUL byte");
+        }
+        if !seen.insert(raw) {
+            continue;
+        }
+        if values.len() >= max_values {
+            truncated = true;
+            continue;
+        }
+        let added = if values.is_empty() {
+            raw.len()
+        } else {
+            1 + raw.len()
+        };
+        byte_count = byte_count.saturating_add(added);
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("distinct column values exceed the 1 MiB limit");
+        }
+        values.push(raw);
+    }
+
+    if values.is_empty() {
+        return Err("no non-NULL values are available in this column");
+    }
+
+    Ok((values.join("\n"), values.len(), truncated))
+}
+
+/// Formats one retained result row as sanitized two-line TSV (`headers\nvalues`).
+pub fn build_row_tsv(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for TSV export");
+    }
+    let mut header_fields = Vec::with_capacity(columns.len());
+    let mut value_fields = Vec::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        if column.is_empty() {
+            return Err("column name must not be empty");
+        }
+        header_fields.push(format_tsv_field(column)?);
+        let value = match row.get(index) {
+            Some(Cell::Text(raw)) => format_tsv_field(raw)?,
+            Some(Cell::Null) | None => String::new(),
+        };
+        value_fields.push(value);
+    }
+    let tsv = format!("{}\n{}", header_fields.join("\t"), value_fields.join("\t"));
+    ensure_within_copy_limit(&tsv, "row TSV exceeds the 1 MiB limit")?;
+    Ok(tsv)
+}
+
 #[cfg(test)]
 mod tests;

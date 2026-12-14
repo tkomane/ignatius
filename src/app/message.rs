@@ -347,6 +347,10 @@ pub enum Action {
     InsertColumnArrayLiteral,
     /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
     InsertRowUpdateSql,
+    /// Draft a keyed single-row `DELETE` statement for the selected result row.
+    InsertRowDeleteSql,
+    /// Draft a keyed PostgreSQL `ON CONFLICT` upsert statement for the selected result row.
+    InsertRowUpsertSql,
     /// Draft a query-ready `WHERE` clause from the active Results filter in the editor.
     InsertFilterWhereClause,
     /// Draft a query-ready `ORDER BY` clause from the active Results sort in the editor.
@@ -363,6 +367,8 @@ pub enum Action {
     InsertRowSql,
     /// Copy the selected result row as RFC 4180 CSV via the opt-in OSC 52 confirmation review.
     CopyRowAsCsv,
+    /// Copy the selected result row as sanitized TSV via the opt-in OSC 52 confirmation review.
+    CopyRowAsTsv,
     /// Copy the selected result row as a Markdown table via the opt-in OSC 52 confirmation review.
     CopyRowAsMarkdown,
     /// Copy visible retained result rows as a bounded Markdown table via the opt-in OSC 52 confirmation review.
@@ -375,6 +381,8 @@ pub enum Action {
     CopyTableAsTsv,
     /// Copy newline-separated visible non-NULL values from the selected column via the opt-in OSC 52 review.
     CopyColumnValues,
+    /// Copy deduplicated visible non-NULL values from the selected column via the opt-in OSC 52 review.
+    CopyColumnDistinctValues,
     /// Copy the selected Results column quick-stats summary via opt-in OSC 52 review.
     CopyColumnStats,
     /// Insert a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE from visible retained rows.
@@ -748,6 +756,8 @@ impl Action {
             Self::CopyTableAsInsertSql,
             Self::InsertColumnArrayLiteral,
             Self::InsertRowUpdateSql,
+            Self::InsertRowDeleteSql,
+            Self::InsertRowUpsertSql,
             Self::InsertFilterWhereClause,
             Self::InsertResultOrderBy,
             Self::InsertCellSqlLiteral,
@@ -756,12 +766,14 @@ impl Action {
             Self::CopyRowAsJson,
             Self::InsertRowSql,
             Self::CopyRowAsCsv,
+            Self::CopyRowAsTsv,
             Self::CopyRowAsMarkdown,
             Self::CopyTableAsMarkdown,
             Self::CopyTableAsCsv,
             Self::CopyTableAsJson,
             Self::CopyTableAsTsv,
             Self::CopyColumnValues,
+            Self::CopyColumnDistinctValues,
             Self::CopyColumnStats,
             Self::InsertValuesCte,
             Self::SetSearchPath,

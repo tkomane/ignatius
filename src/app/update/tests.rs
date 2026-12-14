@@ -23751,6 +23751,123 @@ fn results_ndjson_table_insert_array_literal_and_row_update_work_cleanly() {
 }
 
 #[test]
+fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(vec!["secret".into(), "id".into(), "tag".into()], 100);
+    assert!(set.push(vec![
+        Cell::Text("hidden_val".into()),
+        Cell::Text("1".into()),
+        Cell::Text("alpha".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("hidden_2".into()),
+        Cell::Text("2".into()),
+        Cell::Text("alpha".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("hidden_3".into()),
+        Cell::Text("3".into()),
+        Cell::Null,
+    ]));
+    model.last_sql = Some("SELECT secret, id, tag FROM \"Analytics\".\"items\"".to_owned());
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(88),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    // Hide column 0 ("secret") so visible columns are ["id", "tag"].
+    model.selected_column = 0;
+    assert!(model.result_grid.toggle_column(0, 3));
+    model.selected_column = 1;
+    model.selected_row = 1;
+
+    // 1. InsertRowDeleteSql drafts single-undo DELETE keyed on visible column "id".
+    model.focus = Focus::Results;
+    model.editor.set_text("");
+    assert!(update(&mut model, Message::Action(Action::InsertRowDeleteSql)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "DELETE FROM \"Analytics\".\"items\"\nWHERE \"id\" = '2';"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 2. InsertRowUpsertSql projects visible columns and emits ON CONFLICT ("id") DO UPDATE.
+    model.focus = Focus::Results;
+    assert!(update(&mut model, Message::Action(Action::InsertRowUpsertSql)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "INSERT INTO \"Analytics\".\"items\" (\"id\", \"tag\")\nVALUES ('2', 'alpha')\nON CONFLICT (\"id\") DO UPDATE\nSET \"tag\" = EXCLUDED.\"tag\";"
+    );
+    assert!(!model.editor.text().contains("secret"));
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. CopyRowAsTsv respects OSC 52 opt-in and emits 2-line sanitized visible TSV.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsTsv)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsTsv)).is_empty());
+    assert_eq!(model.pending_copy_kind, crate::app::model::CopyKind::RowTsv);
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), "id\ttag\n2\talpha");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyColumnDistinctValues deduplicates visible column "tag" and skips NULL.
+    model.selected_column = 2;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::CopyColumnDistinctValues)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ColumnDistinctValues
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), "alpha");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 5. Stale selection changes abort CopyRowAsTsv safely without emitting Effect::CopyValue.
+    model.selected_row = 0;
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsTsv)).is_empty());
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanly() {
     use crate::connection::SessionPlannerGuc;
 
