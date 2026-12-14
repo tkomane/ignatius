@@ -4,6 +4,47 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Column = ANY, NOT IN, VALUES CTE & Row YAML Copy (`117`, M71) - 14 December 2026
+
+Implemented `117-results-column-any-not-in-values-cte-and-row-yaml-copy` (`M71`) on
+`feat/m71-results-column-any-not-in-values-cte-and-row-yaml-copy`:
+
+- Extracted shared `collect_distinct_sql_literals` helper and implemented
+  `build_column_any_clause`, `build_column_not_in_list`, and `build_row_yaml`
+  in `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), enforcing
+  NUL/empty refusal, identifier quoting, single-quote escaping, YAML 1.2
+  keyword/number/special-char quoting, deduplication, and `MAX_COPY_SQL_BYTES`.
+- Extracted `ColumnCollectionSqlKind` / `insert_column_collection_sql` helper in
+  `src/app/update.rs` and wired `Action::{InsertColumnAnyClause,
+  InsertColumnNotInList, CopyTableValuesCte, CopyRowAsYaml}`
+  (`insert-column-any-clause`, `insert-column-not-in-list`,
+  `copy-table-values-cte`, `copy-row-yaml`) and
+  `CopyKind::{TableValuesCte, RowYaml}` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/ui/review.rs` (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `= ANY`,
+  `NOT IN`, and `WITH sample (VALUES ...)` CTE plus live row YAML output against
+  disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (17), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_column_any_not_in_values_cte_and_row_yaml_work_cleanly` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,151 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Object Indexes, Vacuum Status, Columns & Column Length Stats SQL (`116`, M70) - 14 December 2026
 
 Implemented `116-object-indexes-vacuum-status-columns-and-column-length-stats-sql` (`M70`) on

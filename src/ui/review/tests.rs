@@ -474,6 +474,16 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "Markdown through the terminal?",
         ),
         (
+            crate::app::model::CopyKind::RowYaml,
+            "Confirm copy row YAML",
+            "YAML through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableValuesCte,
+            "Confirm copy table as VALUES CTE",
+            "WITH sample (VALUES ...)",
+        ),
+        (
             crate::app::model::CopyKind::TableMarkdown,
             "Confirm copy table Markdown",
             "capped at 200",

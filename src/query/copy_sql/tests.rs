@@ -502,3 +502,60 @@ fn table_ndjson_insert_array_literal_and_row_update_escape_and_bound_cleanly() {
     assert!(build_row_tsv(&[], &r1).is_err());
     assert!(build_row_tsv(&cols, &[Cell::Text("bad\0".to_owned())]).is_err());
 }
+
+#[test]
+fn column_any_not_in_and_row_yaml_quote_escape_and_validate() {
+    let col = "tag \"name\"";
+    let c_alpha = Cell::Text("alpha".to_owned());
+    let c_oreilly = Cell::Text("O'Reilly".to_owned());
+    let c_beta = Cell::Text("beta".to_owned());
+    let cells = vec![&c_alpha, &Cell::Null, &c_oreilly, &c_alpha, &c_beta];
+
+    let (any_sql, any_count, any_trunc) = build_column_any_clause(col, &cells, 2).unwrap();
+    assert_eq!(any_count, 2);
+    assert!(any_trunc);
+    assert_eq!(
+        any_sql,
+        "\"tag \"\"name\"\"\" = ANY(ARRAY['alpha', 'O''Reilly'])"
+    );
+    assert!(build_column_any_clause("", &cells, 5).is_err());
+    assert!(build_column_any_clause("bad\0", &cells, 5).is_err());
+    assert!(build_column_any_clause(col, &[&Cell::Null], 5).is_err());
+
+    let (not_in_sql, not_in_count, not_in_trunc) =
+        build_column_not_in_list(col, &cells, 2).unwrap();
+    assert_eq!(not_in_count, 2);
+    assert!(not_in_trunc);
+    assert_eq!(
+        not_in_sql,
+        "\"tag \"\"name\"\"\" NOT IN ('alpha', 'O''Reilly')"
+    );
+    assert!(build_column_not_in_list("", &cells, 5).is_err());
+    assert!(build_column_not_in_list("bad\0", &cells, 5).is_err());
+    assert!(build_column_not_in_list(col, &cells, 0).is_err());
+
+    let yaml = build_row_yaml(
+        &[
+            "id".to_owned(),
+            "flag".to_owned(),
+            "tag \"name\"".to_owned(),
+            "note".to_owned(),
+            "missing".to_owned(),
+        ],
+        &[
+            Cell::Text("42".to_owned()),
+            Cell::Text("true".to_owned()),
+            Cell::Text("hello: world\nnext".to_owned()),
+            Cell::Text("plain_ok".to_owned()),
+            Cell::Null,
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        yaml,
+        "id: \"42\"\nflag: \"true\"\n\"tag \\\"name\\\"\": \"hello: world\\nnext\"\nnote: plain_ok\nmissing: null"
+    );
+    assert!(build_row_yaml(&[], &[]).is_err());
+    assert!(build_row_yaml(&["bad\0".to_owned()], &[Cell::Null]).is_err());
+    assert!(build_row_yaml(&["id".to_owned()], &[Cell::Text("bad\0".to_owned())]).is_err());
+}

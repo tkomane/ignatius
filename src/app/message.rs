@@ -361,6 +361,10 @@ pub enum Action {
     CopyTableAsInsertSql,
     /// Draft a PostgreSQL `ARRAY[...]` literal from distinct visible column values.
     InsertColumnArrayLiteral,
+    /// Draft a PostgreSQL `"col" = ANY(ARRAY[...])` predicate from distinct column values.
+    InsertColumnAnyClause,
+    /// Draft a SQL `"col" NOT IN (...)` predicate from distinct column values.
+    InsertColumnNotInList,
     /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
     InsertRowUpdateSql,
     /// Draft a keyed single-row `DELETE` statement for the selected result row.
@@ -401,6 +405,10 @@ pub enum Action {
     CopyColumnDistinctValues,
     /// Copy the selected Results column quick-stats summary via opt-in OSC 52 review.
     CopyColumnStats,
+    /// Copy visible retained result rows as a PostgreSQL `WITH sample (VALUES ...)` CTE via OSC 52 review.
+    CopyTableValuesCte,
+    /// Copy the selected result row as YAML mapping via the opt-in OSC 52 confirmation review.
+    CopyRowAsYaml,
     /// Insert a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE from visible retained rows.
     InsertValuesCte,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
@@ -795,6 +803,8 @@ impl Action {
             Self::CopyTableAsNdjson,
             Self::CopyTableAsInsertSql,
             Self::InsertColumnArrayLiteral,
+            Self::InsertColumnAnyClause,
+            Self::InsertColumnNotInList,
             Self::InsertRowUpdateSql,
             Self::InsertRowDeleteSql,
             Self::InsertRowUpsertSql,
@@ -815,6 +825,8 @@ impl Action {
             Self::CopyColumnValues,
             Self::CopyColumnDistinctValues,
             Self::CopyColumnStats,
+            Self::CopyTableValuesCte,
+            Self::CopyRowAsYaml,
             Self::InsertValuesCte,
             Self::SetSearchPath,
             Self::SetStatementTimeout,

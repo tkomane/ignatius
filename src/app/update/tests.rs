@@ -24387,3 +24387,111 @@ fn session_material_memoize_incremental_sort_and_join_collapse_controls_work_cle
     assert_eq!(model.session_enable_incremental_sort, None);
     assert_eq!(model.session_join_collapse_limit, None);
 }
+
+#[test]
+fn results_column_any_not_in_values_cte_and_row_yaml_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(vec!["id".into(), "tag".into(), "note".into()], 100);
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("alpha".into()),
+        Cell::Null,
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("true".into()),
+        Cell::Text("line1\nline2".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Text("alpha".into()),
+        Cell::Text("plain_ok".into()),
+    ]));
+
+    model.last_sql = Some("SELECT id, tag, note FROM items;".to_owned());
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(77),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(2),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(2),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+
+    // Focus Results on column "tag" (col 1), row 1 (value "true", note "line1\nline2").
+    model.selected_column = 1;
+    model.selected_row = 1;
+
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+    assert!(update(&mut model, Message::Action(Action::InsertColumnAnyClause)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.text(), "\"tag\" = ANY(ARRAY['alpha', 'true'])");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    assert!(update(&mut model, Message::Action(Action::InsertColumnNotInList)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.text(), "\"tag\" NOT IN ('alpha', 'true')");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // CopyTableValuesCte respects OSC 52 opt-in and confirms WITH sample (...) CTE.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyTableValuesCte)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyTableValuesCte)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableValuesCte
+    );
+    let cte_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(cte_effects.len(), 1);
+    match &cte_effects[0] {
+        Effect::CopyValue { payload } => {
+            let sql = payload.clone().into_inner();
+            assert!(
+                sql.starts_with("WITH sample (\"id\", \"tag\", \"note\") AS ("),
+                "{sql}"
+            );
+            assert!(sql.contains("VALUES"), "{sql}");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // CopyRowAsYaml projects visible columns for selected row 1 and rejects stale row selection.
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsYaml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowYaml
+    );
+    let yaml_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(yaml_effects.len(), 1);
+    match &yaml_effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(
+                payload.clone().into_inner(),
+                "id: \"2\"\ntag: \"true\"\nnote: \"line1\\nline2\""
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyRowAsYaml)).is_empty());
+    model.selected_row = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid `= ANY(ARRAY[...])` and `NOT IN (...)` column predicate
+  drafts plus opt-in OSC 52 visible-table `WITH sample (VALUES ...)` CTE and
+  YAML 1.2 row mapping copy (`insert-column-any-clause`,
+  `insert-column-not-in-list`, `copy-table-values-cte`, `copy-row-yaml`) in
+  `src/query/copy_sql.rs`, `src/ui/review.rs`, and `src/app/update.rs`,
+  extracting `collect_distinct_sql_literals` and `insert_column_collection_sql`
+  helpers for single-undo column drafts and bounded YAML/CTE confirmation
+  review (`117`).
 - New: Object Tree index definitions/validity, vacuum/dead-tuple/XID-age status,
   ordered column metadata with defaults/comments, and column text
   length/empty-string stats SQL builders (`object-table-indexes`,

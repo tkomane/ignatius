@@ -485,6 +485,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyColumnValues,
         Action::CopyColumnDistinctValues,
         Action::CopyColumnStats,
+        Action::CopyTableValuesCte,
+        Action::CopyRowAsYaml,
         Action::InsertValuesCte,
         Action::InsertResultColumnName,
         Action::InsertVisibleColumnList,
@@ -504,6 +506,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::InsertCellSqlLiteral,
         Action::InsertColumnInList,
         Action::InsertColumnArrayLiteral,
+        Action::InsertColumnAnyClause,
+        Action::InsertColumnNotInList,
         Action::CopyColumnInList,
         Action::GenerateCellUpdate,
         Action::RefreshResult,
@@ -853,6 +857,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::InsertColumnInList
         | Action::InsertColumnArrayLiteral
+        | Action::InsertColumnAnyClause
+        | Action::InsertColumnNotInList
         | Action::CopyColumnInList
         | Action::CopyColumnValues
         | Action::CopyColumnDistinctValues
@@ -892,7 +898,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyRowAsJson
         | Action::CopyRowAsCsv
         | Action::CopyRowAsTsv
-        | Action::CopyRowAsMarkdown => {
+        | Action::CopyRowAsMarkdown
+        | Action::CopyRowAsYaml => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -908,6 +915,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyTableAsTsv
         | Action::CopyTableAsNdjson
         | Action::CopyTableAsInsertSql
+        | Action::CopyTableValuesCte
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -1680,6 +1688,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         }
         Action::InsertColumnInList
         | Action::InsertColumnArrayLiteral
+        | Action::InsertColumnAnyClause
+        | Action::InsertColumnNotInList
         | Action::CopyColumnInList
         | Action::CopyColumnValues
         | Action::CopyColumnDistinctValues
@@ -1703,7 +1713,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyRowAsJson
         | Action::CopyRowAsCsv
         | Action::CopyRowAsTsv
-        | Action::CopyRowAsMarkdown => {
+        | Action::CopyRowAsMarkdown
+        | Action::CopyRowAsYaml => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained row".to_owned()
             } else if model.phase.is_busy() {
@@ -1720,6 +1731,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyTableAsTsv
         | Action::CopyTableAsNdjson
         | Action::CopyTableAsInsertSql
+        | Action::CopyTableValuesCte
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -2286,6 +2298,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyColumnValues
         | Action::CopyColumnDistinctValues
         | Action::CopyColumnStats
+        | Action::CopyTableValuesCte
+        | Action::CopyRowAsYaml
         | Action::InsertValuesCte
         | Action::InsertResultColumnName
         | Action::InsertVisibleColumnList
@@ -2305,6 +2319,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::InsertCellSqlLiteral
         | Action::InsertColumnInList
         | Action::InsertColumnArrayLiteral
+        | Action::InsertColumnAnyClause
+        | Action::InsertColumnNotInList
         | Action::CopyColumnInList
         | Action::GenerateCellUpdate
         | Action::RefreshResult

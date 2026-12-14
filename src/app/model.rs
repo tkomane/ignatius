@@ -3790,6 +3790,8 @@ pub enum CopyKind {
     RowTsv,
     /// A full selected result row serialized as a Markdown table.
     RowMarkdown,
+    /// A full selected result row serialized as a YAML 1.2 key-value document.
+    RowYaml,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
     /// Visible retained result rows serialized as RFC 4180 CSV.
@@ -3802,6 +3804,8 @@ pub enum CopyKind {
     TableNdjson,
     /// Visible retained result rows serialized as a bounded multi-row INSERT statement.
     TableInsertSql,
+    /// Visible retained result rows serialized as a PostgreSQL `WITH sample (VALUES ...)` CTE.
+    TableValuesCte,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.

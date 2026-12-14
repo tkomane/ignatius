@@ -8538,3 +8538,85 @@ fn object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgres
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        MAX_TABLE_COPY_ROWS, build_column_any_clause, build_column_not_in_list, build_row_yaml,
+        build_values_cte,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m71_items (id int PRIMARY KEY, tag text, note text); \
+         INSERT INTO m71_items VALUES \
+           (1, 'alpha', NULL), \
+           (2, 'true', 'line1\nline2'), \
+           (3, 'gamma', 'plain_ok');",
+        100,
+        JobId(9998),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let sel = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m71_items ORDER BY id;",
+        100,
+        JobId(9999),
+    ));
+    let set = sel.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    let tag_subset = vec![&set.rows[0][1], &set.rows[1][1]];
+    let (any_pred, any_count, _) =
+        build_column_any_clause("tag", &tag_subset, 50).expect("= ANY clause");
+    assert_eq!(any_count, 2);
+    let any_res = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM m71_items WHERE {any_pred} ORDER BY id;"),
+        100,
+        JobId(10000),
+    ));
+    assert_eq!(any_res.status, ExecutionStatus::Succeeded, "{any_res:?}");
+    let any_set = any_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(any_set.rows.len(), 2);
+    assert_eq!(any_set.rows[0][0], Cell::Text("1".into()));
+    assert_eq!(any_set.rows[1][0], Cell::Text("2".into()));
+
+    let (not_in_pred, not_in_count, _) =
+        build_column_not_in_list("tag", &tag_subset, 50).expect("NOT IN list");
+    assert_eq!(not_in_count, 2);
+    let not_in_res = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM m71_items WHERE {not_in_pred} ORDER BY id;"),
+        100,
+        JobId(10001),
+    ));
+    assert_eq!(
+        not_in_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_in_res:?}"
+    );
+    let not_in_set = not_in_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(not_in_set.rows.len(), 1);
+    assert_eq!(not_in_set.rows[0][0], Cell::Text("3".into()));
+
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (cte_sql, cte_rows, cte_trunc) =
+        build_values_cte(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("values cte");
+    assert_eq!(cte_rows, 3);
+    assert!(!cte_trunc);
+    let cte_res = fx.block_on(fx.session.execute(&cte_sql, 100, JobId(10002)));
+    assert_eq!(cte_res.status, ExecutionStatus::Succeeded, "{cte_res:?}");
+    assert_eq!(
+        cte_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let yaml = build_row_yaml(&set.columns, &set.rows[1]).expect("row yaml");
+    assert_eq!(yaml, "id: \"2\"\ntag: \"true\"\nnote: \"line1\\nline2\"");
+}
