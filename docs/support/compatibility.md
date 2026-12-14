@@ -1036,7 +1036,13 @@ ASCII separators when colour or Unicode styling is unavailable.
   `insert-result-column-name` / `insert-visible-column-list` paste quoted
   column names or visible projection lists (including 0-row results with
   columns) into the active editor as a single undo step (`MAX_COPY_SQL_BYTES = 1
-  MiB`).
+  MiB`). `insert-filter-where-clause` compiles non-empty structured Results
+  filters (refusing >16 terms, >1024 bytes, >64 unqualified columns, unknown
+  columns, NUL bytes, or >1 MiB SQL) into PostgreSQL `WHERE` SQL,
+  `insert-result-order-by` drafts `ORDER BY "col" ASC|DESC NULLS LAST`,
+  `insert-cell-sql-literal` pastes an escaped scalar literal or `NULL` as one
+  undo step without executing SQL, and `copy-column-stats` copies a bounded
+  plain-text `ColumnQuickStats` summary through the opt-in OSC 52 review.
 
 ## Structured result filtering and object quick SQL
 

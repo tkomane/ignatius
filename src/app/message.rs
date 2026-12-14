@@ -287,6 +287,12 @@ pub enum Action {
     InsertVisibleColumnList,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
     InsertCellWhereClause,
+    /// Draft a query-ready `WHERE` clause from the active Results filter in the editor.
+    InsertFilterWhereClause,
+    /// Draft a query-ready `ORDER BY` clause from the active Results sort in the editor.
+    InsertResultOrderBy,
+    /// Paste the selected Results cell as an escaped SQL literal or `NULL`.
+    InsertCellSqlLiteral,
     /// Insert a query-ready `IN (...)` predicate over visible distinct non-NULL values of the selected column.
     InsertColumnInList,
     /// Copy the selected result row as compact JSON via the opt-in OSC 52 confirmation review.
@@ -305,6 +311,8 @@ pub enum Action {
     CopyTableAsJson,
     /// Copy newline-separated visible non-NULL values from the selected column via the opt-in OSC 52 review.
     CopyColumnValues,
+    /// Copy the selected Results column quick-stats summary via opt-in OSC 52 review.
+    CopyColumnStats,
     /// Insert a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE from visible retained rows.
     InsertValuesCte,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
@@ -588,6 +596,9 @@ impl Action {
             Self::InsertResultColumnName,
             Self::InsertVisibleColumnList,
             Self::InsertCellWhereClause,
+            Self::InsertFilterWhereClause,
+            Self::InsertResultOrderBy,
+            Self::InsertCellSqlLiteral,
             Self::InsertColumnInList,
             Self::CopyRowAsJson,
             Self::InsertRowSql,
@@ -597,6 +608,7 @@ impl Action {
             Self::CopyTableAsCsv,
             Self::CopyTableAsJson,
             Self::CopyColumnValues,
+            Self::CopyColumnStats,
             Self::InsertValuesCte,
             Self::SetSearchPath,
             Self::SetStatementTimeout,

@@ -186,6 +186,12 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-statement-sql", Action::CopyStatementSql),
     ("toggle-column-stats", Action::ToggleColumnStats),
     ("insert-where-clause", Action::InsertCellWhereClause),
+    (
+        "insert-filter-where-clause",
+        Action::InsertFilterWhereClause,
+    ),
+    ("insert-result-order-by", Action::InsertResultOrderBy),
+    ("insert-cell-sql-literal", Action::InsertCellSqlLiteral),
     ("insert-in-list", Action::InsertColumnInList),
     ("copy-row-json", Action::CopyRowAsJson),
     ("insert-row-sql", Action::InsertRowSql),
@@ -195,6 +201,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-table-csv", Action::CopyTableAsCsv),
     ("copy-table-json", Action::CopyTableAsJson),
     ("copy-column-values", Action::CopyColumnValues),
+    ("copy-column-stats", Action::CopyColumnStats),
     ("insert-values-cte", Action::InsertValuesCte),
     ("set-search-path", Action::SetSearchPath),
     ("set-statement-timeout", Action::SetStatementTimeout),
@@ -1315,6 +1322,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellWhereClause) {
         return "Insert WHERE clause for selected cell into SQL editor";
     }
+    if matches!(action, Action::InsertFilterWhereClause) {
+        return "Draft WHERE clause from active Results filter in SQL editor";
+    }
+    if matches!(action, Action::InsertResultOrderBy) {
+        return "Draft ORDER BY clause from active Results sort in SQL editor";
+    }
+    if matches!(action, Action::InsertCellSqlLiteral) {
+        return "Paste selected Results cell as escaped SQL literal or NULL";
+    }
     if matches!(action, Action::InsertColumnInList) {
         return "Insert IN (...) list for selected column into SQL editor";
     }
@@ -1341,6 +1357,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyColumnValues) {
         return "Copy visible non-NULL column values via OSC 52 review";
+    }
+    if matches!(action, Action::CopyColumnStats) {
+        return "Copy selected column quick-stats summary via OSC 52 review";
     }
     if matches!(action, Action::InsertValuesCte) {
         return "Draft VALUES CTE query from visible Results rows";
@@ -1683,6 +1702,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertResultColumnName => "Paste col name",
         Action::InsertVisibleColumnList => "Paste col list",
         Action::InsertCellWhereClause => "Insert WHERE",
+        Action::InsertFilterWhereClause => "Filter WHERE",
+        Action::InsertResultOrderBy => "Sort ORDER BY",
+        Action::InsertCellSqlLiteral => "Paste literal",
         Action::InsertColumnInList => "Insert IN list",
         Action::CopyRowAsJson => "Copy row JSON",
         Action::InsertRowSql => "Insert row SQL",
@@ -1692,6 +1714,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTableAsCsv => "Copy table CSV",
         Action::CopyTableAsJson => "Copy table JSON",
         Action::CopyColumnValues => "Copy col values",
+        Action::CopyColumnStats => "Copy col stats",
         Action::InsertValuesCte => "VALUES CTE",
         Action::SetSearchPath => "Search path",
         Action::SetStatementTimeout => "Statement timeout",

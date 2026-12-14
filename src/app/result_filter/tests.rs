@@ -201,3 +201,93 @@ fn cell_exclude_column_null_and_append_filter_term_compose_cleanly() {
     assert!(append_filter_term("", &huge).is_err());
     assert!(append_filter_term("a", &"y".repeat(MAX_FILTER_LEN)).is_err());
 }
+
+#[test]
+fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_inputs() {
+    let cols = vec![
+        "status".to_owned(),
+        "amount".to_owned(),
+        "note".to_owned(),
+        "user name".to_owned(),
+    ];
+
+    let sql = build_filter_where_clause(
+        "status:=Paid amount:>100 amount:10..50 note:null \"user name\":^O'R !\"debug%\"",
+        &cols,
+    )
+    .expect("valid structured filter compiles to WHERE SQL");
+    assert_eq!(
+        sql,
+        concat!(
+            "WHERE \"status\" = 'Paid' ",
+            "AND \"amount\" > 100 ",
+            "AND \"amount\" BETWEEN 10 AND 50 ",
+            "AND \"note\" IS NULL ",
+            "AND \"user name\"::text ILIKE 'O''R%' ESCAPE '\\' ",
+            "AND NOT (COALESCE(\"status\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\' ",
+            "OR COALESCE(\"amount\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\' ",
+            "OR COALESCE(\"note\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\' ",
+            "OR COALESCE(\"user name\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\')"
+        )
+    );
+
+    let like_escaped = build_filter_where_clause("note:100%_a\\b", &cols).expect("LIKE escapes");
+    assert_eq!(
+        like_escaped,
+        "WHERE \"note\"::text ILIKE '%100\\%\\_a\\\\b%' ESCAPE '\\'"
+    );
+
+    let distinct = build_filter_where_clause(
+        "status:!=Failed note:!null \"user name\":$end status:empty",
+        &cols,
+    )
+    .expect("distinct/null/suffix/empty operators");
+    assert_eq!(
+        distinct,
+        concat!(
+            "WHERE \"status\" IS DISTINCT FROM 'Failed' ",
+            "AND \"note\" IS NOT NULL ",
+            "AND \"user name\"::text ILIKE '%end' ESCAPE '\\' ",
+            "AND \"status\"::text = ''"
+        )
+    );
+
+    let dup_cols = vec!["id".to_owned(), "id".to_owned(), "name".to_owned()];
+    let deduped = build_filter_where_clause("id:=7 alice", &dup_cols).expect("deduped cols");
+    assert_eq!(
+        deduped,
+        "WHERE \"id\" = '7' AND (\"id\"::text ILIKE '%alice%' ESCAPE '\\' OR \"name\"::text ILIKE '%alice%' ESCAPE '\\')"
+    );
+}
+
+#[test]
+fn build_filter_where_clause_refuses_unknown_columns_truncation_wide_any_and_nul() {
+    let cols = vec!["id".to_owned(), "status".to_owned()];
+    assert!(build_filter_where_clause("", &cols).is_err());
+    assert!(build_filter_where_clause("   ", &cols).is_err());
+    assert!(build_filter_where_clause("status:=ok", &[]).is_err());
+    assert!(build_filter_where_clause("missing:=1", &cols).is_err());
+    assert!(build_filter_where_clause("\"missing\":abc", &cols).is_err());
+    assert!(build_filter_where_clause("status:bad\0", &cols).is_err());
+    assert!(build_filter_where_clause("status:=ok", &["bad\0".to_owned()]).is_err());
+
+    let too_many_terms = (0..=MAX_FILTER_TERMS)
+        .map(|i| format!("status:=v{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(build_filter_where_clause(&too_many_terms, &cols).is_err());
+
+    let too_long = "a".repeat(MAX_FILTER_LEN + 1);
+    assert!(build_filter_where_clause(&too_long, &cols).is_err());
+
+    let wide_cols: Vec<String> = (0..=MAX_SQL_FILTER_ANY_COLUMNS)
+        .map(|i| format!("c{i}"))
+        .collect();
+    assert!(build_filter_where_clause("needle", &wide_cols).is_err());
+    assert!(build_filter_where_clause("!needle", &wide_cols).is_err());
+    // Explicit column predicate still succeeds even when table has > 64 columns.
+    assert_eq!(
+        build_filter_where_clause("c0:=ok", &wide_cols).unwrap(),
+        "WHERE \"c0\" = 'ok'"
+    );
+}

@@ -593,5 +593,25 @@ pub fn build_quoted_column_list(columns: &[String]) -> Result<String, &'static s
     Ok(out)
 }
 
+/// Formats one retained result cell as a PostgreSQL single-quoted literal or `NULL`.
+///
+/// Refuses NUL bytes and payloads exceeding [`MAX_COPY_SQL_BYTES`].
+pub fn build_cell_sql_literal(cell: &Cell) -> Result<String, &'static str> {
+    match cell {
+        Cell::Null => Ok("NULL".to_owned()),
+        Cell::Text(raw) => escape_sql_literal(raw),
+    }
+}
+
+/// Formats an active Results column sort into a PostgreSQL `ORDER BY` clause
+/// preserving `NULLS LAST` semantics.
+pub fn build_order_by_clause(column: &str, ascending: bool) -> Result<String, &'static str> {
+    let quoted = build_quoted_column_name(column)?;
+    let dir = if ascending { "ASC" } else { "DESC" };
+    let sql = format!("ORDER BY {quoted} {dir} NULLS LAST");
+    ensure_within_copy_limit(&sql, "ORDER BY clause exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
 #[cfg(test)]
 mod tests;

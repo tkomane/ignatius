@@ -519,3 +519,30 @@ fn show_all_columns_restores_hidden_columns_and_preserves_other_view_settings() 
             .is_some_and(|note| note.contains("already shown"))
     );
 }
+
+#[test]
+fn column_quick_stats_render_summary_formats_numeric_filtered_and_sanitized_headers() {
+    let result = set(&[
+        &[Some("1"), Some("10")],
+        &[Some("2"), None],
+        &[Some("3"), Some("20.5")],
+    ]);
+    let stats = ColumnQuickStats::compute(&result, &[0, 2], 1);
+    let summary = stats
+        .render_summary("amount\n\x1b[31mbad", result.rows.len(), true)
+        .expect("bounded summary renders cleanly");
+    assert!(!summary.contains('\x1b'));
+    assert!(summary.contains("column: amount\\n\\x1B[31mbad"));
+    assert!(summary.contains("rows: 2 visible of 3 retained"));
+    assert!(summary.contains("non_null: 2"));
+    assert!(summary.contains("nulls: 0"));
+    assert!(summary.contains("distinct: 2"));
+    assert!(summary.contains("min: 10\nmax: 20.5\nsum: 30.5\navg: 15.25"));
+
+    let text_col = ColumnQuickStats::compute(&set(&[&[Some("a"), Some("ok")]]), &[0], 1);
+    let text_summary = text_col
+        .render_summary("status", 1, false)
+        .expect("non-numeric summary");
+    assert!(text_summary.contains("rows: 1\nnon_null: 1"));
+    assert!(!text_summary.contains("min:"));
+}
