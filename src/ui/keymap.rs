@@ -295,8 +295,15 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "set-enable-incremental-sort",
         Action::SetEnableIncrementalSort,
     ),
+    ("set-enable-gathermerge", Action::SetEnableGathermerge),
+    ("set-enable-parallel-hash", Action::SetEnableParallelHash),
+    (
+        "set-enable-partition-pruning",
+        Action::SetEnablePartitionPruning,
+    ),
     ("set-parallel-workers", Action::SetParallelWorkers),
     ("set-join-collapse-limit", Action::SetJoinCollapseLimit),
+    ("set-from-collapse-limit", Action::SetFromCollapseLimit),
     ("set-seq-page-cost", Action::SetSeqPageCost),
     ("set-random-page-cost", Action::SetRandomPageCost),
     ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
@@ -1680,11 +1687,23 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetEnableIncrementalSort) {
         return "Toggle PostgreSQL session enable_incremental_sort";
     }
+    if matches!(action, Action::SetEnableGathermerge) {
+        return "Toggle PostgreSQL session enable_gathermerge";
+    }
+    if matches!(action, Action::SetEnableParallelHash) {
+        return "Toggle PostgreSQL session enable_parallel_hash";
+    }
+    if matches!(action, Action::SetEnablePartitionPruning) {
+        return "Toggle PostgreSQL session enable_partition_pruning";
+    }
     if matches!(action, Action::SetParallelWorkers) {
         return "Set PostgreSQL session max_parallel_workers_per_gather live";
     }
     if matches!(action, Action::SetJoinCollapseLimit) {
         return "Set PostgreSQL session join_collapse_limit";
+    }
+    if matches!(action, Action::SetFromCollapseLimit) {
+        return "Set PostgreSQL session from_collapse_limit";
     }
     if matches!(action, Action::SetSeqPageCost) {
         return "Set or reset PostgreSQL session seq_page_cost live";
@@ -2189,8 +2208,12 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetEnableMaterial => "Materialize",
         Action::SetEnableMemoize => "Memoize",
         Action::SetEnableIncrementalSort => "Incr sort",
+        Action::SetEnableGathermerge => "Gather merge",
+        Action::SetEnableParallelHash => "Parallel hash",
+        Action::SetEnablePartitionPruning => "Part pruning",
         Action::SetParallelWorkers => "Parallel workers",
         Action::SetJoinCollapseLimit => "Join collapse",
+        Action::SetFromCollapseLimit => "From collapse",
         Action::SetSeqPageCost => "Seq page cost",
         Action::SetRandomPageCost => "Random page cost",
         Action::SetMaintenanceWorkMem => "Maint work_mem",

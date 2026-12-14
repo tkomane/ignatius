@@ -24585,3 +24585,92 @@ fn results_column_any_not_in_values_cte_and_row_yaml_work_cleanly() {
     model.selected_row = 0;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 15;
+
+    for (action, kind, val) in [
+        (
+            Action::SetEnableGathermerge,
+            SessionPlannerGuc::EnableGathermerge,
+            "off",
+        ),
+        (
+            Action::SetEnableParallelHash,
+            SessionPlannerGuc::EnableParallelHash,
+            "off",
+        ),
+        (
+            Action::SetEnablePartitionPruning,
+            SessionPlannerGuc::EnablePartitionPruning,
+            "off",
+        ),
+        (
+            Action::SetFromCollapseLimit,
+            SessionPlannerGuc::FromCollapseLimit,
+            "1",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 15,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 15,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_enable_gathermerge.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_parallel_hash.as_deref(), Some("off"));
+    assert_eq!(
+        model.session_enable_partition_pruning.as_deref(),
+        Some("off")
+    );
+    assert_eq!(model.session_from_collapse_limit.as_deref(), Some("1"));
+
+    // Reopening prefills current confirmed value; out-of-range input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetFromCollapseLimit)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "1");
+    model.name_prompt.as_mut().unwrap().typed = "1001".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("from_collapse_limit"))
+    );
+    assert_eq!(model.session_from_collapse_limit.as_deref(), Some("1"));
+
+    // Empty submit resets from_collapse_limit; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetFromCollapseLimit)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 15,
+            kind: SessionPlannerGuc::FromCollapseLimit,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_enable_gathermerge, None);
+    assert_eq!(model.session_enable_parallel_hash, None);
+    assert_eq!(model.session_enable_partition_pruning, None);
+    assert_eq!(model.session_from_collapse_limit, None);
+}

@@ -858,6 +858,12 @@ pub const MIN_JOIN_COLLAPSE_LIMIT: u32 = 1;
 /// Maximum allowed PostgreSQL `join_collapse_limit` for interactive tuning.
 pub const MAX_JOIN_COLLAPSE_LIMIT: u32 = 1000;
 
+/// Minimum allowed PostgreSQL `from_collapse_limit` for interactive tuning.
+pub const MIN_FROM_COLLAPSE_LIMIT: u32 = 1;
+
+/// Maximum allowed PostgreSQL `from_collapse_limit` for interactive tuning.
+pub const MAX_FROM_COLLAPSE_LIMIT: u32 = 1000;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -887,10 +893,18 @@ pub enum SessionPlannerGuc {
     EnableMemoize,
     /// Session `enable_incremental_sort` (`on`/`off`).
     EnableIncrementalSort,
+    /// Session `enable_gathermerge` (`on`/`off`).
+    EnableGathermerge,
+    /// Session `enable_parallel_hash` (`on`/`off`).
+    EnableParallelHash,
+    /// Session `enable_partition_pruning` (`on`/`off`).
+    EnablePartitionPruning,
     /// Session `max_parallel_workers_per_gather` (`0..=64`).
     ParallelWorkers,
     /// Session `join_collapse_limit` (`1..=1000`).
     JoinCollapseLimit,
+    /// Session `from_collapse_limit` (`1..=1000`).
+    FromCollapseLimit,
     /// Session `seq_page_cost` (`0.1..=100.0`).
     SeqPageCost,
     /// Session `random_page_cost` (`0.1..=100.0`).
@@ -919,8 +933,12 @@ impl SessionPlannerGuc {
             Self::EnableMaterial => "enable_material",
             Self::EnableMemoize => "enable_memoize",
             Self::EnableIncrementalSort => "enable_incremental_sort",
+            Self::EnableGathermerge => "enable_gathermerge",
+            Self::EnableParallelHash => "enable_parallel_hash",
+            Self::EnablePartitionPruning => "enable_partition_pruning",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
             Self::JoinCollapseLimit => "join_collapse_limit",
+            Self::FromCollapseLimit => "from_collapse_limit",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -945,8 +963,12 @@ impl SessionPlannerGuc {
             Self::EnableMaterial => "enable_material",
             Self::EnableMemoize => "enable_memoize",
             Self::EnableIncrementalSort => "enable_incremental_sort",
+            Self::EnableGathermerge => "enable_gathermerge",
+            Self::EnableParallelHash => "enable_parallel_hash",
+            Self::EnablePartitionPruning => "enable_partition_pruning",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
             Self::JoinCollapseLimit => "join_collapse_limit",
+            Self::FromCollapseLimit => "from_collapse_limit",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -971,8 +993,12 @@ impl SessionPlannerGuc {
             Self::EnableMaterial => "Materialize: ",
             Self::EnableMemoize => "Memoize: ",
             Self::EnableIncrementalSort => "Incremental sort: ",
+            Self::EnableGathermerge => "Gather merge: ",
+            Self::EnableParallelHash => "Parallel hash: ",
+            Self::EnablePartitionPruning => "Partition pruning: ",
             Self::ParallelWorkers => "Parallel workers: ",
             Self::JoinCollapseLimit => "Join collapse: ",
+            Self::FromCollapseLimit => "From collapse: ",
             Self::SeqPageCost => "Seq page cost: ",
             Self::RandomPageCost => "Random page cost: ",
             Self::MaintenanceWorkMem => "Maint work_mem: ",
@@ -997,8 +1023,12 @@ impl SessionPlannerGuc {
             Self::EnableMaterial => "Set enable_material",
             Self::EnableMemoize => "Set enable_memoize",
             Self::EnableIncrementalSort => "Set enable_incremental_sort",
+            Self::EnableGathermerge => "Set enable_gathermerge",
+            Self::EnableParallelHash => "Set enable_parallel_hash",
+            Self::EnablePartitionPruning => "Set enable_partition_pruning",
             Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
             Self::JoinCollapseLimit => "Set join_collapse_limit",
+            Self::FromCollapseLimit => "Set from_collapse_limit",
             Self::SeqPageCost => "Set seq_page_cost",
             Self::RandomPageCost => "Set random_page_cost",
             Self::MaintenanceWorkMem => "Set maintenance_work_mem",
@@ -1021,9 +1051,13 @@ impl SessionPlannerGuc {
             | Self::EnableMergejoin
             | Self::EnableMaterial
             | Self::EnableMemoize
-            | Self::EnableIncrementalSort => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::EnableIncrementalSort
+            | Self::EnableGathermerge
+            | Self::EnableParallelHash
+            | Self::EnablePartitionPruning => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
+            Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
             Self::SeqPageCost => parse_seq_page_cost_input(raw),
             Self::RandomPageCost => parse_random_page_cost_input(raw),
             Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
@@ -1197,6 +1231,16 @@ pub fn parse_join_collapse_limit_input(raw: &str) -> Result<Option<String>, Stri
         "join_collapse_limit",
         MIN_JOIN_COLLAPSE_LIMIT,
         MAX_JOIN_COLLAPSE_LIMIT,
+    )
+}
+
+/// Parses `from_collapse_limit` (`1..=1000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_from_collapse_limit_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "from_collapse_limit",
+        MIN_FROM_COLLAPSE_LIMIT,
+        MAX_FROM_COLLAPSE_LIMIT,
     )
 }
 

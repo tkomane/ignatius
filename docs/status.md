@@ -4,6 +4,50 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session Gather Merge, Parallel Hash, Partition Pruning & From Collapse Controls (`119`, M73) - 14 December 2026
+
+Implemented `119-live-session-gathermerge-parallel-hash-partition-pruning-and-from-collapse-controls`
+(`M73`) on
+`feat/m73-live-session-gathermerge-parallel-hash-partition-pruning-and-from-collapse-controls`:
+
+- Added `MIN_FROM_COLLAPSE_LIMIT` (`1`) / `MAX_FROM_COLLAPSE_LIMIT` (`1000`),
+  implemented `parse_from_collapse_limit_input`, and extended
+  `SessionPlannerGuc` with `EnableGathermerge`, `EnableParallelHash`,
+  `EnablePartitionPruning`, and `FromCollapseLimit` in
+  `src/connection/target.rs` and `src/connection/mod.rs` (+
+  `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableGathermerge, SetEnableParallelHash,
+  SetEnablePartitionPruning, SetFromCollapseLimit}`
+  (`set-enable-gathermerge`, `set-enable-parallel-hash`,
+  `set-enable-partition-pruning`, `set-from-collapse-limit`) plus `Model`
+  fields, prompt hints, disconnect/reconnect cleanup, and **Connection details**
+  conditional display rows (`Gather merge`, `Parallel hash`,
+  `Partition pruning`, `From collapse`, modal height `58`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `pg_catalog.set_config`,
+  `RESET`, `SHOW` read-back (`on`, `8`), and `DiagnosticKind::Usage` rejection
+  for invalid bounds/control characters against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `connection::target::tests` (41),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38), `ui::layout::tests`
+  (150),
+  `session_gathermerge_parallel_hash_partition_pruning_and_from_collapse` (1),
+  live PostgreSQL 18.7
+  `session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,158 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Statement NOT MATERIALIZED CTE, row_number, PREPARE & ON CONFLICT Toggle (`118`, M72) - 14 December 2026
 
 Implemented `118-statement-not-materialized-cte-row-number-prepare-and-on-conflict` (`M72`) on

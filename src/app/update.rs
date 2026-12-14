@@ -96,6 +96,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_enable_memoize = None;
     model.session_enable_incremental_sort = None;
     model.session_join_collapse_limit = None;
+    model.session_enable_gathermerge = None;
+    model.session_enable_parallel_hash = None;
+    model.session_enable_partition_pruning = None;
+    model.session_from_collapse_limit = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1936,11 +1940,23 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         crate::connection::SessionPlannerGuc::EnableIncrementalSort => {
                             model.session_enable_incremental_sort = Some(confirmed);
                         }
+                        crate::connection::SessionPlannerGuc::EnableGathermerge => {
+                            model.session_enable_gathermerge = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableParallelHash => {
+                            model.session_enable_parallel_hash = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnablePartitionPruning => {
+                            model.session_enable_partition_pruning = Some(confirmed);
+                        }
                         crate::connection::SessionPlannerGuc::ParallelWorkers => {
                             model.session_parallel_workers = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::JoinCollapseLimit => {
                             model.session_join_collapse_limit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::FromCollapseLimit => {
+                            model.session_from_collapse_limit = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::SeqPageCost => {
                             model.session_seq_page_cost = Some(confirmed);
@@ -3760,12 +3776,28 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model,
             crate::connection::SessionPlannerGuc::EnableIncrementalSort,
         ),
+        Action::SetEnableGathermerge => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableGathermerge,
+        ),
+        Action::SetEnableParallelHash => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableParallelHash,
+        ),
+        Action::SetEnablePartitionPruning => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnablePartitionPruning,
+        ),
         Action::SetParallelWorkers => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
         }
         Action::SetJoinCollapseLimit => begin_set_planner_guc(
             model,
             crate::connection::SessionPlannerGuc::JoinCollapseLimit,
+        ),
+        Action::SetFromCollapseLimit => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::FromCollapseLimit,
         ),
         Action::SetSeqPageCost => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::SeqPageCost)
@@ -14192,6 +14224,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_enable_memoize = None;
     model.session_enable_incremental_sort = None;
     model.session_join_collapse_limit = None;
+    model.session_enable_gathermerge = None;
+    model.session_enable_parallel_hash = None;
+    model.session_enable_partition_pruning = None;
+    model.session_from_collapse_limit = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -14800,12 +14836,28 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle PostgreSQL session enable_incremental_sort",
         ),
         (
+            Action::SetEnableGathermerge,
+            "Toggle PostgreSQL session enable_gathermerge",
+        ),
+        (
+            Action::SetEnableParallelHash,
+            "Toggle PostgreSQL session enable_parallel_hash",
+        ),
+        (
+            Action::SetEnablePartitionPruning,
+            "Toggle PostgreSQL session enable_partition_pruning",
+        ),
+        (
             Action::SetParallelWorkers,
             "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
         ),
         (
             Action::SetJoinCollapseLimit,
             "Set PostgreSQL session join_collapse_limit",
+        ),
+        (
+            Action::SetFromCollapseLimit,
+            "Set PostgreSQL session from_collapse_limit",
         ),
         (
             Action::SetSeqPageCost,
@@ -16233,11 +16285,23 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::EnableIncrementalSort => {
             model.session_enable_incremental_sort.as_deref()
         }
+        crate::connection::SessionPlannerGuc::EnableGathermerge => {
+            model.session_enable_gathermerge.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableParallelHash => {
+            model.session_enable_parallel_hash.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnablePartitionPruning => {
+            model.session_enable_partition_pruning.as_deref()
+        }
         crate::connection::SessionPlannerGuc::ParallelWorkers => {
             model.session_parallel_workers.as_deref()
         }
         crate::connection::SessionPlannerGuc::JoinCollapseLimit => {
             model.session_join_collapse_limit.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::FromCollapseLimit => {
+            model.session_from_collapse_limit.as_deref()
         }
         crate::connection::SessionPlannerGuc::SeqPageCost => model.session_seq_page_cost.as_deref(),
         crate::connection::SessionPlannerGuc::RandomPageCost => {
