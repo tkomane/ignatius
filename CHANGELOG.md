@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan `Nested Loop`, index scan, and parallel node jumps plus
+  GitHub-flavored Markdown table export (`plan-jump-nested-loop`,
+  `plan-jump-index-scan`, `plan-jump-parallel`, `copy-plan-markdown`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, cycling depth-first across `Nested Loop`, index/bitmap
+  scans, and `Gather`/`Gather Merge`/`Parallel ...` nodes with collapsed
+  ancestor expansion and routing sanitized bounded plan tables through opt-in
+  OSC 52 confirmation review (`105`).
 - New: Live PostgreSQL session bitmap scan, merge join, `maintenance_work_mem`,
   and `effective_cache_size` controls (`set-enable-bitmapscan`,
   `set-enable-mergejoin`, `set-maintenance-work-mem`,

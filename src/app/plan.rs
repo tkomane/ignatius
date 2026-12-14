@@ -221,6 +221,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Nested Loop` node.
+    pub fn jump_to_next_nested_loop(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.nested_loop_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next index scan node.
+    pub fn jump_to_next_index_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.index_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next parallel execution node.
+    pub fn jump_to_next_parallel(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.parallel_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

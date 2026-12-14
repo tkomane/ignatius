@@ -4,6 +4,47 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query plan Nested Loop, index scan, parallel jumps, and Markdown copy (`105`, M59) - 14 December 2026
+
+Implemented `105-plan-nested-loop-index-parallel-jumps-and-markdown-copy`
+(`M59`) on
+`feat/m59-plan-nested-loop-index-parallel-jumps-and-markdown-copy`:
+
+- Added `PlanNode::{is_nested_loop, is_index_scan, is_parallel_node}` and
+  `PlanDocument::{nested_loop_paths, index_scan_paths, parallel_node_paths,
+  render_markdown}` in `src/query/plan.rs` (+ `src/query/plan/tests.rs`),
+  sanitizing cells (`sanitize_for_display`, `\|`, folded CR/LF) and enforcing
+  `MAX_PLAN_JSON_BYTES`.
+- Added `PlanView::{jump_to_next_nested_loop, jump_to_next_index_scan,
+  jump_to_next_parallel}` in `src/app/plan.rs` (+ `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpNestedLoop, PlanJumpIndexScan, PlanJumpParallel,
+  CopyPlanMarkdown}` (`plan-jump-nested-loop`, `plan-jump-index-scan`,
+  `plan-jump-parallel`, `copy-plan-markdown`) and `CopyKind::PlanMarkdown`
+  across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests (`src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN ANALYZE` Nested
+  Loop + index scan plans, live parallel `Gather` plans, local jumps, and
+  Markdown table output.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (11), `app::plan::tests` (7), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_offline` (1),
+  and live PostgreSQL 18.7
+  `interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,114 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Live session bitmap scan, merge join, and memory controls (`104`, M58) - 14 December 2026
 
 Implemented `104-live-session-bitmapscan-mergejoin-and-memory-controls` (`M58`)

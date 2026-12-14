@@ -205,7 +205,7 @@ fn manual_theme_palette_cancel_empty_and_choice_preserve_parent_and_notice_rules
             } else {
                 Action::Activate
             };
-            assert!(update(&mut model, Message::Action(action)).is_empty());
+            assert!(update(&mut model, Message::Action(action.clone())).is_empty());
             assert!(model.palette.is_none());
             assert_eq!(
                 format!("{:?}", model.notice_state),
@@ -663,7 +663,7 @@ fn review_viewport_refuses_hidden_content(family: &str) {
                 assert!(review_viewport_pending(&model, family));
                 assert_eq!(model.next_job, before_job);
                 assert_eq!(model.phase, QueryPhase::Idle);
-                assert!(update(&mut model, Message::Action(action)).is_empty());
+                assert!(update(&mut model, Message::Action(action.clone())).is_empty());
             }
         }
     }
@@ -1021,7 +1021,7 @@ fn review_viewport_final_current_page_is_required_for_both_aliases_and_every_fam
             assert!(!review_viewport_view(&model, family).ready);
             let old_job = model.next_job;
             for action in [Action::Activate, Action::RunBuffer] {
-                assert!(update(&mut model, Message::Action(action)).is_empty());
+                assert!(update(&mut model, Message::Action(action.clone())).is_empty());
                 assert!(review_viewport_pending(&model, family));
                 assert_eq!(model.next_job, old_job);
             }
@@ -5116,7 +5116,7 @@ fn invalid_saved_query_name_keeps_the_reviewed_source_and_allows_correction() {
     update(&mut model, Message::Pasted(INVALID.into()));
 
     for action in [Action::Activate, Action::RunBuffer] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         let prompt = model.name_prompt.as_ref().expect("editable Save");
         assert_eq!(prompt.typed, INVALID);
         assert_eq!(
@@ -6505,7 +6505,7 @@ fn prepare_arguments_paints_the_active_key_and_uses_the_same_pointer_button() {
             assert!(!screen.contains("[Arguments]"), "{screen}");
             assert!(screen.contains(r"Current scratch tab: \d"), "{screen}");
             let action = keymap.resolve(&key).unwrap();
-            assert!(update(&mut model, Message::Action(action)).is_empty());
+            assert!(update(&mut model, Message::Action(action.clone())).is_empty());
             assert!(frame(&model).contains("Prepare arguments"));
         }
     }
@@ -6674,7 +6674,7 @@ fn rejected_guided_argument_paste_blocks_both_confirmation_paths_until_corrected
             update(&mut model, Message::Pasted(String::new()));
             assert!(update(&mut model, mouse_down(confirm.x, confirm.y)).is_empty());
             for action in [Action::Activate, Action::RunBuffer] {
-                assert!(update(&mut model, Message::Action(action)).is_empty());
+                assert!(update(&mut model, Message::Action(action.clone())).is_empty());
             }
             let prompt = model
                 .name_prompt
@@ -7025,7 +7025,7 @@ fn ambiguous_watch_tells_the_user_to_edit_the_line_from_palette_and_direct_actio
             crate::app::discovery::action_prerequisite(&model, &action).as_deref(),
             Some(PSQL_WATCH_AMBIGUOUS)
         );
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.buffer_notice.as_deref(), Some(PSQL_WATCH_AMBIGUOUS));
         assert!(model.palette.is_none());
         assert!(model.name_prompt.is_none());
@@ -9508,7 +9508,7 @@ fn no_op_tab_motion_keeps_the_marker_and_existing_note_without_one() {
     let editor = model.editor.clone();
 
     for action in [Action::NextEditorBuffer, Action::PrevEditorBuffer] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.error_location, location);
         assert_eq!(model.error_location_note, None);
         assert_eq!(model.error, Some(diagnostic.clone()));
@@ -10916,7 +10916,7 @@ fn notice_reader_preserves_owners_paste_hidden_editor_and_palette_cancel() {
         Action::FocusNext,
         Action::GrowPane,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.editor.text(), before.text());
         assert_eq!(model.editor.cursor(), before.cursor());
     }
@@ -19115,7 +19115,7 @@ fn editor_line_ops_sync_active_buffer_and_respect_focus_and_help() {
         Action::MoveLineDown,
         Action::JumpToLine,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.editor.text(), snapshot);
         assert!(model.name_prompt.is_none());
     }
@@ -19129,7 +19129,7 @@ fn editor_line_ops_sync_active_buffer_and_respect_focus_and_help() {
         Action::MoveLineUp,
         Action::MoveLineDown,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.editor.text(), snapshot);
         assert!(model.help_open);
     }
@@ -19446,7 +19446,7 @@ fn copy_row_csv_and_markdown_and_table_markdown_respect_osc52_bounds_and_stalene
         Action::CopyRowAsMarkdown,
         Action::CopyTableAsMarkdown,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert!(model.pending_copy.is_none());
         assert_eq!(
             model.clipboard_notice,
@@ -19718,7 +19718,7 @@ fn object_quick_sql_actions_insert_quoted_templates_with_single_undo_and_no_db_e
         model.tree.selected = selected;
         let revision = model.editor.revision();
 
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.phase, QueryPhase::Idle);
         assert_eq!(model.focus, Focus::Editor);
         assert_eq!(
@@ -20369,7 +20369,7 @@ fn studio_tuner_freezes_a_disclosed_save_and_refuses_hidden_controls() {
     };
     assert_eq!(patch.glyphs, GlyphMode::NerdFont);
     for action in [Action::Dismiss, Action::Activate, Action::Insert('2')] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
     }
     assert!(matches!(
         model.setup.as_ref().unwrap().phase,
@@ -21572,7 +21572,7 @@ fn result_grid_column_and_row_jump_and_direct_controls_work_without_sql() {
         Action::ToggleFreezeFirstColumn,
         Action::ResetResultView,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert!(model.palette.is_none());
         assert!(model.name_prompt.is_none());
     }
@@ -22205,7 +22205,7 @@ fn statement_explain_subquery_temp_table_and_delete_work_offline_as_single_undo(
         Action::WrapStatementInSubquery,
         Action::WrapStatementInTempTable,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.editor.text(), "BEGIN;");
     }
 }
@@ -22286,7 +22286,7 @@ fn result_column_visibility_and_projection_sql_work_offline() {
         Action::InsertResultColumnName,
         Action::InsertVisibleColumnList,
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
     }
     assert_eq!(model.editor.text(), "SELECT ");
 }
@@ -22520,6 +22520,127 @@ fn plan_scan_spill_filter_jumps_and_node_copy_work_locally() {
 }
 
 #[test]
+fn plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_offline() {
+    let mut model = connected();
+
+    // Without a ready plan, jump actions refuse cleanly with a clear notice.
+    for action in [
+        Action::PlanJumpNestedLoop,
+        Action::PlanJumpIndexScan,
+        Action::PlanJumpParallel,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Open a ready query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    // Sequential plan refuses empty match sets cleanly.
+    let seq_json =
+        r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"plain_tbl","Total Cost":5.0}}]"#;
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(seq_json, false).expect("seq plan"));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpNestedLoop)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("No Nested Loop nodes in the active query plan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpIndexScan)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("No index scan nodes in the active query plan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpParallel)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("No parallel nodes in the active query plan.")
+    );
+
+    // Parallel + Nested Loop + Index Scan plan cycles deterministically and exports Markdown.
+    let json = concat!(
+        r#"[{"Planning Time":0.3,"Execution Time":4.2,"Plan":{"#,
+        r#""Node Type":"Gather","Total Cost":42.0,"Plan Rows":5,"Actual Total Time":4.0,"Actual Rows":5,"Actual Loops":1,"Workers Planned":2,"Plans":["#,
+        r#"{"Node Type":"Nested Loop","Total Cost":35.0,"Plan Rows":5,"Actual Total Time":3.5,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Index Scan","Relation Name":"orders","Index Name":"orders_pk","Total Cost":12.0,"Plan Rows":5,"Actual Total Time":1.2,"Actual Rows":5,"Actual Loops":1},"#,
+        r#"{"Node Type":"Index Only Scan","Relation Name":"users","Index Name":"users_pk","Total Cost":15.0,"Plan Rows":5,"Actual Total Time":1.8,"Actual Rows":5,"Actual Loops":1}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, true).expect("parallel plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpNestedLoop)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Jumped to Nested Loop 1 of 1.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpIndexScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Index Scan on orders (orders_pk) (1 of 2)")),
+        "{:?}",
+        model.buffer_notice
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpIndexScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 1]);
+
+    model.plan.selected_path.clear();
+    assert!(update(&mut model, Message::Action(Action::PlanJumpParallel)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Jumped to parallel node (Gather) 1 of 1.")
+    );
+
+    // CopyPlanMarkdown respects OSC 52 opt-in, confirms Markdown table, and rejects stale connection changes.
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMarkdown)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMarkdown)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanMarkdown
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let expected = doc.render_markdown().unwrap();
+            assert_eq!(payload.clone().into_inner(), expected);
+            assert!(expected.contains("## PostgreSQL Query Plan (EXPLAIN ANALYZE)"));
+            assert!(expected.contains("orders (orders_pk)"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // Re-open CopyPlanMarkdown and bump connection_generation -> stale confirmation rejected.
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMarkdown)).is_empty());
+    assert!(model.pending_copy.is_some());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
@@ -22556,7 +22677,7 @@ fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
         model.editor.set_text("");
         model.focus = Focus::Objects;
         model.tree.selected = 0;
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.focus, Focus::Editor);
         assert!(
             model.editor.text().contains(needle),
@@ -22596,7 +22717,7 @@ fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
     ] {
         model.focus = Focus::Objects;
         model.tree.selected = 0;
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert!(model.editor.text().is_empty());
         assert!(
             model
@@ -22778,7 +22899,7 @@ fn object_collapse_clear_filter_duplicates_locks_and_create_index_work_offline()
         model.editor.set_text("");
         model.focus = Focus::Objects;
         model.tree.selected = 1;
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.focus, Focus::Editor);
         assert!(
             model.editor.text().contains(needle),
@@ -22863,7 +22984,7 @@ fn session_indexscan_join_and_cost_prompts_emit_effects_and_reset_cleanly() {
         (Action::SetEnableHashjoin, SessionPlannerGuc::EnableHashjoin),
         (Action::SetEnableNestloop, SessionPlannerGuc::EnableNestloop),
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         for ch in "off".chars() {
             update(&mut model, Message::Action(Action::Insert(ch)));
         }
@@ -23006,7 +23127,7 @@ fn object_constraints_triggers_policies_and_vacuum_draft_offline_as_single_undo(
     ] {
         model.editor.set_text("-- intact");
         model.focus = Focus::Objects;
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.editor.text(), "-- intact");
         assert!(
             model
@@ -23155,7 +23276,7 @@ fn session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanl
             "4GB",
         ),
     ] {
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         model.name_prompt.as_mut().unwrap().typed = val.to_owned();
         assert_eq!(
             update(&mut model, Message::Action(Action::Activate)),

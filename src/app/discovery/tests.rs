@@ -232,17 +232,21 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Some("connect first".to_owned())
     );
 
-    // Local plan navigation and summary/node copy track ready plan, collapsed state, scans, spills, and filter discards.
+    // Local plan navigation and summary/node/markdown copy track ready plan, collapsed state, scans, joins, parallel, spills, and filter discards.
     for action in [
         Action::PlanJumpHotspot,
         Action::PlanJumpEstimateMismatch,
         Action::PlanJumpSeqScan,
+        Action::PlanJumpNestedLoop,
+        Action::PlanJumpIndexScan,
+        Action::PlanJumpParallel,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
         Action::PlanCollapseAll,
         Action::CopyPlanSummary,
         Action::CopyPlanNode,
+        Action::CopyPlanMarkdown,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -263,15 +267,31 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         &Action::PlanJumpEstimateMismatch
     ));
     assert!(action_is_available(&model, &Action::PlanJumpSeqScan));
+    assert!(action_is_available(&model, &Action::PlanJumpNestedLoop));
+    assert!(!action_is_available(&model, &Action::PlanJumpIndexScan));
+    assert!(!action_is_available(&model, &Action::PlanJumpParallel));
     assert!(action_is_available(&model, &Action::PlanJumpDiskSpill));
     assert!(action_is_available(&model, &Action::PlanJumpFilterDiscard));
     assert!(action_is_available(&model, &Action::PlanCollapseAll));
     assert!(action_is_available(&model, &Action::CopyPlanSummary));
     assert!(action_is_available(&model, &Action::CopyPlanNode));
+    assert!(action_is_available(&model, &Action::CopyPlanMarkdown));
     assert!(!action_is_available(&model, &Action::PlanExpandAll));
 
     model.plan.collapse_all();
     assert!(action_is_available(&model, &Action::PlanExpandAll));
+
+    let parallel_index_json = concat!(
+        r#"[{"Plan":{"Node Type":"Gather","Total Cost":20.0,"Workers Planned":2,"Plans":["#,
+        r#"{"Node Type":"Index Only Scan","Relation Name":"items","Index Name":"items_pk","Total Cost":10.0}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(parallel_index_json, false).expect("plan"));
+    assert!(!action_is_available(&model, &Action::PlanJumpNestedLoop));
+    assert!(action_is_available(&model, &Action::PlanJumpIndexScan));
+    assert!(action_is_available(&model, &Action::PlanJumpParallel));
 }
 
 #[test]

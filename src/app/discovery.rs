@@ -452,12 +452,16 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpHotspot,
         Action::PlanJumpEstimateMismatch,
         Action::PlanJumpSeqScan,
+        Action::PlanJumpNestedLoop,
+        Action::PlanJumpIndexScan,
+        Action::PlanJumpParallel,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
         Action::PlanCollapseAll,
         Action::CopyPlanSummary,
         Action::CopyPlanNode,
+        Action::CopyPlanMarkdown,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -692,9 +696,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::ExplainPlan => plan_action_is_available(model, false),
         Action::AnalyzePlan => plan_action_is_available(model, true),
-        Action::PlanJumpHotspot | Action::PlanCollapseAll | Action::CopyPlanSummary => {
-            model.plan.document().is_some()
-        }
+        Action::PlanJumpHotspot
+        | Action::PlanCollapseAll
+        | Action::CopyPlanSummary
+        | Action::CopyPlanMarkdown => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -707,6 +712,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.seq_scan_paths().is_empty()),
+        Action::PlanJumpNestedLoop => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.nested_loop_paths().is_empty()),
+        Action::PlanJumpIndexScan => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.index_scan_paths().is_empty()),
+        Action::PlanJumpParallel => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.parallel_node_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1298,7 +1315,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::PlanJumpHotspot
         | Action::PlanCollapseAll
         | Action::CopyPlanSummary
-        | Action::CopyPlanNode => "a ready query plan".to_owned(),
+        | Action::CopyPlanNode
+        | Action::CopyPlanMarkdown => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -1318,6 +1336,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a query plan node performing a Seq Scan".to_owned()
+            }
+        }
+        Action::PlanJumpNestedLoop => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node performing a Nested Loop".to_owned()
+            }
+        }
+        Action::PlanJumpIndexScan => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node performing an index scan".to_owned()
+            }
+        }
+        Action::PlanJumpParallel => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a parallel query plan node".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -2045,12 +2084,16 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpHotspot
         | Action::PlanJumpEstimateMismatch
         | Action::PlanJumpSeqScan
+        | Action::PlanJumpNestedLoop
+        | Action::PlanJumpIndexScan
+        | Action::PlanJumpParallel
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
         | Action::PlanCollapseAll
         | Action::CopyPlanSummary
         | Action::CopyPlanNode
+        | Action::CopyPlanMarkdown
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

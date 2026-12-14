@@ -330,3 +330,75 @@ fn scan_spill_filter_paths_and_render_node_detail_capture_planner_facts() {
 
     assert!(doc.render_node_detail(&[9, 9]).is_err());
 }
+
+#[test]
+fn nested_loop_index_parallel_paths_and_render_markdown_cover_diagnostics_and_sanitization() {
+    let json = concat!(
+        r#"[{"Planning Time":0.5,"Execution Time":10.0,"Plan":{"#,
+        r#""Node Type":"Gather","Total Cost":100.0,"Plan Rows":20,"Actual Total Time":8.0,"Actual Rows":20,"Actual Loops":1,"Workers Planned":2,"Workers Launched":2,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Nested Loop","Total Cost":90.0,"Plan Rows":20,"Actual Total Time":7.0,"Actual Rows":20,"Actual Loops":1,"Parallel Aware":true,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Index Only Scan","Relation Name":"users|v1\u001b[31m","Index Name":"users_pk\nname","Total Cost":20.0,"Plan Rows":20,"Actual Total Time":1.0,"Actual Rows":20,"Actual Loops":1},"#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"events","Total Cost":60.0,"Plan Rows":1,"Actual Total Time":2.0,"Actual Rows":20,"Actual Loops":2,"Plans":["#,
+        r#"{"Node Type":"Bitmap Index Scan","Index Name":"events_user_idx","Total Cost":5.0,"Plan Rows":10,"Actual Total Time":0.5,"Actual Rows":10,"Actual Loops":2}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#
+    );
+    let doc = PlanDocument::parse(json, true).expect("valid analyzed parallel plan");
+    assert_eq!(doc.nested_loop_paths(), vec![vec![0]]);
+    assert_eq!(
+        doc.index_scan_paths(),
+        vec![vec![0, 0], vec![0, 1], vec![0, 1, 0]]
+    );
+    assert_eq!(doc.parallel_node_paths(), vec![vec![], vec![0]]);
+
+    let md = doc.render_markdown().expect("markdown report");
+    assert!(
+        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
+        "{md}"
+    );
+    assert!(md.contains("| 1 | Gather | - | 100.00 | 20 | 20 |"), "{md}");
+    assert!(
+        md.contains("| 2 | -> Nested Loop | - | 90.00 | 20 | 20 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| 3 | --> Index Only Scan | users\\|v1\\x1B[31m (users_pk\\nname) |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("20 x2 |"),
+        "expected loop multiplier in actual rows: {md}"
+    );
+    assert!(md.contains("nested-loop, parallel"), "{md}");
+    assert!(md.contains("index-scan"), "{md}");
+    assert!(!md.contains('\x1b'));
+    assert!(!md.contains('\u{2013}') && !md.contains('\u{2014}'));
+
+    // Estimated plan (not analyzed) + non-parallel edge cases (`Workers Planned: 0`) + custom Index Name node.
+    let est_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Parallel Seq Scan","Relation Name":"big_tbl","Total Cost":50.0,"Plan Rows":100,"Workers Planned":0,"#,
+        r#""Plans":[{"Node Type":"Custom Scan","Index Name":"custom_idx","Total Cost":10.0,"Plan Rows":5,"Workers Planned":0,"Parallel Aware":false}]"#,
+        r#"}}]"#
+    );
+    let est_doc = PlanDocument::parse(est_json, false).expect("valid estimated plan");
+    assert_eq!(est_doc.parallel_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(est_doc.index_scan_paths(), vec![vec![0]]);
+    assert!(est_doc.nested_loop_paths().is_empty());
+    let est_md = est_doc.render_markdown().expect("estimated markdown");
+    assert!(
+        est_md.starts_with(
+            "## PostgreSQL Query Plan (EXPLAIN)\n- Summary: nodes=2, index_scans=1, parallel=1\n"
+        ),
+        "{est_md}"
+    );
+    assert!(
+        est_md.contains(
+            "| 2 | -> Custom Scan | custom_idx | 10.00 | 5 | - | 10.00 | 20.0% | index-scan |"
+        ),
+        "{est_md}"
+    );
+}

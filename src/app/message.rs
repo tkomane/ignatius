@@ -31,6 +31,12 @@ pub enum Action {
     PlanJumpEstimateMismatch,
     /// Cycle depth-first to the next `Seq Scan` node in the active query plan.
     PlanJumpSeqScan,
+    /// Cycle depth-first to the next `Nested Loop` join node in the active query plan.
+    PlanJumpNestedLoop,
+    /// Cycle depth-first to the next index scan node in the active query plan.
+    PlanJumpIndexScan,
+    /// Cycle depth-first to the next parallel execution node in the active query plan.
+    PlanJumpParallel,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -43,6 +49,8 @@ pub enum Action {
     CopyPlanSummary,
     /// Copy the sanitized selected query plan node detail block via opt-in OSC 52 review.
     CopyPlanNode,
+    /// Copy the sanitized active query plan as a Markdown table via opt-in OSC 52 review.
+    CopyPlanMarkdown,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -529,12 +537,16 @@ impl Action {
             Self::PlanJumpHotspot,
             Self::PlanJumpEstimateMismatch,
             Self::PlanJumpSeqScan,
+            Self::PlanJumpNestedLoop,
+            Self::PlanJumpIndexScan,
+            Self::PlanJumpParallel,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
             Self::PlanCollapseAll,
             Self::CopyPlanSummary,
             Self::CopyPlanNode,
+            Self::CopyPlanMarkdown,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

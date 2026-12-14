@@ -3792,6 +3792,8 @@ pub enum CopyKind {
     PlanSummary,
     /// Deterministic plain-text detail block for the selected query plan node.
     PlanNode,
+    /// Deterministic Markdown report and table for the active query plan.
+    PlanMarkdown,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.
