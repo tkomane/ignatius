@@ -474,16 +474,65 @@ pub fn build_column_distinct_sql(
     ))
 }
 
+/// Escapes a raw value into a PostgreSQL single-quoted string literal (`'...'`).
+fn escape_sql_string(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "''"))
+}
+
 /// Builds a `pg_size_pretty(...)` storage-breakdown query using a single-quote-escaped
 /// `::regclass` literal for `"schema"."name"`.
 pub fn build_relation_size_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
     let regclass = format!(
-        "'{}'::regclass",
-        qualified_table(schema, name).replace('\'', "''")
+        "{}::regclass",
+        escape_sql_string(&qualified_table(schema, name))
     );
     check_byte_cap(format!(
         "SELECT pg_size_pretty(pg_total_relation_size({regclass})) AS total_size,\n       pg_size_pretty(pg_relation_size({regclass})) AS table_size,\n       pg_size_pretty(pg_indexes_size({regclass})) AS indexes_size;"
+    ))
+}
+
+/// Builds a `pg_stat_user_tables` scan/tuple/vacuum/analyze health query for `"schema"."name"`.
+pub fn build_table_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = escape_sql_string(schema);
+    let name_lit = escape_sql_string(name);
+    check_byte_cap(format!(
+        "SELECT schemaname, relname, seq_scan, idx_scan, n_live_tup, n_dead_tup,\n       last_vacuum, last_autovacuum, last_analyze, last_autoanalyze\nFROM pg_stat_user_tables\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit};"
+    ))
+}
+
+/// Builds a `pg_stat_user_indexes` scan/tuple/size query for `"schema"."name"`.
+pub fn build_index_usage_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = escape_sql_string(schema);
+    let name_lit = escape_sql_string(name);
+    check_byte_cap(format!(
+        "SELECT indexrelname AS index_name, idx_scan, idx_tup_read, idx_tup_fetch,\n       pg_size_pretty(pg_relation_size(indexrelid)) AS index_size\nFROM pg_stat_user_indexes\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit}\nORDER BY idx_scan DESC, indexrelname ASC;"
+    ))
+}
+
+/// Builds a `count(*)` / `count("col")` NULL-coverage query for one column.
+pub fn build_column_null_check_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) AS total_rows,\n       count({col}) AS non_null_rows,\n       count(*) - count({col}) AS null_rows,\n       round(100.0 * (count(*) - count({col})) / NULLIF(count(*), 0), 2) AS null_pct\nFROM {target};"
+    ))
+}
+
+/// Builds a non-executing `ANALYZE VERBOSE "schema"."name";` template.
+pub fn build_analyze_template_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    check_byte_cap(format!(
+        "ANALYZE VERBOSE {};",
+        qualified_table(schema, name)
     ))
 }
 

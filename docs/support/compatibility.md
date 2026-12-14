@@ -1055,20 +1055,23 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-select-preview`, `object-count-rows`, `object-insert-template`,
   `object-update-template`, `object-delete-template`, `object-column-list`,
   `object-select-latest`, `object-column-distribution`,
-  `object-column-distinct`, `object-table-size`, and `object-insert-name`
+  `object-column-distinct`, `object-table-size`, `object-table-stats`,
+  `object-index-usage`, `object-column-null-check`, `object-analyze-template`,
+  and `object-insert-name`
   insert quoted SQL or `"schema"."object"` identifiers into the active editor as
   a single undo step without executing SQL (`DEFAULT_PREVIEW_LIMIT = 100`,
   capped at `200` columns `MAX_OBJECT_SQL_COLUMNS` and `1 MiB`
   `MAX_OBJECT_SQL_BYTES`, rejecting empty identifiers and embedded NUL bytes).
-  `object-select-latest`, `object-column-distribution`, and
-  `object-column-distinct` operate on a selected column row (using its parent
-  object), while `object-table-size` emits `pg_total_relation_size`,
-  `pg_relation_size`, and `pg_indexes_size` with `regclass` single-quote
-  escaping for tables, partitioned tables, and materialized views (or their
-  column rows). `object-update-template` and `object-delete-template` always
-  emit primary-key `WHERE` predicates or `WHERE /* add condition */ false;` so
-  unguarded writes are never drafted, while `object-copy-name` copies
-  `"schema"."object"` through the opt-in OSC 52 value-free confirmation review.
+  `object-select-latest`, `object-column-distribution`,
+  `object-column-distinct`, and `object-column-null-check` operate on a selected
+  column row (using its parent object), while `object-table-size`,
+  `object-table-stats`, `object-index-usage`, and `object-analyze-template`
+  operate on tables, partitioned tables, and materialized views (or their column
+  rows) with single-quote string/regclass escaping. `object-update-template`
+  and `object-delete-template` always emit primary-key `WHERE` predicates or
+  `WHERE /* add condition */ false;` so unguarded writes are never drafted,
+  while `object-copy-name` copies `"schema"."object"` through the opt-in OSC 52
+  value-free confirmation review.
   Generated SQL preserves exact identifier bytes, including CR and CRLF.
   Object, dependency and filtered History palette entries insert their SQL
   text exactly. Terminal paste converts CR and CRLF to LF.

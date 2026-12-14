@@ -549,6 +549,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectColumnDistribution,
         Action::ObjectColumnDistinct,
         Action::ObjectTableSize,
+        Action::ObjectTableStats,
+        Action::ObjectIndexUsage,
+        Action::ObjectColumnNullCheck,
+        Action::ObjectAnalyzeTemplate,
         Action::ObjectCountRows,
         Action::ObjectInsertTemplate,
         Action::ObjectUpdateTemplate,
@@ -950,7 +954,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                             && !cols.is_empty()
                     })
         }
-        Action::ObjectColumnDistribution | Action::ObjectColumnDistinct => {
+        Action::ObjectColumnDistribution
+        | Action::ObjectColumnDistinct
+        | Action::ObjectColumnNullCheck => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -960,7 +966,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                         crate::query::object_sql::is_queryable_relation(obj.kind)
                     })
         }
-        Action::ObjectTableSize => {
+        Action::ObjectTableSize
+        | Action::ObjectTableStats
+        | Action::ObjectIndexUsage
+        | Action::ObjectAnalyzeTemplate => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1394,7 +1403,9 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "select an expanded table or view with loaded columns".to_owned()
             }
         }
-        Action::ObjectColumnDistribution | Action::ObjectColumnDistinct => {
+        Action::ObjectColumnDistribution
+        | Action::ObjectColumnDistinct
+        | Action::ObjectColumnNullCheck => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -1403,7 +1414,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "select a column inside an expanded table or view".to_owned()
             }
         }
-        Action::ObjectTableSize => {
+        Action::ObjectTableSize
+        | Action::ObjectTableStats
+        | Action::ObjectIndexUsage
+        | Action::ObjectAnalyzeTemplate => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or materialized view".to_owned()
             } else if model.phase.is_busy() {
@@ -1782,6 +1796,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectColumnDistribution
         | Action::ObjectColumnDistinct
         | Action::ObjectTableSize
+        | Action::ObjectTableStats
+        | Action::ObjectIndexUsage
+        | Action::ObjectColumnNullCheck
+        | Action::ObjectAnalyzeTemplate
         | Action::ObjectCountRows
         | Action::ObjectInsertTemplate
         | Action::ObjectUpdateTemplate

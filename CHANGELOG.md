@@ -8,6 +8,11 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree health stats, index usage, column NULL coverage, and
+  `ANALYZE VERBOSE` template builders (`object-table-stats`,
+  `object-index-usage`, `object-column-null-check`, `object-analyze-template`)
+  in `src/query/object_sql.rs` and `src/app/update.rs`, inserting quoted/escaped
+  SQL into the active editor as a single undo step without executing SQL (`095`).
 - New: Query Plan Explorer local navigation and bounded summary copy
   (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
   `plan-collapse-all`, and `copy-plan-summary`) in `src/query/plan.rs`,
