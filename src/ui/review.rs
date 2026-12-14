@@ -424,6 +424,24 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         Token::Text,
                     );
                 }
+                crate::app::model::CopyKind::PlanNode => {
+                    doc.title = "Confirm copy query plan node";
+                    push(
+                        &mut rows,
+                        "Send the selected query plan node details through the terminal?",
+                        Token::Warning,
+                    );
+                    let source = if pending.column > 0 {
+                        format!(
+                            "Source: selected query plan node (node {} of {})",
+                            pending.source_row + 1,
+                            pending.column
+                        )
+                    } else {
+                        "Source: selected query plan node".to_owned()
+                    };
+                    push(&mut rows, source, Token::Text);
+                }
             }
             push(
                 &mut rows,

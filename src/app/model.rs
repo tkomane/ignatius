@@ -3776,6 +3776,8 @@ pub enum CopyKind {
     ObjectQualifiedName,
     /// Deterministic plain-text summary of the active query plan.
     PlanSummary,
+    /// Deterministic plain-text detail block for the selected query plan node.
+    PlanNode,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

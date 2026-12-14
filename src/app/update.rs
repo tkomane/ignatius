@@ -3148,9 +3148,13 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::AnalyzePlan => begin_plan(model, true),
         Action::PlanJumpHotspot => plan_jump_hotspot(model),
         Action::PlanJumpEstimateMismatch => plan_jump_mismatch(model),
+        Action::PlanJumpSeqScan => plan_jump_seq_scan(model),
+        Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
+        Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
         Action::PlanCollapseAll => plan_collapse_all(model),
         Action::CopyPlanSummary => begin_copy_plan_summary(model),
+        Action::CopyPlanNode => begin_copy_plan_node(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -9132,7 +9136,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::ColumnStats
         | crate::app::model::CopyKind::StatementSql
         | crate::app::model::CopyKind::ObjectQualifiedName
-        | crate::app::model::CopyKind::PlanSummary => {
+        | crate::app::model::CopyKind::PlanSummary
+        | crate::app::model::CopyKind::PlanNode => {
             unreachable!("handled before row serializer")
         }
     };
@@ -10226,6 +10231,73 @@ fn plan_jump_mismatch(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+fn plan_jump_seq_scan(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to Seq Scan nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_seq_scan() {
+        let relation = model
+            .plan
+            .selected_node()
+            .and_then(|node| node.relation.as_deref())
+            .map(crate::query::value::sanitize_for_display)
+            .filter(|name| !name.is_empty());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(match relation {
+            Some(rel) => format!("Jumped to Seq Scan on {rel} ({index} of {total})."),
+            None => format!("Jumped to Seq Scan {index} of {total}."),
+        });
+    } else {
+        model.buffer_notice = Some("No Seq Scan nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to disk-spilling nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_disk_spill() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "node".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to disk spill ({op}) {index} of {total}."));
+    } else {
+        model.buffer_notice = Some("No disk-spilling nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_filter_discard(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to filter-discarding nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_filter_discard() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "node".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!(
+            "Jumped to filter discard ({op}) {index} of {total}."
+        ));
+    } else {
+        model.buffer_notice =
+            Some("No filter-discarding nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
 fn plan_expand_all(model: &mut Model) -> Vec<Effect> {
     if model.plan.document().is_none() {
         model.buffer_notice = Some("Open a ready query plan before expanding branches.".to_owned());
@@ -10263,6 +10335,40 @@ fn plan_collapse_all(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+fn queue_plan_copy_review(
+    model: &mut Model,
+    kind: crate::app::model::CopyKind,
+    text: String,
+    source_row: usize,
+    column: usize,
+) -> Vec<Effect> {
+    if !model.clipboard_osc52 {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+        return Vec::new();
+    }
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(text) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    let bytes = payload.len();
+    let characters = payload.characters();
+    drop(payload);
+
+    model.clipboard_notice = None;
+    model.review_scroll = 0;
+    model.pending_copy_kind = kind;
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: crate::query::JobId(model.connection_generation),
+        source_row,
+        column,
+        bytes,
+        characters,
+    });
+    Vec::new()
+}
+
 fn begin_copy_plan_summary(model: &mut Model) -> Vec<Effect> {
     if model.phase.is_busy() {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
@@ -10280,31 +10386,42 @@ fn begin_copy_plan_summary(model: &mut Model) -> Vec<Effect> {
         });
         return Vec::new();
     };
-    if !model.clipboard_osc52 {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanSummary,
+        summary,
+        node_count,
+        analyzed,
+    )
+}
+
+fn begin_copy_plan_node(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
         return Vec::new();
     }
-    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(summary) else {
+    let Some(preorder_index) = model.plan.selected_preorder_index() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let Ok(detail) = doc.render_node_detail(&model.plan.selected_path) else {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
             bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
         });
         return Vec::new();
     };
-    let bytes = payload.len();
-    let characters = payload.characters();
-    drop(payload);
-
-    model.clipboard_notice = None;
-    model.review_scroll = 0;
-    model.pending_copy_kind = crate::app::model::CopyKind::PlanSummary;
-    model.pending_copy = Some(crate::app::model::PendingCopy {
-        result_job: crate::query::JobId(model.connection_generation),
-        source_row: node_count,
-        column: analyzed,
-        bytes,
-        characters,
-    });
-    Vec::new()
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanNode,
+        detail,
+        preorder_index,
+        node_count,
+    )
 }
 
 /// Re-derives the selected value after a copy confirmation and wraps it for the
@@ -10347,6 +10464,18 @@ fn copy_payload_for_candidate(
                 return None;
             }
             doc.render_summary().ok()?
+        }
+        crate::app::model::CopyKind::PlanNode => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.column
+                || model.plan.selected_preorder_index() != Some(candidate.source_row)
+            {
+                return None;
+            }
+            doc.render_node_detail(&model.plan.selected_path).ok()?
         }
         other => {
             if model.focus != Focus::Results
@@ -10415,7 +10544,8 @@ fn copy_payload_for_candidate(
                 }
                 crate::app::model::CopyKind::StatementSql
                 | crate::app::model::CopyKind::ObjectQualifiedName
-                | crate::app::model::CopyKind::PlanSummary => return None,
+                | crate::app::model::CopyKind::PlanSummary
+                | crate::app::model::CopyKind::PlanNode => return None,
             }
         }
     };
@@ -13049,6 +13179,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Jump to the next row-estimate mismatch in the active query plan",
         ),
         (
+            Action::PlanJumpSeqScan,
+            "Jump to the next Seq Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpDiskSpill,
+            "Jump to the next disk-spilling sort, hash, or temp-block node in the active query plan",
+        ),
+        (
+            Action::PlanJumpFilterDiscard,
+            "Jump to the next node discarding rows via Filter or Index Recheck in the active query plan",
+        ),
+        (
             Action::PlanExpandAll,
             "Expand all collapsed branches in the active query plan",
         ),
@@ -13059,6 +13201,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyPlanSummary,
             "Copy the active query plan summary via OSC 52 review",
+        ),
+        (
+            Action::CopyPlanNode,
+            "Copy the selected query plan node details via OSC 52 review",
         ),
         (
             Action::ToggleColumnStats,

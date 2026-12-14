@@ -451,9 +451,13 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::AnalyzePlan,
         Action::PlanJumpHotspot,
         Action::PlanJumpEstimateMismatch,
+        Action::PlanJumpSeqScan,
+        Action::PlanJumpDiskSpill,
+        Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
         Action::PlanCollapseAll,
         Action::CopyPlanSummary,
+        Action::CopyPlanNode,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -675,6 +679,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::PlanJumpHotspot | Action::PlanCollapseAll | Action::CopyPlanSummary => {
             model.plan.document().is_some()
         }
+        Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
         }
@@ -682,6 +687,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.estimate_mismatch_paths().is_empty()),
+        Action::PlanJumpSeqScan => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.seq_scan_paths().is_empty()),
+        Action::PlanJumpDiskSpill => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.disk_spill_paths().is_empty()),
+        Action::PlanJumpFilterDiscard => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.filter_discard_paths().is_empty()),
         Action::CopyValue
         | Action::InsertCellWhereClause
         | Action::InsertCellSqlLiteral
@@ -1231,9 +1248,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::ExplainPlan | Action::AnalyzePlan => {
             plan_action_prerequisite(model, matches!(action, Action::AnalyzePlan), connection)
         }
-        Action::PlanJumpHotspot | Action::PlanCollapseAll | Action::CopyPlanSummary => {
-            "a ready query plan".to_owned()
-        }
+        Action::PlanJumpHotspot
+        | Action::PlanCollapseAll
+        | Action::CopyPlanSummary
+        | Action::CopyPlanNode => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -1246,6 +1264,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a query plan node with a row-estimate mismatch".to_owned()
+            }
+        }
+        Action::PlanJumpSeqScan => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node performing a Seq Scan".to_owned()
+            }
+        }
+        Action::PlanJumpDiskSpill => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node spilling to disk".to_owned()
+            }
+        }
+        Action::PlanJumpFilterDiscard => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node discarding rows by filter".to_owned()
             }
         }
         Action::FormatBuffer => "SQL in the editor".to_owned(),
@@ -1917,9 +1956,13 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ToggleInspector
         | Action::PlanJumpHotspot
         | Action::PlanJumpEstimateMismatch
+        | Action::PlanJumpSeqScan
+        | Action::PlanJumpDiskSpill
+        | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
         | Action::PlanCollapseAll
         | Action::CopyPlanSummary
+        | Action::CopyPlanNode
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

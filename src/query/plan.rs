@@ -31,6 +31,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Function Call",
     "Function Name",
     "Group Key",
+    "Hash Batches",
     "Hash Cond",
     "Index Cond",
     "Join Filter",
@@ -43,6 +44,9 @@ const DISPLAY_FACTS: &[&str] = &[
     "Rows Removed by Index Recheck",
     "Schema",
     "Sort Key",
+    "Sort Method",
+    "Sort Space Type",
+    "Sort Space Used",
     "Subplan Name",
     "Temp Read Blocks",
     "Temp Written Blocks",
@@ -176,22 +180,159 @@ impl PlanDocument {
         self.root.attention_path(self.analyzed).is_some()
     }
 
-    /// Depth-first paths of every retained node whose row estimate diverges by `>= 10x`.
-    #[must_use]
-    pub fn estimate_mismatch_paths(&self) -> Vec<Vec<usize>> {
-        fn visit(node: &PlanNode, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
-            if node.estimate_mismatch() {
+    fn matching_paths(&self, predicate: impl Fn(&PlanNode) -> bool) -> Vec<Vec<usize>> {
+        fn visit(
+            node: &PlanNode,
+            predicate: &impl Fn(&PlanNode) -> bool,
+            path: &mut Vec<usize>,
+            out: &mut Vec<Vec<usize>>,
+        ) {
+            if predicate(node) {
                 out.push(path.clone());
             }
             for (index, child) in node.children.iter().enumerate() {
                 path.push(index);
-                visit(child, path, out);
+                visit(child, predicate, path, out);
                 path.pop();
             }
         }
         let mut out = Vec::new();
-        visit(&self.root, &mut Vec::new(), &mut out);
+        visit(&self.root, &predicate, &mut Vec::new(), &mut out);
         out
+    }
+
+    /// Depth-first paths of every retained node whose row estimate diverges by `>= 10x`.
+    #[must_use]
+    pub fn estimate_mismatch_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::estimate_mismatch)
+    }
+
+    /// Depth-first paths of every retained `Seq Scan` node.
+    #[must_use]
+    pub fn seq_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_seq_scan)
+    }
+
+    /// Depth-first paths of every retained node spilling to disk (sort, hash batch, or temp blocks).
+    #[must_use]
+    pub fn disk_spill_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_disk_spill)
+    }
+
+    /// Depth-first paths of every retained node discarding rows via Filter or Index Recheck.
+    #[must_use]
+    pub fn filter_discard_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_filter_discards)
+    }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
+    /// detail block for the node at `path`.
+    pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
+        let node = self
+            .root
+            .at_path(path)
+            .ok_or("selected query plan node is unavailable")?;
+        let mut out = crate::query::value::sanitize_for_display(&node.node_type);
+        if let Some(relation) = &node.relation {
+            out.push_str(" on ");
+            out.push_str(&crate::query::value::sanitize_for_display(relation));
+        }
+        if let Some(index) = &node.index {
+            out.push_str(" using ");
+            out.push_str(&crate::query::value::sanitize_for_display(index));
+        }
+        out.push_str(&format!(
+            "\nMode: {} | Depth: {}",
+            if self.analyzed {
+                "EXPLAIN ANALYZE"
+            } else {
+                "EXPLAIN"
+            },
+            path.len()
+        ));
+
+        let mut markers = Vec::new();
+        if self.is_attention_path(path) {
+            markers.push("[hotspot]");
+        }
+        if node.estimate_mismatch() {
+            markers.push("[estimate mismatch]");
+        }
+        if node.has_disk_spill() {
+            markers.push("[disk spill]");
+        }
+        if node.has_filter_discards() {
+            markers.push("[filter discards]");
+        }
+        if !markers.is_empty() {
+            out.push_str("\nMarkers: ");
+            out.push_str(&markers.join(", "));
+        }
+
+        let mut costs = Vec::new();
+        if let Some(startup) = node.startup_cost.filter(|c| c.is_finite()) {
+            costs.push(format!("startup={startup:.2}"));
+        }
+        if let Some(total) = node.total_cost.filter(|c| c.is_finite()) {
+            costs.push(format!("total={total:.2}"));
+        }
+        if let Some(self_cost) = node.exclusive_cost() {
+            costs.push(format!("self={self_cost:.2}"));
+        }
+        if !costs.is_empty() {
+            out.push_str("\nCost: ");
+            out.push_str(&costs.join(" | "));
+        }
+
+        let mut rows = Vec::new();
+        if let Some(plan_rows) = node.plan_rows.filter(|r| r.is_finite()) {
+            rows.push(format!("estimated={plan_rows:.0}"));
+        }
+        if let Some(actual_rows) = node.actual_rows.filter(|r| r.is_finite()) {
+            rows.push(format!("actual={actual_rows:.0}"));
+        }
+        if let Some(loops) = node.actual_loops.filter(|l| l.is_finite()) {
+            rows.push(format!("loops={loops:.0}"));
+        }
+        if let Some(ratio) = node.estimate_ratio() {
+            rows.push(format!("ratio={ratio:.2}x"));
+        }
+        if !rows.is_empty() {
+            out.push_str("\nRows: ");
+            out.push_str(&rows.join(" | "));
+        }
+
+        if self.analyzed {
+            let mut times = Vec::new();
+            if let Some(startup_ms) = node.actual_startup_time.filter(|t| t.is_finite()) {
+                times.push(format!("startup={startup_ms:.3}ms"));
+            }
+            if let Some(total_ms) = node.actual_total_time.filter(|t| t.is_finite()) {
+                times.push(format!("total={total_ms:.3}ms"));
+            }
+            if let Some(self_ms) = node.exclusive_time_ms() {
+                times.push(format!("self={self_ms:.3}ms"));
+            }
+            if let Some(share) = node.share_of_root(&self.root, true) {
+                times.push(format!("share={:.1}%", share * 100.0));
+            }
+            if !times.is_empty() {
+                out.push_str("\nTime: ");
+                out.push_str(&times.join(" | "));
+            }
+        }
+
+        for fact in &node.facts {
+            out.push('\n');
+            out.push_str(&crate::query::value::sanitize_for_display(&fact.label));
+            out.push_str(": ");
+            out.push_str(&crate::query::value::sanitize_for_display(&fact.value));
+        }
+
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan node detail exceeds the 1 MiB limit");
+        }
+        Ok(out)
     }
 
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text outline.
@@ -321,6 +462,55 @@ pub struct PlanNode {
 }
 
 impl PlanNode {
+    /// Whether this node is a PostgreSQL `Seq Scan` operation.
+    #[must_use]
+    pub fn is_seq_scan(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Seq Scan")
+    }
+
+    /// Whether PostgreSQL reported disk spilling on this node (temp blocks, disk sort, or multi-batch hash).
+    #[must_use]
+    pub fn has_disk_spill(&self) -> bool {
+        self.facts.iter().any(|fact| match fact.label.as_str() {
+            "Temp Written Blocks" | "Temp Read Blocks" => fact
+                .value
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|blocks| blocks.is_finite() && blocks > 0.0),
+            "Sort Space Type" => fact.value.trim().eq_ignore_ascii_case("Disk"),
+            "Hash Batches" => fact
+                .value
+                .trim()
+                .parse::<u64>()
+                .is_ok_and(|batches| batches > 1),
+            _ => false,
+        })
+    }
+
+    /// Total rows discarded by filter or index recheck predicates on this node, when positive.
+    #[must_use]
+    pub fn filter_removed_rows(&self) -> Option<f64> {
+        let mut total = 0.0_f64;
+        for fact in &self.facts {
+            if matches!(
+                fact.label.as_str(),
+                "Rows Removed by Filter" | "Rows Removed by Index Recheck"
+            ) && let Ok(removed) = fact.value.trim().parse::<f64>()
+                && removed.is_finite()
+                && removed > 0.0
+            {
+                total += removed;
+            }
+        }
+        (total.is_finite() && total > 0.0).then_some(total)
+    }
+
+    /// Whether this node discarded any rows via `Filter` or `Index Recheck`.
+    #[must_use]
+    pub fn has_filter_discards(&self) -> bool {
+        self.filter_removed_rows().is_some()
+    }
+
     /// The actual-to-estimated row ratio when the comparison is meaningful.
     #[must_use]
     pub fn estimate_ratio(&self) -> Option<f64> {

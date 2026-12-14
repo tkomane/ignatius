@@ -249,9 +249,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("reset-result-view", Action::ResetResultView),
     ("plan-jump-hotspot", Action::PlanJumpHotspot),
     ("plan-jump-mismatch", Action::PlanJumpEstimateMismatch),
+    ("plan-jump-seq-scan", Action::PlanJumpSeqScan),
+    ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
+    ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
     ("plan-collapse-all", Action::PlanCollapseAll),
     ("copy-plan-summary", Action::CopyPlanSummary),
+    ("copy-plan-node", Action::CopyPlanNode),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1317,6 +1321,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpEstimateMismatch) {
         return "Jump to the next row-estimate mismatch in the query plan";
     }
+    if matches!(action, Action::PlanJumpSeqScan) {
+        return "Jump to the next Seq Scan node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpDiskSpill) {
+        return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpFilterDiscard) {
+        return "Jump to the next node discarding rows via Filter or Index Recheck in the query plan";
+    }
     if matches!(action, Action::PlanExpandAll) {
         return "Expand all collapsed branches in the query plan";
     }
@@ -1325,6 +1338,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanSummary) {
         return "Copy the active query plan summary via OSC 52 review";
+    }
+    if matches!(action, Action::CopyPlanNode) {
+        return "Copy the selected query plan node details via OSC 52 review";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -1645,9 +1661,13 @@ const fn short_label(action: &Action) -> &'static str {
         Action::AnalyzePlan => "Analyze plan",
         Action::PlanJumpHotspot => "Plan hotspot",
         Action::PlanJumpEstimateMismatch => "Plan mismatch",
+        Action::PlanJumpSeqScan => "Plan seq scan",
+        Action::PlanJumpDiskSpill => "Plan disk spill",
+        Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
         Action::PlanCollapseAll => "Collapse plan",
         Action::CopyPlanSummary => "Copy plan",
+        Action::CopyPlanNode => "Copy plan node",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

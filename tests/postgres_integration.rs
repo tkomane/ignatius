@@ -7069,3 +7069,78 @@ fn interactive_session_indexscan_join_and_cost_controls_work_against_live_postgr
         );
     }
 }
+
+#[test]
+fn interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m54_plan_probe (id int, payload text); \
+         INSERT INTO m54_plan_probe SELECT g, repeat('a', 40) FROM generate_series(1, 50) AS g;",
+        100,
+        JobId(9901),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let scan_json = fx
+        .block_on(
+            fx.session
+                .explain("SELECT id, payload FROM m54_plan_probe WHERE id < 0", true),
+        )
+        .expect("explain analyze seq scan with filter discards");
+    let scan_doc = PlanDocument::parse(&scan_json, true).expect("parse scan plan");
+    assert!(!scan_doc.seq_scan_paths().is_empty(), "{scan_json}");
+    assert!(!scan_doc.filter_discard_paths().is_empty(), "{scan_json}");
+
+    let mut scan_view = PlanView::default();
+    scan_view.ready(scan_doc.clone());
+    assert_eq!(scan_view.jump_to_next_seq_scan(), Some((1, 1)));
+    let scan_node = scan_view.selected_node().expect("selected Seq Scan");
+    assert_eq!(scan_node.node_type, "Seq Scan");
+    assert_eq!(scan_node.relation.as_deref(), Some("m54_plan_probe"));
+    assert_eq!(scan_view.jump_to_next_filter_discard(), Some((1, 1)));
+    assert!(scan_view.selected_node().unwrap().has_filter_discards());
+
+    let detail = scan_doc
+        .render_node_detail(&scan_view.selected_path)
+        .expect("render node detail");
+    assert!(detail.contains("Seq Scan on m54_plan_probe"), "{detail}");
+    assert!(detail.contains("Rows Removed by Filter"), "{detail}");
+    assert!(detail.contains("[filter discards]"), "{detail}");
+
+    let low_mem = fx
+        .block_on(fx.session.set_work_mem(Some("64kB")))
+        .expect("set work_mem 64kB");
+    assert_eq!(low_mem, "64kB");
+
+    let spill_json = fx
+        .block_on(fx.session.explain(
+            "SELECT g, repeat('x', 256) AS pad \
+             FROM generate_series(1, 3000) AS g \
+             ORDER BY g % 997, pad, g DESC",
+            true,
+        ))
+        .expect("explain analyze disk sort");
+    let spill_doc = PlanDocument::parse(&spill_json, true).expect("parse spill plan");
+    assert!(!spill_doc.disk_spill_paths().is_empty(), "{spill_json}");
+
+    let mut spill_view = PlanView::default();
+    spill_view.ready(spill_doc.clone());
+    assert!(spill_view.jump_to_next_disk_spill().is_some());
+    assert!(spill_view.selected_node().unwrap().has_disk_spill());
+    let spill_detail = spill_doc
+        .render_node_detail(&spill_view.selected_path)
+        .expect("render spill node detail");
+    assert!(
+        spill_detail.contains("Sort Space Type: Disk") || spill_detail.contains("Temp "),
+        "{spill_detail}"
+    );
+    assert!(spill_detail.contains("[disk spill]"), "{spill_detail}");
+
+    fx.block_on(fx.session.set_work_mem(None))
+        .expect("reset work_mem");
+}
