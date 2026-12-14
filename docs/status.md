@@ -4,6 +4,48 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Rules, Sequences, Dependencies & Column Percentiles SQL (`121`, M75) - 14 December 2026
+
+Implemented `121-object-rules-sequences-dependencies-and-column-percentiles-sql`
+(`M75`) on
+`feat/m75-object-rules-sequences-dependencies-and-column-percentiles-sql`:
+
+- Implemented `build_table_rules_sql`, `build_table_sequences_sql`,
+  `build_table_dependencies_sql`, and `build_column_percentiles_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  empty-identifier/NUL refusal, identifier quoting, single-quote `regclass`
+  escaping, `pg_toast` filtering, and `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableRules, ObjectTableSequences,
+  ObjectTableDependencies, ObjectColumnPercentiles}` (`object-table-rules`,
+  `object-table-sequences`, `object-table-dependencies`,
+  `object-column-percentiles`) and `ObjectQuickSqlKind::{TableRules,
+  TableSequences, TableDependencies, ColumnPercentiles}` across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs` (+ `src/app/discovery/tests.rs` and
+  `src/app/update/tests.rs`), drafting SQL into the active editor as a single
+  undoable edit with relation-kind gating (`is_table_relation` for sequences,
+  `is_queryable_relation` for rules/dependencies/percentiles).
+- Added live PostgreSQL integration test
+  `object_rules_sequences_dependencies_and_column_percentiles_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution against
+  disposable PostgreSQL 18.7 (`pg_rewrite` `_RETURN` rule, owned identity
+  sequence, dependent view excluding `pg_toast`, and `percentile_disc`
+  `p05`..`p99`).
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::object_sql::tests` (24),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `object_rules_sequences_dependencies_and_percentiles` (1), live PostgreSQL
+  18.7
+  `object_rules_sequences_dependencies_and_column_percentiles_sql_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,165 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Query Plan Merge Join, Materialize & Append Jumps + TSV Copy (`120`, M74) - 14 December 2026
 
 Implemented `120-plan-merge-join-materialize-append-jumps-and-tsv-copy` (`M74`) on

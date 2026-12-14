@@ -810,6 +810,48 @@ pub fn build_column_length_stats_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_rewrite` query listing rewrite rules on `"schema"."name"`.
+pub fn build_table_rules_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT r.rulename AS rule_name,\n       CASE r.ev_type\n           WHEN '1' THEN 'SELECT'\n           WHEN '2' THEN 'UPDATE'\n           WHEN '3' THEN 'INSERT'\n           WHEN '4' THEN 'DELETE'\n           ELSE r.ev_type::text\n       END AS event,\n       CASE r.ev_enabled\n           WHEN 'O' THEN 'origin'\n           WHEN 'D' THEN 'disabled'\n           WHEN 'R' THEN 'replica'\n           WHEN 'A' THEN 'always'\n           ELSE r.ev_enabled::text\n       END AS enabled,\n       r.is_instead,\n       pg_catalog.pg_get_ruledef(r.oid, true) AS definition\nFROM pg_catalog.pg_rewrite r\nWHERE r.ev_class = {regclass}\nORDER BY r.rulename ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_depend` + `pg_sequence` query listing owned or identity sequences for `"schema"."name"`.
+pub fn build_table_sequences_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attname AS column_name,\n       ns.nspname AS sequence_schema,\n       sc.relname AS sequence_name,\n       pg_catalog.format_type(s.seqtypid, NULL) AS data_type,\n       s.seqstart AS start_value,\n       s.seqincrement AS increment_by,\n       s.seqmin AS min_value,\n       s.seqmax AS max_value,\n       s.seqcache AS cache_size,\n       s.seqcycle AS cycle\nFROM pg_catalog.pg_depend d\nJOIN pg_catalog.pg_class sc ON sc.oid = d.objid AND sc.relkind = 'S'\nJOIN pg_catalog.pg_namespace ns ON ns.oid = sc.relnamespace\nJOIN pg_catalog.pg_sequence s ON s.seqrelid = sc.oid\nLEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid\nWHERE d.classid = 'pg_catalog.pg_class'::regclass\n  AND d.refclassid = 'pg_catalog.pg_class'::regclass\n  AND d.refobjid = {regclass}\n  AND d.deptype IN ('a', 'i')\nORDER BY a.attnum ASC NULLS LAST, sc.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_depend` query listing dependent views and relations referencing `"schema"."name"`.
+pub fn build_table_dependencies_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT DISTINCT\n       COALESCE(vc.relkind, dc.relkind)::text AS dependent_kind,\n       COALESCE(vns.nspname, dns.nspname) AS dependent_schema,\n       COALESCE(vc.relname, dc.relname) AS dependent_name,\n       d.deptype::text AS dependency_type\nFROM pg_catalog.pg_depend d\nLEFT JOIN pg_catalog.pg_rewrite rw ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND rw.oid = d.objid\nLEFT JOIN pg_catalog.pg_class vc ON vc.oid = rw.ev_class\nLEFT JOIN pg_catalog.pg_namespace vns ON vns.oid = vc.relnamespace\nLEFT JOIN pg_catalog.pg_class dc ON d.classid = 'pg_catalog.pg_class'::regclass AND dc.oid = d.objid\nLEFT JOIN pg_catalog.pg_namespace dns ON dns.oid = dc.relnamespace\nWHERE d.refclassid = 'pg_catalog.pg_class'::regclass\n  AND d.refobjid = {regclass}\n  AND COALESCE(vc.oid, dc.oid) IS NOT NULL\n  AND COALESCE(vc.oid, dc.oid) <> {regclass}\n  AND COALESCE(vns.nspname, dns.nspname) <> 'pg_toast'\nORDER BY dependent_schema ASC, dependent_name ASC;"
+    ))
+}
+
+/// Builds a discrete percentile distribution (`p05`..`p99`) query for `(schema, name, column)`.
+pub fn build_column_percentiles_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT percentile_disc(0.05) WITHIN GROUP (ORDER BY {col}) AS p05,\n       percentile_disc(0.25) WITHIN GROUP (ORDER BY {col}) AS p25,\n       percentile_disc(0.50) WITHIN GROUP (ORDER BY {col}) AS p50,\n       percentile_disc(0.75) WITHIN GROUP (ORDER BY {col}) AS p75,\n       percentile_disc(0.95) WITHIN GROUP (ORDER BY {col}) AS p95,\n       percentile_disc(0.99) WITHIN GROUP (ORDER BY {col}) AS p99,\n       count({col}) AS non_null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

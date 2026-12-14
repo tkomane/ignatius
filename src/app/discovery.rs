@@ -652,6 +652,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectTableVacuumStatus,
         Action::ObjectTableColumns,
         Action::ObjectColumnLengthStats,
+        Action::ObjectTableRules,
+        Action::ObjectTableSequences,
+        Action::ObjectTableDependencies,
+        Action::ObjectColumnPercentiles,
         Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
@@ -1206,7 +1210,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectColumnNullCheck
         | Action::ObjectColumnDuplicates
         | Action::ObjectColumnMinMax
-        | Action::ObjectColumnLengthStats => {
+        | Action::ObjectColumnLengthStats
+        | Action::ObjectColumnPercentiles => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1233,7 +1238,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     .selected_object_with_columns()
                     .is_some_and(|(obj, _)| crate::query::object_sql::is_sized_relation(obj.kind))
         }
-        Action::ObjectTableGrants | Action::ObjectTableColumns => {
+        Action::ObjectTableGrants
+        | Action::ObjectTableColumns
+        | Action::ObjectTableRules
+        | Action::ObjectTableDependencies => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1247,7 +1255,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTablePolicies
         | Action::ObjectTablePartitions
         | Action::ObjectTableForeignKeys
-        | Action::ObjectTableVacuumStatus => {
+        | Action::ObjectTableVacuumStatus
+        | Action::ObjectTableSequences => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1873,7 +1882,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectColumnNullCheck
         | Action::ObjectColumnDuplicates
         | Action::ObjectColumnMinMax
-        | Action::ObjectColumnLengthStats => {
+        | Action::ObjectColumnLengthStats
+        | Action::ObjectColumnPercentiles => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -1900,7 +1910,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "select a table or materialized view in Objects".to_owned()
             }
         }
-        Action::ObjectTableGrants | Action::ObjectTableColumns => {
+        Action::ObjectTableGrants
+        | Action::ObjectTableColumns
+        | Action::ObjectTableRules
+        | Action::ObjectTableDependencies => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation".to_owned()
             } else if model.phase.is_busy() {
@@ -1913,7 +1926,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTablePolicies
         | Action::ObjectTablePartitions
         | Action::ObjectTableForeignKeys
-        | Action::ObjectTableVacuumStatus => {
+        | Action::ObjectTableVacuumStatus
+        | Action::ObjectTableSequences => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or partitioned table".to_owned()
             } else if model.phase.is_busy() {
@@ -2451,6 +2465,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectTableVacuumStatus
         | Action::ObjectTableColumns
         | Action::ObjectColumnLengthStats
+        | Action::ObjectTableRules
+        | Action::ObjectTableSequences
+        | Action::ObjectTableDependencies
+        | Action::ObjectColumnPercentiles
         | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows

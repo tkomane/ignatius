@@ -573,6 +573,14 @@ pub enum Action {
     ObjectTableColumns,
     /// Draft a text length, byte size, and empty-string query for the selected column.
     ObjectColumnLengthStats,
+    /// Draft a `pg_rewrite` query listing rewrite rules on the selected relation.
+    ObjectTableRules,
+    /// Draft a `pg_depend` + `pg_sequence` query listing owned/identity sequences for the selected table.
+    ObjectTableSequences,
+    /// Draft a `pg_depend` query listing dependent views and relations referencing the selected relation.
+    ObjectTableDependencies,
+    /// Draft a discrete percentile distribution query for the selected column.
+    ObjectColumnPercentiles,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -933,6 +941,10 @@ impl Action {
             Self::ObjectTableVacuumStatus,
             Self::ObjectTableColumns,
             Self::ObjectColumnLengthStats,
+            Self::ObjectTableRules,
+            Self::ObjectTableSequences,
+            Self::ObjectTableDependencies,
+            Self::ObjectColumnPercentiles,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

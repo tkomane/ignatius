@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree rewrite rules, owned/identity sequences, dependent
+  views/relations, and discrete column percentile (`p05`..`p99`) SQL builders
+  (`object-table-rules`, `object-table-sequences`, `object-table-dependencies`,
+  `object-column-percentiles`) in `src/query/object_sql.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, drafting quoted/escaped
+  non-executing PostgreSQL catalog and distribution queries into the active
+  editor as one undoable edit (`121`).
 - New: Query Plan merge join, materialize/memoize, and append/recursive-union
   node jumps plus opt-in OSC 52 bounded TSV plan export (`plan-jump-merge-join`,
   `plan-jump-materialize`, `plan-jump-append`, `copy-plan-tsv`) in
