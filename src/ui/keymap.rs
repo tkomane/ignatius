@@ -330,6 +330,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("object-table-io-stats", Action::ObjectTableIoStats),
     ("object-table-partitions", Action::ObjectTablePartitions),
     ("object-column-stats", Action::ObjectColumnStats),
+    ("object-table-foreign-keys", Action::ObjectTableForeignKeys),
+    ("object-table-options", Action::ObjectTableOptions),
+    ("object-table-toast", Action::ObjectTableToast),
+    ("object-column-minmax", Action::ObjectColumnMinMax),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -1751,6 +1755,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnStats) {
         return "Draft pg_stats planner statistics query for the selected column";
     }
+    if matches!(action, Action::ObjectTableForeignKeys) {
+        return "Draft outgoing and incoming foreign keys query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableOptions) {
+        return "Draft reloptions, persistence, replica identity, and tablespace query";
+    }
+    if matches!(action, Action::ObjectTableToast) {
+        return "Draft TOAST table size and page/tuple breakdown query";
+    }
+    if matches!(action, Action::ObjectColumnMinMax) {
+        return "Draft min, max, distinct, and non-NULL summary query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2051,6 +2067,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableIoStats => "I/O stats",
         Action::ObjectTablePartitions => "Partitions",
         Action::ObjectColumnStats => "Col stats",
+        Action::ObjectTableForeignKeys => "Foreign keys",
+        Action::ObjectTableOptions => "Table options",
+        Action::ObjectTableToast => "TOAST size",
+        Action::ObjectColumnMinMax => "Col min/max",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

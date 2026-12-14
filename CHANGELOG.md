@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree outgoing/incoming foreign keys, table options
+  (`reloptions`/persistence/replica identity/RLS/tablespace), TOAST storage
+  breakdown, and column `min`/`max`/distinct SQL builders
+  (`object-table-foreign-keys`, `object-table-options`, `object-table-toast`,
+  `object-column-minmax`) in `src/query/object_sql.rs`, `src/app/discovery.rs`,
+  and `src/app/update.rs`, drafting quoted/escaped non-executing PostgreSQL
+  diagnostic queries into the active editor as one undoable edit (`111`).
 - New: Query Plan `Sort`, hash (`Hash`, `Hash Join`, `HashAggregate`), and
   physical/local/temp buffer read node jumps plus structured JSON plan export
   (`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`, `copy-plan-json`)

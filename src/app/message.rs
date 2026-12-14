@@ -493,6 +493,14 @@ pub enum Action {
     ObjectTablePartitions,
     /// Draft a `pg_stats` planner statistics query for the selected column.
     ObjectColumnStats,
+    /// Draft an outgoing and incoming foreign keys query for the selected table.
+    ObjectTableForeignKeys,
+    /// Draft a `pg_class` options, persistence, replica identity, and tablespace query.
+    ObjectTableOptions,
+    /// Draft a TOAST table size and page/tuple breakdown query.
+    ObjectTableToast,
+    /// Draft a `min` / `max` / `count(DISTINCT ...)` summary query for the selected column.
+    ObjectColumnMinMax,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -813,6 +821,10 @@ impl Action {
             Self::ObjectTableIoStats,
             Self::ObjectTablePartitions,
             Self::ObjectColumnStats,
+            Self::ObjectTableForeignKeys,
+            Self::ObjectTableOptions,
+            Self::ObjectTableToast,
+            Self::ObjectColumnMinMax,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

@@ -725,6 +725,49 @@ pub fn build_column_stats_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_constraint` outgoing and incoming foreign keys query for `"schema"."name"`.
+pub fn build_table_foreign_keys_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT CASE WHEN c.conrelid = {regclass} THEN 'outgoing' ELSE 'incoming' END AS direction,\n       c.conname AS constraint_name,\n       c.conrelid::pg_catalog.regclass::text AS source_table,\n       c.confrelid::pg_catalog.regclass::text AS target_table,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND (c.conrelid = {regclass} OR c.confrelid = {regclass})\nORDER BY direction DESC, c.conname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_class` / `pg_tablespace` storage options, persistence, replica identity,
+/// and RLS status query for `"schema"."name"`.
+pub fn build_table_options_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT n.nspname AS schema_name,\n       c.relname AS relation_name,\n       CASE c.relpersistence\n           WHEN 'p' THEN 'permanent'\n           WHEN 'u' THEN 'unlogged'\n           WHEN 't' THEN 'temporary'\n           ELSE c.relpersistence::text\n       END AS persistence,\n       CASE c.relreplident\n           WHEN 'd' THEN 'default'\n           WHEN 'n' THEN 'nothing'\n           WHEN 'f' THEN 'full'\n           WHEN 'i' THEN 'index'\n           ELSE c.relreplident::text\n       END AS replica_identity,\n       c.relrowsecurity AS rls_enabled,\n       c.relforcerowsecurity AS rls_forced,\n       COALESCE(ts.spcname, 'pg_default') AS tablespace_name,\n       c.reloptions\nFROM pg_catalog.pg_class c\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nLEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a TOAST table size, pages, and tuple count breakdown query for `"schema"."name"`.
+pub fn build_table_toast_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       t.relname AS toast_table,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(c.oid)) AS main_size,\n       pg_catalog.pg_size_pretty(COALESCE(pg_catalog.pg_relation_size(t.oid), 0)) AS toast_size,\n       pg_catalog.pg_size_pretty(COALESCE(pg_catalog.pg_total_relation_size(t.oid), 0)) AS toast_total_size,\n       COALESCE(t.relpages, 0) AS toast_pages,\n       COALESCE(t.reltuples, 0) AS toast_tuples\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_class t ON t.oid = c.reltoastrelid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a `min` / `max` / `count(DISTINCT ...)` summary query for `(schema, name, column)`.
+pub fn build_column_minmax_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT min({col}) AS min_value,\n       max({col}) AS max_value,\n       count(DISTINCT {col}) AS distinct_values,\n       count({col}) AS non_null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

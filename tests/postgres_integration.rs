@@ -8056,3 +8056,122 @@ fn plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql()
         "{hash_rendered}"
     );
 }
+
+#[test]
+fn object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_minmax_sql, build_table_foreign_keys_sql, build_table_options_sql,
+        build_table_toast_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let parent = format!("m65_parent_{pid}");
+    let child = format!("m65_child_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{child}\", \"public\".\"{parent}\" CASCADE; \
+         CREATE TABLE \"public\".\"{parent}\" (id int PRIMARY KEY, note text) WITH (fillfactor = 80); \
+         CREATE TABLE \"public\".\"{child}\" (id int PRIMARY KEY, parent_id int REFERENCES \"public\".\"{parent}\"(id)); \
+         INSERT INTO \"public\".\"{parent}\" VALUES (10, repeat('x', 4000)), (25, NULL); \
+         INSERT INTO \"public\".\"{child}\" VALUES (1, 10);"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9970)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let parent_fk_sql = build_table_foreign_keys_sql("public", &parent).expect("parent fks");
+    let parent_fk_res = fx.block_on(fx.session.execute(&parent_fk_sql, 100, JobId(9971)));
+    assert_eq!(
+        parent_fk_res.status,
+        ExecutionStatus::Succeeded,
+        "{parent_fk_res:?}"
+    );
+    let parent_fk_cells = cell_strings(&parent_fk_res);
+    assert!(
+        parent_fk_cells.iter().any(|v| v == "incoming"),
+        "{parent_fk_cells:?}"
+    );
+    assert!(
+        parent_fk_cells.iter().any(|v| v.contains(&child)),
+        "{parent_fk_cells:?}"
+    );
+
+    let child_fk_sql = build_table_foreign_keys_sql("public", &child).expect("child fks");
+    let child_fk_res = fx.block_on(fx.session.execute(&child_fk_sql, 100, JobId(9972)));
+    assert_eq!(
+        child_fk_res.status,
+        ExecutionStatus::Succeeded,
+        "{child_fk_res:?}"
+    );
+    let child_fk_cells = cell_strings(&child_fk_res);
+    assert!(
+        child_fk_cells.iter().any(|v| v == "outgoing"),
+        "{child_fk_cells:?}"
+    );
+    assert!(
+        child_fk_cells.iter().any(|v| v.contains(&parent)),
+        "{child_fk_cells:?}"
+    );
+
+    let opts_sql = build_table_options_sql("public", &parent).expect("table options");
+    let opts_res = fx.block_on(fx.session.execute(&opts_sql, 100, JobId(9973)));
+    assert_eq!(opts_res.status, ExecutionStatus::Succeeded, "{opts_res:?}");
+    let opts_cells = cell_strings(&opts_res);
+    assert!(
+        opts_cells.iter().any(|v| v == "permanent"),
+        "{opts_cells:?}"
+    );
+    assert!(
+        opts_cells.iter().any(|v| v.contains("fillfactor=80")),
+        "{opts_cells:?}"
+    );
+
+    let toast_sql = build_table_toast_sql("public", &parent).expect("table toast");
+    let toast_res = fx.block_on(fx.session.execute(&toast_sql, 100, JobId(9974)));
+    assert_eq!(
+        toast_res.status,
+        ExecutionStatus::Succeeded,
+        "{toast_res:?}"
+    );
+    let toast_cells = cell_strings(&toast_res);
+    assert!(toast_cells.iter().any(|v| v == &parent), "{toast_cells:?}");
+    assert!(
+        toast_cells.iter().any(|v| v.starts_with("pg_toast_")),
+        "{toast_cells:?}"
+    );
+
+    let minmax_sql = build_column_minmax_sql("public", &parent, "id").expect("column minmax");
+    let minmax_res = fx.block_on(fx.session.execute(&minmax_sql, 100, JobId(9975)));
+    assert_eq!(
+        minmax_res.status,
+        ExecutionStatus::Succeeded,
+        "{minmax_res:?}"
+    );
+    let row = &minmax_res.statements[0].result_set.as_ref().unwrap().rows[0];
+    assert_eq!(row[0], Cell::Text("10".into()));
+    assert_eq!(row[1], Cell::Text("25".into()));
+    assert_eq!(row[2], Cell::Text("2".into()));
+    assert_eq!(row[3], Cell::Text("2".into()));
+    assert_eq!(row[4], Cell::Text("2".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{child}\", \"public\".\"{parent}\" CASCADE;"),
+        100,
+        JobId(9976),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}

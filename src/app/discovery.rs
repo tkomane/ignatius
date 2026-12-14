@@ -612,6 +612,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectTableIoStats,
         Action::ObjectTablePartitions,
         Action::ObjectColumnStats,
+        Action::ObjectTableForeignKeys,
+        Action::ObjectTableOptions,
+        Action::ObjectTableToast,
+        Action::ObjectColumnMinMax,
         Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
@@ -1124,7 +1128,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::ObjectColumnDistribution
         | Action::ObjectColumnDistinct
         | Action::ObjectColumnNullCheck
-        | Action::ObjectColumnDuplicates => {
+        | Action::ObjectColumnDuplicates
+        | Action::ObjectColumnMinMax => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1140,6 +1145,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectAnalyzeTemplate
         | Action::ObjectTableLocks
         | Action::ObjectTableIoStats
+        | Action::ObjectTableOptions
+        | Action::ObjectTableToast
         | Action::ObjectVacuumTemplate => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
@@ -1160,7 +1167,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::ObjectTableConstraints
         | Action::ObjectTablePolicies
-        | Action::ObjectTablePartitions => {
+        | Action::ObjectTablePartitions
+        | Action::ObjectTableForeignKeys => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1724,7 +1732,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::ObjectColumnDistribution
         | Action::ObjectColumnDistinct
         | Action::ObjectColumnNullCheck
-        | Action::ObjectColumnDuplicates => {
+        | Action::ObjectColumnDuplicates
+        | Action::ObjectColumnMinMax => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -1739,6 +1748,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectAnalyzeTemplate
         | Action::ObjectTableLocks
         | Action::ObjectTableIoStats
+        | Action::ObjectTableOptions
+        | Action::ObjectTableToast
         | Action::ObjectVacuumTemplate => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or materialized view".to_owned()
@@ -1759,7 +1770,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         }
         Action::ObjectTableConstraints
         | Action::ObjectTablePolicies
-        | Action::ObjectTablePartitions => {
+        | Action::ObjectTablePartitions
+        | Action::ObjectTableForeignKeys => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or partitioned table".to_owned()
             } else if model.phase.is_busy() {
@@ -2249,6 +2261,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectTableIoStats
         | Action::ObjectTablePartitions
         | Action::ObjectColumnStats
+        | Action::ObjectTableForeignKeys
+        | Action::ObjectTableOptions
+        | Action::ObjectTableToast
+        | Action::ObjectColumnMinMax
         | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows
