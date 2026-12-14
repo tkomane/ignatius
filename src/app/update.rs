@@ -2290,6 +2290,10 @@ enum StatementTransformKind {
     WrapInRowNumber,
     WrapInPrepare,
     ToggleOnConflictDoNothing,
+    WrapInNotExists,
+    WrapInJsonPretty,
+    WrapInExplainJson,
+    ToggleFetchFirst,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2363,6 +2367,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleOnConflictDoNothing => {
             crate::query::statement_ops::toggle_statement_on_conflict_do_nothing_at(source, cursor)
         }
+        StatementTransformKind::WrapInNotExists => {
+            crate::query::statement_ops::wrap_statement_in_not_exists_at(source, cursor)
+        }
+        StatementTransformKind::WrapInJsonPretty => {
+            crate::query::statement_ops::wrap_statement_in_json_pretty_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainJson => {
+            crate::query::statement_ops::wrap_statement_in_explain_json_at(source, cursor)
+        }
+        StatementTransformKind::ToggleFetchFirst => {
+            crate::query::statement_ops::toggle_statement_fetch_first_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2413,6 +2429,10 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         return Vec::new();
     }
     let added_limit = edit.replacement.trim_end().ends_with("LIMIT 100");
+    let added_fetch = edit
+        .replacement
+        .trim_end()
+        .ends_with("FETCH FIRST 100 ROWS ONLY");
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2511,6 +2531,23 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             } else {
                 "Removed ON CONFLICT DO NOTHING from active INSERT statement (not executed)."
                     .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInNotExists => {
+            "Wrapped active SQL query in SELECT NOT EXISTS (...) AS is_empty (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInJsonPretty => {
+            "Wrapped active SQL query in jsonb_pretty(jsonb_agg(...)) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainJson => {
+            "Wrapped active SQL statement in EXPLAIN (FORMAT JSON) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleFetchFirst => {
+            if added_fetch {
+                "Added FETCH FIRST 100 ROWS ONLY to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FETCH clause from active SQL query (not executed).".to_owned()
             }
         }
         StatementTransformKind::WrapInTransaction => {
@@ -3615,6 +3652,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementOnConflictDoNothing => {
             apply_statement_transform(model, StatementTransformKind::ToggleOnConflictDoNothing)
+        }
+        Action::WrapStatementInNotExists => {
+            apply_statement_transform(model, StatementTransformKind::WrapInNotExists)
+        }
+        Action::WrapStatementInJsonPretty => {
+            apply_statement_transform(model, StatementTransformKind::WrapInJsonPretty)
+        }
+        Action::WrapStatementInExplainJson => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainJson)
+        }
+        Action::ToggleStatementFetchFirst => {
+            apply_statement_transform(model, StatementTransformKind::ToggleFetchFirst)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -15410,6 +15459,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementOnConflictDoNothing,
             "Toggle ON CONFLICT DO NOTHING on the active INSERT",
+        ),
+        (
+            Action::WrapStatementInNotExists,
+            "Wrap active SQL query in SELECT NOT EXISTS (...) AS is_empty",
+        ),
+        (
+            Action::WrapStatementInJsonPretty,
+            "Wrap active SQL query in jsonb_pretty(jsonb_agg(...))",
+        ),
+        (
+            Action::WrapStatementInExplainJson,
+            "Wrap active SQL statement in EXPLAIN (FORMAT JSON)",
+        ),
+        (
+            Action::ToggleStatementFetchFirst,
+            "Toggle FETCH FIRST 100 ROWS ONLY on active SQL query",
         ),
         (
             Action::WrapStatementInTransaction,

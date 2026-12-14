@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `NOT EXISTS (...) AS is_empty` wrap,
+  `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb))` wrap,
+  `EXPLAIN (FORMAT JSON)` wrap, and SQL-standard `FETCH FIRST 100 ROWS ONLY`
+  toggle (`wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`,
+  `wrap-statement-in-explain-json`, `toggle-statement-fetch-first`) in
+  `src/query/statement_ops.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, operating offline on only the active statement under
+  the cursor as one undoable edit (`123`).
 - New: Results Grid `<> ALL(ARRAY[...])` column exclusion and negated cell
   `WHERE` (`<>` / `IS NOT NULL`) predicate drafts plus opt-in OSC 52
   visible-table YAML 1.2 sequence and row-ordered JSON array column copy

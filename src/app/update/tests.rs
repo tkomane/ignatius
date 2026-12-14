@@ -25032,3 +25032,87 @@ fn results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_e
     model.selected_column = 0;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn statement_not_exists_json_pretty_explain_json_and_fetch_first_work_offline() {
+    let mut model = connected();
+    let base = "SELECT 1;\nSELECT id FROM jobs;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInNotExists)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT NOT EXISTS (\n  SELECT id FROM jobs\n) AS is_empty;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInJsonPretty)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json\nFROM (\n  SELECT id FROM jobs\n) AS sub;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainJson)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (FORMAT JSON)\nSELECT id FROM jobs;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementFetchFirst)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs FETCH FIRST 100 ROWS ONLY;\nSELECT 2;"
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementFetchFirst)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        ("DELETE FROM jobs;", Action::WrapStatementInNotExists),
+        ("DELETE FROM jobs;", Action::WrapStatementInJsonPretty),
+        ("EXPLAIN SELECT 1;", Action::WrapStatementInExplainJson),
+        ("SELECT 1 LIMIT 5;", Action::ToggleStatementFetchFirst),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+    }
+}

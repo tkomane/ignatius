@@ -763,6 +763,15 @@ queries in `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`,
 `PREPARE ignatius_stmt AS`, `toggle-statement-on-conflict-do-nothing` toggles
 `ON CONFLICT DO NOTHING` on `INSERT` statements (positioned cleanly before any
 trailing `RETURNING` clause while refusing targeted or `DO UPDATE` clauses),
+`wrap-statement-in-not-exists` wraps eligible queries in
+`SELECT NOT EXISTS (...) AS is_empty`, `wrap-statement-in-json-pretty` wraps
+eligible queries with
+`SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`,
+`wrap-statement-in-explain-json` wraps explainable non-`EXPLAIN` queries or
+DML statements in `EXPLAIN (FORMAT JSON)`, `toggle-statement-fetch-first`
+toggles trailing `FETCH FIRST 100 ROWS ONLY` on eligible queries (stripping
+simple trailing `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses while refusing
+`LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, or `WITH TIES`),
 `wrap-statement-in-transaction` wraps eligible
 transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
 `--` and nested `/* ... */` comments outside literals/identifiers,
@@ -1192,7 +1201,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
 `toggle-statement-for-update`, `wrap-statement-in-not-materialized-cte`,
 `wrap-statement-in-row-number`, `wrap-statement-in-prepare`,
-`toggle-statement-on-conflict-do-nothing`, `toggle-statement-limit`,
+`toggle-statement-on-conflict-do-nothing`, `wrap-statement-in-not-exists`,
+`wrap-statement-in-json-pretty`, `wrap-statement-in-explain-json`,
+`toggle-statement-fetch-first`, `toggle-statement-limit`,
 `toggle-statement-explain`, `toggle-statement-distinct`,
 `toggle-statement-returning`, `wrap-statement-in-transaction`,
 `strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,
