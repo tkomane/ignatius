@@ -205,6 +205,19 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementForUpdate,
     ),
     (
+        "wrap-statement-in-not-materialized-cte",
+        Action::WrapStatementInNotMaterializedCte,
+    ),
+    (
+        "wrap-statement-in-row-number",
+        Action::WrapStatementInRowNumber,
+    ),
+    ("wrap-statement-in-prepare", Action::WrapStatementInPrepare),
+    (
+        "toggle-statement-on-conflict-do-nothing",
+        Action::ToggleStatementOnConflictDoNothing,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -1757,6 +1770,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementForUpdate) {
         return "Toggle FOR UPDATE SKIP LOCKED on the active query";
     }
+    if matches!(action, Action::WrapStatementInNotMaterializedCte) {
+        return "Wrap the active query in a NOT MATERIALIZED CTE";
+    }
+    if matches!(action, Action::WrapStatementInRowNumber) {
+        return "Wrap the active query with row_number() OVER ()";
+    }
+    if matches!(action, Action::WrapStatementInPrepare) {
+        return "Wrap the active statement in PREPARE ignatius_stmt AS";
+    }
+    if matches!(action, Action::ToggleStatementOnConflictDoNothing) {
+        return "Toggle ON CONFLICT DO NOTHING on the active INSERT";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2090,6 +2115,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInTempView => "Wrap temp view",
         Action::WrapStatementInMaterializedCte => "Wrap mat CTE",
         Action::ToggleStatementForUpdate => "Toggle lock",
+        Action::WrapStatementInNotMaterializedCte => "Wrap inlined CTE",
+        Action::WrapStatementInRowNumber => "Wrap row_number",
+        Action::WrapStatementInPrepare => "Wrap PREPARE",
+        Action::ToggleStatementOnConflictDoNothing => "Toggle conflict",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

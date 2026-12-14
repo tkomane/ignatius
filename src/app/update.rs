@@ -2270,6 +2270,10 @@ enum StatementTransformKind {
     WrapInTempView,
     WrapInMaterializedCte,
     ToggleForUpdate,
+    WrapInNotMaterializedCte,
+    WrapInRowNumber,
+    WrapInPrepare,
+    ToggleOnConflictDoNothing,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2330,6 +2334,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::ToggleForUpdate => {
             crate::query::statement_ops::toggle_statement_for_update_at(source, cursor)
+        }
+        StatementTransformKind::WrapInNotMaterializedCte => {
+            crate::query::statement_ops::wrap_statement_in_not_materialized_cte_at(source, cursor)
+        }
+        StatementTransformKind::WrapInRowNumber => {
+            crate::query::statement_ops::wrap_statement_in_row_number_at(source, cursor)
+        }
+        StatementTransformKind::WrapInPrepare => {
+            crate::query::statement_ops::wrap_statement_in_prepare_at(source, cursor)
+        }
+        StatementTransformKind::ToggleOnConflictDoNothing => {
+            crate::query::statement_ops::toggle_statement_on_conflict_do_nothing_at(source, cursor)
         }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
@@ -2460,6 +2476,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added FOR UPDATE SKIP LOCKED to active SQL query (not executed).".to_owned()
             } else {
                 "Removed trailing FOR UPDATE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInNotMaterializedCte => {
+            "Wrapped active SQL query in WITH base AS NOT MATERIALIZED (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInRowNumber => {
+            "Wrapped active SQL query with row_number() OVER () AS row_num (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInPrepare => {
+            "Wrapped active SQL statement in PREPARE ignatius_stmt AS (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleOnConflictDoNothing => {
+            if !replacement.is_empty() {
+                "Added ON CONFLICT DO NOTHING to active INSERT statement (not executed).".to_owned()
+            } else {
+                "Removed ON CONFLICT DO NOTHING from active INSERT statement (not executed)."
                     .to_owned()
             }
         }
@@ -3529,6 +3563,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementForUpdate => {
             apply_statement_transform(model, StatementTransformKind::ToggleForUpdate)
+        }
+        Action::WrapStatementInNotMaterializedCte => {
+            apply_statement_transform(model, StatementTransformKind::WrapInNotMaterializedCte)
+        }
+        Action::WrapStatementInRowNumber => {
+            apply_statement_transform(model, StatementTransformKind::WrapInRowNumber)
+        }
+        Action::WrapStatementInPrepare => {
+            apply_statement_transform(model, StatementTransformKind::WrapInPrepare)
+        }
+        Action::ToggleStatementOnConflictDoNothing => {
+            apply_statement_transform(model, StatementTransformKind::ToggleOnConflictDoNothing)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -15045,6 +15091,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementForUpdate,
             "Toggle FOR UPDATE SKIP LOCKED on the active query",
+        ),
+        (
+            Action::WrapStatementInNotMaterializedCte,
+            "Wrap the active query in a NOT MATERIALIZED CTE",
+        ),
+        (
+            Action::WrapStatementInRowNumber,
+            "Wrap the active query with row_number() OVER ()",
+        ),
+        (
+            Action::WrapStatementInPrepare,
+            "Wrap the active statement in PREPARE ignatius_stmt AS",
+        ),
+        (
+            Action::ToggleStatementOnConflictDoNothing,
+            "Toggle ON CONFLICT DO NOTHING on the active INSERT",
         ),
         (
             Action::WrapStatementInTransaction,

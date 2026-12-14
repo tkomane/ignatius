@@ -755,7 +755,15 @@ queries in `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`,
 `WITH base AS MATERIALIZED (...) SELECT * FROM base`, `toggle-statement-for-update`
 toggles a trailing `FOR UPDATE SKIP LOCKED` clause on eligible queries (stripping
 simple `FOR UPDATE` / `NOWAIT` / `SKIP LOCKED` clauses while refusing `FOR SHARE`
-or `OF ...` targets), `wrap-statement-in-transaction` wraps eligible
+or `OF ...` targets), `wrap-statement-in-not-materialized-cte` wraps eligible
+queries in `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`,
+`wrap-statement-in-row-number` wraps eligible queries with
+`SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`,
+`wrap-statement-in-prepare` wraps eligible query or DML statements in
+`PREPARE ignatius_stmt AS`, `toggle-statement-on-conflict-do-nothing` toggles
+`ON CONFLICT DO NOTHING` on `INSERT` statements (positioned cleanly before any
+trailing `RETURNING` clause while refusing targeted or `DO UPDATE` clauses),
+`wrap-statement-in-transaction` wraps eligible
 transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
 `--` and nested `/* ... */` comments outside literals/identifiers,
 `minify-statement` flattens clean SQL without line comments or multi-line tokens
@@ -1164,7 +1172,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `wrap-statement-in-temp-table`, `wrap-statement-in-json-agg`,
 `wrap-statement-in-do-block`, `wrap-statement-in-exists`,
 `wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
-`toggle-statement-for-update`, `toggle-statement-limit`,
+`toggle-statement-for-update`, `wrap-statement-in-not-materialized-cte`,
+`wrap-statement-in-row-number`, `wrap-statement-in-prepare`,
+`toggle-statement-on-conflict-do-nothing`, `toggle-statement-limit`,
 `toggle-statement-explain`, `toggle-statement-distinct`,
 `toggle-statement-returning`, `wrap-statement-in-transaction`,
 `strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,

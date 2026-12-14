@@ -582,3 +582,169 @@ fn toggle_for_update_adds_strips_and_refuses_complex_or_non_query_clauses() {
         );
     }
 }
+
+#[test]
+fn wrap_not_materialized_cte_row_number_and_prepare_isolate_statements_and_refuse_invalid_heads() {
+    let sql = "SELECT 1;\r\n-- leading comment\r\nSELECT id, label FROM jobs;\r\nSELECT 3;";
+    let cursor = sql.find("FROM jobs").expect("middle query");
+
+    let cte_edit =
+        wrap_statement_in_not_materialized_cte_at(sql, cursor).expect("not materialized cte wrap");
+    let mut cte_out = sql.to_owned();
+    cte_out.replace_range(cte_edit.range, &cte_edit.replacement);
+    assert_eq!(
+        cte_out,
+        "SELECT 1;\r\n-- leading comment\r\nWITH base AS NOT MATERIALIZED (\r\n  SELECT id, label FROM jobs\r\n)\r\nSELECT * FROM base;\r\nSELECT 3;"
+    );
+
+    let rn_edit = wrap_statement_in_row_number_at(sql, cursor).expect("row_number wrap");
+    let mut rn_out = sql.to_owned();
+    rn_out.replace_range(rn_edit.range, &rn_edit.replacement);
+    assert_eq!(
+        rn_out,
+        "SELECT 1;\r\n-- leading comment\r\nSELECT row_number() OVER () AS row_num, sub.*\r\nFROM (\r\n  SELECT id, label FROM jobs\r\n) AS sub;\r\nSELECT 3;"
+    );
+
+    let prep_edit = wrap_statement_in_prepare_at(sql, cursor).expect("prepare wrap");
+    let mut prep_out = sql.to_owned();
+    prep_out.replace_range(prep_edit.range, &prep_edit.replacement);
+    assert_eq!(
+        prep_out,
+        "SELECT 1;\r\n-- leading comment\r\nPREPARE ignatius_stmt AS\r\nSELECT id, label FROM jobs;\r\nSELECT 3;"
+    );
+
+    for query in [
+        "VALUES (1);",
+        "TABLE jobs;",
+        "WITH x AS (SELECT 1) SELECT * FROM x;",
+    ] {
+        assert!(wrap_statement_in_not_materialized_cte_at(query, 0).is_ok());
+        assert!(wrap_statement_in_row_number_at(query, 0).is_ok());
+        assert!(wrap_statement_in_prepare_at(query, 0).is_ok());
+    }
+
+    for dml in [
+        "INSERT INTO jobs VALUES (1);",
+        "UPDATE jobs SET state = 'ok';",
+        "DELETE FROM jobs WHERE id = 1;",
+        "MERGE INTO jobs USING src ON jobs.id = src.id WHEN MATCHED THEN DELETE;",
+    ] {
+        assert_eq!(
+            wrap_statement_in_not_materialized_cte_at(dml, 0),
+            Err(StatementOpError::NotWrappableInNotMaterializedCte)
+        );
+        assert_eq!(
+            wrap_statement_in_row_number_at(dml, 0),
+            Err(StatementOpError::NotWrappableInRowNumber)
+        );
+        assert!(wrap_statement_in_prepare_at(dml, 0).is_ok(), "{dml}");
+    }
+
+    for bad_all in [
+        "CREATE TEMP TABLE t (id int);",
+        "VACUUM;",
+        "PREPARE ignatius_stmt AS SELECT 1;",
+    ] {
+        assert_eq!(
+            wrap_statement_in_not_materialized_cte_at(bad_all, 0),
+            Err(StatementOpError::NotWrappableInNotMaterializedCte)
+        );
+        assert_eq!(
+            wrap_statement_in_row_number_at(bad_all, 0),
+            Err(StatementOpError::NotWrappableInRowNumber)
+        );
+        assert_eq!(
+            wrap_statement_in_prepare_at(bad_all, 0),
+            Err(StatementOpError::NotWrappableInPrepare)
+        );
+    }
+}
+
+#[test]
+fn toggle_on_conflict_do_nothing_adds_strips_handles_returning_and_refuses_invalid_shapes() {
+    let single = "SELECT 1; INSERT INTO jobs (id) VALUES (1); SELECT 2;";
+    let cursor = single.find("INTO jobs").expect("middle insert");
+
+    let added = toggle_statement_on_conflict_do_nothing_at(single, cursor).expect("add conflict");
+    let mut buf = single.to_owned();
+    buf.replace_range(added.range, &added.replacement);
+    assert_eq!(
+        buf,
+        "SELECT 1; INSERT INTO jobs (id) VALUES (1) ON CONFLICT DO NOTHING; SELECT 2;"
+    );
+
+    let stripped =
+        toggle_statement_on_conflict_do_nothing_at(&buf, added.cursor).expect("strip conflict");
+    buf.replace_range(stripped.range, &stripped.replacement);
+    assert_eq!(buf, single);
+
+    let with_returning = "INSERT INTO jobs (id) VALUES (1) RETURNING *;";
+    let added_ret =
+        toggle_statement_on_conflict_do_nothing_at(with_returning, 0).expect("before returning");
+    let mut ret_buf = with_returning.to_owned();
+    ret_buf.replace_range(added_ret.range, &added_ret.replacement);
+    assert_eq!(
+        ret_buf,
+        "INSERT INTO jobs (id) VALUES (1) ON CONFLICT DO NOTHING RETURNING *;"
+    );
+    let stripped_ret =
+        toggle_statement_on_conflict_do_nothing_at(&ret_buf, 0).expect("strip before returning");
+    ret_buf.replace_range(stripped_ret.range, &stripped_ret.replacement);
+    assert_eq!(ret_buf, with_returning);
+
+    let multiline_ret = "INSERT INTO jobs (id)\r\nVALUES (1) -- note\r\nRETURNING id;";
+    let added_multi =
+        toggle_statement_on_conflict_do_nothing_at(multiline_ret, 0).expect("multi returning");
+    let mut multi_buf = multiline_ret.to_owned();
+    multi_buf.replace_range(added_multi.range, &added_multi.replacement);
+    assert_eq!(
+        multi_buf,
+        "INSERT INTO jobs (id)\r\nVALUES (1) -- note\r\nON CONFLICT DO NOTHING\r\nRETURNING id;"
+    );
+    let stripped_multi =
+        toggle_statement_on_conflict_do_nothing_at(&multi_buf, 0).expect("strip multi returning");
+    multi_buf.replace_range(stripped_multi.range, &stripped_multi.replacement);
+    assert_eq!(multi_buf, multiline_ret);
+
+    let insert_join = "INSERT INTO dst (id) SELECT a.id FROM a JOIN b ON a.id = b.id;";
+    let added_join = toggle_statement_on_conflict_do_nothing_at(insert_join, 0)
+        .expect("join ON is not ON CONFLICT");
+    let mut join_buf = insert_join.to_owned();
+    join_buf.replace_range(added_join.range, &added_join.replacement);
+    assert_eq!(
+        join_buf,
+        "INSERT INTO dst (id) SELECT a.id FROM a JOIN b ON a.id = b.id ON CONFLICT DO NOTHING;"
+    );
+
+    for non_insert in [
+        "SELECT 1;",
+        "UPDATE jobs SET state = 'ok';",
+        "DELETE FROM jobs;",
+        "WITH s AS (SELECT 1) INSERT INTO jobs VALUES (1);",
+    ] {
+        assert_eq!(
+            toggle_statement_on_conflict_do_nothing_at(non_insert, 0),
+            Err(StatementOpError::NotOnConflictToggleable)
+        );
+    }
+
+    for complex in [
+        "INSERT INTO jobs (id) VALUES (1) ON CONFLICT (id) DO NOTHING;",
+        "INSERT INTO jobs (id) VALUES (1) ON CONFLICT ON CONSTRAINT jobs_pkey DO NOTHING;",
+        "INSERT INTO jobs (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET state = 'dup';",
+    ] {
+        assert_eq!(
+            toggle_statement_on_conflict_do_nothing_at(complex, 0),
+            Err(StatementOpError::ComplexOnConflictClause)
+        );
+    }
+
+    let oversized = format!(
+        "INSERT INTO jobs VALUES ({});",
+        "1".repeat(MAX_STATEMENT_OP_BYTES)
+    );
+    assert_eq!(
+        toggle_statement_on_conflict_do_nothing_at(&oversized, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}

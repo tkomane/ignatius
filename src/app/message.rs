@@ -313,6 +313,14 @@ pub enum Action {
     WrapStatementInMaterializedCte,
     /// Toggle a trailing `FOR UPDATE SKIP LOCKED` clause on the active query.
     ToggleStatementForUpdate,
+    /// Wrap the active query in `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`.
+    WrapStatementInNotMaterializedCte,
+    /// Wrap the active query with `SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`.
+    WrapStatementInRowNumber,
+    /// Wrap the active query or DML statement in `PREPARE ignatius_stmt AS ...`.
+    WrapStatementInPrepare,
+    /// Toggle `ON CONFLICT DO NOTHING` on the active `INSERT` statement.
+    ToggleStatementOnConflictDoNothing,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -779,6 +787,10 @@ impl Action {
             Self::WrapStatementInTempView,
             Self::WrapStatementInMaterializedCte,
             Self::ToggleStatementForUpdate,
+            Self::WrapStatementInNotMaterializedCte,
+            Self::WrapStatementInRowNumber,
+            Self::WrapStatementInPrepare,
+            Self::ToggleStatementOnConflictDoNothing,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

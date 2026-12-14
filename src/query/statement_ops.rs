@@ -94,6 +94,16 @@ pub enum StatementOpError {
     NotForUpdateToggleable,
     /// Statement uses a non-simple or targeted row-locking clause (`FOR SHARE`, `OF ...`, etc.).
     ComplexLockClause,
+    /// Query head cannot be wrapped in `WITH base AS NOT MATERIALIZED (...)`.
+    NotWrappableInNotMaterializedCte,
+    /// Query head cannot be wrapped with `row_number() OVER ()`.
+    NotWrappableInRowNumber,
+    /// Statement head cannot be wrapped in `PREPARE ignatius_stmt AS`.
+    NotWrappableInPrepare,
+    /// Only `INSERT` statements support toggling `ON CONFLICT DO NOTHING`.
+    NotOnConflictToggleable,
+    /// Statement uses a targeted or `DO UPDATE` `ON CONFLICT` clause.
+    ComplexOnConflictClause,
 }
 
 impl StatementOpError {
@@ -176,6 +186,24 @@ impl StatementOpError {
             }
             Self::ComplexLockClause => {
                 "Statement uses a complex or targeted row-locking clause; edit the FOR clause directly."
+                    .to_owned()
+            }
+            Self::NotWrappableInNotMaterializedCte => {
+                "Wrap in NOT MATERIALIZED CTE supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotWrappableInRowNumber => {
+                "Wrap with row_number() supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+            }
+            Self::NotWrappableInPrepare => {
+                "Wrap in PREPARE supports SELECT, VALUES, WITH, TABLE, INSERT, UPDATE, DELETE, or MERGE statements."
+                    .to_owned()
+            }
+            Self::NotOnConflictToggleable => {
+                "Toggle ON CONFLICT DO NOTHING supports INSERT statements.".to_owned()
+            }
+            Self::ComplexOnConflictClause => {
+                "Statement uses a targeted or DO UPDATE ON CONFLICT clause; edit it directly."
                     .to_owned()
             }
         }
@@ -408,6 +436,9 @@ enum WrapKind {
     Exists,
     TempView,
     MaterializedCte,
+    NotMaterializedCte,
+    RowNumber,
+    Prepare,
 }
 
 fn ensure_post_edit_within_limit(
@@ -453,12 +484,19 @@ fn wrap_query_statement_at(
             WrapKind::Exists => StatementOpError::NotWrappableInExists,
             WrapKind::TempView => StatementOpError::NotWrappableInTempView,
             WrapKind::MaterializedCte => StatementOpError::NotWrappableInMaterializedCte,
+            WrapKind::NotMaterializedCte => StatementOpError::NotWrappableInNotMaterializedCte,
+            WrapKind::RowNumber => StatementOpError::NotWrappableInRowNumber,
+            WrapKind::Prepare => StatementOpError::NotWrappableInPrepare,
         });
     };
     let is_select_or_values =
         keyword.eq_ignore_ascii_case("SELECT") || keyword.eq_ignore_ascii_case("VALUES");
     let is_with = keyword.eq_ignore_ascii_case("WITH");
     let is_table = keyword.eq_ignore_ascii_case("TABLE");
+    let is_dml = keyword.eq_ignore_ascii_case("INSERT")
+        || keyword.eq_ignore_ascii_case("UPDATE")
+        || keyword.eq_ignore_ascii_case("DELETE")
+        || keyword.eq_ignore_ascii_case("MERGE");
     match kind {
         WrapKind::Cte if !is_select_or_values => {
             return Err(StatementOpError::NotWrappableInCte);
@@ -483,6 +521,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::MaterializedCte if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInMaterializedCte);
+        }
+        WrapKind::NotMaterializedCte if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInNotMaterializedCte);
+        }
+        WrapKind::RowNumber if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInRowNumber);
+        }
+        WrapKind::Prepare if !(is_select_or_values || is_with || is_table || is_dml) => {
+            return Err(StatementOpError::NotWrappableInPrepare);
         }
         _ => {}
     }
@@ -543,6 +590,22 @@ fn wrap_query_statement_at(
                 "{leading_comments}WITH base AS MATERIALIZED ({eol}{indented_body}{eol}){eol}SELECT * FROM base"
             ),
             leading_comments.len() + "WITH ".len(),
+        ),
+        WrapKind::NotMaterializedCte => (
+            format!(
+                "{leading_comments}WITH base AS NOT MATERIALIZED ({eol}{indented_body}{eol}){eol}SELECT * FROM base"
+            ),
+            leading_comments.len() + "WITH ".len(),
+        ),
+        WrapKind::RowNumber => (
+            format!(
+                "{leading_comments}SELECT row_number() OVER () AS row_num, sub.*{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::Prepare => (
+            format!("{leading_comments}PREPARE ignatius_stmt AS{eol}{trimmed_body}"),
+            leading_comments.len() + "PREPARE ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -634,6 +697,45 @@ pub fn wrap_statement_in_materialized_cte_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::MaterializedCte)
+}
+
+/// Wrap the active query statement in `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInNotMaterializedCte`].
+pub fn wrap_statement_in_not_materialized_cte_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::NotMaterializedCte)
+}
+
+/// Wrap the active query statement with `SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInRowNumber`].
+pub fn wrap_statement_in_row_number_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::RowNumber)
+}
+
+/// Wrap the active query or DML statement in `PREPARE ignatius_stmt AS ...`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInPrepare`].
+pub fn wrap_statement_in_prepare_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::Prepare)
 }
 
 fn transform_statement_keywords_at(
@@ -2051,6 +2153,139 @@ pub fn toggle_statement_for_update_at(
         range: insert_at..insert_at,
         replacement: addition,
         cursor: new_cursor,
+        changed: true,
+    })
+}
+
+/// Toggles an `ON CONFLICT DO NOTHING` clause on the active `INSERT` statement.
+///
+/// Removes an existing untargeted `ON CONFLICT DO NOTHING` clause (preserving any trailing
+/// `RETURNING` clause), or inserts `ON CONFLICT DO NOTHING` before `RETURNING` (or at statement
+/// end). Refuses non-`INSERT` statements and targeted or `DO UPDATE` conflict clauses.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotOnConflictToggleable`], or
+/// [`StatementOpError::ComplexOnConflictClause`].
+pub fn toggle_statement_on_conflict_do_nothing_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    if stmt.text.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    if stmt.is_effectively_empty() {
+        return Err(StatementOpError::NoStatement);
+    }
+
+    let top_tokens = scan_depth_zero_tokens(&stmt.text);
+    if top_tokens.first().and_then(|t| t.word.as_deref()) != Some("INSERT") {
+        return Err(StatementOpError::NotOnConflictToggleable);
+    }
+
+    let on_conflict_indices: Vec<usize> = top_tokens
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| {
+            pair[0].word.as_deref() == Some("ON") && pair[1].word.as_deref() == Some("CONFLICT")
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    if on_conflict_indices.len() > 1 {
+        return Err(StatementOpError::ComplexOnConflictClause);
+    }
+
+    let returning_positions: Vec<usize> = top_tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, tok)| tok.word.as_deref() == Some("RETURNING"))
+        .map(|(idx, _)| idx)
+        .collect();
+    if returning_positions.len() > 1 {
+        return Err(StatementOpError::ComplexOnConflictClause);
+    }
+    let returning_idx = returning_positions.first().copied();
+
+    if let Some(&on_idx) = on_conflict_indices.first() {
+        if returning_idx.is_some_and(|ret| ret <= on_idx) {
+            return Err(StatementOpError::ComplexOnConflictClause);
+        }
+        let clause_end = returning_idx.unwrap_or(top_tokens.len());
+        let clause_words: Vec<Option<&str>> = top_tokens[on_idx..clause_end]
+            .iter()
+            .map(|t| t.word.as_deref())
+            .collect();
+        if !matches!(
+            clause_words.as_slice(),
+            [Some("ON"), Some("CONFLICT"), Some("DO"), Some("NOTHING")]
+        ) {
+            return Err(StatementOpError::ComplexOnConflictClause);
+        }
+
+        let prev_end = top_tokens
+            .get(on_idx.saturating_sub(1))
+            .map_or(0, |t| t.end);
+        let on_start = top_tokens[on_idx].start;
+        let nothing_end = top_tokens[on_idx + 3].end;
+        let between_trimmed_len = stmt.text[prev_end..on_start]
+            .trim_end_matches(|c: char| c.is_ascii_whitespace())
+            .len();
+        let cut_start = stmt.start + prev_end + between_trimmed_len;
+        let cut_end = stmt.start + nothing_end;
+
+        return Ok(StatementEdit {
+            range: cut_start..cut_end,
+            replacement: String::new(),
+            cursor: cut_start,
+            changed: true,
+        });
+    }
+
+    let eol = if sql.contains("\r\n") { "\r\n" } else { "\n" };
+    let (insert_at, addition) = if let Some(ret_idx) = returning_idx {
+        let prev_idx = ret_idx
+            .checked_sub(1)
+            .ok_or(StatementOpError::NotOnConflictToggleable)?;
+        let prev_tok = top_tokens
+            .get(prev_idx)
+            .ok_or(StatementOpError::NotOnConflictToggleable)?;
+        let before_ret = &stmt.text[prev_tok.end..top_tokens[ret_idx].start];
+        let trimmed_comment_len = before_ret
+            .trim_end_matches(|c: char| c.is_ascii_whitespace())
+            .len();
+        let anchor = prev_tok.end + trimmed_comment_len;
+        let insert_at = stmt.start + anchor;
+        let is_multiline = stmt.text[..top_tokens[ret_idx].start].contains('\n')
+            || ends_with_line_comment(&stmt.text[..anchor]);
+        let addition = if is_multiline {
+            format!("{eol}ON CONFLICT DO NOTHING")
+        } else {
+            " ON CONFLICT DO NOTHING".to_owned()
+        };
+        (insert_at, addition)
+    } else {
+        let last_tok = top_tokens.last().ok_or(StatementOpError::NoStatement)?;
+        let insert_at = stmt.start + last_tok.end;
+        let is_multiline = stmt.text[..last_tok.end].contains('\n');
+        let addition = if is_multiline {
+            format!("{eol}ON CONFLICT DO NOTHING")
+        } else {
+            " ON CONFLICT DO NOTHING".to_owned()
+        };
+        (insert_at, addition)
+    };
+
+    ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
+    let addition_len = addition.len();
+    Ok(StatementEdit {
+        range: insert_at..insert_at,
+        replacement: addition,
+        cursor: insert_at + addition_len,
         changed: true,
     })
 }

@@ -22360,6 +22360,96 @@ fn statement_exists_temp_view_materialized_cte_and_for_update_work_offline() {
 }
 
 #[test]
+fn statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_offline() {
+    let mut model = connected();
+    let base = "SELECT 1;\nSELECT id FROM jobs;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInNotMaterializedCte)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nWITH base AS NOT MATERIALIZED (\n  SELECT id FROM jobs\n)\nSELECT * FROM base;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInRowNumber)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT row_number() OVER () AS row_num, sub.*\nFROM (\n  SELECT id FROM jobs\n) AS sub;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInPrepare)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nPREPARE ignatius_stmt AS\nSELECT id FROM jobs;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    let insert_base = "SELECT 1;\nINSERT INTO jobs (id) VALUES (1) RETURNING id;\nSELECT 2;";
+    model.editor.set_text(insert_base);
+    model
+        .editor
+        .set_cursor(insert_base.find("INTO jobs").expect("middle insert"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementOnConflictDoNothing)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nINSERT INTO jobs (id) VALUES (1) ON CONFLICT DO NOTHING RETURNING id;\nSELECT 2;"
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementOnConflictDoNothing)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), insert_base);
+
+    for (sql, action) in [
+        (
+            "DELETE FROM jobs;",
+            Action::WrapStatementInNotMaterializedCte,
+        ),
+        ("DELETE FROM jobs;", Action::WrapStatementInRowNumber),
+        ("VACUUM;", Action::WrapStatementInPrepare),
+        (
+            "INSERT INTO jobs (id) VALUES (1) ON CONFLICT (id) DO NOTHING;",
+            Action::ToggleStatementOnConflictDoNothing,
+        ),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+    }
+}
+
+#[test]
 fn result_column_visibility_and_projection_sql_work_offline() {
     let mut model = connected();
     model.last_execution = Some(Execution {
