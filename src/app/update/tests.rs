@@ -22592,3 +22592,120 @@ fn results_filter_sql_order_by_literal_and_stats_copy_execute_safely() {
         other => panic!("expected Effect::CopyValue, got {other:?}"),
     }
 }
+
+#[test]
+fn object_collapse_clear_filter_duplicates_locks_and_create_index_work_offline() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Analytics".to_owned(),
+        name: "o'connor".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "status".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+
+    // 1. ClearObjectFilter keeps focused child intact.
+    model.focus = Focus::Objects;
+    model.tree.filter = "status".to_owned();
+    model.tree.filtering = true;
+    model.tree.selected = 1;
+    assert!(update(&mut model, Message::Action(Action::ClearObjectFilter)).is_empty());
+    assert!(model.tree.filter.is_empty());
+    assert!(!model.tree.filtering);
+    assert_eq!(model.tree.selected_row().unwrap().label, "status");
+
+    // 2. Column duplicates, table locks, and concurrent index templates draft as 1 undo step.
+    for (action, needle) in [
+        (Action::ObjectColumnDuplicates, "HAVING count(*) > 1"),
+        (Action::ObjectTableLocks, "FROM pg_locks l"),
+        (
+            Action::ObjectCreateIndexTemplate,
+            "CREATE INDEX CONCURRENTLY \"idx_o_connor_status\" ON \"Analytics\".\"o'connor\" (\"status\");",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        model.tree.selected = 1;
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(needle),
+            "{}",
+            model.editor.text()
+        );
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // 3. Partitioned table drops CONCURRENTLY for CREATE INDEX.
+    let mut part = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::PartitionedTable,
+        schema: "public".to_owned(),
+        name: "events_part".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    part.expanded = true;
+    part.loaded = true;
+    part.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "created_at".to_owned(),
+        data_type: "timestamptz".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![part];
+    model.editor.set_text("");
+    model.focus = Focus::Objects;
+    model.tree.selected = 1;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ObjectCreateIndexTemplate)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "CREATE INDEX \"idx_events_part_created_at\" ON \"public\".\"events_part\" (\"created_at\");"
+    );
+
+    // 4. Collapse all collapses the expanded partitioned table cleanly.
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectCollapseAll)).is_empty());
+    assert!(!model.tree.has_expanded_nodes());
+
+    // 5. Plain view refuses table-locks cleanly without mutating editor.
+    model.tree.roots = vec![Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }))];
+    model.editor.set_text("");
+    model.tree.selected = 0;
+    assert!(update(&mut model, Message::Action(Action::ObjectTableLocks)).is_empty());
+    assert!(model.editor.text().is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("not supported for view"))
+    );
+}

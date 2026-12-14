@@ -485,3 +485,49 @@ fn table_stats_index_usage_null_check_and_analyze_escape_cleanly() {
         Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
     );
 }
+
+#[test]
+fn duplicates_locks_and_create_index_builders_enforce_quoting_and_pg_limits() {
+    let dups = build_column_duplicates_sql("public", "orders", "email", 0).unwrap();
+    assert_eq!(
+        dups,
+        "SELECT \"email\", count(*) AS duplicate_count\nFROM \"public\".\"orders\"\nGROUP BY \"email\"\nHAVING count(*) > 1\nORDER BY duplicate_count DESC, \"email\" ASC\nLIMIT 100;"
+    );
+
+    let locks = build_table_locks_sql("Analytics", "o'connor\"v1").unwrap();
+    assert!(locks.contains("FROM pg_locks l"));
+    assert!(locks.contains("'\"Analytics\".\"o''connor\"\"v1\"'::regclass"));
+
+    let idx = build_create_index_template_sql("public", "orders", "user_id", false).unwrap();
+    assert_eq!(
+        idx,
+        "CREATE INDEX CONCURRENTLY \"idx_orders_user_id\" ON \"public\".\"orders\" (\"user_id\");"
+    );
+
+    let idx_part =
+        build_create_index_template_sql("public", "events_part", "created_at", true).unwrap();
+    assert_eq!(
+        idx_part,
+        "CREATE INDEX \"idx_events_part_created_at\" ON \"public\".\"events_part\" (\"created_at\");"
+    );
+
+    let long_table = "t".repeat(45);
+    let long_col = "c".repeat(45);
+    let long_idx =
+        build_create_index_template_sql("public", &long_table, &long_col, false).unwrap();
+    let between_quotes = long_idx.split('"').nth(1).unwrap();
+    assert!(between_quotes.len() <= 63, "{between_quotes}");
+
+    assert_eq!(
+        build_column_duplicates_sql("public", "orders", "", 10),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_table_locks_sql("public", "bad\0name"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_create_index_template_sql("", "orders", "id", false),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+}

@@ -6940,3 +6940,73 @@ fn statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_liv
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "object_m52_reg";
+    let ptable = "object_m52_part";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}, {ptable}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, tag text); \
+             INSERT INTO {table} VALUES (1, 'dup'), (2, 'dup'), (3, 'uniq'); \
+             CREATE TABLE {ptable} (id integer, created_at integer) PARTITION BY RANGE (id); \
+             CREATE TABLE {ptable}_p1 PARTITION OF {ptable} FOR VALUES FROM (0) TO (100);"
+        ),
+        200,
+        JobId(9831),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let dups_sql =
+        ignatius::query::object_sql::build_column_duplicates_sql("public", table, "tag", 100)
+            .expect("duplicates sql");
+    let dups_exec = fx.block_on(fx.session.execute(&dups_sql, 100, JobId(9832)));
+    assert_eq!(
+        dups_exec.status,
+        ExecutionStatus::Succeeded,
+        "{dups_exec:?}"
+    );
+    let dup_rows = &dups_exec.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(dup_rows.len(), 1);
+    assert_eq!(dup_rows[0][0].raw(), Some("dup"));
+    assert_eq!(dup_rows[0][1].raw(), Some("2"));
+
+    let locks_sql =
+        ignatius::query::object_sql::build_table_locks_sql("public", table).expect("locks sql");
+    let locks_exec = fx.block_on(fx.session.execute(&locks_sql, 100, JobId(9833)));
+    assert_eq!(
+        locks_exec.status,
+        ExecutionStatus::Succeeded,
+        "{locks_exec:?}"
+    );
+
+    let idx_sql =
+        ignatius::query::object_sql::build_create_index_template_sql("public", table, "tag", false)
+            .expect("concurrent index sql");
+    let idx_exec = fx.block_on(fx.session.execute(&idx_sql, 200, JobId(9834)));
+    assert_eq!(idx_exec.status, ExecutionStatus::Succeeded, "{idx_exec:?}");
+
+    let part_idx_sql = ignatius::query::object_sql::build_create_index_template_sql(
+        "public",
+        ptable,
+        "created_at",
+        true,
+    )
+    .expect("partitioned index sql");
+    let part_idx_exec = fx.block_on(fx.session.execute(&part_idx_sql, 200, JobId(9835)));
+    assert_eq!(
+        part_idx_exec.status,
+        ExecutionStatus::Succeeded,
+        "{part_idx_exec:?}"
+    );
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table}, {ptable};"),
+        10,
+        JobId(9836),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}

@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree navigation controls and duplicate, locks, and concurrent
+  index SQL builders (`object-collapse-all`, `clear-object-filter`,
+  `object-column-duplicates`, `object-table-locks`,
+  `object-create-index-template`) in `src/app/tree.rs`,
+  `src/query/object_sql.rs`, and `src/app/update.rs`, collapsing branches or
+  clearing tree filters while preserving focused rows and drafting non-executing
+  63-byte-bounded index and diagnostic SQL as one undo step (`098`).
 - New: Statement-level `LIMIT 100` toggle, rollback transaction wrapper, comment
   stripper, and safe single-line minifier (`toggle-statement-limit`,
   `wrap-statement-in-transaction`, `strip-statement-comments`,

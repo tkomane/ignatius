@@ -538,6 +538,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ZoomPane,
         Action::StartFilter,
         Action::ReloadObjects,
+        Action::ObjectCollapseAll,
+        Action::ClearObjectFilter,
         Action::Complete,
         Action::OpenResultControls,
         Action::JumpToResultColumn,
@@ -561,6 +563,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectIndexUsage,
         Action::ObjectColumnNullCheck,
         Action::ObjectAnalyzeTemplate,
+        Action::ObjectColumnDuplicates,
+        Action::ObjectTableLocks,
+        Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
         Action::ObjectInsertTemplate,
         Action::ObjectUpdateTemplate,
@@ -970,6 +975,12 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::ShowDefinition | Action::ShowDependencies => {
             ctx.focus == Focus::Objects && ctx.has_selected_object
         }
+        Action::ObjectCollapseAll => {
+            ctx.focus == Focus::Objects && model.sidebar_visible && model.tree.has_expanded_nodes()
+        }
+        Action::ClearObjectFilter => {
+            ctx.focus == Focus::Objects && model.sidebar_visible && !model.tree.filter.is_empty()
+        }
         Action::ObjectSelectPreview | Action::ObjectCountRows => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
@@ -993,7 +1004,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::ObjectColumnDistribution
         | Action::ObjectColumnDistinct
-        | Action::ObjectColumnNullCheck => {
+        | Action::ObjectColumnNullCheck
+        | Action::ObjectColumnDuplicates => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1006,12 +1018,21 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::ObjectTableSize
         | Action::ObjectTableStats
         | Action::ObjectIndexUsage
-        | Action::ObjectAnalyzeTemplate => {
+        | Action::ObjectAnalyzeTemplate
+        | Action::ObjectTableLocks => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
                     .tree
                     .selected_object_with_columns()
+                    .is_some_and(|(obj, _)| crate::query::object_sql::is_sized_relation(obj.kind))
+        }
+        Action::ObjectCreateIndexTemplate => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_column_with_parent()
                     .is_some_and(|(obj, _)| crate::query::object_sql::is_sized_relation(obj.kind))
         }
         Action::ObjectInsertTemplate => {
@@ -1465,7 +1486,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         }
         Action::ObjectColumnDistribution
         | Action::ObjectColumnDistinct
-        | Action::ObjectColumnNullCheck => {
+        | Action::ObjectColumnNullCheck
+        | Action::ObjectColumnDuplicates => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -1477,13 +1499,41 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::ObjectTableSize
         | Action::ObjectTableStats
         | Action::ObjectIndexUsage
-        | Action::ObjectAnalyzeTemplate => {
+        | Action::ObjectAnalyzeTemplate
+        | Action::ObjectTableLocks => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or materialized view".to_owned()
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else {
                 "select a table or materialized view in Objects".to_owned()
+            }
+        }
+        Action::ObjectCreateIndexTemplate => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a table column".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a column inside an expanded table or materialized view".to_owned()
+            }
+        }
+        Action::ObjectCollapseAll => {
+            if !model.sidebar_visible {
+                "show the Objects tree sidebar".to_owned()
+            } else if ctx.focus != Focus::Objects {
+                "focus the Objects pane".to_owned()
+            } else {
+                "at least one expanded branch in Objects".to_owned()
+            }
+        }
+        Action::ClearObjectFilter => {
+            if !model.sidebar_visible {
+                "show the Objects tree sidebar".to_owned()
+            } else if ctx.focus != Focus::Objects {
+                "focus the Objects pane".to_owned()
+            } else {
+                "an active Objects tree filter".to_owned()
             }
         }
         Action::ObjectInsertTemplate => {
@@ -1861,6 +1911,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects
+        | Action::ObjectCollapseAll
+        | Action::ClearObjectFilter
         | Action::ShowDefinition
         | Action::ShowDependencies
         | Action::ObjectSelectPreview
@@ -1872,6 +1924,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectIndexUsage
         | Action::ObjectColumnNullCheck
         | Action::ObjectAnalyzeTemplate
+        | Action::ObjectColumnDuplicates
+        | Action::ObjectTableLocks
+        | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows
         | Action::ObjectInsertTemplate
         | Action::ObjectUpdateTemplate

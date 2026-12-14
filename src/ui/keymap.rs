@@ -267,6 +267,14 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("object-index-usage", Action::ObjectIndexUsage),
     ("object-column-null-check", Action::ObjectColumnNullCheck),
     ("object-analyze-template", Action::ObjectAnalyzeTemplate),
+    ("object-collapse-all", Action::ObjectCollapseAll),
+    ("clear-object-filter", Action::ClearObjectFilter),
+    ("object-column-duplicates", Action::ObjectColumnDuplicates),
+    ("object-table-locks", Action::ObjectTableLocks),
+    (
+        "object-create-index-template",
+        Action::ObjectCreateIndexTemplate,
+    ),
     ("object-count-rows", Action::ObjectCountRows),
     ("object-insert-template", Action::ObjectInsertTemplate),
     ("object-update-template", Action::ObjectUpdateTemplate),
@@ -1530,6 +1538,21 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectAnalyzeTemplate) {
         return "Draft ANALYZE VERBOSE statement for selected relation";
     }
+    if matches!(action, Action::ObjectCollapseAll) {
+        return "Collapse all expanded branches in Objects";
+    }
+    if matches!(action, Action::ClearObjectFilter) {
+        return "Clear the active Objects tree filter";
+    }
+    if matches!(action, Action::ObjectColumnDuplicates) {
+        return "Draft duplicate values query for selected column";
+    }
+    if matches!(action, Action::ObjectTableLocks) {
+        return "Draft pg_locks active locks query for selected table";
+    }
+    if matches!(action, Action::ObjectCreateIndexTemplate) {
+        return "Draft CREATE INDEX template for selected column";
+    }
     if matches!(action, Action::ObjectCountRows) {
         return "Insert SELECT count(*) for selected object";
     }
@@ -1773,6 +1796,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectIndexUsage => "Index usage",
         Action::ObjectColumnNullCheck => "NULL check",
         Action::ObjectAnalyzeTemplate => "Analyze SQL",
+        Action::ObjectCollapseAll => "Collapse tree",
+        Action::ClearObjectFilter => "Clear tree filter",
+        Action::ObjectColumnDuplicates => "Duplicate vals",
+        Action::ObjectTableLocks => "Table locks",
+        Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",
         Action::ObjectInsertTemplate => "Insert template",
         Action::ObjectUpdateTemplate => "Update template",

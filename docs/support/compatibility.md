@@ -1071,17 +1071,23 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-select-latest`, `object-column-distribution`,
   `object-column-distinct`, `object-table-size`, `object-table-stats`,
   `object-index-usage`, `object-column-null-check`, `object-analyze-template`,
-  and `object-insert-name`
+  `object-column-duplicates`, `object-table-locks`,
+  `object-create-index-template`, and `object-insert-name`
   insert quoted SQL or `"schema"."object"` identifiers into the active editor as
   a single undo step without executing SQL (`DEFAULT_PREVIEW_LIMIT = 100`,
   capped at `200` columns `MAX_OBJECT_SQL_COLUMNS` and `1 MiB`
   `MAX_OBJECT_SQL_BYTES`, rejecting empty identifiers and embedded NUL bytes).
   `object-select-latest`, `object-column-distribution`,
-  `object-column-distinct`, and `object-column-null-check` operate on a selected
-  column row (using its parent object), while `object-table-size`,
-  `object-table-stats`, `object-index-usage`, and `object-analyze-template`
+  `object-column-distinct`, `object-column-null-check`, and
+  `object-column-duplicates` operate on a selected column row (using its parent
+  object), while `object-table-size`, `object-table-stats`,
+  `object-index-usage`, `object-analyze-template`, `object-table-locks`, and
+  `object-create-index-template` (63-byte PostgreSQL index name cap, omitting
+  `CONCURRENTLY` on partitioned parent tables)
   operate on tables, partitioned tables, and materialized views (or their column
-  rows) with single-quote string/regclass escaping. `object-update-template`
+  rows) with single-quote string/regclass escaping. `object-collapse-all` and
+  `clear-object-filter` manage Objects tree expansion and filtering offline
+  without contacting PostgreSQL. `object-update-template`
   and `object-delete-template` always emit primary-key `WHERE` predicates or
   `WHERE /* add condition */ false;` so unguarded writes are never drafted,
   while `object-copy-name` copies `"schema"."object"` through the opt-in OSC 52

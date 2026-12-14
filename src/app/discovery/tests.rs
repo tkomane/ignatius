@@ -1247,6 +1247,17 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     ));
     assert!(action_is_available(&model, &Action::ObjectColumnDistinct));
     assert!(action_is_available(&model, &Action::ObjectColumnNullCheck));
+    assert!(action_is_available(&model, &Action::ObjectColumnDuplicates));
+    assert!(action_is_available(&model, &Action::ObjectTableLocks));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectCreateIndexTemplate
+    ));
+    assert!(action_is_available(&model, &Action::ObjectCollapseAll));
+    assert!(!action_is_available(&model, &Action::ClearObjectFilter));
+    model.tree.filter = "status".to_owned();
+    assert!(action_is_available(&model, &Action::ClearObjectFilter));
+    model.tree.filter.clear();
 
     // Views support SelectLatest/Column* when expanded, never sized-relation actions.
     let view = Node::new(NodeKind::Object(ObjectSummary {
