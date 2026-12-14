@@ -7370,6 +7370,104 @@ fn object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgre
 }
 
 #[test]
+fn object_grants_io_partitions_and_column_stats_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_stats_sql, build_table_grants_sql, build_table_io_stats_sql,
+        build_table_partitions_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let part_parent = format!("m60_part_{pid}");
+    let part_us = format!("{part_parent}_us");
+    let part_eu = format!("{part_parent}_eu");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{part_parent}\" CASCADE; \
+         CREATE TABLE \"public\".\"{part_parent}\" (id int, region text) PARTITION BY LIST (region); \
+         CREATE TABLE \"public\".\"{part_us}\" PARTITION OF \"public\".\"{part_parent}\" FOR VALUES IN ('us'); \
+         CREATE TABLE \"public\".\"{part_eu}\" PARTITION OF \"public\".\"{part_parent}\" FOR VALUES IN ('eu'); \
+         GRANT SELECT ON \"public\".\"{part_parent}\" TO PUBLIC; \
+         INSERT INTO \"public\".\"{part_parent}\" VALUES (1, 'us'), (2, 'us'), (3, 'eu'); \
+         ANALYZE \"public\".\"{part_parent}\"; \
+         ANALYZE \"public\".\"{part_us}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9920)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let grants_sql = build_table_grants_sql("public", &part_parent).expect("grants sql");
+    let grants_res = fx.block_on(fx.session.execute(&grants_sql, 100, JobId(9921)));
+    assert_eq!(
+        grants_res.status,
+        ExecutionStatus::Succeeded,
+        "{grants_res:?}"
+    );
+    let grants_cells = cell_strings(&grants_res);
+    assert!(
+        grants_cells.iter().any(|v| v == "PUBLIC"),
+        "{grants_cells:?}"
+    );
+    assert!(
+        grants_cells.iter().any(|v| v == "SELECT"),
+        "{grants_cells:?}"
+    );
+
+    let parts_sql = build_table_partitions_sql("public", &part_parent).expect("partitions sql");
+    let parts_res = fx.block_on(fx.session.execute(&parts_sql, 100, JobId(9922)));
+    assert_eq!(
+        parts_res.status,
+        ExecutionStatus::Succeeded,
+        "{parts_res:?}"
+    );
+    let parts_cells = cell_strings(&parts_res);
+    assert!(parts_cells.iter().any(|v| v == &part_us), "{parts_cells:?}");
+    assert!(parts_cells.iter().any(|v| v == &part_eu), "{parts_cells:?}");
+    assert!(
+        parts_cells.iter().any(|v| v.contains("'us'")),
+        "{parts_cells:?}"
+    );
+    assert!(
+        parts_cells.iter().any(|v| v.contains("'eu'")),
+        "{parts_cells:?}"
+    );
+
+    let io_sql = build_table_io_stats_sql("public", &part_us).expect("io stats sql");
+    let io_res = fx.block_on(fx.session.execute(&io_sql, 100, JobId(9923)));
+    assert_eq!(io_res.status, ExecutionStatus::Succeeded, "{io_res:?}");
+    let io_cells = cell_strings(&io_res);
+    assert!(io_cells.iter().any(|v| v == &part_us), "{io_cells:?}");
+
+    let col_sql = build_column_stats_sql("public", &part_us, "region").expect("column stats sql");
+    let col_res = fx.block_on(fx.session.execute(&col_sql, 100, JobId(9924)));
+    assert_eq!(col_res.status, ExecutionStatus::Succeeded, "{col_res:?}");
+    let col_cells = cell_strings(&col_res);
+    assert!(col_cells.iter().any(|v| v == &part_us), "{col_cells:?}");
+    assert!(col_cells.iter().any(|v| v == "region"), "{col_cells:?}");
+    assert!(col_cells.iter().any(|v| v.contains("us")), "{col_cells:?}");
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{part_parent}\" CASCADE;"),
+        100,
+        JobId(9925),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
 fn results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql() {
     use ignatius::query::copy_sql::{
         DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_in_list, build_row_jsonb_literal,

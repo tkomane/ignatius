@@ -681,6 +681,50 @@ pub fn build_create_index_template_sql(
     ))
 }
 
+/// Builds a `pg_catalog.aclexplode` query showing effective privileges on `"schema"."name"`.
+pub fn build_table_grants_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT COALESCE(pg_catalog.pg_get_userbyid(a.grantor), 'PUBLIC') AS grantor,\n       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END AS grantee,\n       a.privilege_type,\n       a.is_grantable\nFROM pg_catalog.pg_class c\nCROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a\nWHERE c.oid = {regclass}\nORDER BY grantee ASC, a.privilege_type ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_statio_user_tables` buffer hit ratio query for `(schema, name)`.
+pub fn build_table_io_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = escape_sql_string(schema);
+    let name_lit = escape_sql_string(name);
+    check_byte_cap(format!(
+        "SELECT schemaname, relname,\n       heap_blks_read, heap_blks_hit,\n       round(100.0 * heap_blks_hit / NULLIF(heap_blks_hit + heap_blks_read, 0), 2) AS heap_hit_pct,\n       idx_blks_read, idx_blks_hit,\n       round(100.0 * idx_blks_hit / NULLIF(idx_blks_hit + idx_blks_read, 0), 2) AS idx_hit_pct,\n       toast_blks_read, toast_blks_hit\nFROM pg_catalog.pg_statio_user_tables\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_inherits` child partitions and bounds query for `"schema"."name"`.
+pub fn build_table_partitions_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT n.nspname AS partition_schema,\n       c.relname AS partition_name,\n       pg_catalog.pg_get_expr(c.relpartbound, c.oid) AS partition_bound,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size\nFROM pg_catalog.pg_inherits i\nJOIN pg_catalog.pg_class c ON c.oid = i.inhrelid\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nWHERE i.inhparent = {regclass}\nORDER BY n.nspname ASC, c.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stats` planner statistics query for `(schema, name, column)`.
+pub fn build_column_stats_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let schema_lit = escape_sql_string(schema);
+    let name_lit = escape_sql_string(name);
+    let col_lit = escape_sql_string(column);
+    check_byte_cap(format!(
+        "SELECT schemaname, tablename, attname,\n       null_frac, avg_width, n_distinct, correlation,\n       most_common_vals::text AS most_common_vals,\n       most_common_freqs::text AS most_common_freqs\nFROM pg_catalog.pg_stats\nWHERE schemaname = {schema_lit}\n  AND tablename = {name_lit}\n  AND attname = {col_lit};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

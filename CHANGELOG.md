@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree grants, buffer I/O stats, child partitions, and column
+  planner stats SQL builders (`object-table-grants`, `object-table-io-stats`,
+  `object-table-partitions`, `object-column-stats`) in
+  `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped `pg_catalog.aclexplode`,
+  `pg_catalog.pg_statio_user_tables`, `pg_catalog.pg_inherits`, and
+  `pg_catalog.pg_stats` diagnostic queries into the active editor as one
+  undoable edit without executing SQL (`106`).
 - New: Query Plan `Nested Loop`, index scan, and parallel node jumps plus
   GitHub-flavored Markdown table export (`plan-jump-nested-loop`,
   `plan-jump-index-scan`, `plan-jump-parallel`, `copy-plan-markdown`) in

@@ -1267,6 +1267,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
         Action::ObjectTablePolicies,
+        Action::ObjectTableGrants,
+        Action::ObjectTableIoStats,
+        Action::ObjectTablePartitions,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1314,6 +1317,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectTableConstraints));
     assert!(action_is_available(&model, &Action::ObjectTableTriggers));
     assert!(action_is_available(&model, &Action::ObjectTablePolicies));
+    assert!(action_is_available(&model, &Action::ObjectTableGrants));
+    assert!(action_is_available(&model, &Action::ObjectTableIoStats));
+    assert!(action_is_available(&model, &Action::ObjectTablePartitions));
+    assert!(action_is_available(&model, &Action::ObjectColumnStats));
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1325,7 +1332,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ClearObjectFilter));
     model.tree.filter.clear();
 
-    // Views support Triggers (INSTEAD OF) but never sized-relation or table-only constraints/policies/vacuum actions.
+    // Views support Triggers (INSTEAD OF) and Grants, not sized-relation or table-only actions.
     let view = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::View,
         schema: "public".to_owned(),
@@ -1336,6 +1343,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     model.tree.roots = vec![view];
     model.tree.selected = 0;
     assert!(action_is_available(&model, &Action::ObjectTableTriggers));
+    assert!(action_is_available(&model, &Action::ObjectTableGrants));
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
@@ -1343,12 +1351,15 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectAnalyzeTemplate,
         Action::ObjectTableConstraints,
         Action::ObjectTablePolicies,
+        Action::ObjectTableIoStats,
+        Action::ObjectTablePartitions,
+        Action::ObjectColumnStats,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
 
-    // Materialized views support VacuumTemplate, not constraints/triggers/policies.
+    // Materialized views support VacuumTemplate, Grants, and IoStats, not constraints/triggers/policies/partitions.
     let matview = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::MaterializedView,
         schema: "public".to_owned(),
@@ -1359,15 +1370,19 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     model.tree.roots = vec![matview];
     model.tree.selected = 0;
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
+    assert!(action_is_available(&model, &Action::ObjectTableGrants));
+    assert!(action_is_available(&model, &Action::ObjectTableIoStats));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
         Action::ObjectTablePolicies,
+        Action::ObjectTablePartitions,
+        Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
 
-    // Functions support none of the four table/trigger/policy/vacuum builders.
+    // Functions support none of these relation/column builders.
     let func = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::Function,
         schema: "public".to_owned(),
@@ -1381,6 +1396,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
         Action::ObjectTablePolicies,
+        Action::ObjectTableGrants,
+        Action::ObjectTableIoStats,
+        Action::ObjectTablePartitions,
+        Action::ObjectColumnStats,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

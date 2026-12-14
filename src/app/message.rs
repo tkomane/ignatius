@@ -453,6 +453,14 @@ pub enum Action {
     ObjectTableTriggers,
     /// Draft a `pg_catalog.pg_policies` RLS policy inspection query for the selected table.
     ObjectTablePolicies,
+    /// Draft a `pg_class` effective ACL grants query for the selected relation.
+    ObjectTableGrants,
+    /// Draft a `pg_statio_user_tables` I/O buffer hit ratio query for the selected relation.
+    ObjectTableIoStats,
+    /// Draft a `pg_inherits` child partitions and bounds query for the selected table.
+    ObjectTablePartitions,
+    /// Draft a `pg_stats` planner statistics query for the selected column.
+    ObjectColumnStats,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -753,6 +761,10 @@ impl Action {
             Self::ObjectTableConstraints,
             Self::ObjectTableTriggers,
             Self::ObjectTablePolicies,
+            Self::ObjectTableGrants,
+            Self::ObjectTableIoStats,
+            Self::ObjectTablePartitions,
+            Self::ObjectColumnStats,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

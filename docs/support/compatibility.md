@@ -1095,7 +1095,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-index-usage`, `object-column-null-check`, `object-analyze-template`,
   `object-column-duplicates`, `object-table-locks`,
   `object-table-constraints`, `object-table-triggers`, `object-table-policies`,
-  `object-vacuum-template`, `object-create-index-template`, and
+  `object-table-grants`, `object-table-io-stats`, `object-table-partitions`,
+  `object-column-stats`, `object-vacuum-template`,
+  `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
   (`DEFAULT_PREVIEW_LIMIT = 100`, capped at `200` columns `MAX_OBJECT_SQL_COLUMNS`
@@ -1104,14 +1106,16 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-column-distinct`, `object-column-null-check`, and
   `object-column-duplicates` operate on a selected column row (using its parent
   object), `object-table-size`, `object-table-stats`, `object-index-usage`,
-  `object-analyze-template`, `object-table-locks`, `object-vacuum-template`, and
+  `object-analyze-template`, `object-table-locks`, `object-table-io-stats`,
+  `object-column-stats` (column row), `object-vacuum-template`, and
   `object-create-index-template` (63-byte PostgreSQL index name cap, omitting
   `CONCURRENTLY` on partitioned parent tables) operate on tables, partitioned
   tables, and materialized views (or their column rows),
-  `object-table-constraints` and `object-table-policies` operate on tables and
-  partitioned tables, and `object-table-triggers` operates on tables,
-  partitioned tables, foreign tables, and views with single-quote
-  string/regclass escaping. `object-collapse-all` and
+  `object-table-constraints`, `object-table-policies`, and
+  `object-table-partitions` operate on tables and partitioned tables, and
+  `object-table-triggers` and `object-table-grants` operate on tables,
+  partitioned tables, foreign tables, and views (plus materialized views for
+  `object-table-grants`) with single-quote string/regclass escaping. `object-collapse-all` and
   `clear-object-filter` manage Objects tree expansion and filtering offline
   without contacting PostgreSQL. `object-update-template`
   and `object-delete-template` always emit primary-key `WHERE` predicates or

@@ -3283,6 +3283,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectTablePolicies => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::TablePolicies)
         }
+        Action::ObjectTableGrants => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableGrants)
+        }
+        Action::ObjectTableIoStats => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableIoStats)
+        }
+        Action::ObjectTablePartitions => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePartitions)
+        }
+        Action::ObjectColumnStats => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnStats)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -10057,6 +10069,10 @@ enum ObjectQuickSqlKind {
     TableConstraints,
     TableTriggers,
     TablePolicies,
+    TableGrants,
+    TableIoStats,
+    TablePartitions,
+    ColumnStats,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -10084,6 +10100,10 @@ impl ObjectQuickSqlKind {
             Self::TableConstraints => "table constraints query",
             Self::TableTriggers => "table triggers query",
             Self::TablePolicies => "RLS policies query",
+            Self::TableGrants => "table grants query",
+            Self::TableIoStats => "table I/O stats query",
+            Self::TablePartitions => "table partitions query",
+            Self::ColumnStats => "column planner stats query",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -10102,14 +10122,15 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
     use crate::query::object_sql::{
         DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
         build_column_distinct_sql, build_column_distribution_sql, build_column_duplicates_sql,
-        build_column_list_sql, build_column_null_check_sql, build_count_sql,
-        build_create_index_template_sql, build_delete_template_sql, build_index_usage_sql,
-        build_insert_template_sql, build_qualified_name_sql, build_relation_size_sql,
-        build_select_latest_sql, build_select_preview_sql, build_table_constraints_sql,
-        build_table_locks_sql, build_table_policies_sql, build_table_stats_sql,
-        build_table_triggers_sql, build_update_template_sql, build_vacuum_template_sql,
-        is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
-        is_trigger_relation,
+        build_column_list_sql, build_column_null_check_sql, build_column_stats_sql,
+        build_count_sql, build_create_index_template_sql, build_delete_template_sql,
+        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
+        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
+        build_table_constraints_sql, build_table_grants_sql, build_table_io_stats_sql,
+        build_table_locks_sql, build_table_partitions_sql, build_table_policies_sql,
+        build_table_stats_sql, build_table_triggers_sql, build_update_template_sql,
+        build_vacuum_template_sql, is_insertable_relation, is_queryable_relation,
+        is_sized_relation, is_table_relation, is_trigger_relation,
     };
 
     let label = kind.label();
@@ -10277,6 +10298,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else {
                 build_table_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableGrants => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_grants_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableIoStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_io_stats_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TablePartitions => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_partitions_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_stats_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
             }
         }
         ObjectQuickSqlKind::TableTriggers => {
@@ -13901,6 +13960,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectTablePolicies,
             "Draft pg_policies RLS query for selected table",
+        ),
+        (
+            Action::ObjectTableGrants,
+            "Draft pg_class ACL grants query for the selected relation",
+        ),
+        (
+            Action::ObjectTableIoStats,
+            "Draft pg_statio_user_tables buffer hit ratio query for the selected relation",
+        ),
+        (
+            Action::ObjectTablePartitions,
+            "Draft pg_inherits child partitions and bounds query for the selected table",
+        ),
+        (
+            Action::ObjectColumnStats,
+            "Draft pg_stats planner statistics query for the selected column",
         ),
         (
             Action::ObjectVacuumTemplate,

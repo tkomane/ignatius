@@ -23139,6 +23139,95 @@ fn object_constraints_triggers_policies_and_vacuum_draft_offline_as_single_undo(
 }
 
 #[test]
+fn object_grants_io_partitions_and_column_stats_draft_offline_as_single_undo() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Analytics".to_owned(),
+        name: "o'connor".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "region".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (Action::ObjectTableGrants, "pg_catalog.aclexplode"),
+        (
+            Action::ObjectTableIoStats,
+            "FROM pg_catalog.pg_statio_user_tables",
+        ),
+        (
+            Action::ObjectTablePartitions,
+            "FROM pg_catalog.pg_inherits i",
+        ),
+        (Action::ObjectColumnStats, "AND attname = 'region'"),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // View supports ObjectTableGrants, while I/O stats, Partitions, and ColumnStats refuse cleanly.
+    let view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_items".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![view];
+    model.tree.selected = 0;
+
+    model.editor.set_text("");
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectTableGrants)).is_empty());
+    assert!(model.editor.text().contains("pg_catalog.aclexplode"));
+
+    for action in [
+        Action::ObjectTableIoStats,
+        Action::ObjectTablePartitions,
+        Action::ObjectColumnStats,
+    ] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "-- intact");
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not supported for view")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+}
+
+#[test]
 fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
     use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
     use crate::query::value::Cell;
