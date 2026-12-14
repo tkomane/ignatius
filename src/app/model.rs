@@ -3837,6 +3837,8 @@ pub enum CopyKind {
     PlanJson,
     /// Deterministic sanitized RFC 4180 CSV export for the active query plan.
     PlanCsv,
+    /// Deterministic sanitized TSV export for the active query plan.
+    PlanTsv,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

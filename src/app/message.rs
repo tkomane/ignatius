@@ -49,6 +49,12 @@ pub enum Action {
     PlanJumpBitmapScan,
     /// Cycle depth-first to the next aggregate, group, window, or set-op node in the active query plan.
     PlanJumpAggregate,
+    /// Cycle depth-first to the next `Merge Join` node in the active query plan.
+    PlanJumpMergeJoin,
+    /// Cycle depth-first to the next `Materialize` or `Memoize` node in the active query plan.
+    PlanJumpMaterialize,
+    /// Cycle depth-first to the next `Append`, `Merge Append`, or `Recursive Union` node in the active query plan.
+    PlanJumpAppend,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -67,6 +73,8 @@ pub enum Action {
     CopyPlanJson,
     /// Copy the sanitized active query plan as RFC 4180 CSV via opt-in OSC 52 review.
     CopyPlanCsv,
+    /// Copy the sanitized active query plan as TSV via opt-in OSC 52 review.
+    CopyPlanTsv,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -658,6 +666,9 @@ impl Action {
             Self::PlanJumpCte,
             Self::PlanJumpBitmapScan,
             Self::PlanJumpAggregate,
+            Self::PlanJumpMergeJoin,
+            Self::PlanJumpMaterialize,
+            Self::PlanJumpAppend,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -667,6 +678,7 @@ impl Action {
             Self::CopyPlanMarkdown,
             Self::CopyPlanJson,
             Self::CopyPlanCsv,
+            Self::CopyPlanTsv,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

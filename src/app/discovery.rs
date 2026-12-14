@@ -461,6 +461,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpCte,
         Action::PlanJumpBitmapScan,
         Action::PlanJumpAggregate,
+        Action::PlanJumpMergeJoin,
+        Action::PlanJumpMaterialize,
+        Action::PlanJumpAppend,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -470,6 +473,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyPlanMarkdown,
         Action::CopyPlanJson,
         Action::CopyPlanCsv,
+        Action::CopyPlanTsv,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -757,7 +761,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyPlanSummary
         | Action::CopyPlanMarkdown
         | Action::CopyPlanJson
-        | Action::CopyPlanCsv => model.plan.document().is_some(),
+        | Action::CopyPlanCsv
+        | Action::CopyPlanTsv => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -806,6 +811,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.aggregate_node_paths().is_empty()),
+        Action::PlanJumpMergeJoin => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.merge_join_paths().is_empty()),
+        Action::PlanJumpMaterialize => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.materialize_node_paths().is_empty()),
+        Action::PlanJumpAppend => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.append_node_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1468,7 +1485,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyPlanNode
         | Action::CopyPlanMarkdown
         | Action::CopyPlanJson
-        | Action::CopyPlanCsv => "a ready query plan".to_owned(),
+        | Action::CopyPlanCsv
+        | Action::CopyPlanTsv => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -1551,6 +1569,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "an aggregate or window query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpMergeJoin => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Merge Join query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpMaterialize => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Materialize or Memoize query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpAppend => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "an Append or Recursive Union query plan node".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -2366,6 +2405,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpCte
         | Action::PlanJumpBitmapScan
         | Action::PlanJumpAggregate
+        | Action::PlanJumpMergeJoin
+        | Action::PlanJumpMaterialize
+        | Action::PlanJumpAppend
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
@@ -2375,6 +2417,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyPlanMarkdown
         | Action::CopyPlanJson
         | Action::CopyPlanCsv
+        | Action::CopyPlanTsv
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

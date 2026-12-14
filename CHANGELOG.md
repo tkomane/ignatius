@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan merge join, materialize/memoize, and append/recursive-union
+  node jumps plus opt-in OSC 52 bounded TSV plan export (`plan-jump-merge-join`,
+  `plan-jump-materialize`, `plan-jump-append`, `copy-plan-tsv`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Cache Key`/`Mode`/`Hits`/`Misses`/
+  `Evictions` and `Subplans Removed` facts in `DISPLAY_FACTS`, extracting
+  shared `node_flags`/`append_node_delimited` helpers for CSV and TSV, and
+  routing sanitized TSV export through confirmation review (`120`).
 - New: Live PostgreSQL session gather merge, parallel hash, partition pruning,
   and `FROM` collapse limit controls (`set-enable-gathermerge`,
   `set-enable-parallel-hash`, `set-enable-partition-pruning`,

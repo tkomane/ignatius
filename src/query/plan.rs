@@ -27,6 +27,11 @@ const DISPLAY_FACTS: &[&str] = &[
     "Alias",
     "Buffers",
     "CTE Name",
+    "Cache Evictions",
+    "Cache Hits",
+    "Cache Key",
+    "Cache Misses",
+    "Cache Mode",
     "Exact Heap Blocks",
     "Filter",
     "Function Call",
@@ -54,6 +59,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Sort Space Used",
     "Strategy",
     "Subplan Name",
+    "Subplans Removed",
     "Temp Read Blocks",
     "Temp Written Blocks",
     "Workers Launched",
@@ -285,6 +291,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_aggregate_node)
     }
 
+    /// Depth-first paths of every retained `Merge Join` node or node with a `Merge Cond`.
+    #[must_use]
+    pub fn merge_join_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_merge_join)
+    }
+
+    /// Depth-first paths of every retained `Materialize` or `Memoize` cache node.
+    #[must_use]
+    pub fn materialize_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_materialize_node)
+    }
+
+    /// Depth-first paths of every retained `Append`, `Merge Append`, or `Recursive Union` node.
+    #[must_use]
+    pub fn append_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_append_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -458,6 +482,9 @@ impl PlanDocument {
             ("ctes", self.cte_node_paths().len()),
             ("bitmap_scans", self.bitmap_scan_paths().len()),
             ("aggregates", self.aggregate_node_paths().len()),
+            ("merge_joins", self.merge_join_paths().len()),
+            ("materializations", self.materialize_node_paths().len()),
+            ("appends", self.append_node_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -505,6 +532,9 @@ impl PlanDocument {
                 "ctes": self.cte_node_paths().len(),
                 "bitmap_scans": self.bitmap_scan_paths().len(),
                 "aggregates": self.aggregate_node_paths().len(),
+                "merge_joins": self.merge_join_paths().len(),
+                "materializations": self.materialize_node_paths().len(),
+                "appends": self.append_node_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -526,7 +556,36 @@ impl PlanDocument {
             "index,depth,node_type,relation,index_name,total_cost,self_cost,plan_rows,actual_rows,actual_loops,actual_total_time_ms,self_time_ms,share_pct,flags",
         );
         let mut row_num = 0usize;
-        append_node_csv(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        append_node_delimited(
+            self,
+            &self.root,
+            &mut Vec::new(),
+            &mut row_num,
+            &mut out,
+            ',',
+            escape_csv_cell,
+            "plan CSV exceeds the 1 MiB limit",
+        )?;
+        Ok(out)
+    }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) tab-separated
+    /// table of all retained nodes in depth-first preorder.
+    pub fn render_tsv(&self) -> Result<String, &'static str> {
+        let mut out = String::from(
+            "index\tdepth\tnode_type\trelation\tindex_name\ttotal_cost\tself_cost\tplan_rows\tactual_rows\tactual_loops\tactual_total_time_ms\tself_time_ms\tshare_pct\tflags",
+        );
+        let mut row_num = 0usize;
+        append_node_delimited(
+            self,
+            &self.root,
+            &mut Vec::new(),
+            &mut row_num,
+            &mut out,
+            '\t',
+            escape_tsv_cell,
+            "plan TSV exceeds the 1 MiB limit",
+        )?;
         Ok(out)
     }
 }
@@ -544,25 +603,75 @@ fn escape_csv_cell(raw: &str) -> String {
     }
 }
 
-fn append_node_csv(
+fn escape_tsv_cell(raw: &str) -> String {
+    crate::query::value::sanitize_for_display(raw).replace(['\t', '\r', '\n'], " ")
+}
+
+fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if doc.is_attention_path(path) {
+        flags.push("hotspot");
+    }
+    if node.estimate_mismatch() {
+        flags.push("mismatch");
+    }
+    if node.is_seq_scan() {
+        flags.push("seq-scan");
+    }
+    if node.is_index_scan() {
+        flags.push("index-scan");
+    }
+    if node.is_bitmap_scan() {
+        flags.push("bitmap-scan");
+    }
+    if node.is_nested_loop() {
+        flags.push("nested-loop");
+    }
+    if node.is_merge_join() {
+        flags.push("merge-join");
+    }
+    if node.is_materialize_node() {
+        flags.push("materialize");
+    }
+    if node.is_append_node() {
+        flags.push("append");
+    }
+    if node.is_parallel_node() {
+        flags.push("parallel");
+    }
+    if node.is_cte_node() {
+        flags.push("cte");
+    }
+    if node.is_aggregate_node() {
+        flags.push("aggregate");
+    }
+    if node.has_disk_spill() {
+        flags.push("disk-spill");
+    }
+    if node.has_filter_discards() {
+        flags.push("filter-discard");
+    }
+    if node.has_buffer_reads() {
+        flags.push("buffer-read");
+    }
+    flags
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_node_delimited(
     doc: &PlanDocument,
     node: &PlanNode,
     path: &mut Vec<usize>,
     row_num: &mut usize,
     out: &mut String,
+    delimiter: char,
+    escape: fn(&str) -> String,
+    limit_error: &'static str,
 ) -> Result<(), &'static str> {
     *row_num += 1;
-    let node_type = escape_csv_cell(&node.node_type);
-    let relation = node
-        .relation
-        .as_deref()
-        .map(escape_csv_cell)
-        .unwrap_or_default();
-    let index_name = node
-        .index
-        .as_deref()
-        .map(escape_csv_cell)
-        .unwrap_or_default();
+    let node_type = escape(&node.node_type);
+    let relation = node.relation.as_deref().map(escape).unwrap_or_default();
+    let index_name = node.index.as_deref().map(escape).unwrap_or_default();
     let total_cost = node
         .total_cost
         .filter(|c| c.is_finite())
@@ -592,57 +701,29 @@ fn append_node_csv(
     let share_pct = node
         .share_of_root(&doc.root, doc.analyzed)
         .map_or_else(String::new, |s| format!("{:.1}", s * 100.0));
+    let flags_cell = escape(&node_flags(doc, node, path).join(";"));
 
-    let mut flags = Vec::new();
-    if doc.is_attention_path(path) {
-        flags.push("hotspot");
-    }
-    if node.estimate_mismatch() {
-        flags.push("mismatch");
-    }
-    if node.is_seq_scan() {
-        flags.push("seq-scan");
-    }
-    if node.is_index_scan() {
-        flags.push("index-scan");
-    }
-    if node.is_bitmap_scan() {
-        flags.push("bitmap-scan");
-    }
-    if node.is_nested_loop() {
-        flags.push("nested-loop");
-    }
-    if node.is_parallel_node() {
-        flags.push("parallel");
-    }
-    if node.is_cte_node() {
-        flags.push("cte");
-    }
-    if node.is_aggregate_node() {
-        flags.push("aggregate");
-    }
-    if node.has_disk_spill() {
-        flags.push("disk-spill");
-    }
-    if node.has_filter_discards() {
-        flags.push("filter-discard");
-    }
-    if node.has_buffer_reads() {
-        flags.push("buffer-read");
-    }
-    let flags_cell = escape_csv_cell(&flags.join(";"));
-
+    out.push('\n');
     out.push_str(&format!(
-        "\n{},{},{node_type},{relation},{index_name},{total_cost},{self_cost},{plan_rows},{actual_rows},{actual_loops},{actual_total_time_ms},{self_time_ms},{share_pct},{flags_cell}",
+        "{}{delimiter}{}{delimiter}{node_type}{delimiter}{relation}{delimiter}{index_name}{delimiter}{total_cost}{delimiter}{self_cost}{delimiter}{plan_rows}{delimiter}{actual_rows}{delimiter}{actual_loops}{delimiter}{actual_total_time_ms}{delimiter}{self_time_ms}{delimiter}{share_pct}{delimiter}{flags_cell}",
         *row_num,
         path.len(),
     ));
     if out.len() > MAX_PLAN_JSON_BYTES {
-        return Err("plan CSV exceeds the 1 MiB limit");
+        return Err(limit_error);
     }
     for (idx, child) in node.children.iter().enumerate() {
         path.push(idx);
-        append_node_csv(doc, child, path, row_num, out)?;
+        append_node_delimited(
+            doc,
+            child,
+            path,
+            row_num,
+            out,
+            delimiter,
+            escape,
+            limit_error,
+        )?;
         path.pop();
     }
     Ok(())
@@ -1081,6 +1162,39 @@ impl PlanNode {
                 | "unique"
                 | "setop"
         )
+    }
+
+    /// Whether this node is a PostgreSQL `Merge Join` or reports a `Merge Cond`.
+    #[must_use]
+    pub fn is_merge_join(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Merge Join")
+            || self.facts.iter().any(|fact| fact.label == "Merge Cond")
+    }
+
+    /// Whether this node materializes or memoizes intermediate child tuples.
+    #[must_use]
+    pub fn is_materialize_node(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "materialize" | "memoize"
+        ) || self.facts.iter().any(|fact| {
+            matches!(
+                fact.label.as_str(),
+                "Cache Key" | "Cache Mode" | "Cache Hits" | "Cache Misses" | "Cache Evictions"
+            )
+        })
+    }
+
+    /// Whether this node is a PostgreSQL `Append`, `Merge Append`, or `Recursive Union` node.
+    #[must_use]
+    pub fn is_append_node(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "append" | "merge append" | "recursive union"
+        ) || self
+            .facts
+            .iter()
+            .any(|fact| fact.label == "Subplans Removed")
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

@@ -246,6 +246,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpCte,
         Action::PlanJumpBitmapScan,
         Action::PlanJumpAggregate,
+        Action::PlanJumpMergeJoin,
+        Action::PlanJumpMaterialize,
+        Action::PlanJumpAppend,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -255,6 +258,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanMarkdown,
         Action::CopyPlanJson,
         Action::CopyPlanCsv,
+        Action::CopyPlanTsv,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -332,6 +336,21 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpBitmapScan));
     assert!(action_is_available(&model, &Action::PlanJumpAggregate));
     assert!(action_is_available(&model, &Action::CopyPlanCsv));
+
+    let merge_mat_append_json = concat!(
+        r#"[{"Plan":{"Node Type":"Merge Join","Total Cost":100.0,"Plans":["#,
+        r#"{"Node Type":"Materialize","Total Cost":50.0,"Plans":["#,
+        r#"{"Node Type":"Append","Total Cost":25.0}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(merge_mat_append_json, false).expect("plan"),
+    );
+    assert!(action_is_available(&model, &Action::PlanJumpMergeJoin));
+    assert!(action_is_available(&model, &Action::PlanJumpMaterialize));
+    assert!(action_is_available(&model, &Action::PlanJumpAppend));
+    assert!(action_is_available(&model, &Action::CopyPlanTsv));
 }
 
 #[test]

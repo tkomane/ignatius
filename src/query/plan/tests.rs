@@ -538,3 +538,63 @@ fn cte_bitmap_aggregate_predicates_heap_facts_and_render_csv_work() {
     assert!(lines[4].contains(",orders_status_idx,"), "{}", lines[4]);
     assert!(lines[4].contains("bitmap-scan"), "{}", lines[4]);
 }
+
+#[test]
+fn merge_join_materialize_append_detection_facts_and_tsv_export_work_cleanly() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Merge Join","Merge Cond":"(a.id = b.id)","Total Cost":120.0,"Plan Rows":50,"Plans":["#,
+        r#"{"Node Type":"Materialize","Relation Name":"cache\tentry\u001b[31m","Total Cost":40.0,"Plan Rows":50,"Cache Key":"a.id","Cache Hits":12,"Cache Misses":3,"Plans":["#,
+        r#"{"Node Type":"Append","Total Cost":20.0,"Plan Rows":50,"Subplans Removed":2,"Plans":["#,
+        r#"{"Node Type":"Memoize","Cache Mode":"logical","Cache Evictions":1,"Total Cost":10.0,"Plan Rows":25}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+
+    let doc = PlanDocument::parse(json, false).expect("valid plan");
+    assert_eq!(doc.merge_join_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.materialize_node_paths(), vec![vec![0], vec![0, 0, 0]]);
+    assert_eq!(doc.append_node_paths(), vec![vec![0, 0]]);
+    assert!(doc.root.is_merge_join());
+    assert!(doc.root.children[0].is_materialize_node());
+    assert!(
+        doc.root.children[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Cache Hits" && f.value == "12")
+    );
+    assert!(
+        doc.root.children[0].children[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Subplans Removed" && f.value == "2")
+    );
+
+    let md = doc.render_markdown().expect("render markdown");
+    assert!(md.contains("merge_joins=1"), "{md}");
+    assert!(md.contains("materializations=2"), "{md}");
+    assert!(md.contains("appends=1"), "{md}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["merge_joins"], 1);
+    assert_eq!(json_val["counts"]["materializations"], 2);
+    assert_eq!(json_val["counts"]["appends"], 1);
+
+    let tsv = doc.render_tsv().expect("render tsv");
+    let lines: Vec<&str> = tsv.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert_eq!(
+        lines[0],
+        "index\tdepth\tnode_type\trelation\tindex_name\ttotal_cost\tself_cost\tplan_rows\tactual_rows\tactual_loops\tactual_total_time_ms\tself_time_ms\tshare_pct\tflags"
+    );
+    assert!(lines[1].contains("merge-join"), "{}", lines[1]);
+    assert!(lines[2].contains("cache\\tentry\\x1B[31m"), "{}", lines[2]);
+    assert!(!lines[2].contains('\x1b'), "{}", lines[2]);
+    assert!(lines[2].contains("materialize"), "{}", lines[2]);
+    assert!(lines[3].contains("append"), "{}", lines[3]);
+    assert!(lines[4].contains("materialize"), "{}", lines[4]);
+    for line in &lines[1..] {
+        assert_eq!(line.split('\t').count(), 14, "{line}");
+    }
+}

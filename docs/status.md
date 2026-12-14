@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Merge Join, Materialize & Append Jumps + TSV Copy (`120`, M74) - 14 December 2026
+
+Implemented `120-plan-merge-join-materialize-append-jumps-and-tsv-copy` (`M74`) on
+`feat/m74-plan-merge-join-materialize-append-jumps-and-tsv-copy`:
+
+- Retained `Cache Key`, `Cache Mode`, `Cache Hits`, `Cache Misses`,
+  `Cache Evictions`, and `Subplans Removed` in `DISPLAY_FACTS`, extracted shared
+  `node_flags` and `append_node_delimited` helpers across CSV and TSV exports,
+  implemented `PlanNode::{is_merge_join, is_materialize_node, is_append_node}`
+  and `PlanDocument::{merge_join_paths, materialize_node_paths,
+  append_node_paths, render_tsv}`, updated `render_markdown` and `render_json`
+  diagnostic counts, and exposed `PlanView::{jump_to_next_merge_join,
+  jump_to_next_materialize, jump_to_next_append}` in `src/query/plan.rs` and
+  `src/app/plan.rs` (+ sidecar `tests.rs`).
+- Wired `Action::{PlanJumpMergeJoin, PlanJumpMaterialize, PlanJumpAppend,
+  CopyPlanTsv}` (`plan-jump-merge-join`, `plan-jump-materialize`,
+  `plan-jump-append`, `copy-plan-tsv`) and `CopyKind::PlanTsv` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`, and
+  `src/app/update/tests.rs`) with opt-in OSC 52 confirmation review and
+  staleness re-derivation.
+- Added live PostgreSQL integration test
+  `plan_merge_join_materialize_append_jumps_and_tsv_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `Merge Join`, `Materialize`,
+  and `Append` plan detection/jumps plus TSV export against disposable
+  PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::plan::tests` (14),
+  `app::plan::tests` (10), `app::discovery::tests` (36), `ui::keymap::tests`
+  (38), `ui::review::tests` (12),
+  `plan_merge_join_materialize_append_jumps_and_tsv_copy` (1), live PostgreSQL
+  18.7
+  `plan_merge_join_materialize_append_jumps_and_tsv_copy_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,162 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Live Session Gather Merge, Parallel Hash, Partition Pruning & From Collapse Controls (`119`, M73) - 14 December 2026
 
 Implemented `119-live-session-gathermerge-parallel-hash-partition-pruning-and-from-collapse-controls`
