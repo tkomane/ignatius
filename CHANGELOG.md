@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree constraints, triggers, RLS policies, and `VACUUM
+  (VERBOSE, ANALYZE)` SQL builders (`object-table-constraints`,
+  `object-table-triggers`, `object-table-policies`, `object-vacuum-template`)
+  in `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped `pg_catalog.pg_constraint`, `pg_catalog.pg_trigger`,
+  `pg_catalog.pg_policies`, and non-executing `VACUUM` statements into the
+  active editor as one undoable edit (`101`).
 - New: Query Plan `Seq Scan`, disk-spill, and filter-discard node jumps plus
   selected node detail OSC 52 copy (`plan-jump-seq-scan`,
   `plan-jump-disk-spill`, `plan-jump-filter-discard`, `copy-plan-node`) in

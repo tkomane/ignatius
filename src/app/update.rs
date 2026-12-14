@@ -3215,6 +3215,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDuplicates)
         }
         Action::ObjectTableLocks => insert_object_quick_sql(model, ObjectQuickSqlKind::TableLocks),
+        Action::ObjectTableConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableConstraints)
+        }
+        Action::ObjectTableTriggers => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableTriggers)
+        }
+        Action::ObjectTablePolicies => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePolicies)
+        }
+        Action::ObjectVacuumTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
+        }
         Action::ObjectCreateIndexTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::CreateIndexTemplate)
         }
@@ -9839,6 +9851,10 @@ enum ObjectQuickSqlKind {
     AnalyzeTemplate,
     ColumnDuplicates,
     TableLocks,
+    TableConstraints,
+    TableTriggers,
+    TablePolicies,
+    VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
     InsertTemplate,
@@ -9862,6 +9878,10 @@ impl ObjectQuickSqlKind {
             Self::AnalyzeTemplate => "ANALYZE VERBOSE template",
             Self::ColumnDuplicates => "duplicate column values query",
             Self::TableLocks => "relation locks query",
+            Self::TableConstraints => "table constraints query",
+            Self::TableTriggers => "table triggers query",
+            Self::TablePolicies => "RLS policies query",
+            Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
             Self::InsertTemplate => "INSERT template",
@@ -9882,9 +9902,11 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         build_column_list_sql, build_column_null_check_sql, build_count_sql,
         build_create_index_template_sql, build_delete_template_sql, build_index_usage_sql,
         build_insert_template_sql, build_qualified_name_sql, build_relation_size_sql,
-        build_select_latest_sql, build_select_preview_sql, build_table_locks_sql,
-        build_table_stats_sql, build_update_template_sql, is_insertable_relation,
-        is_queryable_relation, is_sized_relation,
+        build_select_latest_sql, build_select_preview_sql, build_table_constraints_sql,
+        build_table_locks_sql, build_table_policies_sql, build_table_stats_sql,
+        build_table_triggers_sql, build_update_template_sql, build_vacuum_template_sql,
+        is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
+        is_trigger_relation,
     };
 
     let label = kind.label();
@@ -10043,6 +10065,42 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else {
                 build_table_locks_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableTriggers => {
+            if !is_trigger_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_triggers_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TablePolicies => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_policies_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::VacuumTemplate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_vacuum_template_sql(&object.schema, &object.name)
             }
         }
         ObjectQuickSqlKind::CreateIndexTemplate => {
@@ -13467,6 +13525,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectTableLocks,
             "Draft pg_locks active locks query for selected table",
+        ),
+        (
+            Action::ObjectTableConstraints,
+            "Draft pg_constraint definitions query for selected table",
+        ),
+        (
+            Action::ObjectTableTriggers,
+            "Draft pg_trigger definitions query for selected table or view",
+        ),
+        (
+            Action::ObjectTablePolicies,
+            "Draft pg_policies RLS query for selected table",
+        ),
+        (
+            Action::ObjectVacuumTemplate,
+            "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table",
         ),
         (
             Action::ObjectCreateIndexTemplate,

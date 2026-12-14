@@ -531,3 +531,71 @@ fn duplicates_locks_and_create_index_builders_enforce_quoting_and_pg_limits() {
         Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
     );
 }
+
+#[test]
+fn constraints_triggers_policies_and_vacuum_builders_quote_and_filter_safely() {
+    for kind in [
+        ObjectKind::Table,
+        ObjectKind::PartitionedTable,
+        ObjectKind::View,
+        ObjectKind::MaterializedView,
+        ObjectKind::ForeignTable,
+        ObjectKind::Sequence,
+        ObjectKind::Function,
+        ObjectKind::Index,
+    ] {
+        assert_eq!(
+            is_table_relation(kind),
+            matches!(kind, ObjectKind::Table | ObjectKind::PartitionedTable)
+        );
+        assert_eq!(
+            is_trigger_relation(kind),
+            matches!(
+                kind,
+                ObjectKind::Table
+                    | ObjectKind::View
+                    | ObjectKind::PartitionedTable
+                    | ObjectKind::ForeignTable
+            )
+        );
+    }
+
+    let cons = build_table_constraints_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(cons.contains("FROM pg_catalog.pg_constraint c"));
+    assert!(cons.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(cons.contains("pg_catalog.pg_get_constraintdef(c.oid, true)"));
+
+    let trigs = build_table_triggers_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(trigs.contains("FROM pg_catalog.pg_trigger t"));
+    assert!(trigs.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(trigs.contains("AND NOT t.tgisinternal"));
+    assert!(trigs.contains("pg_catalog.pg_get_triggerdef(t.oid, true)"));
+
+    let pols = build_table_policies_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(pols.contains("FROM pg_catalog.pg_policies p"));
+    assert!(pols.contains("p.schemaname = 'Analytics'"));
+    assert!(pols.contains("p.tablename = 'o''connor\"1'"));
+
+    let vac = build_vacuum_template_sql("Analytics", "o'connor\"1").unwrap();
+    assert_eq!(
+        vac,
+        "VACUUM (VERBOSE, ANALYZE) \"Analytics\".\"o'connor\"\"1\";"
+    );
+
+    assert_eq!(
+        build_table_constraints_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_triggers_sql("public", "bad\0trig"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_policies_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_vacuum_template_sql("public\0x", "orders"),
+        Err(ObjectSqlError::EmbeddedNul { what: "schema" })
+    );
+}

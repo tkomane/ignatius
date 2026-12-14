@@ -279,6 +279,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("clear-object-filter", Action::ClearObjectFilter),
     ("object-column-duplicates", Action::ObjectColumnDuplicates),
     ("object-table-locks", Action::ObjectTableLocks),
+    ("object-table-constraints", Action::ObjectTableConstraints),
+    ("object-table-triggers", Action::ObjectTableTriggers),
+    ("object-table-policies", Action::ObjectTablePolicies),
+    ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
         Action::ObjectCreateIndexTemplate,
@@ -1582,6 +1586,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectTableLocks) {
         return "Draft pg_locks active locks query for selected table";
     }
+    if matches!(action, Action::ObjectTableConstraints) {
+        return "Draft pg_constraint definitions query for selected table";
+    }
+    if matches!(action, Action::ObjectTableTriggers) {
+        return "Draft pg_trigger definitions query for selected table or view";
+    }
+    if matches!(action, Action::ObjectTablePolicies) {
+        return "Draft pg_policies RLS query for selected table";
+    }
+    if matches!(action, Action::ObjectVacuumTemplate) {
+        return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
+    }
     if matches!(action, Action::ObjectCreateIndexTemplate) {
         return "Draft CREATE INDEX template for selected column";
     }
@@ -1840,6 +1856,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ClearObjectFilter => "Clear tree filter",
         Action::ObjectColumnDuplicates => "Duplicate vals",
         Action::ObjectTableLocks => "Table locks",
+        Action::ObjectTableConstraints => "Constraints",
+        Action::ObjectTableTriggers => "Triggers",
+        Action::ObjectTablePolicies => "RLS policies",
+        Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",
         Action::ObjectInsertTemplate => "Insert template",

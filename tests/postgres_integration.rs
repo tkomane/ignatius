@@ -7144,3 +7144,86 @@ fn interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_post
     fx.block_on(fx.session.set_work_mem(None))
         .expect("reset work_mem");
 }
+
+#[test]
+fn object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_table_constraints_sql, build_table_policies_sql, build_table_triggers_sql,
+        build_vacuum_template_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m55_probe_{pid}");
+    let trig_fn = format!("m55_noop_trig_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{table}\"; \
+         DROP FUNCTION IF EXISTS \"public\".\"{trig_fn}\"(); \
+         CREATE TABLE \"public\".\"{table}\" (id int PRIMARY KEY, amount int NOT NULL, CONSTRAINT m55_nonneg CHECK (amount >= 0)); \
+         CREATE FUNCTION \"public\".\"{trig_fn}\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$; \
+         CREATE TRIGGER m55_audit_trig BEFORE INSERT ON \"public\".\"{table}\" FOR EACH ROW EXECUTE FUNCTION \"public\".\"{trig_fn}\"(); \
+         ALTER TABLE \"public\".\"{table}\" ENABLE ROW LEVEL SECURITY; \
+         CREATE POLICY m55_allow_read ON \"public\".\"{table}\" FOR SELECT USING (true); \
+         INSERT INTO \"public\".\"{table}\" VALUES (1, 10);"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9911)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let cons_sql = build_table_constraints_sql("public", &table).expect("constraints sql");
+    let cons_res = fx.block_on(fx.session.execute(&cons_sql, 100, JobId(9912)));
+    assert_eq!(cons_res.status, ExecutionStatus::Succeeded, "{cons_res:?}");
+    let cons_cells = cell_strings(&cons_res);
+    assert!(
+        cons_cells.iter().any(|v| v == "PRIMARY KEY"),
+        "{cons_cells:?}"
+    );
+    assert!(cons_cells.iter().any(|v| v == "CHECK"), "{cons_cells:?}");
+
+    let trig_sql = build_table_triggers_sql("public", &table).expect("triggers sql");
+    let trig_res = fx.block_on(fx.session.execute(&trig_sql, 100, JobId(9913)));
+    assert_eq!(trig_res.status, ExecutionStatus::Succeeded, "{trig_res:?}");
+    let trig_cells = cell_strings(&trig_res);
+    assert!(
+        trig_cells.iter().any(|v| v == "m55_audit_trig"),
+        "{trig_cells:?}"
+    );
+    assert!(trig_cells.iter().any(|v| v == "enabled"), "{trig_cells:?}");
+
+    let pol_sql = build_table_policies_sql("public", &table).expect("policies sql");
+    let pol_res = fx.block_on(fx.session.execute(&pol_sql, 100, JobId(9914)));
+    assert_eq!(pol_res.status, ExecutionStatus::Succeeded, "{pol_res:?}");
+    let pol_cells = cell_strings(&pol_res);
+    assert!(
+        pol_cells.iter().any(|v| v == "m55_allow_read"),
+        "{pol_cells:?}"
+    );
+
+    let vac_sql = build_vacuum_template_sql("public", &table).expect("vacuum sql");
+    let vac_res = fx.block_on(fx.session.execute(&vac_sql, 100, JobId(9915)));
+    assert_eq!(vac_res.status, ExecutionStatus::Succeeded, "{vac_res:?}");
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS \"public\".\"{table}\"; \
+             DROP FUNCTION IF EXISTS \"public\".\"{trig_fn}\"();"
+        ),
+        100,
+        JobId(9916),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
