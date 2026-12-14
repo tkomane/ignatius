@@ -431,8 +431,16 @@ pub enum Action {
     SetEnableNestloop,
     /// Open a prompt to update or reset PostgreSQL session `enable_mergejoin` (`on`/`off`) live.
     SetEnableMergejoin,
+    /// Open a prompt to update or reset PostgreSQL session `enable_material` (`on`/`off`) live.
+    SetEnableMaterial,
+    /// Open a prompt to update or reset PostgreSQL session `enable_memoize` (`on`/`off`) live.
+    SetEnableMemoize,
+    /// Open a prompt to update or reset PostgreSQL session `enable_incremental_sort` (`on`/`off`) live.
+    SetEnableIncrementalSort,
     /// Open a prompt to update or reset PostgreSQL session `max_parallel_workers_per_gather` live.
     SetParallelWorkers,
+    /// Open a prompt to update or reset PostgreSQL session `join_collapse_limit` (`1..=1000`) live.
+    SetJoinCollapseLimit,
     /// Open a prompt to update or reset PostgreSQL session `seq_page_cost` live.
     SetSeqPageCost,
     /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
@@ -806,7 +814,11 @@ impl Action {
             Self::SetEnableHashjoin,
             Self::SetEnableNestloop,
             Self::SetEnableMergejoin,
+            Self::SetEnableMaterial,
+            Self::SetEnableMemoize,
+            Self::SetEnableIncrementalSort,
             Self::SetParallelWorkers,
+            Self::SetJoinCollapseLimit,
             Self::SetSeqPageCost,
             Self::SetRandomPageCost,
             Self::SetMaintenanceWorkMem,

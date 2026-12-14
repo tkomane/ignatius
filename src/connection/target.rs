@@ -852,6 +852,12 @@ pub const MIN_EFFECTIVE_CACHE_SIZE_KB: u64 = 1024;
 /// Maximum allowed PostgreSQL `effective_cache_size` in kibibytes (`1024GB`).
 pub const MAX_EFFECTIVE_CACHE_SIZE_KB: u64 = 1024 * 1024 * 1024;
 
+/// Minimum allowed PostgreSQL `join_collapse_limit` for interactive tuning.
+pub const MIN_JOIN_COLLAPSE_LIMIT: u32 = 1;
+
+/// Maximum allowed PostgreSQL `join_collapse_limit` for interactive tuning.
+pub const MAX_JOIN_COLLAPSE_LIMIT: u32 = 1000;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -875,8 +881,16 @@ pub enum SessionPlannerGuc {
     EnableNestloop,
     /// Session `enable_mergejoin` (`on`/`off`).
     EnableMergejoin,
+    /// Session `enable_material` (`on`/`off`).
+    EnableMaterial,
+    /// Session `enable_memoize` (`on`/`off`).
+    EnableMemoize,
+    /// Session `enable_incremental_sort` (`on`/`off`).
+    EnableIncrementalSort,
     /// Session `max_parallel_workers_per_gather` (`0..=64`).
     ParallelWorkers,
+    /// Session `join_collapse_limit` (`1..=1000`).
+    JoinCollapseLimit,
     /// Session `seq_page_cost` (`0.1..=100.0`).
     SeqPageCost,
     /// Session `random_page_cost` (`0.1..=100.0`).
@@ -902,7 +916,11 @@ impl SessionPlannerGuc {
             Self::EnableHashjoin => "enable_hashjoin",
             Self::EnableNestloop => "enable_nestloop",
             Self::EnableMergejoin => "enable_mergejoin",
+            Self::EnableMaterial => "enable_material",
+            Self::EnableMemoize => "enable_memoize",
+            Self::EnableIncrementalSort => "enable_incremental_sort",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::JoinCollapseLimit => "join_collapse_limit",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -924,7 +942,11 @@ impl SessionPlannerGuc {
             Self::EnableHashjoin => "enable_hashjoin",
             Self::EnableNestloop => "enable_nestloop",
             Self::EnableMergejoin => "enable_mergejoin",
+            Self::EnableMaterial => "enable_material",
+            Self::EnableMemoize => "enable_memoize",
+            Self::EnableIncrementalSort => "enable_incremental_sort",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::JoinCollapseLimit => "join_collapse_limit",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -946,7 +968,11 @@ impl SessionPlannerGuc {
             Self::EnableHashjoin => "Hash join: ",
             Self::EnableNestloop => "Nested loop: ",
             Self::EnableMergejoin => "Merge join: ",
+            Self::EnableMaterial => "Materialize: ",
+            Self::EnableMemoize => "Memoize: ",
+            Self::EnableIncrementalSort => "Incremental sort: ",
             Self::ParallelWorkers => "Parallel workers: ",
+            Self::JoinCollapseLimit => "Join collapse: ",
             Self::SeqPageCost => "Seq page cost: ",
             Self::RandomPageCost => "Random page cost: ",
             Self::MaintenanceWorkMem => "Maint work_mem: ",
@@ -968,7 +994,11 @@ impl SessionPlannerGuc {
             Self::EnableHashjoin => "Set enable_hashjoin",
             Self::EnableNestloop => "Set enable_nestloop",
             Self::EnableMergejoin => "Set enable_mergejoin",
+            Self::EnableMaterial => "Set enable_material",
+            Self::EnableMemoize => "Set enable_memoize",
+            Self::EnableIncrementalSort => "Set enable_incremental_sort",
             Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
+            Self::JoinCollapseLimit => "Set join_collapse_limit",
             Self::SeqPageCost => "Set seq_page_cost",
             Self::RandomPageCost => "Set random_page_cost",
             Self::MaintenanceWorkMem => "Set maintenance_work_mem",
@@ -988,8 +1018,12 @@ impl SessionPlannerGuc {
             | Self::EnableHashagg
             | Self::EnableHashjoin
             | Self::EnableNestloop
-            | Self::EnableMergejoin => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::EnableMergejoin
+            | Self::EnableMaterial
+            | Self::EnableMemoize
+            | Self::EnableIncrementalSort => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
+            Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::SeqPageCost => parse_seq_page_cost_input(raw),
             Self::RandomPageCost => parse_random_page_cost_input(raw),
             Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
@@ -1114,12 +1148,14 @@ pub fn parse_pg_bool_guc_input(raw: &str, guc_name: &str) -> Result<Option<Strin
     ))
 }
 
-/// Parses `max_parallel_workers_per_gather` (`0..=64`, or empty/`default`/`reset` for `RESET`).
-pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String> {
+fn parse_pg_uint_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<String>, String> {
     if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
-        return Err(
-            "max_parallel_workers_per_gather must not contain control characters".to_owned(),
-        );
+        return Err(format!("{guc_name} must not contain control characters"));
     }
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -1130,20 +1166,38 @@ pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String>
     }
     if !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!(
-            "Invalid max_parallel_workers_per_gather: use 0..={MAX_PARALLEL_WORKERS_PER_GATHER} or empty/default to RESET"
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
         ));
     }
-    let workers: u32 = trimmed.parse().map_err(|_| {
-        format!(
-            "Invalid max_parallel_workers_per_gather: use 0..={MAX_PARALLEL_WORKERS_PER_GATHER} or empty/default to RESET"
-        )
-    })?;
-    if workers > MAX_PARALLEL_WORKERS_PER_GATHER {
+    let value: u32 = trimmed
+        .parse()
+        .map_err(|_| format!("Invalid {guc_name}: use {min}..={max} or empty/default to RESET"))?;
+    if value < min || value > max {
         return Err(format!(
-            "Invalid max_parallel_workers_per_gather: use 0..={MAX_PARALLEL_WORKERS_PER_GATHER} or empty/default to RESET"
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
         ));
     }
-    Ok(Some(workers.to_string()))
+    Ok(Some(value.to_string()))
+}
+
+/// Parses `max_parallel_workers_per_gather` (`0..=64`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "max_parallel_workers_per_gather",
+        0,
+        MAX_PARALLEL_WORKERS_PER_GATHER,
+    )
+}
+
+/// Parses `join_collapse_limit` (`1..=1000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_join_collapse_limit_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "join_collapse_limit",
+        MIN_JOIN_COLLAPSE_LIMIT,
+        MAX_JOIN_COLLAPSE_LIMIT,
+    )
 }
 
 fn parse_pg_cost_guc_input(

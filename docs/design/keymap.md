@@ -867,20 +867,25 @@ updates or resets session `work_mem` (`64kB..16GB`, normalized across `kB`/`MB`/
 and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,
 `set-enable-hashjoin`, `set-enable-nestloop`, `set-enable-bitmapscan`,
-`set-enable-mergejoin`, `set-parallel-workers`, `set-maintenance-work-mem`,
+`set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
+`set-enable-incremental-sort`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-maintenance-work-mem`,
 `set-effective-cache-size`, `set-seq-page-cost`, and `set-random-page-cost`
 update or reset live PostgreSQL session `jit` (`on`/`off`),
 `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
 `enable_indexonlyscan` (`on`/`off`), `enable_sort` (`on`/`off`),
 `enable_hashagg` (`on`/`off`), `enable_hashjoin` (`on`/`off`),
 `enable_nestloop` (`on`/`off`), `enable_bitmapscan` (`on`/`off`),
-`enable_mergejoin` (`on`/`off`), `max_parallel_workers_per_gather` (`0..=64`),
-`maintenance_work_mem` (`1MB..=64GB`), `effective_cache_size` (`1MB..=1024GB`),
-`seq_page_cost` (`0.1..=100.0`), and `random_page_cost` (`0.1..=100.0`) under
-`user_sql_gate`, surfacing conditional `Effective role`, `work_mem`,
-`Maint work_mem`, `Effective cache`, `JIT`, `Seq scan`, `Index scan`,
-`Index-only scan`, `Sort`, `Hash agg`, `Hash join`, `Nested loop`,
-`Bitmap scan`, `Merge join`, `Parallel workers`, `Seq page cost`, and
+`enable_mergejoin` (`on`/`off`), `enable_material` (`on`/`off`),
+`enable_memoize` (`on`/`off`), `enable_incremental_sort` (`on`/`off`),
+`max_parallel_workers_per_gather` (`0..=64`), `join_collapse_limit`
+(`1..=1000`), `maintenance_work_mem` (`1MB..=64GB`), `effective_cache_size`
+(`1MB..=1024GB`), `seq_page_cost` (`0.1..=100.0`), and `random_page_cost`
+(`0.1..=100.0`) under `user_sql_gate`, surfacing conditional
+`Effective role`, `work_mem`, `Maint work_mem`, `Effective cache`, `JIT`,
+`Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`, `Hash join`,
+`Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`, `Memoize`,
+`Incremental sort`, `Parallel workers`, `Join collapse`, `Seq page cost`, and
 `Random page cost` rows in **Connection details**.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
@@ -1171,7 +1176,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,
 `set-enable-hashjoin`, `set-enable-nestloop`, `set-enable-bitmapscan`,
-`set-enable-mergejoin`, `set-parallel-workers`, `set-maintenance-work-mem`,
+`set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
+`set-enable-incremental-sort`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-maintenance-work-mem`,
 `set-effective-cache-size`, `set-seq-page-cost`, `set-random-page-cost`,
 `toggle-read-only`,
 `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`,

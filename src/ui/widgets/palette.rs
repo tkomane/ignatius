@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 48), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 54), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2109,6 +2109,9 @@ pub(crate) fn render_connection_details(
             ("Hash join", &model.session_enable_hashjoin),
             ("Nested loop", &model.session_enable_nestloop),
             ("Merge join", &model.session_enable_mergejoin),
+            ("Materialize", &model.session_enable_material),
+            ("Memoize", &model.session_enable_memoize),
+            ("Incremental sort", &model.session_enable_incremental_sort),
         ] {
             if let Some(value) = value_opt {
                 push_detail(
@@ -2153,6 +2156,18 @@ pub(crate) fn render_connection_details(
                 "Seq page cost",
                 sanitize_for_display(cost),
                 theme.style(if cost == "1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(limit) = &model.session_join_collapse_limit {
+            push_detail(
+                &mut lines,
+                "Join collapse",
+                sanitize_for_display(limit),
+                theme.style(if limit == "8" {
                     Token::Text
                 } else {
                     Token::Warning

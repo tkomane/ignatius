@@ -8319,3 +8319,61 @@ fn statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_
     assert_eq!(lock_set.rows.len(), 1);
     assert_eq!(lock_set.rows[0][0], Cell::Text("1".into()));
 }
+
+#[test]
+fn session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableMaterial,
+        SessionPlannerGuc::EnableMemoize,
+        SessionPlannerGuc::EnableIncrementalSort,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let limit = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JoinCollapseLimit, Some("1")),
+        )
+        .expect("set join_collapse_limit 1");
+    assert_eq!(limit, "1");
+    let limit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JoinCollapseLimit, None),
+        )
+        .expect("reset join_collapse_limit");
+    assert_eq!(limit_reset, "8");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableMaterial, "maybe"),
+        (SessionPlannerGuc::EnableMemoize, "on\n"),
+        (SessionPlannerGuc::EnableIncrementalSort, "off\0"),
+        (SessionPlannerGuc::JoinCollapseLimit, "0"),
+        (SessionPlannerGuc::JoinCollapseLimit, "1001"),
+        (SessionPlannerGuc::JoinCollapseLimit, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

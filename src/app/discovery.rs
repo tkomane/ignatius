@@ -563,7 +563,11 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetEnableMergejoin,
         Action::SetEnableHashjoin,
         Action::SetEnableNestloop,
+        Action::SetEnableMaterial,
+        Action::SetEnableMemoize,
+        Action::SetEnableIncrementalSort,
         Action::SetParallelWorkers,
+        Action::SetJoinCollapseLimit,
         Action::SetMaintenanceWorkMem,
         Action::SetEffectiveCacheSize,
         Action::SetSeqPageCost,
@@ -1298,7 +1302,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetEnableMergejoin
         | Action::SetEnableHashjoin
         | Action::SetEnableNestloop
+        | Action::SetEnableMaterial
+        | Action::SetEnableMemoize
+        | Action::SetEnableIncrementalSort
         | Action::SetParallelWorkers
+        | Action::SetJoinCollapseLimit
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
@@ -2007,7 +2015,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetEnableMergejoin
         | Action::SetEnableHashjoin
         | Action::SetEnableNestloop
+        | Action::SetEnableMaterial
+        | Action::SetEnableMemoize
+        | Action::SetEnableIncrementalSort
         | Action::SetParallelWorkers
+        | Action::SetJoinCollapseLimit
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
@@ -2381,7 +2393,11 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetEnableMergejoin
         | Action::SetEnableHashjoin
         | Action::SetEnableNestloop
+        | Action::SetEnableMaterial
+        | Action::SetEnableMemoize
+        | Action::SetEnableIncrementalSort
         | Action::SetParallelWorkers
+        | Action::SetJoinCollapseLimit
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost

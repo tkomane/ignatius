@@ -1655,3 +1655,94 @@ fn planner_guc_validators_normalize_aliases_and_enforce_bounds() {
         );
     }
 }
+
+#[test]
+fn session_material_memoize_incremental_sort_and_join_collapse_validate_cleanly() {
+    assert_eq!(
+        SessionPlannerGuc::EnableMaterial.guc_name(),
+        "enable_material"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMemoize.guc_name(),
+        "enable_memoize"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableIncrementalSort.guc_name(),
+        "enable_incremental_sort"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.guc_name(),
+        "join_collapse_limit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMaterial.prompt_label(),
+        "Materialize: "
+    );
+    assert_eq!(SessionPlannerGuc::EnableMemoize.prompt_label(), "Memoize: ");
+    assert_eq!(
+        SessionPlannerGuc::EnableIncrementalSort.prompt_label(),
+        "Incremental sort: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.prompt_label(),
+        "Join collapse: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMaterial.prompt_title(),
+        "Set enable_material"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMemoize.prompt_title(),
+        "Set enable_memoize"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableIncrementalSort.prompt_title(),
+        "Set enable_incremental_sort"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.prompt_title(),
+        "Set join_collapse_limit"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableMaterial,
+        SessionPlannerGuc::EnableMemoize,
+        SessionPlannerGuc::EnableIncrementalSort,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert!(kind.parse_input("invalid").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0", "1001", "-1", "8.5", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::JoinCollapseLimit
+                .parse_input(bad)
+                .is_err(),
+            "join_collapse_limit should reject {bad:?}"
+        );
+    }
+}
