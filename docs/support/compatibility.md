@@ -446,7 +446,15 @@ literal search/replace with zero disk I/O and zero database calls:
   `toggle-statement-comment`, `wrap-statement-in-cte` (`SELECT`/`VALUES`
   into `WITH base AS (...) SELECT * FROM base`), `wrap-statement-in-count`
   (`SELECT`/`VALUES`/`WITH` into `SELECT count(*) AS row_count FROM (...) AS
-  sub`), lexer-aware `uppercase-statement-keywords` /
+  sub`), `toggle-statement-limit` (appending or removing a trailing simple
+  `LIMIT 100` while refusing `OFFSET`, `FETCH`, or `FOR UPDATE`/`SHARE`),
+  `wrap-statement-in-transaction` (`BEGIN; ... ROLLBACK;` while refusing
+  transaction-control, `VACUUM`/`CLUSTER`/`REINDEX`, `CREATE`/`DROP DATABASE`,
+  `ALTER SYSTEM`, and `CONCURRENTLY` statements), `strip-statement-comments`
+  (removing `--` and nested `/* ... */` comments while preserving strings,
+  quoted identifiers, dollar quotes, and token separation),
+  `minify-statement` (collapsing whitespace onto one line while refusing `--`
+  line comments and multi-line tokens), lexer-aware `uppercase-statement-keywords` /
   `lowercase-statement-keywords` (skipping strings, comments, quoted
   identifiers, `.` members, and `::` casts), and `duplicate-statement` transform
   only the active statement under the cursor within `MAX_STATEMENT_OP_BYTES`

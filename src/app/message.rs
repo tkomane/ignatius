@@ -257,6 +257,14 @@ pub enum Action {
     WrapStatementInCte,
     /// Wrap the active `SELECT`, `VALUES`, or `WITH` statement in `SELECT count(*)`.
     WrapStatementInCount,
+    /// Append `LIMIT 100` to or remove a trailing simple `LIMIT` from the active query.
+    ToggleStatementLimit,
+    /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
+    WrapStatementInTransaction,
+    /// Remove `--` line comments and nested `/* ... */` block comments from the active statement.
+    StripStatementComments,
+    /// Collapse the active statement onto a single clean line.
+    MinifyStatement,
     /// Uppercase lexer-recognized SQL keywords in the active statement.
     UppercaseStatementKeywords,
     /// Lowercase lexer-recognized SQL keywords in the active statement.
@@ -581,6 +589,10 @@ impl Action {
             Self::ToggleStatementComment,
             Self::WrapStatementInCte,
             Self::WrapStatementInCount,
+            Self::ToggleStatementLimit,
+            Self::WrapStatementInTransaction,
+            Self::StripStatementComments,
+            Self::MinifyStatement,
             Self::UppercaseStatementKeywords,
             Self::LowercaseStatementKeywords,
             Self::DuplicateStatement,

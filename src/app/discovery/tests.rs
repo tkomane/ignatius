@@ -822,6 +822,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::ToggleStatementComment,
         Action::WrapStatementInCte,
         Action::WrapStatementInCount,
+        Action::ToggleStatementLimit,
+        Action::WrapStatementInTransaction,
+        Action::StripStatementComments,
+        Action::MinifyStatement,
         Action::UppercaseStatementKeywords,
         Action::LowercaseStatementKeywords,
         Action::DuplicateStatement,
@@ -837,6 +841,16 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(&model, &Action::FormatStatement));
     assert!(!action_is_available(&model, &Action::WrapStatementInCte));
     assert!(!action_is_available(&model, &Action::WrapStatementInCount));
+    assert!(!action_is_available(&model, &Action::ToggleStatementLimit));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInTransaction
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::StripStatementComments
+    ));
+    assert!(!action_is_available(&model, &Action::MinifyStatement));
     assert!(!action_is_available(
         &model,
         &Action::UppercaseStatementKeywords

@@ -1,13 +1,19 @@
 //! Pure, bounded statement-level SQL editor transforms and copy extraction.
 
 use crate::query::format::{MAX_FORMAT_BYTES, format_sql};
-use crate::query::highlight::{TokenKind, tokens};
+use crate::query::highlight::{TokenKind, is_word_byte, tokens};
 use crate::query::identifiers::unquoted_identifier_end;
-use crate::query::statements::statement_at;
+use crate::query::statements::{
+    skip_block_comment, skip_dollar_quoted, skip_double_quoted, skip_line_comment,
+    skip_single_quoted, statement_at,
+};
 use std::ops::Range;
 
 /// Maximum UTF-8 byte length inspected by statement-level editor transforms (1 MiB).
 pub const MAX_STATEMENT_OP_BYTES: usize = 1024 * 1024;
+
+/// Default row cap appended by `toggle_statement_limit_at`.
+pub const DEFAULT_STATEMENT_LIMIT: usize = 100;
 
 /// A single atomic range replacement plus mapped cursor produced by a statement transform.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +56,16 @@ pub enum StatementOpError {
     NotWrappableInCte,
     /// Only `SELECT`, `VALUES`, and `WITH` queries can be wrapped in `SELECT count(*)`.
     NotWrappableInCount,
+    /// Only `SELECT`, `VALUES`, and `WITH` queries support toggling a trailing `LIMIT`.
+    NotLimitable,
+    /// Query uses `OFFSET`, `FETCH`, `FOR UPDATE/SHARE`, or a non-simple `LIMIT` clause.
+    ComplexLimitClause,
+    /// Transaction-control and non-transactional statements cannot wrap in `BEGIN ... ROLLBACK`.
+    NotWrappableInTransaction,
+    /// Statement contains `--` line comments that cannot be collapsed onto one line.
+    CannotMinifyWithLineComment,
+    /// Statement contains a multi-line string literal, identifier, or block comment.
+    CannotMinifyMultilineToken,
 }
 
 impl StatementOpError {
@@ -68,6 +84,24 @@ impl StatementOpError {
             }
             Self::NotWrappableInCount => {
                 "Wrap in count(*) supports SELECT, VALUES, or WITH queries.".to_owned()
+            }
+            Self::NotLimitable => {
+                "Toggle LIMIT supports SELECT, VALUES, or WITH queries.".to_owned()
+            }
+            Self::ComplexLimitClause => {
+                "Statement has an OFFSET, FETCH, FOR UPDATE/SHARE, or non-simple LIMIT clause; edit it directly."
+                    .to_owned()
+            }
+            Self::NotWrappableInTransaction => {
+                "Active statement cannot be wrapped in BEGIN ... ROLLBACK.".to_owned()
+            }
+            Self::CannotMinifyWithLineComment => {
+                "Cannot minify a statement with -- line comments; strip comments first."
+                    .to_owned()
+            }
+            Self::CannotMinifyMultilineToken => {
+                "Cannot minify a statement containing multi-line comments or string literals."
+                    .to_owned()
             }
         }
     }
@@ -586,6 +620,588 @@ pub fn extract_statement_for_copy(
         end_line,
         bytes,
         characters,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TopToken<'a> {
+    start: usize,
+    end: usize,
+    text: &'a str,
+}
+
+fn scan_top_level_tokens(slice: &str) -> Vec<TopToken<'_>> {
+    let bytes = slice.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\'' => i = skip_single_quoted(slice, i),
+            b'e' | b'E'
+                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
+            {
+                i = skip_single_quoted(slice, i + 1);
+            }
+            b'"' => i = skip_double_quoted(slice, i),
+            b'$' => {
+                let after = skip_dollar_quoted(slice, i);
+                if after > i {
+                    i = after;
+                } else {
+                    let mut j = i + 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if depth == 0 {
+                        let end = j.max(i + 1);
+                        out.push(TopToken {
+                            start: i,
+                            end,
+                            text: &slice[i..end],
+                        });
+                    }
+                    i = j.max(i + 1);
+                }
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(slice, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(slice, i),
+            b'(' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            c if c.is_ascii_whitespace() => i += 1,
+            c if c.is_ascii_digit() => {
+                let mut j = i;
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'.' || bytes[j] == b'_')
+                {
+                    j += 1;
+                }
+                if depth == 0 {
+                    out.push(TopToken {
+                        start: i,
+                        end: j,
+                        text: &slice[i..j],
+                    });
+                }
+                i = j;
+            }
+            c if is_word_byte(c) => {
+                let end = unquoted_identifier_end(bytes, i);
+                if depth == 0 && end > i {
+                    out.push(TopToken {
+                        start: i,
+                        end,
+                        text: &slice[i..end],
+                    });
+                }
+                i = end.max(i + 1);
+            }
+            _ => {
+                let mut next = i + 1;
+                while next < bytes.len() && !slice.is_char_boundary(next) {
+                    next += 1;
+                }
+                if depth == 0 {
+                    out.push(TopToken {
+                        start: i,
+                        end: next,
+                        text: &slice[i..next],
+                    });
+                }
+                i = next;
+            }
+        }
+    }
+    out
+}
+
+fn ends_with_line_comment(slice: &str) -> bool {
+    let last_line = slice.rsplit('\n').next().unwrap_or(slice);
+    let bytes = last_line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => i = skip_single_quoted(last_line, i),
+            b'e' | b'E'
+                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
+            {
+                i = skip_single_quoted(last_line, i + 1);
+            }
+            b'"' => i = skip_double_quoted(last_line, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-') => return true,
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(last_line, i),
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// Appends `LIMIT 100` to an active `SELECT`, `VALUES`, or `WITH` statement,
+/// or removes a trailing simple `LIMIT <n|ALL>` clause.
+pub fn toggle_statement_limit_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let (_, body) = split_leading_line_comments(slice);
+    let Some(keyword) = first_sql_keyword(body) else {
+        return Err(StatementOpError::NotLimitable);
+    };
+    if !(keyword.eq_ignore_ascii_case("SELECT")
+        || keyword.eq_ignore_ascii_case("VALUES")
+        || keyword.eq_ignore_ascii_case("WITH"))
+    {
+        return Err(StatementOpError::NotLimitable);
+    }
+
+    let top_tokens = scan_top_level_tokens(slice);
+    for (idx, tok) in top_tokens.iter().enumerate() {
+        if tok.text.eq_ignore_ascii_case("OFFSET") || tok.text.eq_ignore_ascii_case("FETCH") {
+            return Err(StatementOpError::ComplexLimitClause);
+        }
+        if tok.text.eq_ignore_ascii_case("FOR")
+            && top_tokens.get(idx + 1).is_some_and(|next| {
+                next.text.eq_ignore_ascii_case("UPDATE")
+                    || next.text.eq_ignore_ascii_case("SHARE")
+                    || next.text.eq_ignore_ascii_case("NO")
+                    || next.text.eq_ignore_ascii_case("KEY")
+            })
+        {
+            return Err(StatementOpError::ComplexLimitClause);
+        }
+    }
+
+    let limit_indices: Vec<usize> = top_tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, tok)| tok.text.eq_ignore_ascii_case("LIMIT"))
+        .map(|(idx, _)| idx)
+        .collect();
+    if limit_indices.len() > 1 {
+        return Err(StatementOpError::ComplexLimitClause);
+    }
+
+    let replacement = if let Some(&limit_idx) = limit_indices.first() {
+        let val_tok = top_tokens
+            .get(limit_idx + 1)
+            .ok_or(StatementOpError::ComplexLimitClause)?;
+        if top_tokens.len() != limit_idx + 2 {
+            return Err(StatementOpError::ComplexLimitClause);
+        }
+        let is_simple_limit = (!val_tok.text.is_empty()
+            && val_tok.text.bytes().all(|b| b.is_ascii_digit()))
+            || val_tok.text.eq_ignore_ascii_case("ALL");
+        if !is_simple_limit {
+            return Err(StatementOpError::ComplexLimitClause);
+        }
+
+        let limit_start = top_tokens[limit_idx].start;
+        let bytes = slice.as_bytes();
+        let mut cut_start = limit_start;
+        while cut_start > 0 && matches!(bytes[cut_start - 1], b' ' | b'\t') {
+            cut_start -= 1;
+        }
+        if cut_start > 0 && bytes[cut_start - 1] == b'\n' {
+            cut_start -= 1;
+            if cut_start > 0 && bytes[cut_start - 1] == b'\r' {
+                cut_start -= 1;
+            }
+        }
+        let mut rebuilt = String::with_capacity(slice.len());
+        rebuilt.push_str(&slice[..cut_start]);
+        rebuilt.push_str(&slice[val_tok.end..]);
+        rebuilt
+    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+        format!("{slice}{eol}LIMIT {DEFAULT_STATEMENT_LIMIT}")
+    } else {
+        format!("{slice} LIMIT {DEFAULT_STATEMENT_LIMIT}")
+    };
+
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + rel_cursor,
+        changed,
+    })
+}
+
+/// Wraps the active SQL statement under `cursor` in `BEGIN; ... ROLLBACK;`.
+pub fn wrap_statement_in_transaction_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let (leading_comments, body) = split_leading_line_comments(slice);
+    let top_tokens = scan_top_level_tokens(body);
+    let first = top_tokens
+        .first()
+        .map(|t| t.text)
+        .ok_or(StatementOpError::NotWrappableInTransaction)?;
+    let second = top_tokens.get(1).map(|t| t.text).unwrap_or("");
+
+    let blocked_first = [
+        "BEGIN",
+        "START",
+        "COMMIT",
+        "END",
+        "ROLLBACK",
+        "ABORT",
+        "SAVEPOINT",
+        "RELEASE",
+        "PREPARE",
+        "VACUUM",
+        "CLUSTER",
+        "REINDEX",
+        "DISCARD",
+        "LISTEN",
+        "UNLISTEN",
+    ]
+    .iter()
+    .any(|kw| first.eq_ignore_ascii_case(kw));
+    let blocked_pair = ((first.eq_ignore_ascii_case("CREATE")
+        || first.eq_ignore_ascii_case("DROP"))
+        && (second.eq_ignore_ascii_case("DATABASE") || second.eq_ignore_ascii_case("TABLESPACE")))
+        || (first.eq_ignore_ascii_case("ALTER") && second.eq_ignore_ascii_case("SYSTEM"));
+    let has_concurrently = top_tokens
+        .iter()
+        .any(|tok| tok.text.eq_ignore_ascii_case("CONCURRENTLY"));
+    if blocked_first || blocked_pair || has_concurrently {
+        return Err(StatementOpError::NotWrappableInTransaction);
+    }
+
+    let range_end = if stmt.terminated {
+        sql[stmt.end..]
+            .bytes()
+            .position(|b| b == b';')
+            .map_or(stmt.end, |rel| stmt.end + rel + 1)
+    } else {
+        stmt.end
+    };
+
+    let trimmed_body = body.trim();
+    let replacement = format!("{leading_comments}BEGIN;{eol}{trimmed_body};{eol}ROLLBACK;");
+    ensure_post_edit_within_limit(sql.len(), range_end - stmt.start, replacement.len())?;
+    let relative_cursor = leading_comments.len() + "BEGIN;".len() + eol.len();
+    Ok(StatementEdit {
+        range: stmt.start..range_end,
+        replacement,
+        cursor: stmt.start + relative_cursor,
+        changed: true,
+    })
+}
+
+fn should_insert_space_around_block_comment(prev: Option<u8>, next: Option<u8>) -> bool {
+    let (Some(p), Some(n)) = (prev, next) else {
+        return false;
+    };
+    if p.is_ascii_whitespace() || n.is_ascii_whitespace() {
+        return false;
+    }
+    ((is_word_byte(p) || p.is_ascii_digit()) && (is_word_byte(n) || n.is_ascii_digit()))
+        || (p == b'-' && n == b'-')
+        || (p == b'/' && n == b'*')
+}
+
+/// Removes `--` line comments and nested `/* ... */` block comments from the
+/// active SQL statement while preserving strings, identifiers, and dollar quotes.
+pub fn strip_statement_comments_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let bytes = slice.as_bytes();
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur_line = String::new();
+    let mut line_had_comment = false;
+    let mut line_had_non_ws = false;
+    let mut i = 0usize;
+
+    let flush_line = |lines: &mut Vec<String>,
+                      cur: &mut String,
+                      had_comment: &mut bool,
+                      had_non_ws: &mut bool| {
+        if *had_comment {
+            while cur.ends_with([' ', '\t', '\r']) {
+                cur.pop();
+            }
+            if !*had_non_ws && cur.is_empty() {
+                cur.clear();
+                *had_comment = false;
+                *had_non_ws = false;
+                return;
+            }
+        } else if cur.ends_with('\r') {
+            cur.pop();
+        }
+        lines.push(std::mem::take(cur));
+        *had_comment = false;
+        *had_non_ws = false;
+    };
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => {
+                let end = skip_single_quoted(slice, i);
+                let seg = &slice[i..end];
+                push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
+                i = end;
+            }
+            b'e' | b'E'
+                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
+            {
+                let end = skip_single_quoted(slice, i + 1);
+                let seg = &slice[i..end];
+                push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
+                i = end;
+            }
+            b'"' => {
+                let end = skip_double_quoted(slice, i);
+                let seg = &slice[i..end];
+                push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
+                i = end;
+            }
+            b'$' => {
+                let after = skip_dollar_quoted(slice, i);
+                if after > i {
+                    let seg = &slice[i..after];
+                    push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
+                    i = after;
+                } else {
+                    cur_line.push('$');
+                    line_had_non_ws = true;
+                    i += 1;
+                }
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                line_had_comment = true;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                line_had_comment = true;
+                let end = skip_block_comment(slice, i);
+                let prev_byte = cur_line.as_bytes().last().copied();
+                let next_byte = bytes.get(end).copied();
+                if should_insert_space_around_block_comment(prev_byte, next_byte) {
+                    cur_line.push(' ');
+                }
+                i = end;
+            }
+            b'\n' => {
+                flush_line(
+                    &mut lines,
+                    &mut cur_line,
+                    &mut line_had_comment,
+                    &mut line_had_non_ws,
+                );
+                i += 1;
+            }
+            _ => {
+                let mut next = i + 1;
+                while next < bytes.len() && !slice.is_char_boundary(next) {
+                    next += 1;
+                }
+                let ch_str = &slice[i..next];
+                if !ch_str.trim().is_empty() {
+                    line_had_non_ws = true;
+                }
+                cur_line.push_str(ch_str);
+                i = next;
+            }
+        }
+    }
+    flush_line(
+        &mut lines,
+        &mut cur_line,
+        &mut line_had_comment,
+        &mut line_had_non_ws,
+    );
+
+    let replacement = lines.join(eol).trim().to_owned();
+    if replacement.is_empty() {
+        return Err(StatementOpError::NoStatement);
+    }
+    let changed = replacement != slice;
+    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + rel_cursor,
+        changed,
+    })
+}
+
+fn push_multiline_literal(
+    lines: &mut Vec<String>,
+    cur_line: &mut String,
+    seg: &str,
+    line_had_non_ws: &mut bool,
+) {
+    *line_had_non_ws = true;
+    let parts: Vec<&str> = seg.split('\n').collect();
+    if parts.len() == 1 {
+        cur_line.push_str(seg);
+        return;
+    }
+    for (idx, part) in parts.iter().enumerate() {
+        let cleaned = part.trim_end_matches('\r');
+        if idx == 0 {
+            cur_line.push_str(cleaned);
+            lines.push(std::mem::take(cur_line));
+        } else if idx + 1 == parts.len() {
+            cur_line.push_str(cleaned);
+        } else {
+            lines.push(cleaned.to_owned());
+        }
+    }
+}
+
+/// Collapses whitespace outside literals and inline block comments onto one line.
+///
+/// Refuses `--` line comments and any multi-line literal, identifier, or block
+/// comment that would be corrupted by flattening.
+pub fn minify_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let bytes = slice.as_bytes();
+    let mut out = String::with_capacity(slice.len());
+    let mut pending_space = false;
+    let mut i = 0usize;
+
+    let push_protected = |out: &mut String, pending: &mut bool, seg: &str| {
+        if *pending && !out.is_empty() {
+            out.push(' ');
+        }
+        *pending = false;
+        out.push_str(seg);
+    };
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => {
+                let end = skip_single_quoted(slice, i);
+                let seg = &slice[i..end];
+                if seg.contains('\n') || seg.contains('\r') {
+                    return Err(StatementOpError::CannotMinifyMultilineToken);
+                }
+                push_protected(&mut out, &mut pending_space, seg);
+                i = end;
+            }
+            b'e' | b'E'
+                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
+            {
+                let end = skip_single_quoted(slice, i + 1);
+                let seg = &slice[i..end];
+                if seg.contains('\n') || seg.contains('\r') {
+                    return Err(StatementOpError::CannotMinifyMultilineToken);
+                }
+                push_protected(&mut out, &mut pending_space, seg);
+                i = end;
+            }
+            b'"' => {
+                let end = skip_double_quoted(slice, i);
+                let seg = &slice[i..end];
+                if seg.contains('\n') || seg.contains('\r') {
+                    return Err(StatementOpError::CannotMinifyMultilineToken);
+                }
+                push_protected(&mut out, &mut pending_space, seg);
+                i = end;
+            }
+            b'$' => {
+                let after = skip_dollar_quoted(slice, i);
+                if after > i {
+                    let seg = &slice[i..after];
+                    if seg.contains('\n') || seg.contains('\r') {
+                        return Err(StatementOpError::CannotMinifyMultilineToken);
+                    }
+                    push_protected(&mut out, &mut pending_space, seg);
+                    i = after;
+                } else {
+                    push_protected(&mut out, &mut pending_space, "$");
+                    i += 1;
+                }
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                return Err(StatementOpError::CannotMinifyWithLineComment);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let end = skip_block_comment(slice, i);
+                let seg = &slice[i..end];
+                if seg.contains('\n') || seg.contains('\r') {
+                    return Err(StatementOpError::CannotMinifyMultilineToken);
+                }
+                push_protected(&mut out, &mut pending_space, seg);
+                i = end;
+            }
+            b if b.is_ascii_whitespace() => {
+                if !out.is_empty() {
+                    pending_space = true;
+                }
+                i += 1;
+            }
+            _ => {
+                let mut next = i + 1;
+                while next < bytes.len() && !slice.is_char_boundary(next) {
+                    next += 1;
+                }
+                push_protected(&mut out, &mut pending_space, &slice[i..next]);
+                i = next;
+            }
+        }
+    }
+
+    let changed = out != slice;
+    let rel_cursor = cursor.saturating_sub(stmt.start).min(out.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement: out,
+        cursor: stmt.start + rel_cursor,
+        changed,
     })
 }
 

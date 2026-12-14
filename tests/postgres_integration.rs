@@ -6844,3 +6844,99 @@ fn results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_pos
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "stmt_ops_m51";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, label text); \
+             INSERT INTO {table} SELECT g, 'row_' || g FROM generate_series(1, 105) AS g;"
+        ),
+        200,
+        JobId(9821),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    // 1. Toggle LIMIT 100 bounds rows to 100, and toggling again restores all 105 rows.
+    let base_select = format!("SELECT id FROM {table} ORDER BY id");
+    let limited = ignatius::query::statement_ops::toggle_statement_limit_at(&base_select, 0)
+        .expect("append LIMIT 100");
+    let lim_exec = fx.block_on(fx.session.execute(&limited.replacement, 200, JobId(9822)));
+    assert_eq!(lim_exec.status, ExecutionStatus::Succeeded, "{lim_exec:?}");
+    assert_eq!(
+        lim_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        100
+    );
+
+    let unlimited =
+        ignatius::query::statement_ops::toggle_statement_limit_at(&limited.replacement, 0)
+            .expect("remove LIMIT 100");
+    let unlim_exec = fx.block_on(fx.session.execute(&unlimited.replacement, 200, JobId(9823)));
+    assert_eq!(
+        unlim_exec.status,
+        ExecutionStatus::Succeeded,
+        "{unlim_exec:?}"
+    );
+    assert_eq!(
+        unlim_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        105
+    );
+
+    // 2. Wrap INSERT in BEGIN ... ROLLBACK leaves row count unchanged at 105.
+    let insert_sql = format!("INSERT INTO {table} VALUES (999, 'ephemeral');");
+    let tx_wrapped =
+        ignatius::query::statement_ops::wrap_statement_in_transaction_at(&insert_sql, 0)
+            .expect("wrap INSERT in transaction");
+    let tx_exec = fx.block_on(
+        fx.session
+            .execute(&tx_wrapped.replacement, 200, JobId(9824)),
+    );
+    assert_eq!(tx_exec.status, ExecutionStatus::Succeeded, "{tx_exec:?}");
+    let count_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM {table}"),
+        10,
+        JobId(9825),
+    ));
+    assert_eq!(
+        count_exec.statements[0].result_set.as_ref().unwrap().rows[0][0].raw(),
+        Some("105")
+    );
+
+    // 3. Strip comments + minify preserve '-- keep' and $$ /* keep */ $$ verbatim on live PG.
+    let commented_query = concat!(
+        "-- leading note\n",
+        "SELECT/*inline*/'-- keep' AS a,\n",
+        "$q$/* keep */$q$ AS b -- trailing note\n",
+        "FROM (VALUES (1)) AS v(x)",
+    );
+    let stripped = ignatius::query::statement_ops::strip_statement_comments_at(commented_query, 0)
+        .expect("strip comments");
+    let minified = ignatius::query::statement_ops::minify_statement_at(&stripped.replacement, 0)
+        .expect("minify stripped SQL");
+    let min_exec = fx.block_on(fx.session.execute(&minified.replacement, 10, JobId(9826)));
+    assert_eq!(min_exec.status, ExecutionStatus::Succeeded, "{min_exec:?}");
+    let row = &min_exec.statements[0].result_set.as_ref().unwrap().rows[0];
+    assert_eq!(row[0].raw(), Some("-- keep"));
+    assert_eq!(row[1].raw(), Some("/* keep */"));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table};"),
+        10,
+        JobId(9827),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}

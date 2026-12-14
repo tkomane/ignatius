@@ -2194,6 +2194,10 @@ enum StatementTransformKind {
     ToggleComment,
     WrapInCte,
     WrapInCount,
+    ToggleLimit,
+    WrapInTransaction,
+    StripComments,
+    Minify,
     UppercaseKeywords,
     LowercaseKeywords,
     Duplicate,
@@ -2214,6 +2218,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::WrapInCount => {
             crate::query::statement_ops::wrap_statement_in_count_at(source, cursor)
+        }
+        StatementTransformKind::ToggleLimit => {
+            crate::query::statement_ops::toggle_statement_limit_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTransaction => {
+            crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
+        }
+        StatementTransformKind::StripComments => {
+            crate::query::statement_ops::strip_statement_comments_at(source, cursor)
+        }
+        StatementTransformKind::Minify => {
+            crate::query::statement_ops::minify_statement_at(source, cursor)
         }
         StatementTransformKind::UppercaseKeywords => {
             crate::query::statement_ops::uppercase_statement_keywords_at(source, cursor)
@@ -2242,12 +2258,17 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 StatementTransformKind::LowercaseKeywords => {
                     "Statement keywords are already lowercase."
                 }
+                StatementTransformKind::StripComments => {
+                    "Active SQL statement has no comments to strip."
+                }
+                StatementTransformKind::Minify => "Active SQL statement is already single-line.",
                 _ => "Active SQL statement is already unchanged.",
             }
             .to_owned(),
         );
         return Vec::new();
     }
+    let added_limit = edit.replacement.trim_end().ends_with("LIMIT 100");
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2266,6 +2287,22 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::WrapInCount => {
             "Wrapped active SQL query in SELECT count(*) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleLimit => {
+            if added_limit {
+                "Added LIMIT 100 to active SQL statement (not executed).".to_owned()
+            } else {
+                "Removed trailing LIMIT clause from active SQL statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInTransaction => {
+            "Wrapped active SQL statement in BEGIN ... ROLLBACK (not executed).".to_owned()
+        }
+        StatementTransformKind::StripComments => {
+            "Stripped SQL comments from active statement (not executed).".to_owned()
+        }
+        StatementTransformKind::Minify => {
+            "Collapsed active SQL statement onto one line (not executed).".to_owned()
         }
         StatementTransformKind::UppercaseKeywords => {
             "Uppercased SQL keywords in active statement (not executed).".to_owned()
@@ -3183,6 +3220,16 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::WrapStatementInCount => {
             apply_statement_transform(model, StatementTransformKind::WrapInCount)
         }
+        Action::ToggleStatementLimit => {
+            apply_statement_transform(model, StatementTransformKind::ToggleLimit)
+        }
+        Action::WrapStatementInTransaction => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
+        }
+        Action::StripStatementComments => {
+            apply_statement_transform(model, StatementTransformKind::StripComments)
+        }
+        Action::MinifyStatement => apply_statement_transform(model, StatementTransformKind::Minify),
         Action::UppercaseStatementKeywords => {
             apply_statement_transform(model, StatementTransformKind::UppercaseKeywords)
         }
@@ -13164,6 +13211,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::WrapStatementInCount,
             "Wrap the active SELECT, VALUES, or WITH query in SELECT count(*)",
+        ),
+        (
+            Action::ToggleStatementLimit,
+            "Add or remove LIMIT 100 on the active SQL statement",
+        ),
+        (
+            Action::WrapStatementInTransaction,
+            "Wrap the active SQL statement in BEGIN ... ROLLBACK",
+        ),
+        (
+            Action::StripStatementComments,
+            "Remove SQL comments from the active statement",
+        ),
+        (
+            Action::MinifyStatement,
+            "Collapse the active SQL statement onto one line",
         ),
         (
             Action::UppercaseStatementKeywords,
