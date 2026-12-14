@@ -231,6 +231,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "insert-column-array-literal",
         Action::InsertColumnArrayLiteral,
     ),
+    ("insert-column-any-clause", Action::InsertColumnAnyClause),
+    ("insert-column-not-in-list", Action::InsertColumnNotInList),
     ("insert-row-update-sql", Action::InsertRowUpdateSql),
     ("insert-row-delete-sql", Action::InsertRowDeleteSql),
     ("insert-row-upsert-sql", Action::InsertRowUpsertSql),
@@ -253,6 +255,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-table-tsv", Action::CopyTableAsTsv),
     ("copy-column-values", Action::CopyColumnValues),
     ("copy-column-stats", Action::CopyColumnStats),
+    ("copy-table-values-cte", Action::CopyTableValuesCte),
+    ("copy-row-yaml", Action::CopyRowAsYaml),
     ("insert-values-cte", Action::InsertValuesCte),
     ("set-search-path", Action::SetSearchPath),
     ("set-statement-timeout", Action::SetStatementTimeout),
@@ -1501,6 +1505,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertColumnArrayLiteral) {
         return "Draft a PostgreSQL ARRAY[...] literal from distinct column values";
     }
+    if matches!(action, Action::InsertColumnAnyClause) {
+        return "Draft selected column = ANY(ARRAY[...]) predicate in SQL editor";
+    }
+    if matches!(action, Action::InsertColumnNotInList) {
+        return "Draft selected column NOT IN (...) predicate in SQL editor";
+    }
+    if matches!(action, Action::CopyTableValuesCte) {
+        return "Copy visible Results rows as WITH sample (VALUES ...) CTE via OSC 52";
+    }
+    if matches!(action, Action::CopyRowAsYaml) {
+        return "Copy selected Results row as YAML mapping via OSC 52";
+    }
     if matches!(action, Action::InsertRowUpdateSql) {
         return "Draft a PostgreSQL UPDATE statement for the selected result row";
     }
@@ -2098,6 +2114,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTableAsNdjson => "Table NDJSON",
         Action::CopyTableAsInsertSql => "Table INSERT",
         Action::InsertColumnArrayLiteral => "Column ARRAY",
+        Action::InsertColumnAnyClause => "Column = ANY",
+        Action::InsertColumnNotInList => "Column NOT IN",
+        Action::CopyTableValuesCte => "Copy VALUES CTE",
+        Action::CopyRowAsYaml => "Copy row YAML",
         Action::InsertRowUpdateSql => "Row UPDATE",
         Action::InsertRowDeleteSql => "Row DELETE",
         Action::InsertRowUpsertSql => "Row UPSERT",

@@ -84,16 +84,14 @@ pub fn build_where_clause(column: &str, cell: &Cell) -> Result<String, &'static 
 /// Returns `(sql, count, truncated)`. Refuses cleanly when `max_values == 0`,
 /// when 0 non-NULL values exist, when NUL bytes are present, or when the
 /// resulting SQL exceeds 1 MiB.
-pub fn build_in_list(
-    column: &str,
+fn collect_distinct_sql_literals(
     cells: &[&Cell],
     max_values: usize,
-) -> Result<(String, usize, bool), &'static str> {
-    if column.contains('\0') {
-        return Err("column name contains a NUL byte");
-    }
+    limit_err: &'static str,
+    empty_err: &'static str,
+) -> Result<(Vec<String>, bool), &'static str> {
     if max_values == 0 {
-        return Err("IN list limit must be at least 1");
+        return Err(limit_err);
     }
 
     let mut seen: HashSet<&str> = HashSet::new();
@@ -119,14 +117,29 @@ pub fn build_in_list(
     }
 
     if literals.is_empty() {
-        return Err("no non-NULL values are available for an IN list");
+        return Err(empty_err);
     }
 
+    Ok((literals, truncated))
+}
+
+pub fn build_in_list(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let (literals, truncated) = collect_distinct_sql_literals(
+        cells,
+        max_values,
+        "IN list limit must be at least 1",
+        "no non-NULL values are available for an IN list",
+    )?;
     let quoted_col = quote_identifier(column);
     let sql = format!("{quoted_col} IN ({})", literals.join(", "));
-    if sql.len() > MAX_COPY_SQL_BYTES {
-        return Err("generated IN list exceeds the 1 MiB limit");
-    }
+    ensure_within_copy_limit(&sql, "generated IN list exceeds the 1 MiB limit")?;
     Ok((sql, literals.len(), truncated))
 }
 
@@ -839,36 +852,12 @@ pub fn build_column_array_literal(
     cells: &[&Cell],
     max_values: usize,
 ) -> Result<(String, usize, bool), &'static str> {
-    if max_values == 0 {
-        return Err("ARRAY value limit must be at least 1");
-    }
-
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut literals: Vec<String> = Vec::new();
-    let mut truncated = false;
-
-    for cell in cells {
-        let Some(raw) = cell.raw() else {
-            continue;
-        };
-        if raw.contains('\0') {
-            return Err("cell value contains a NUL byte");
-        }
-        if seen.contains(raw) {
-            continue;
-        }
-        if literals.len() >= max_values {
-            truncated = true;
-            continue;
-        }
-        seen.insert(raw);
-        literals.push(escape_sql_literal(raw)?);
-    }
-
-    if literals.is_empty() {
-        return Err("no non-NULL values are available for an ARRAY literal");
-    }
-
+    let (literals, truncated) = collect_distinct_sql_literals(
+        cells,
+        max_values,
+        "ARRAY value limit must be at least 1",
+        "no non-NULL values are available for an ARRAY literal",
+    )?;
     let sql = format!("ARRAY[{}]", literals.join(", "));
     ensure_within_copy_limit(&sql, "generated ARRAY literal exceeds the 1 MiB limit")?;
     Ok((sql, literals.len(), truncated))
@@ -1068,6 +1057,139 @@ pub fn build_row_tsv(columns: &[String], row: &[Cell]) -> Result<String, &'stati
     let tsv = format!("{}\n{}", header_fields.join("\t"), value_fields.join("\t"));
     ensure_within_copy_limit(&tsv, "row TSV exceeds the 1 MiB limit")?;
     Ok(tsv)
+}
+
+/// Builds a PostgreSQL `"col" = ANY(ARRAY[...])` predicate from visible deduplicated
+/// non-NULL column values capped at `max_values` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_any_clause(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let (array_sql, count, truncated) = build_column_array_literal(cells, max_values)?;
+    let quoted_col = quote_identifier(column);
+    let sql = format!("{quoted_col} = ANY({array_sql})");
+    ensure_within_copy_limit(&sql, "generated = ANY predicate exceeds the 1 MiB limit")?;
+    Ok((sql, count, truncated))
+}
+
+/// Builds a SQL `"col" NOT IN (...)` predicate from visible deduplicated non-NULL column
+/// values capped at `max_values` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_not_in_list(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let (literals, truncated) = collect_distinct_sql_literals(
+        cells,
+        max_values,
+        "NOT IN list limit must be at least 1",
+        "no non-NULL values are available for a NOT IN list",
+    )?;
+    let quoted_col = quote_identifier(column);
+    let sql = format!("{quoted_col} NOT IN ({})", literals.join(", "));
+    ensure_within_copy_limit(&sql, "generated NOT IN list exceeds the 1 MiB limit")?;
+    Ok((sql, literals.len(), truncated))
+}
+
+fn is_yaml_keyword(raw: &str) -> bool {
+    matches!(
+        raw.to_ascii_lowercase().as_str(),
+        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off"
+    )
+}
+
+fn format_yaml_key(raw: &str) -> Result<String, &'static str> {
+    if raw.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if raw.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let mut chars = raw.chars();
+    let bare_identifier = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        && !is_yaml_keyword(raw);
+    if bare_identifier {
+        Ok(raw.to_owned())
+    } else {
+        serde_json::to_string(raw).map_err(|_| "failed to format YAML key")
+    }
+}
+
+fn format_yaml_value(cell: Option<&Cell>) -> Result<String, &'static str> {
+    let Some(Cell::Text(raw)) = cell else {
+        return Ok("null".to_owned());
+    };
+    if raw.contains('\0') {
+        return Err("cell value contains a NUL byte");
+    }
+    let trimmed = raw.trim();
+    let needs_quotes = raw.is_empty()
+        || trimmed.len() != raw.len()
+        || is_yaml_keyword(raw)
+        || raw.parse::<i64>().is_ok()
+        || raw.parse::<f64>().is_ok()
+        || raw.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    ':' | '#'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | ','
+                        | '&'
+                        | '*'
+                        | '!'
+                        | '|'
+                        | '>'
+                        | '\''
+                        | '"'
+                        | '%'
+                        | '@'
+                        | '`'
+                        | '?'
+                        | '-'
+                        | '\\'
+                )
+        });
+    if needs_quotes {
+        serde_json::to_string(raw).map_err(|_| "failed to format YAML value")
+    } else {
+        Ok(raw.clone())
+    }
+}
+
+/// Formats one retained result row as a deterministic YAML 1.2 key-value document.
+pub fn build_row_yaml(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for YAML export");
+    }
+    let mut lines = Vec::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        let key = format_yaml_key(column)?;
+        let value = format_yaml_value(row.get(index))?;
+        lines.push(format!("{key}: {value}"));
+    }
+    let yaml = lines.join("\n");
+    ensure_within_copy_limit(&yaml, "row YAML exceeds the 1 MiB limit")?;
+    Ok(yaml)
 }
 
 #[cfg(test)]

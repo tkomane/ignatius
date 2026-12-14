@@ -1082,20 +1082,24 @@ ASCII separators when colour or Unicode styling is unavailable.
   without executing SQL, quoting identifiers and refusing NUL bytes or payloads
   over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
-  `copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`,
+  `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
+  visible columns), `copy-table-markdown`, `copy-table-csv`,
   `copy-table-json`, `copy-table-tsv` (sanitizing embedded tabs, CR, and LF to
   spaces for safe spreadsheet paste), `copy-table-ndjson`,
-  `copy-table-insert-sql`, `copy-column-values`,
+  `copy-table-insert-sql`, `copy-table-values-cte` (PostgreSQL
+  `WITH sample (...) AS (VALUES ...)` CTE), `copy-column-values`,
   `copy-column-distinct-values` (encounter-order deduplicated non-NULL column
   values), and `copy-column-in-list` (capped at `MAX_TABLE_COPY_ROWS = 200` /
   `DEFAULT_IN_LIST_MAX_VALUES = 200` and 1 MiB) serialize retained data cleanly
   and route strictly through the value-free opt-in `[clipboard] osc52 = true`
   confirmation review, while `insert-row-where-clause`,
   `insert-row-jsonb-literal`, `insert-column-array-literal`,
+  `insert-column-any-clause`, `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and
   `insert-row-upsert-sql` draft composite visible-column `WHERE` predicates,
-  `'{"col":...}'::jsonb` literals, deduplicated `ARRAY[...]` literals, or
-  keyed single-row `UPDATE` / `DELETE` / `ON CONFLICT` upsert statements as a
+  `'{"col":...}'::jsonb` literals, deduplicated `ARRAY[...]` /
+  `= ANY(ARRAY[...])` / `NOT IN (...)` column predicates, or keyed single-row
+  `UPDATE` / `DELETE` / `ON CONFLICT` upsert statements as a
   single undo step without executing SQL, `insert-values-cte`
   drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM
   sample;` CTE over up to `200` visible retained rows, and

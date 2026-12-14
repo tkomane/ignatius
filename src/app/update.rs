@@ -3356,6 +3356,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyColumnStats => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnStats)
         }
+        Action::CopyTableValuesCte => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableValuesCte)
+        }
+        Action::CopyRowAsYaml => begin_copy_retained(model, crate::app::model::CopyKind::RowYaml),
         Action::InsertValuesCte => insert_values_cte(model),
         Action::InsertResultColumnName => insert_result_column_sql(model, false),
         Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
@@ -3374,7 +3378,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::InsertResultOrderBy => insert_result_order_by(model),
         Action::InsertCellSqlLiteral => insert_cell_sql_literal(model),
         Action::InsertColumnInList => insert_column_in_list(model),
-        Action::InsertColumnArrayLiteral => insert_column_array_literal(model),
+        Action::InsertColumnArrayLiteral => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::ArrayLiteral)
+        }
+        Action::InsertColumnAnyClause => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::AnyClause)
+        }
+        Action::InsertColumnNotInList => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::NotInList)
+        }
         Action::ObjectSelectPreview => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::SelectPreview)
         }
@@ -9209,6 +9221,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TableTsv
             | crate::app::model::CopyKind::TableNdjson
             | crate::app::model::CopyKind::TableInsertSql
+            | crate::app::model::CopyKind::TableValuesCte
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -9347,6 +9360,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TableTsv
             | crate::app::model::CopyKind::TableNdjson
             | crate::app::model::CopyKind::TableInsertSql
+            | crate::app::model::CopyKind::TableValuesCte
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -9394,6 +9408,13 @@ fn build_retained_copy_text(
                 });
                 crate::query::copy_sql::build_table_insert_sql(
                     target,
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableValuesCte => {
+                crate::query::copy_sql::build_values_cte(
                     &cols,
                     &row_refs,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
@@ -9496,7 +9517,7 @@ fn build_retained_copy_text(
         crate::app::model::CopyKind::RowCsv => {
             crate::query::copy_sql::build_row_csv(&set.columns, row)
         }
-        crate::app::model::CopyKind::RowTsv => {
+        crate::app::model::CopyKind::RowTsv | crate::app::model::CopyKind::RowYaml => {
             let visible = model.result_grid.visible_columns(set.columns.len());
             if visible.is_empty() {
                 return Err(CopyBuildError::Unavailable);
@@ -9513,7 +9534,11 @@ fn build_retained_copy_text(
                         .unwrap_or(crate::query::value::Cell::Null)
                 })
                 .collect();
-            crate::query::copy_sql::build_row_tsv(&cols, &cells)
+            if kind == crate::app::model::CopyKind::RowYaml {
+                crate::query::copy_sql::build_row_yaml(&cols, &cells)
+            } else {
+                crate::query::copy_sql::build_row_tsv(&cols, &cells)
+            }
         }
         crate::app::model::CopyKind::RowMarkdown => {
             crate::query::copy_sql::build_markdown_table(&set.columns, &[row.as_slice()], 1)
@@ -9526,6 +9551,7 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableTsv
         | crate::app::model::CopyKind::TableNdjson
         | crate::app::model::CopyKind::TableInsertSql
+        | crate::app::model::CopyKind::TableValuesCte
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -10025,9 +10051,28 @@ fn insert_row_jsonb_literal(model: &mut Model) -> Vec<Effect> {
     )
 }
 
-/// Inserts a PostgreSQL `ARRAY[...]` literal from visible distinct non-NULL values
-/// of the selected column into the active SQL editor as a single undoable edit.
-fn insert_column_array_literal(model: &mut Model) -> Vec<Effect> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnCollectionSqlKind {
+    ArrayLiteral,
+    AnyClause,
+    NotInList,
+}
+
+impl ColumnCollectionSqlKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::ArrayLiteral => "ARRAY literal",
+            Self::AnyClause => "= ANY predicate",
+            Self::NotInList => "NOT IN list",
+        }
+    }
+}
+
+/// Inserts a deduplicated non-NULL column collection SQL snippet (`ARRAY[...]`,
+/// `= ANY(ARRAY[...])`, or `NOT IN (...)`) into the active SQL editor as a single
+/// undoable edit.
+fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind) -> Vec<Effect> {
+    let label = kind.label();
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
@@ -10036,14 +10081,16 @@ fn insert_column_array_literal(model: &mut Model) -> Vec<Effect> {
         || model.plan.is_visible()
         || model.visible_result().is_none()
     {
-        model.buffer_notice =
-            Some("Focus Results on a retained column to draft an ARRAY literal.".to_owned());
+        model.buffer_notice = Some(format!(
+            "Focus Results on a retained column to draft {label}."
+        ));
         return Vec::new();
     }
     let visible_rows = model.displayed_rows();
     if visible_rows.is_empty() {
-        model.buffer_notice =
-            Some("No visible retained rows are available for an ARRAY literal.".to_owned());
+        model.buffer_notice = Some(format!(
+            "No visible retained rows are available for {label}."
+        ));
         return Vec::new();
     }
     let built = model.visible_result().and_then(|set| {
@@ -10063,23 +10110,30 @@ fn insert_column_array_literal(model: &mut Model) -> Vec<Effect> {
                     .and_then(|row| row.get(model.selected_column))
             })
             .collect();
-        Some((
-            col_name.clone(),
-            crate::query::copy_sql::build_column_array_literal(
-                &cells,
-                crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES,
-            ),
-        ))
+        let max_values = crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES;
+        let result = match kind {
+            ColumnCollectionSqlKind::ArrayLiteral => {
+                crate::query::copy_sql::build_column_array_literal(&cells, max_values)
+            }
+            ColumnCollectionSqlKind::AnyClause => {
+                crate::query::copy_sql::build_column_any_clause(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::NotInList => {
+                crate::query::copy_sql::build_column_not_in_list(col_name, &cells, max_values)
+            }
+        };
+        Some((col_name.clone(), result))
     });
     let Some((col_name, result)) = built else {
-        model.buffer_notice =
-            Some("Select a visible retained column to draft an ARRAY literal.".to_owned());
+        model.buffer_notice = Some(format!(
+            "Select a visible retained column to draft {label}."
+        ));
         return Vec::new();
     };
     let (sql, count, truncated) = match result {
         Ok(res) => res,
         Err(reason) => {
-            model.buffer_notice = Some(format!("Cannot draft ARRAY literal: {reason}."));
+            model.buffer_notice = Some(format!("Cannot draft {label}: {reason}."));
             return Vec::new();
         }
     };
@@ -10092,18 +10146,16 @@ fn insert_column_array_literal(model: &mut Model) -> Vec<Effect> {
         let col_display = crate::query::value::sanitize_for_display(&col_name);
         model.buffer_notice = Some(if truncated {
             format!(
-                "Drafted ARRAY literal for {col_display} ({count} distinct values, truncated at {}; not executed).",
+                "Drafted {label} for {col_display} ({count} distinct values, truncated at {}; not executed).",
                 crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES
             )
         } else {
-            format!(
-                "Drafted ARRAY literal for {col_display} ({count} distinct value(s); not executed)."
-            )
+            format!("Drafted {label} for {col_display} ({count} distinct value(s); not executed).")
         });
     } else {
-        model.buffer_notice = Some(
-            "Cannot draft ARRAY literal: generated SQL exceeds editor paste limit.".to_owned(),
-        );
+        model.buffer_notice = Some(format!(
+            "Cannot draft {label}: generated SQL exceeds editor paste limit."
+        ));
     }
     Vec::new()
 }
@@ -11691,7 +11743,8 @@ fn copy_payload_for_candidate(
                 kind @ (crate::app::model::CopyKind::RowJson
                 | crate::app::model::CopyKind::RowCsv
                 | crate::app::model::CopyKind::RowTsv
-                | crate::app::model::CopyKind::RowMarkdown) => {
+                | crate::app::model::CopyKind::RowMarkdown
+                | crate::app::model::CopyKind::RowYaml) => {
                     if model.selected_source_row() != Some(candidate.source_row) {
                         return None;
                     }
@@ -11702,7 +11755,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableJson
                 | crate::app::model::CopyKind::TableTsv
                 | crate::app::model::CopyKind::TableNdjson
-                | crate::app::model::CopyKind::TableInsertSql) => {
+                | crate::app::model::CopyKind::TableInsertSql
+                | crate::app::model::CopyKind::TableValuesCte) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -14536,6 +14590,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Draft a PostgreSQL ARRAY[...] literal from distinct column values",
         ),
         (
+            Action::InsertColumnAnyClause,
+            "Draft selected column = ANY(ARRAY[...]) predicate in SQL editor",
+        ),
+        (
+            Action::InsertColumnNotInList,
+            "Draft selected column NOT IN (...) predicate in SQL editor",
+        ),
+        (
             Action::CopyColumnInList,
             "Copy visible distinct non-NULL IN (...) list for the selected column via OSC 52 review",
         ),
@@ -14594,6 +14656,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyColumnStats,
             "Copy selected column quick-stats summary via OSC 52 review",
+        ),
+        (
+            Action::CopyTableValuesCte,
+            "Copy visible Results rows as WITH sample (VALUES ...) CTE via OSC 52",
+        ),
+        (
+            Action::CopyRowAsYaml,
+            "Copy selected Results row as YAML mapping via OSC 52",
         ),
         (
             Action::InsertValuesCte,

@@ -1665,6 +1665,10 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::InsertRowUpsertSql,
         Action::CopyColumnDistinctValues,
         Action::CopyRowAsTsv,
+        Action::InsertColumnAnyClause,
+        Action::InsertColumnNotInList,
+        Action::CopyTableValuesCte,
+        Action::CopyRowAsYaml,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -1683,6 +1687,10 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::InsertRowUpsertSql,
         Action::CopyColumnDistinctValues,
         Action::CopyRowAsTsv,
+        Action::InsertColumnAnyClause,
+        Action::InsertColumnNotInList,
+        Action::CopyTableValuesCte,
+        Action::CopyRowAsYaml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
