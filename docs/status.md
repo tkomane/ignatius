@@ -4,6 +4,47 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session index-only scan, sort, hash agg, and seq cost controls (`109`, M63) - 14 December 2026
+
+Implemented `109-live-session-indexonlyscan-sort-hashagg-and-seq-cost-controls`
+(`M63`) on
+`feat/m63-live-session-indexonlyscan-sort-hashagg-and-seq-cost-controls`:
+
+- Added `MIN_SEQ_PAGE_COST`, `MAX_SEQ_PAGE_COST`, shared helper
+  `parse_pg_cost_guc_input`, `parse_seq_page_cost_input`, and
+  `SessionPlannerGuc::{EnableIndexonlyscan, EnableSort, EnableHashagg,
+  SeqPageCost}` in `src/connection/target.rs` (+ `src/connection/mod.rs` and
+  `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableIndexonlyscan, SetEnableSort, SetEnableHashagg,
+  SetSeqPageCost}` (`set-enable-indexonlyscan`, `set-enable-sort`,
+  `set-enable-hashagg`, `set-seq-page-cost`), `NamePrompt::for_planner_guc`,
+  `Model` session fields (`session_enable_indexonlyscan`, `session_enable_sort`,
+  `session_enable_hashagg`, `session_seq_page_cost`), **Connection details**
+  overlay rows (overlay height raised to `(96, 48)`), discovery/keymap entries,
+  and reducer dispatch/reset/tests across `src/app/` and `src/ui/` (+
+  `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying `pg_catalog.set_config`/`RESET` +
+  `SHOW` read-back and `DiagnosticKind::Usage` refusal of invalid inputs.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `session_indexonlyscan_sort_hashagg_and_seq_cost_prompts_emit_effects_and_clear_on_disconnect`
+  (1), `documentation_matches_the_build` (26), `workflow_contract` (24), and
+  live PostgreSQL 18.7
+  `session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,125 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Statement DISTINCT/RETURNING toggles, jsonb_agg wrap, and DO block wrap (`108`, M62) - 14 December 2026
 
 Implemented `108-statement-distinct-returning-json-agg-and-do-block` (`M62`) on

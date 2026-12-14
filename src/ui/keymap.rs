@@ -249,11 +249,15 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-session-jit", Action::SetSessionJit),
     ("set-enable-seqscan", Action::SetEnableSeqscan),
     ("set-enable-indexscan", Action::SetEnableIndexscan),
+    ("set-enable-indexonlyscan", Action::SetEnableIndexonlyscan),
     ("set-enable-bitmapscan", Action::SetEnableBitmapscan),
+    ("set-enable-sort", Action::SetEnableSort),
+    ("set-enable-hashagg", Action::SetEnableHashagg),
     ("set-enable-hashjoin", Action::SetEnableHashjoin),
     ("set-enable-nestloop", Action::SetEnableNestloop),
     ("set-enable-mergejoin", Action::SetEnableMergejoin),
     ("set-parallel-workers", Action::SetParallelWorkers),
+    ("set-seq-page-cost", Action::SetSeqPageCost),
     ("set-random-page-cost", Action::SetRandomPageCost),
     ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
     ("set-effective-cache-size", Action::SetEffectiveCacheSize),
@@ -1536,8 +1540,17 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetEnableIndexscan) {
         return "Toggle or reset PostgreSQL session enable_indexscan live";
     }
+    if matches!(action, Action::SetEnableIndexonlyscan) {
+        return "Set or reset PostgreSQL session enable_indexonlyscan live";
+    }
     if matches!(action, Action::SetEnableBitmapscan) {
         return "Toggle or reset PostgreSQL session enable_bitmapscan live";
+    }
+    if matches!(action, Action::SetEnableSort) {
+        return "Set or reset PostgreSQL session enable_sort live";
+    }
+    if matches!(action, Action::SetEnableHashagg) {
+        return "Set or reset PostgreSQL session enable_hashagg live";
     }
     if matches!(action, Action::SetEnableHashjoin) {
         return "Toggle or reset PostgreSQL session enable_hashjoin live";
@@ -1550,6 +1563,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::SetParallelWorkers) {
         return "Set PostgreSQL session max_parallel_workers_per_gather live";
+    }
+    if matches!(action, Action::SetSeqPageCost) {
+        return "Set or reset PostgreSQL session seq_page_cost live";
     }
     if matches!(action, Action::SetRandomPageCost) {
         return "Set or reset PostgreSQL session random_page_cost live";
@@ -1969,11 +1985,15 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetSessionJit => "Session JIT",
         Action::SetEnableSeqscan => "Seq scan",
         Action::SetEnableIndexscan => "Index scan",
+        Action::SetEnableIndexonlyscan => "Index-only scan",
         Action::SetEnableBitmapscan => "Bitmap scan",
+        Action::SetEnableSort => "Sort",
+        Action::SetEnableHashagg => "Hash agg",
         Action::SetEnableHashjoin => "Hash join",
         Action::SetEnableNestloop => "Nested loop",
         Action::SetEnableMergejoin => "Merge join",
         Action::SetParallelWorkers => "Parallel workers",
+        Action::SetSeqPageCost => "Seq page cost",
         Action::SetRandomPageCost => "Random page cost",
         Action::SetMaintenanceWorkMem => "Maint work_mem",
         Action::SetEffectiveCacheSize => "Effective cache",

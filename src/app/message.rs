@@ -393,8 +393,14 @@ pub enum Action {
     SetEnableSeqscan,
     /// Open a prompt to update or reset PostgreSQL session `enable_indexscan` (`on`/`off`) live.
     SetEnableIndexscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_indexonlyscan` (`on`/`off`) live.
+    SetEnableIndexonlyscan,
     /// Open a prompt to update or reset PostgreSQL session `enable_bitmapscan` (`on`/`off`) live.
     SetEnableBitmapscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_sort` (`on`/`off`) live.
+    SetEnableSort,
+    /// Open a prompt to update or reset PostgreSQL session `enable_hashagg` (`on`/`off`) live.
+    SetEnableHashagg,
     /// Open a prompt to update or reset PostgreSQL session `enable_hashjoin` (`on`/`off`) live.
     SetEnableHashjoin,
     /// Open a prompt to update or reset PostgreSQL session `enable_nestloop` (`on`/`off`) live.
@@ -403,6 +409,8 @@ pub enum Action {
     SetEnableMergejoin,
     /// Open a prompt to update or reset PostgreSQL session `max_parallel_workers_per_gather` live.
     SetParallelWorkers,
+    /// Open a prompt to update or reset PostgreSQL session `seq_page_cost` live.
+    SetSeqPageCost,
     /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
     SetRandomPageCost,
     /// Open a prompt to update or reset PostgreSQL session `maintenance_work_mem` live.
@@ -747,11 +755,15 @@ impl Action {
             Self::SetSessionJit,
             Self::SetEnableSeqscan,
             Self::SetEnableIndexscan,
+            Self::SetEnableIndexonlyscan,
             Self::SetEnableBitmapscan,
+            Self::SetEnableSort,
+            Self::SetEnableHashagg,
             Self::SetEnableHashjoin,
             Self::SetEnableNestloop,
             Self::SetEnableMergejoin,
             Self::SetParallelWorkers,
+            Self::SetSeqPageCost,
             Self::SetRandomPageCost,
             Self::SetMaintenanceWorkMem,
             Self::SetEffectiveCacheSize,

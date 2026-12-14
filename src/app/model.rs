@@ -3413,7 +3413,10 @@ impl NamePrompt {
             crate::connection::SessionPlannerGuc::Jit
             | crate::connection::SessionPlannerGuc::EnableSeqscan
             | crate::connection::SessionPlannerGuc::EnableIndexscan
+            | crate::connection::SessionPlannerGuc::EnableIndexonlyscan
             | crate::connection::SessionPlannerGuc::EnableBitmapscan
+            | crate::connection::SessionPlannerGuc::EnableSort
+            | crate::connection::SessionPlannerGuc::EnableHashagg
             | crate::connection::SessionPlannerGuc::EnableHashjoin
             | crate::connection::SessionPlannerGuc::EnableNestloop
             | crate::connection::SessionPlannerGuc::EnableMergejoin => format!(
@@ -3423,6 +3426,12 @@ impl NamePrompt {
             crate::connection::SessionPlannerGuc::ParallelWorkers => format!(
                 "Enter integer 0..={} for {} (or empty/default to RESET).",
                 crate::connection::MAX_PARALLEL_WORKERS_PER_GATHER,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::SeqPageCost => format!(
+                "Enter {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_SEQ_PAGE_COST,
+                crate::connection::MAX_SEQ_PAGE_COST,
                 kind.guc_name()
             ),
             crate::connection::SessionPlannerGuc::RandomPageCost => format!(
@@ -4733,6 +4742,14 @@ pub struct Model {
     pub session_maintenance_work_mem: Option<String>,
     /// Server-confirmed session `effective_cache_size` when updated via session controls.
     pub session_effective_cache_size: Option<String>,
+    /// Server-confirmed session `enable_indexonlyscan` when updated via session controls.
+    pub session_enable_indexonlyscan: Option<String>,
+    /// Server-confirmed session `enable_sort` when updated via session controls.
+    pub session_enable_sort: Option<String>,
+    /// Server-confirmed session `enable_hashagg` when updated via session controls.
+    pub session_enable_hashagg: Option<String>,
+    /// Server-confirmed session `seq_page_cost` when updated via session controls.
+    pub session_seq_page_cost: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

@@ -5617,12 +5617,16 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_jit = Some("off".to_owned());
     model.session_enable_seqscan = Some("off".to_owned());
     model.session_enable_indexscan = Some("off".to_owned());
+    model.session_enable_indexonlyscan = Some("off".to_owned());
     model.session_enable_bitmapscan = Some("off".to_owned());
+    model.session_enable_sort = Some("off".to_owned());
+    model.session_enable_hashagg = Some("off".to_owned());
     model.session_enable_hashjoin = Some("off".to_owned());
     model.session_enable_nestloop = Some("off".to_owned());
     model.session_enable_mergejoin = Some("off".to_owned());
     model.session_parallel_workers = Some("0".to_owned());
     model.session_random_page_cost = Some("1.1".to_owned());
+    model.session_seq_page_cost = Some("0.5".to_owned());
     model.connection_details = true;
     let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 50);
     for expected in [
@@ -5643,13 +5647,18 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "JIT",
         "Seq scan",
         "Index scan",
+        "Index-only scan",
         "Bitmap scan",
+        "Sort",
+        "Hash agg",
         "Hash join",
         "Nested loop",
         "Merge join",
         "Parallel workers",
         "Random page cost",
         "1.1",
+        "Seq page cost",
+        "0.5",
         "off",
         "0",
         "Transaction",
