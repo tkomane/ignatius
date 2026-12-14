@@ -932,13 +932,17 @@ to the prior ordinary result without a rerun. From the Command Palette (or
 configurable `[keys]` bindings) while a plan is ready, `plan-jump-hotspot`
 `plan-jump-hotspot` jumps directly to the bottleneck node,
 `plan-jump-mismatch` cycles across `>= 10x` row-estimate mismatches,
-`plan-jump-seq-scan` cycles across `Seq Scan` nodes, `plan-jump-disk-spill`
-cycles across disk-spilling sort/hash/temp-block nodes,
+`plan-jump-seq-scan` cycles across `Seq Scan` nodes, `plan-jump-nested-loop`
+cycles across `Nested Loop` joins, `plan-jump-index-scan` cycles across
+index/bitmap scan nodes, `plan-jump-parallel` cycles across parallel execution
+nodes (`Gather`, `Gather Merge`, `Parallel ...`, or positive worker facts),
+`plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
 `plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
-`copy-plan-node` stage the sanitized plain-text outline or selected node detail
-block through the opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`). The plan
+`copy-plan-node` / `copy-plan-markdown` stage the sanitized plain-text outline,
+selected node detail block, or GitHub-flavored Markdown plan table through the
+opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
 everywhere else.
 
@@ -1104,8 +1108,10 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
 `toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
 `plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
+`plan-jump-nested-loop`, `plan-jump-index-scan`, `plan-jump-parallel`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
+`copy-plan-markdown`,
 `show-all-result-columns`, `insert-where-clause`, `insert-row-where-clause`,
 `insert-row-jsonb-literal`, `insert-filter-where-clause`,
 `insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,

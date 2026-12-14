@@ -7146,6 +7146,147 @@ fn interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_post
 }
 
 #[test]
+fn interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_against_live_postgresql()
+ {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m59_outer (id int PRIMARY KEY, label text); \
+         CREATE TEMP TABLE m59_inner (id int PRIMARY KEY, outer_id int); \
+         CREATE INDEX m59_inner_outer_idx ON m59_inner (outer_id); \
+         INSERT INTO m59_outer SELECT g, repeat('o', 16) FROM generate_series(1, 200) AS g; \
+         INSERT INTO m59_inner SELECT g, ((g - 1) % 200) + 1 FROM generate_series(1, 200) AS g; \
+         ANALYZE m59_outer; \
+         ANALYZE m59_inner;",
+        100,
+        JobId(9910),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashjoin, Some("off")),
+    )
+    .expect("disable hashjoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableMergejoin, Some("off")),
+    )
+    .expect("disable mergejoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableSeqscan, Some("off")),
+    )
+    .expect("disable seqscan");
+
+    let join_json = fx
+        .block_on(fx.session.explain(
+            "SELECT o.id, i.id FROM m59_outer o JOIN m59_inner i ON i.outer_id = o.id WHERE o.id BETWEEN 1 AND 5",
+            true,
+        ))
+        .expect("explain analyze nested loop + index scan");
+    let join_doc = PlanDocument::parse(&join_json, true).expect("parse nested loop plan");
+    assert!(!join_doc.nested_loop_paths().is_empty(), "{join_json}");
+    assert!(!join_doc.index_scan_paths().is_empty(), "{join_json}");
+
+    let mut join_view = PlanView::default();
+    join_view.ready(join_doc.clone());
+    assert!(join_view.jump_to_next_nested_loop().is_some());
+    assert_eq!(join_view.selected_node().unwrap().node_type, "Nested Loop");
+    assert!(join_view.jump_to_next_index_scan().is_some());
+    assert!(join_view.selected_node().unwrap().is_index_scan());
+
+    let md = join_doc.render_markdown().expect("render join markdown");
+    assert!(
+        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)"),
+        "{md}"
+    );
+    assert!(
+        md.contains(
+            "| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |"
+        ),
+        "{md}"
+    );
+    assert!(md.contains("Nested Loop"), "{md}");
+    assert!(md.contains("nested-loop"), "{md}");
+    assert!(md.contains("index-scan"), "{md}");
+    assert!(
+        !md.chars().any(|c| c.is_control() && c != '\n'),
+        "unexpected control chars in markdown: {md}"
+    );
+
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashjoin, None),
+    )
+    .expect("reset hashjoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableMergejoin, None),
+    )
+    .expect("reset mergejoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableSeqscan, None),
+    )
+    .expect("reset seqscan");
+
+    let par_setup = fx.block_on(fx.session.execute(
+        "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0;",
+        100,
+        JobId(9911),
+    ));
+    assert_eq!(
+        par_setup.status,
+        ExecutionStatus::Succeeded,
+        "{par_setup:?}"
+    );
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::ParallelWorkers, Some("2")),
+    )
+    .expect("set max_parallel_workers_per_gather 2");
+
+    let par_json = fx
+        .block_on(
+            fx.session
+                .explain("SELECT count(*) FROM pg_catalog.pg_attribute", false),
+        )
+        .expect("explain parallel count");
+    let par_doc = PlanDocument::parse(&par_json, false).expect("parse parallel plan");
+    assert!(!par_doc.parallel_node_paths().is_empty(), "{par_json}");
+
+    let mut par_view = PlanView::default();
+    par_view.ready(par_doc.clone());
+    assert!(par_view.jump_to_next_parallel().is_some());
+    assert!(par_view.selected_node().unwrap().is_parallel_node());
+
+    let par_md = par_doc.render_markdown().expect("render parallel markdown");
+    assert!(par_md.contains("parallel"), "{par_md}");
+
+    let par_reset = fx.block_on(fx.session.execute(
+        "RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size;",
+        100,
+        JobId(9912),
+    ));
+    assert_eq!(
+        par_reset.status,
+        ExecutionStatus::Succeeded,
+        "{par_reset:?}"
+    );
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::ParallelWorkers, None),
+    )
+    .expect("reset max_parallel_workers_per_gather");
+}
+
+#[test]
 fn object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql() {
     use ignatius::query::object_sql::{
         build_table_constraints_sql, build_table_policies_sql, build_table_triggers_sql,

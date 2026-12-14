@@ -225,6 +225,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::has_filter_discards)
     }
 
+    /// Depth-first paths of every retained `Nested Loop` join node.
+    #[must_use]
+    pub fn nested_loop_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_nested_loop)
+    }
+
+    /// Depth-first paths of every retained index scan node.
+    #[must_use]
+    pub fn index_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_index_scan)
+    }
+
+    /// Depth-first paths of every retained parallel execution node.
+    #[must_use]
+    pub fn parallel_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_parallel_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -363,6 +381,167 @@ impl PlanDocument {
         append_node_summary(self, &self.root, &mut Vec::new(), &mut out)?;
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) Markdown report
+    /// with summary diagnostics and a preorder plan table.
+    pub fn render_markdown(&self) -> Result<String, &'static str> {
+        let mut out = String::from(if self.analyzed {
+            "## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n"
+        } else {
+            "## PostgreSQL Query Plan (EXPLAIN)\n"
+        });
+
+        let mut summary_parts = vec![format!(
+            "nodes={}{}",
+            self.node_count,
+            if self.truncated { " [truncated]" } else { "" }
+        )];
+        if let Some(planning) = self.planning_time_ms {
+            summary_parts.push(format!("planning={planning:.2}ms"));
+        }
+        if let Some(execution) = self.execution_time_ms {
+            summary_parts.push(format!("execution={execution:.2}ms"));
+        }
+        for (label, count) in [
+            ("seq_scans", self.seq_scan_paths().len()),
+            ("index_scans", self.index_scan_paths().len()),
+            ("nested_loops", self.nested_loop_paths().len()),
+            ("parallel", self.parallel_node_paths().len()),
+            ("disk_spills", self.disk_spill_paths().len()),
+            ("filter_discards", self.filter_discard_paths().len()),
+            ("estimate_mismatches", self.estimate_mismatch_paths().len()),
+        ] {
+            if count > 0 {
+                summary_parts.push(format!("{label}={count}"));
+            }
+        }
+        out.push_str("- Summary: ");
+        out.push_str(&summary_parts.join(", "));
+        out.push_str(
+            "\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n\
+             | ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+        );
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan markdown exceeds the 1 MiB limit");
+        }
+
+        let mut row_num = 0usize;
+        append_node_markdown(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        Ok(out)
+    }
+}
+
+fn sanitize_markdown_cell(raw: &str) -> String {
+    crate::query::value::sanitize_for_display(raw)
+        .replace('|', "\\|")
+        .replace(['\r', '\n'], " ")
+}
+
+fn format_markdown_target(node: &PlanNode) -> String {
+    let rel = node
+        .relation
+        .as_deref()
+        .map(sanitize_markdown_cell)
+        .filter(|s| !s.is_empty());
+    let idx = node
+        .index
+        .as_deref()
+        .map(sanitize_markdown_cell)
+        .filter(|s| !s.is_empty());
+    match (rel, idx) {
+        (Some(r), Some(i)) => format!("{r} ({i})"),
+        (Some(r), None) => r,
+        (None, Some(i)) => i,
+        (None, None) => "-".to_owned(),
+    }
+}
+
+fn append_node_markdown(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *row_num += 1;
+    let op_raw = sanitize_markdown_cell(&node.node_type);
+    let op = if path.is_empty() {
+        op_raw
+    } else {
+        format!("{}> {}", "-".repeat(path.len()), op_raw)
+    };
+    let target = format_markdown_target(node);
+    let cost = node
+        .total_cost
+        .filter(|c| c.is_finite())
+        .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"));
+    let est_rows = node
+        .plan_rows
+        .filter(|r| r.is_finite())
+        .map_or_else(|| "-".to_owned(), |r| format!("{r:.0}"));
+    let act_rows = node.actual_rows.filter(|r| r.is_finite()).map_or_else(
+        || "-".to_owned(),
+        |r| match node.actual_loops.filter(|l| l.is_finite() && *l > 1.0) {
+            Some(loops) => format!("{r:.0} x{loops:.0}"),
+            None => format!("{r:.0}"),
+        },
+    );
+    let self_metric = if doc.analyzed {
+        node.exclusive_time_ms()
+            .map_or_else(|| "-".to_owned(), |ms| format!("{ms:.3}ms"))
+    } else {
+        node.exclusive_cost()
+            .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"))
+    };
+    let share = node
+        .share_of_root(&doc.root, doc.analyzed)
+        .map_or_else(|| "-".to_owned(), |s| format!("{:.1}%", s * 100.0));
+
+    let mut flags = Vec::new();
+    if doc.is_attention_path(path) {
+        flags.push("hotspot");
+    }
+    if node.estimate_mismatch() {
+        flags.push("mismatch");
+    }
+    if node.is_seq_scan() {
+        flags.push("seq-scan");
+    }
+    if node.is_index_scan() {
+        flags.push("index-scan");
+    }
+    if node.is_nested_loop() {
+        flags.push("nested-loop");
+    }
+    if node.is_parallel_node() {
+        flags.push("parallel");
+    }
+    if node.has_disk_spill() {
+        flags.push("disk-spill");
+    }
+    if node.has_filter_discards() {
+        flags.push("filter-discard");
+    }
+    let flags_cell = if flags.is_empty() {
+        "-".to_owned()
+    } else {
+        flags.join(", ")
+    };
+
+    out.push_str(&format!(
+        "\n| {} | {op} | {target} | {cost} | {est_rows} | {act_rows} | {self_metric} | {share} | {flags_cell} |",
+        *row_num
+    ));
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan markdown exceeds the 1 MiB limit");
+    }
+
+    for (index, child) in node.children.iter().enumerate() {
+        path.push(index);
+        append_node_markdown(doc, child, path, row_num, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn append_node_summary(
@@ -509,6 +688,45 @@ impl PlanNode {
     #[must_use]
     pub fn has_filter_discards(&self) -> bool {
         self.filter_removed_rows().is_some()
+    }
+
+    /// Whether this node is a PostgreSQL `Nested Loop` join operation.
+    #[must_use]
+    pub fn is_nested_loop(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Nested Loop")
+    }
+
+    /// Whether this node performs an index or bitmap scan operation.
+    #[must_use]
+    pub fn is_index_scan(&self) -> bool {
+        self.index.is_some()
+            || matches!(
+                self.node_type.to_ascii_lowercase().as_str(),
+                "index scan" | "index only scan" | "bitmap index scan" | "bitmap heap scan"
+            )
+    }
+
+    /// Whether this node coordinates or executes work with parallel workers.
+    #[must_use]
+    pub fn is_parallel_node(&self) -> bool {
+        if self.node_type.eq_ignore_ascii_case("Gather")
+            || self.node_type.eq_ignore_ascii_case("Gather Merge")
+            || self
+                .node_type
+                .get(..9)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Parallel "))
+        {
+            return true;
+        }
+        self.facts.iter().any(|fact| match fact.label.as_str() {
+            "Parallel Aware" => fact.value.trim().eq_ignore_ascii_case("true"),
+            "Workers Planned" | "Workers Launched" => fact
+                .value
+                .trim()
+                .parse::<u64>()
+                .is_ok_and(|workers| workers > 0),
+            _ => false,
+        })
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

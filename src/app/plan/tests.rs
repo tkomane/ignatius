@@ -129,3 +129,47 @@ fn jump_scan_spill_filter_and_selected_preorder_index_work_locally() {
     assert_eq!(view.jump_to_next_filter_discard(), Some((2, 2)));
     assert_eq!(view.selected_path, vec![1]);
 }
+
+#[test]
+fn jump_nested_loop_index_scan_and_parallel_expand_ancestors_and_cycle() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Gather","Total Cost":50.0,"Plan Rows":10,"Actual Total Time":5.0,"Actual Rows":10,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Nested Loop","Total Cost":40.0,"Plan Rows":10,"Actual Total Time":4.0,"Actual Rows":10,"Actual Loops":1,"Parallel Aware":true,"Plans":["#,
+        r#"{"Node Type":"Index Scan","Relation Name":"a","Index Name":"a_pk","Total Cost":10.0,"Plan Rows":5,"Actual Total Time":1.0,"Actual Rows":5,"Actual Loops":1},"#,
+        r#"{"Node Type":"Index Only Scan","Relation Name":"b","Index Name":"b_pk","Total Cost":20.0,"Plan Rows":5,"Actual Total Time":2.0,"Actual Rows":5,"Actual Loops":1}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    assert_eq!(view.jump_to_next_nested_loop(), None);
+    assert_eq!(view.jump_to_next_index_scan(), None);
+    assert_eq!(view.jump_to_next_parallel(), None);
+
+    view.ready(PlanDocument::parse(json, true).expect("valid plan"));
+    assert_eq!(view.collapse_all(), 1);
+
+    assert_eq!(view.jump_to_next_index_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert!(view.collapsed.is_empty());
+
+    assert_eq!(view.jump_to_next_index_scan(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 1]);
+    assert_eq!(view.jump_to_next_index_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.jump_to_next_nested_loop(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    view.selected_path = Vec::new();
+    assert_eq!(view.jump_to_next_parallel(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert_eq!(view.jump_to_next_parallel(), Some((1, 2)));
+    assert!(view.selected_path.is_empty());
+
+    // Sequential plan has no parallel or nested loop nodes.
+    let seq_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"t","Total Cost":1.0}}]"#;
+    view.ready(PlanDocument::parse(seq_json, false).expect("valid seq plan"));
+    assert_eq!(view.jump_to_next_nested_loop(), None);
+    assert_eq!(view.jump_to_next_index_scan(), None);
+    assert_eq!(view.jump_to_next_parallel(), None);
+}
