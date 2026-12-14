@@ -43,6 +43,12 @@ pub enum Action {
     PlanJumpHash,
     /// Cycle depth-first to the next node reporting physical, local, or temp buffer reads.
     PlanJumpBufferRead,
+    /// Cycle depth-first to the next CTE, worktable, or subquery scan node in the active query plan.
+    PlanJumpCte,
+    /// Cycle depth-first to the next bitmap scan node in the active query plan.
+    PlanJumpBitmapScan,
+    /// Cycle depth-first to the next aggregate, group, window, or set-op node in the active query plan.
+    PlanJumpAggregate,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -57,8 +63,10 @@ pub enum Action {
     CopyPlanNode,
     /// Copy the sanitized active query plan as a Markdown table via opt-in OSC 52 review.
     CopyPlanMarkdown,
-    /// Copy the sanitized active query plan as a structured JSON report via opt-in OSC 52 review.
+    /// Copy the active query plan as a structured JSON report through the terminal.
     CopyPlanJson,
+    /// Copy the sanitized active query plan as RFC 4180 CSV via opt-in OSC 52 review.
+    CopyPlanCsv,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -615,6 +623,9 @@ impl Action {
             Self::PlanJumpSort,
             Self::PlanJumpHash,
             Self::PlanJumpBufferRead,
+            Self::PlanJumpCte,
+            Self::PlanJumpBitmapScan,
+            Self::PlanJumpAggregate,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -623,6 +634,7 @@ impl Action {
             Self::CopyPlanNode,
             Self::CopyPlanMarkdown,
             Self::CopyPlanJson,
+            Self::CopyPlanCsv,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

@@ -214,3 +214,37 @@ fn jump_sort_hash_and_buffer_read_expand_ancestors_and_cycle() {
     assert_eq!(view.jump_to_next_hash(), None);
     assert_eq!(view.jump_to_next_buffer_read(), None);
 }
+
+#[test]
+fn jump_cte_bitmap_and_aggregate_expand_ancestors_and_cycle() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Aggregate","Total Cost":100.0,"Plan Rows":1,"Plans":["#,
+        r#"{"Node Type":"CTE Scan","CTE Name":"base","Total Cost":80.0,"Plan Rows":10,"Plans":["#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"items","Total Cost":50.0,"Plan Rows":10,"Plans":["#,
+        r#"{"Node Type":"Bitmap Index Scan","Index Name":"items_idx","Total Cost":15.0,"Plan Rows":10}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    assert_eq!(view.jump_to_next_cte(), None);
+    assert_eq!(view.jump_to_next_bitmap_scan(), None);
+    assert_eq!(view.jump_to_next_aggregate(), None);
+
+    view.ready(PlanDocument::parse(json, false).expect("valid plan"));
+    assert_eq!(view.collapse_all(), 2);
+
+    assert_eq!(view.jump_to_next_bitmap_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert_eq!(view.jump_to_next_bitmap_scan(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 0, 0]);
+    assert!(view.collapsed.is_empty());
+    assert_eq!(view.jump_to_next_bitmap_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.jump_to_next_cte(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_aggregate(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

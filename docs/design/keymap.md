@@ -981,13 +981,19 @@ nodes (`Gather`, `Gather Merge`, `Parallel ...`, or positive worker facts),
 `plan-jump-hash` cycles across `Hash` / `Hash Join` / `HashAggregate` / batching
 hash nodes, `plan-jump-buffer-read` cycles across nodes reporting positive
 `Shared Read Blocks`, `Local Read Blocks`, or `Temp Read Blocks`,
+`plan-jump-cte` cycles across `CTE Scan` / `WorkTable Scan` / `Subquery Scan`
+and `CTE Name` / `Subplan Name` nodes, `plan-jump-bitmap-scan` cycles across
+`Bitmap Heap Scan` / `Bitmap Index Scan` / `BitmapAnd` / `BitmapOr` nodes,
+`plan-jump-aggregate` cycles across `Aggregate` / `GroupAggregate` /
+`HashAggregate` / `WindowAgg` / `Unique` / `SetOp` nodes,
 `plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
 `plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
-`copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` stage the
-sanitized plain-text outline, selected node detail block, GitHub-flavored
-Markdown plan table, or structured JSON plan report through the opt-in OSC 52
+`copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` / `copy-plan-csv`
+stage the sanitized plain-text outline, selected node detail block,
+GitHub-flavored Markdown plan table, structured JSON plan report, or RFC 4180
+CSV table through the opt-in OSC 52
 confirmation review (`[clipboard] osc52 = true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
 everywhere else.
@@ -1160,9 +1166,10 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-nested-loop`, `plan-jump-index-scan`, `plan-jump-parallel`,
 `plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
+`plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
-`copy-plan-markdown`, `copy-plan-json`,
+`copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`,
 `show-all-result-columns`, `insert-where-clause`, `insert-row-where-clause`,
 `insert-row-jsonb-literal`, `insert-row-update-sql`, `insert-row-delete-sql`,
 `insert-row-upsert-sql`, `insert-filter-where-clause`, `insert-result-order-by`,

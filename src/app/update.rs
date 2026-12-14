@@ -3310,6 +3310,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpSort => plan_jump_sort(model),
         Action::PlanJumpHash => plan_jump_hash(model),
         Action::PlanJumpBufferRead => plan_jump_buffer_read(model),
+        Action::PlanJumpCte => plan_jump_cte(model),
+        Action::PlanJumpBitmapScan => plan_jump_bitmap_scan(model),
+        Action::PlanJumpAggregate => plan_jump_aggregate(model),
         Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
@@ -3318,6 +3321,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanNode => begin_copy_plan_node(model),
         Action::CopyPlanMarkdown => begin_copy_plan_markdown(model),
         Action::CopyPlanJson => begin_copy_plan_json(model),
+        Action::CopyPlanCsv => begin_copy_plan_csv(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -9519,7 +9523,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::PlanSummary
         | crate::app::model::CopyKind::PlanNode
         | crate::app::model::CopyKind::PlanMarkdown
-        | crate::app::model::CopyKind::PlanJson => {
+        | crate::app::model::CopyKind::PlanJson
+        | crate::app::model::CopyKind::PlanCsv => {
             unreachable!("handled before row serializer")
         }
     };
@@ -11201,6 +11206,66 @@ fn plan_jump_buffer_read(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+fn plan_jump_cte(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to CTE nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_cte() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "CTE".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("CTE {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No CTE or subplan nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_bitmap_scan(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to bitmap scan nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_bitmap_scan() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "Bitmap Scan".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Bitmap scan {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No bitmap scan nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_aggregate(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to aggregate nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_aggregate() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "Aggregate".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Aggregate {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No aggregate or window nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
 fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
     if model.plan.document().is_none() {
         model.buffer_notice =
@@ -11422,6 +11487,32 @@ fn begin_copy_plan_json(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn begin_copy_plan_csv(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let analyzed = usize::from(doc.analyzed);
+    let Ok(csv) = doc.render_csv() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanCsv,
+        csv,
+        node_count,
+        analyzed,
+    )
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -11499,6 +11590,18 @@ fn copy_payload_for_candidate(
             }
             doc.render_json().ok()?
         }
+        crate::app::model::CopyKind::PlanCsv => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_csv().ok()?
+        }
         other => {
             if model.focus != Focus::Results
                 || model.phase.is_busy()
@@ -11569,7 +11672,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::PlanSummary
                 | crate::app::model::CopyKind::PlanNode
                 | crate::app::model::CopyKind::PlanMarkdown
-                | crate::app::model::CopyKind::PlanJson => return None,
+                | crate::app::model::CopyKind::PlanJson
+                | crate::app::model::CopyKind::PlanCsv => return None,
             }
         }
     };
@@ -14243,6 +14347,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Jump to the next query plan node with physical, local, or temp buffer reads",
         ),
         (
+            Action::PlanJumpCte,
+            "Jump to the next CTE or subplan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpBitmapScan,
+            "Jump to the next bitmap scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpAggregate,
+            "Jump to the next aggregate or window node in the active query plan",
+        ),
+        (
             Action::PlanJumpDiskSpill,
             "Jump to the next disk-spilling sort, hash, or temp-block node in the active query plan",
         ),
@@ -14273,6 +14389,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyPlanJson,
             "Copy the active query plan as a structured JSON report through the terminal",
+        ),
+        (
+            Action::CopyPlanCsv,
+            "Copy the active query plan as RFC 4180 CSV (requires OSC 52 opt-in)",
         ),
         (
             Action::ToggleColumnStats,

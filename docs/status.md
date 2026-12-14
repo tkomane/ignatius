@@ -4,6 +4,48 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan CTE, Bitmap & Aggregate Jumps + CSV Copy (`115`, M69) - 14 December 2026
+
+Implemented `115-plan-cte-bitmap-aggregate-jumps-and-csv-copy` (`M69`) on
+`feat/m69-plan-cte-bitmap-aggregate-jumps-and-csv-copy`:
+
+- Retained `"Exact Heap Blocks"` and `"Lossy Heap Blocks"` in `DISPLAY_FACTS`,
+  added `PlanNode::{is_cte_node, is_bitmap_scan, is_aggregate_node}` and
+  `PlanDocument::{cte_node_paths, bitmap_scan_paths, aggregate_node_paths,
+  render_csv}`, updated `render_markdown` and `render_json` counts, and added
+  `PlanView::jump_to_next_{cte,bitmap_scan,aggregate}` in `src/query/plan.rs`
+  and `src/app/plan.rs` (+ `src/query/plan/tests.rs` and
+  `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpCte, PlanJumpBitmapScan, PlanJumpAggregate,
+  CopyPlanCsv}` (`plan-jump-cte`, `plan-jump-bitmap-scan`,
+  `plan-jump-aggregate`, `copy-plan-csv`) and `CopyKind::PlanCsv` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`, and
+  `src/app/update/tests.rs`) with opt-in OSC 52 confirmation review and stale
+  generation/node-count checks.
+- Added live PostgreSQL integration test
+  `plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `CTE Scan`,
+  `Bitmap Heap Scan` / `Bitmap Index Scan`, and `Aggregate` detection, jumps,
+  and CSV output against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (13), `app::plan::tests` (9), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_cleanly` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,145 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Live Session Materialize, Memoize, Incremental Sort & Join Collapse Controls (`114`, M68) - 14 December 2026
 
 Implemented `114-live-session-material-memoize-incremental-sort-and-join-collapse-controls` (`M68`) on

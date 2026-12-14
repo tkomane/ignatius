@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan CTE/subplan, bitmap scan, and aggregate/window node jumps
+  plus opt-in OSC 52 RFC 4180 CSV plan export (`plan-jump-cte`,
+  `plan-jump-bitmap-scan`, `plan-jump-aggregate`, `copy-plan-csv`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Exact Heap Blocks` and `Lossy Heap Blocks`,
+  cycling depth-first with collapsed ancestor expansion, and escaping CSV
+  formulas/quotes safely through confirmation review (`115`).
 - New: Live PostgreSQL session materialization, memoize, incremental sort, and
   join collapse limit controls (`set-enable-material`, `set-enable-memoize`,
   `set-enable-incremental-sort`, `set-join-collapse-limit`) extending

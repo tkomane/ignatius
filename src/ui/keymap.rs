@@ -315,6 +315,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-sort", Action::PlanJumpSort),
     ("plan-jump-hash", Action::PlanJumpHash),
     ("plan-jump-buffer-read", Action::PlanJumpBufferRead),
+    ("plan-jump-cte", Action::PlanJumpCte),
+    ("plan-jump-bitmap-scan", Action::PlanJumpBitmapScan),
+    ("plan-jump-aggregate", Action::PlanJumpAggregate),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -323,6 +326,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-plan-node", Action::CopyPlanNode),
     ("copy-plan-markdown", Action::CopyPlanMarkdown),
     ("copy-plan-json", Action::CopyPlanJson),
+    ("copy-plan-csv", Action::CopyPlanCsv),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1421,6 +1425,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpBufferRead) {
         return "Jump to the next query plan node with physical, local, or temp buffer reads";
     }
+    if matches!(action, Action::PlanJumpCte) {
+        return "Jump to the next CTE or subplan node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpBitmapScan) {
+        return "Jump to the next bitmap scan node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpAggregate) {
+        return "Jump to the next aggregate or window node in the active query plan";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -1444,6 +1457,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanJson) {
         return "Copy the active query plan as a structured JSON report through the terminal";
+    }
+    if matches!(action, Action::CopyPlanCsv) {
+        return "Copy the active query plan as RFC 4180 CSV (requires OSC 52 opt-in)";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -1915,6 +1931,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpSort => "Next sort",
         Action::PlanJumpHash => "Next hash",
         Action::PlanJumpBufferRead => "Next buffer read",
+        Action::PlanJumpCte => "Next CTE",
+        Action::PlanJumpBitmapScan => "Next bitmap",
+        Action::PlanJumpAggregate => "Next agg",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
@@ -1923,6 +1942,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyPlanNode => "Copy plan node",
         Action::CopyPlanMarkdown => "Copy plan MD",
         Action::CopyPlanJson => "Copy plan JSON",
+        Action::CopyPlanCsv => "Copy plan CSV",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

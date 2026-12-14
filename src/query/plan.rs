@@ -27,6 +27,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Alias",
     "Buffers",
     "CTE Name",
+    "Exact Heap Blocks",
     "Filter",
     "Function Call",
     "Function Name",
@@ -37,6 +38,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Index Cond",
     "Join Filter",
     "Local Read Blocks",
+    "Lossy Heap Blocks",
     "Merge Cond",
     "Output",
     "Parallel Aware",
@@ -265,6 +267,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::has_buffer_reads)
     }
 
+    /// Depth-first paths of every retained CTE, worktable, or subquery scan node.
+    #[must_use]
+    pub fn cte_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_cte_node)
+    }
+
+    /// Depth-first paths of every retained bitmap scan or bitmap set-op node.
+    #[must_use]
+    pub fn bitmap_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_bitmap_scan)
+    }
+
+    /// Depth-first paths of every retained aggregate, group, window, unique, or set-op node.
+    #[must_use]
+    pub fn aggregate_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_aggregate_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -435,6 +455,9 @@ impl PlanDocument {
             ("sorts", self.sort_node_paths().len()),
             ("hashes", self.hash_node_paths().len()),
             ("buffer_reads", self.buffer_read_paths().len()),
+            ("ctes", self.cte_node_paths().len()),
+            ("bitmap_scans", self.bitmap_scan_paths().len()),
+            ("aggregates", self.aggregate_node_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -479,6 +502,9 @@ impl PlanDocument {
                 "sorts": self.sort_node_paths().len(),
                 "hashes": self.hash_node_paths().len(),
                 "buffer_reads": self.buffer_read_paths().len(),
+                "ctes": self.cte_node_paths().len(),
+                "bitmap_scans": self.bitmap_scan_paths().len(),
+                "aggregates": self.aggregate_node_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -492,6 +518,134 @@ impl PlanDocument {
         }
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) RFC 4180 CSV
+    /// table of all retained nodes in depth-first preorder.
+    pub fn render_csv(&self) -> Result<String, &'static str> {
+        let mut out = String::from(
+            "index,depth,node_type,relation,index_name,total_cost,self_cost,plan_rows,actual_rows,actual_loops,actual_total_time_ms,self_time_ms,share_pct,flags",
+        );
+        let mut row_num = 0usize;
+        append_node_csv(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        Ok(out)
+    }
+}
+
+fn escape_csv_cell(raw: &str) -> String {
+    let cleaned = crate::query::value::sanitize_for_display(raw).replace(['\r', '\n'], " ");
+    let needs_quotes = cleaned.contains(',')
+        || cleaned.contains('"')
+        || cleaned.starts_with(char::is_whitespace)
+        || cleaned.ends_with(char::is_whitespace);
+    if needs_quotes {
+        format!("\"{}\"", cleaned.replace('"', "\"\""))
+    } else {
+        cleaned
+    }
+}
+
+fn append_node_csv(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *row_num += 1;
+    let node_type = escape_csv_cell(&node.node_type);
+    let relation = node
+        .relation
+        .as_deref()
+        .map(escape_csv_cell)
+        .unwrap_or_default();
+    let index_name = node
+        .index
+        .as_deref()
+        .map(escape_csv_cell)
+        .unwrap_or_default();
+    let total_cost = node
+        .total_cost
+        .filter(|c| c.is_finite())
+        .map_or_else(String::new, |c| format!("{c:.2}"));
+    let self_cost = node
+        .exclusive_cost()
+        .map_or_else(String::new, |c| format!("{c:.2}"));
+    let plan_rows = node
+        .plan_rows
+        .filter(|r| r.is_finite())
+        .map_or_else(String::new, |r| format!("{r:.0}"));
+    let actual_rows = node
+        .actual_rows
+        .filter(|r| r.is_finite())
+        .map_or_else(String::new, |r| format!("{r:.0}"));
+    let actual_loops = node
+        .actual_loops
+        .filter(|l| l.is_finite())
+        .map_or_else(String::new, |l| format!("{l:.0}"));
+    let actual_total_time_ms = node
+        .actual_total_time
+        .filter(|t| t.is_finite())
+        .map_or_else(String::new, |t| format!("{t:.3}"));
+    let self_time_ms = node
+        .exclusive_time_ms()
+        .map_or_else(String::new, |ms| format!("{ms:.3}"));
+    let share_pct = node
+        .share_of_root(&doc.root, doc.analyzed)
+        .map_or_else(String::new, |s| format!("{:.1}", s * 100.0));
+
+    let mut flags = Vec::new();
+    if doc.is_attention_path(path) {
+        flags.push("hotspot");
+    }
+    if node.estimate_mismatch() {
+        flags.push("mismatch");
+    }
+    if node.is_seq_scan() {
+        flags.push("seq-scan");
+    }
+    if node.is_index_scan() {
+        flags.push("index-scan");
+    }
+    if node.is_bitmap_scan() {
+        flags.push("bitmap-scan");
+    }
+    if node.is_nested_loop() {
+        flags.push("nested-loop");
+    }
+    if node.is_parallel_node() {
+        flags.push("parallel");
+    }
+    if node.is_cte_node() {
+        flags.push("cte");
+    }
+    if node.is_aggregate_node() {
+        flags.push("aggregate");
+    }
+    if node.has_disk_spill() {
+        flags.push("disk-spill");
+    }
+    if node.has_filter_discards() {
+        flags.push("filter-discard");
+    }
+    if node.has_buffer_reads() {
+        flags.push("buffer-read");
+    }
+    let flags_cell = escape_csv_cell(&flags.join(";"));
+
+    out.push_str(&format!(
+        "\n{},{},{node_type},{relation},{index_name},{total_cost},{self_cost},{plan_rows},{actual_rows},{actual_loops},{actual_total_time_ms},{self_time_ms},{share_pct},{flags_cell}",
+        *row_num,
+        path.len(),
+    ));
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan CSV exceeds the 1 MiB limit");
+    }
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        append_node_csv(doc, child, path, row_num, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn append_node_json(
@@ -890,6 +1044,43 @@ impl PlanNode {
                 .parse::<f64>()
                 .is_ok_and(|blocks| blocks.is_finite() && blocks > 0.0)
         })
+    }
+
+    /// Whether this node scans a CTE, recursive worktable, subquery, or subplan.
+    #[must_use]
+    pub fn is_cte_node(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "cte scan" | "worktable scan" | "subquery scan"
+        ) || self
+            .facts
+            .iter()
+            .any(|fact| matches!(fact.label.as_str(), "CTE Name" | "Subplan Name"))
+    }
+
+    /// Whether this node is a PostgreSQL bitmap scan or bitmap combination node.
+    #[must_use]
+    pub fn is_bitmap_scan(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "bitmap heap scan" | "bitmap index scan" | "bitmapand" | "bitmapor"
+        )
+    }
+
+    /// Whether this node performs aggregation, grouping, windowing, deduplication, or set ops.
+    #[must_use]
+    pub fn is_aggregate_node(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "aggregate"
+                | "groupaggregate"
+                | "hashaggregate"
+                | "mixedaggregate"
+                | "group"
+                | "windowagg"
+                | "unique"
+                | "setop"
+        )
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.
