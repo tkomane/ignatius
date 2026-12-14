@@ -5627,8 +5627,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_parallel_workers = Some("0".to_owned());
     model.session_random_page_cost = Some("1.1".to_owned());
     model.session_seq_page_cost = Some("0.5".to_owned());
+    model.session_enable_material = Some("off".to_owned());
+    model.session_enable_memoize = Some("off".to_owned());
+    model.session_enable_incremental_sort = Some("off".to_owned());
+    model.session_join_collapse_limit = Some("1".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 50);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 56);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5659,6 +5663,11 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "1.1",
         "Seq page cost",
         "0.5",
+        "Materialize",
+        "Memoize",
+        "Incremental sort",
+        "Join collapse",
+        "1",
         "off",
         "0",
         "Transaction",

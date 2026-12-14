@@ -272,7 +272,14 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-enable-hashjoin", Action::SetEnableHashjoin),
     ("set-enable-nestloop", Action::SetEnableNestloop),
     ("set-enable-mergejoin", Action::SetEnableMergejoin),
+    ("set-enable-material", Action::SetEnableMaterial),
+    ("set-enable-memoize", Action::SetEnableMemoize),
+    (
+        "set-enable-incremental-sort",
+        Action::SetEnableIncrementalSort,
+    ),
     ("set-parallel-workers", Action::SetParallelWorkers),
+    ("set-join-collapse-limit", Action::SetJoinCollapseLimit),
     ("set-seq-page-cost", Action::SetSeqPageCost),
     ("set-random-page-cost", Action::SetRandomPageCost),
     ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
@@ -1609,8 +1616,20 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetEnableMergejoin) {
         return "Toggle or reset PostgreSQL session enable_mergejoin live";
     }
+    if matches!(action, Action::SetEnableMaterial) {
+        return "Toggle PostgreSQL session enable_material";
+    }
+    if matches!(action, Action::SetEnableMemoize) {
+        return "Toggle PostgreSQL session enable_memoize";
+    }
+    if matches!(action, Action::SetEnableIncrementalSort) {
+        return "Toggle PostgreSQL session enable_incremental_sort";
+    }
     if matches!(action, Action::SetParallelWorkers) {
         return "Set PostgreSQL session max_parallel_workers_per_gather live";
+    }
+    if matches!(action, Action::SetJoinCollapseLimit) {
+        return "Set PostgreSQL session join_collapse_limit";
     }
     if matches!(action, Action::SetSeqPageCost) {
         return "Set or reset PostgreSQL session seq_page_cost live";
@@ -2076,7 +2095,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetEnableHashjoin => "Hash join",
         Action::SetEnableNestloop => "Nested loop",
         Action::SetEnableMergejoin => "Merge join",
+        Action::SetEnableMaterial => "Materialize",
+        Action::SetEnableMemoize => "Memoize",
+        Action::SetEnableIncrementalSort => "Incr sort",
         Action::SetParallelWorkers => "Parallel workers",
+        Action::SetJoinCollapseLimit => "Join collapse",
         Action::SetSeqPageCost => "Seq page cost",
         Action::SetRandomPageCost => "Random page cost",
         Action::SetMaintenanceWorkMem => "Maint work_mem",

@@ -92,6 +92,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_enable_sort = None;
     model.session_enable_hashagg = None;
     model.session_seq_page_cost = None;
+    model.session_enable_material = None;
+    model.session_enable_memoize = None;
+    model.session_enable_incremental_sort = None;
+    model.session_join_collapse_limit = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1923,8 +1927,20 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         crate::connection::SessionPlannerGuc::EnableMergejoin => {
                             model.session_enable_mergejoin = Some(confirmed);
                         }
+                        crate::connection::SessionPlannerGuc::EnableMaterial => {
+                            model.session_enable_material = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableMemoize => {
+                            model.session_enable_memoize = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableIncrementalSort => {
+                            model.session_enable_incremental_sort = Some(confirmed);
+                        }
                         crate::connection::SessionPlannerGuc::ParallelWorkers => {
                             model.session_parallel_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JoinCollapseLimit => {
+                            model.session_join_collapse_limit = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::SeqPageCost => {
                             model.session_seq_page_cost = Some(confirmed);
@@ -3660,9 +3676,23 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetEnableMergejoin => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMergejoin)
         }
+        Action::SetEnableMaterial => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMaterial)
+        }
+        Action::SetEnableMemoize => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMemoize)
+        }
+        Action::SetEnableIncrementalSort => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableIncrementalSort,
+        ),
         Action::SetParallelWorkers => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
         }
+        Action::SetJoinCollapseLimit => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JoinCollapseLimit,
+        ),
         Action::SetSeqPageCost => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::SeqPageCost)
         }
@@ -13894,6 +13924,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_enable_sort = None;
     model.session_enable_hashagg = None;
     model.session_seq_page_cost = None;
+    model.session_enable_material = None;
+    model.session_enable_memoize = None;
+    model.session_enable_incremental_sort = None;
+    model.session_join_collapse_limit = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -14458,8 +14492,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle or reset PostgreSQL session enable_mergejoin live",
         ),
         (
+            Action::SetEnableMaterial,
+            "Toggle PostgreSQL session enable_material",
+        ),
+        (
+            Action::SetEnableMemoize,
+            "Toggle PostgreSQL session enable_memoize",
+        ),
+        (
+            Action::SetEnableIncrementalSort,
+            "Toggle PostgreSQL session enable_incremental_sort",
+        ),
+        (
             Action::SetParallelWorkers,
             "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
+        ),
+        (
+            Action::SetJoinCollapseLimit,
+            "Set PostgreSQL session join_collapse_limit",
         ),
         (
             Action::SetSeqPageCost,
@@ -15846,8 +15896,20 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::EnableMergejoin => {
             model.session_enable_mergejoin.as_deref()
         }
+        crate::connection::SessionPlannerGuc::EnableMaterial => {
+            model.session_enable_material.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableMemoize => {
+            model.session_enable_memoize.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableIncrementalSort => {
+            model.session_enable_incremental_sort.as_deref()
+        }
         crate::connection::SessionPlannerGuc::ParallelWorkers => {
             model.session_parallel_workers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JoinCollapseLimit => {
+            model.session_join_collapse_limit.as_deref()
         }
         crate::connection::SessionPlannerGuc::SeqPageCost => model.session_seq_page_cost.as_deref(),
         crate::connection::SessionPlannerGuc::RandomPageCost => {

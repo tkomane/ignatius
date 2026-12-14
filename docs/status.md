@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session Materialize, Memoize, Incremental Sort & Join Collapse Controls (`114`, M68) - 14 December 2026
+
+Implemented `114-live-session-material-memoize-incremental-sort-and-join-collapse-controls` (`M68`) on
+`feat/m68-live-session-material-memoize-incremental-sort-and-join-collapse-controls`:
+
+- Added `MIN_JOIN_COLLAPSE_LIMIT` (`1`) / `MAX_JOIN_COLLAPSE_LIMIT` (`1000`),
+  extracted shared `parse_pg_uint_guc_input`, refactored
+  `parse_parallel_workers_input`, implemented `parse_join_collapse_limit_input`,
+  and extended `SessionPlannerGuc` with `EnableMaterial`, `EnableMemoize`,
+  `EnableIncrementalSort`, and `JoinCollapseLimit` in `src/connection/target.rs`
+  and `src/connection/mod.rs` (+ `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableMaterial, SetEnableMemoize, SetEnableIncrementalSort,
+  SetJoinCollapseLimit}` (`set-enable-material`, `set-enable-memoize`,
+  `set-enable-incremental-sort`, `set-join-collapse-limit`), `Model` fields
+  (`session_enable_material`, `session_enable_memoize`,
+  `session_enable_incremental_sort`, `session_join_collapse_limit`), prompt
+  hints, and **Connection details** rows (`overlay_box` height `54`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `pg_catalog.set_config` /
+  `RESET` + `SHOW` read-back and `DiagnosticKind::Usage` bounds rejection
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (40), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `session_material_memoize_incremental_sort_and_join_collapse_controls_work_cleanly`
+  (1), `documentation_matches_the_build` (26), `workflow_contract` (24), and
+  live PostgreSQL 18.7
+  `session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,141 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Statement EXISTS, Temp View, Materialized CTE & FOR UPDATE Toggle (`113`, M67) - 14 December 2026
 
 Implemented `113-statement-exists-temp-view-materialized-cte-and-for-update` (`M67`) on

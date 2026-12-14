@@ -8,6 +8,15 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session materialization, memoize, incremental sort, and
+  join collapse limit controls (`set-enable-material`, `set-enable-memoize`,
+  `set-enable-incremental-sort`, `set-join-collapse-limit`) extending
+  `SessionPlannerGuc` with shared bounded integer parsing (`1..=1000` via
+  `parse_pg_uint_guc_input` / `parse_join_collapse_limit_input`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Materialize`, `Memoize`,
+  `Incremental sort`, and `Join collapse` rows inside **Connection details**
+  (`114`).
 - New: Statement-level `EXISTS` wrap, temporary view wrap, materialized CTE
   wrap, and `FOR UPDATE SKIP LOCKED` toggle (`wrap-statement-in-exists`,
   `wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
