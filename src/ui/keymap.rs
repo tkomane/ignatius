@@ -249,6 +249,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ),
     ("object-column-distinct", Action::ObjectColumnDistinct),
     ("object-table-size", Action::ObjectTableSize),
+    ("object-table-stats", Action::ObjectTableStats),
+    ("object-index-usage", Action::ObjectIndexUsage),
+    ("object-column-null-check", Action::ObjectColumnNullCheck),
+    ("object-analyze-template", Action::ObjectAnalyzeTemplate),
     ("object-count-rows", Action::ObjectCountRows),
     ("object-insert-template", Action::ObjectInsertTemplate),
     ("object-update-template", Action::ObjectUpdateTemplate),
@@ -1476,6 +1480,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectTableSize) {
         return "Draft table/relation storage size SQL for selected object";
     }
+    if matches!(action, Action::ObjectTableStats) {
+        return "Draft pg_stat_user_tables health query for selected relation";
+    }
+    if matches!(action, Action::ObjectIndexUsage) {
+        return "Draft pg_stat_user_indexes usage query for selected relation";
+    }
+    if matches!(action, Action::ObjectColumnNullCheck) {
+        return "Draft NULL coverage check query for selected column";
+    }
+    if matches!(action, Action::ObjectAnalyzeTemplate) {
+        return "Draft ANALYZE VERBOSE statement for selected relation";
+    }
     if matches!(action, Action::ObjectCountRows) {
         return "Insert SELECT count(*) for selected object";
     }
@@ -1707,6 +1723,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectColumnDistribution => "Value counts",
         Action::ObjectColumnDistinct => "Distinct vals",
         Action::ObjectTableSize => "Relation size",
+        Action::ObjectTableStats => "Table stats",
+        Action::ObjectIndexUsage => "Index usage",
+        Action::ObjectColumnNullCheck => "NULL check",
+        Action::ObjectAnalyzeTemplate => "Analyze SQL",
         Action::ObjectCountRows => "Count rows SQL",
         Action::ObjectInsertTemplate => "Insert template",
         Action::ObjectUpdateTemplate => "Update template",

@@ -6699,3 +6699,50 @@ fn interactive_session_jit_and_planner_controls_work_against_live_postgresql() {
         .is_err()
     );
 }
+
+#[test]
+fn object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "object_diag_m49";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, note text); \
+             INSERT INTO {table} VALUES (1, 'alpha'), (2, NULL);"
+        ),
+        100,
+        JobId(9801),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let analyze_sql = ignatius::query::object_sql::build_analyze_template_sql("public", table)
+        .expect("analyze sql");
+    let size_sql = ignatius::query::object_sql::build_relation_size_sql("public", table)
+        .expect("relation size sql");
+    let stats_sql =
+        ignatius::query::object_sql::build_table_stats_sql("public", table).expect("table stats");
+    let idx_sql =
+        ignatius::query::object_sql::build_index_usage_sql("public", table).expect("index usage");
+    let null_sql =
+        ignatius::query::object_sql::build_column_null_check_sql("public", table, "note")
+            .expect("column null check");
+
+    for (job, sql) in [
+        (9802, analyze_sql),
+        (9803, size_sql),
+        (9804, stats_sql),
+        (9805, idx_sql),
+        (9806, null_sql),
+    ] {
+        let exec = fx.block_on(fx.session.execute(&sql, 100, JobId(job)));
+        assert_eq!(exec.status, ExecutionStatus::Succeeded, "{sql}: {exec:?}");
+    }
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table};"),
+        10,
+        JobId(9807),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}

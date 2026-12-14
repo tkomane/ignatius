@@ -1186,18 +1186,27 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     model.tree.roots = vec![table.clone()];
     model.tree.selected = 0;
 
-    // Unexpanded table allows TableSize, not column-dependent actions.
-    assert!(action_is_available(&model, &Action::ObjectTableSize));
+    // Unexpanded table allows TableSize/TableStats/IndexUsage/AnalyzeTemplate, not column-dependent actions.
+    for action in [
+        Action::ObjectTableSize,
+        Action::ObjectTableStats,
+        Action::ObjectIndexUsage,
+        Action::ObjectAnalyzeTemplate,
+    ] {
+        assert!(action_is_available(&model, &action), "{action:?}");
+        assert_eq!(palette_group(&action), "Objects");
+    }
     assert!(!action_is_available(&model, &Action::ObjectSelectLatest));
     assert!(!action_is_available(
         &model,
         &Action::ObjectColumnDistribution
     ));
     assert!(!action_is_available(&model, &Action::ObjectColumnDistinct));
+    assert!(!action_is_available(&model, &Action::ObjectColumnNullCheck));
     assert_eq!(palette_group(&Action::ObjectSelectLatest), "Objects");
-    assert_eq!(palette_group(&Action::ObjectTableSize), "Objects");
+    assert_eq!(palette_group(&Action::ObjectColumnNullCheck), "Objects");
 
-    // Expanded table with column node selected enables all four.
+    // Expanded table with column node selected enables all eight.
     table.expanded = true;
     table.loaded = true;
     table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
@@ -1215,6 +1224,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectColumnDistribution
     ));
+    assert!(!action_is_available(&model, &Action::ObjectColumnNullCheck));
 
     model.tree.selected = 1;
     assert!(action_is_available(
@@ -1222,8 +1232,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &Action::ObjectColumnDistribution
     ));
     assert!(action_is_available(&model, &Action::ObjectColumnDistinct));
+    assert!(action_is_available(&model, &Action::ObjectColumnNullCheck));
 
-    // Views support SelectLatest/Column* when expanded, never TableSize.
+    // Views support SelectLatest/Column* when expanded, never sized-relation actions.
     let view = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::View,
         schema: "public".to_owned(),
@@ -1233,7 +1244,14 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     }));
     model.tree.roots = vec![view];
     model.tree.selected = 0;
-    assert!(!action_is_available(&model, &Action::ObjectTableSize));
+    for action in [
+        Action::ObjectTableSize,
+        Action::ObjectTableStats,
+        Action::ObjectIndexUsage,
+        Action::ObjectAnalyzeTemplate,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+    }
 }
 
 #[test]

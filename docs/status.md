@@ -4,6 +4,40 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree health stats, index usage, NULL check, and ANALYZE SQL (`095`, M49) - 13 December 2026
+
+Implemented `095-object-stats-index-usage-null-check-and-analyze` (`M49`) on
+`feat/m49-object-stats-index-usage-null-check-and-analyze`:
+
+- Added `escape_sql_string`, `build_table_stats_sql`,
+  `build_index_usage_sql`, `build_column_null_check_sql`, and
+  `build_analyze_template_sql` in `src/query/object_sql.rs` (+ sidecar
+  `src/query/object_sql/tests.rs`), enforcing `MAX_OBJECT_SQL_BYTES = 1 MiB`
+  and safe single-quote / double-quote escaping.
+- Added live PostgreSQL integration test
+  `object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql` in
+  `tests/postgres_integration.rs` verifying `ANALYZE VERBOSE`, `pg_size_pretty`,
+  `pg_stat_user_tables`, `pg_stat_user_indexes`, and column `null_pct` SQL
+  execute cleanly end to end.
+- Wired `Action::{ObjectTableStats, ObjectIndexUsage, ObjectColumnNullCheck,
+  ObjectAnalyzeTemplate}` (`object-table-stats`, `object-index-usage`,
+  `object-column-null-check`, `object-analyze-template`) across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, with discovery and single-undo reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::object_sql::tests`
+  (18), `app::discovery::tests` (35),
+  `object_stats_index_usage_null_check_and_analyze_draft_sql_offline` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,077 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS `object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
 ## Query Plan Explorer navigation and summary copy (`094`, M48) - 13 December 2026
 
 Implemented `094-query-plan-navigation-and-summary-copy` (`M48`) on

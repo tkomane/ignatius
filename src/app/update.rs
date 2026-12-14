@@ -3138,6 +3138,14 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDistinct)
         }
         Action::ObjectTableSize => insert_object_quick_sql(model, ObjectQuickSqlKind::TableSize),
+        Action::ObjectTableStats => insert_object_quick_sql(model, ObjectQuickSqlKind::TableStats),
+        Action::ObjectIndexUsage => insert_object_quick_sql(model, ObjectQuickSqlKind::IndexUsage),
+        Action::ObjectColumnNullCheck => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnNullCheck)
+        }
+        Action::ObjectAnalyzeTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::AnalyzeTemplate)
+        }
         Action::ObjectCountRows => insert_object_quick_sql(model, ObjectQuickSqlKind::CountRows),
         Action::ObjectInsertTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::InsertTemplate)
@@ -9533,6 +9541,10 @@ enum ObjectQuickSqlKind {
     ColumnDistribution,
     ColumnDistinct,
     TableSize,
+    TableStats,
+    IndexUsage,
+    ColumnNullCheck,
+    AnalyzeTemplate,
     CountRows,
     InsertTemplate,
     UpdateTemplate,
@@ -9549,6 +9561,10 @@ impl ObjectQuickSqlKind {
             Self::ColumnDistribution => "column value distribution",
             Self::ColumnDistinct => "distinct column values",
             Self::TableSize => "relation size query",
+            Self::TableStats => "table statistics query",
+            Self::IndexUsage => "index usage query",
+            Self::ColumnNullCheck => "column NULL check",
+            Self::AnalyzeTemplate => "ANALYZE VERBOSE template",
             Self::CountRows => "SELECT count(*)",
             Self::InsertTemplate => "INSERT template",
             Self::UpdateTemplate => "UPDATE template",
@@ -9563,12 +9579,13 @@ impl ObjectQuickSqlKind {
 /// one undoable edit without executing any SQL against PostgreSQL.
 fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<Effect> {
     use crate::query::object_sql::{
-        DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_column_distinct_sql,
-        build_column_distribution_sql, build_column_list_sql, build_count_sql,
-        build_delete_template_sql, build_insert_template_sql, build_qualified_name_sql,
+        DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
+        build_column_distinct_sql, build_column_distribution_sql, build_column_list_sql,
+        build_column_null_check_sql, build_count_sql, build_delete_template_sql,
+        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
         build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
-        build_update_template_sql, is_insertable_relation, is_queryable_relation,
-        is_sized_relation,
+        build_table_stats_sql, build_update_template_sql, is_insertable_relation,
+        is_queryable_relation, is_sized_relation,
     };
 
     let label = kind.label();
@@ -9664,6 +9681,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else {
                 build_relation_size_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_stats_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::IndexUsage => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_index_usage_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnNullCheck => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_null_check_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::AnalyzeTemplate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_analyze_template_sql(&object.schema, &object.name)
             }
         }
         ObjectQuickSqlKind::CountRows => {
@@ -12812,6 +12867,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectTableSize,
             "Draft table/relation storage size SQL for selected object",
+        ),
+        (
+            Action::ObjectTableStats,
+            "Draft pg_stat_user_tables health query for selected relation",
+        ),
+        (
+            Action::ObjectIndexUsage,
+            "Draft pg_stat_user_indexes usage query for selected relation",
+        ),
+        (
+            Action::ObjectColumnNullCheck,
+            "Draft NULL coverage check query for selected column",
+        ),
+        (
+            Action::ObjectAnalyzeTemplate,
+            "Draft ANALYZE VERBOSE statement for selected relation",
         ),
         (
             Action::ObjectCountRows,

@@ -452,3 +452,36 @@ fn select_latest_column_distribution_distinct_and_relation_size_quote_safely() {
         Err(ObjectSqlError::EmbeddedNul { what: "object" })
     );
 }
+
+#[test]
+fn table_stats_index_usage_null_check_and_analyze_escape_cleanly() {
+    let stats = build_table_stats_sql("o'brian", "o'connor\"v1").unwrap();
+    assert!(stats.contains("FROM pg_stat_user_tables"));
+    assert!(stats.contains("schemaname = 'o''brian'"));
+    assert!(stats.contains("relname = 'o''connor\"v1'"));
+
+    let idx = build_index_usage_sql("public", "o'connor").unwrap();
+    assert!(idx.contains("FROM pg_stat_user_indexes"));
+    assert!(idx.contains("relname = 'o''connor'"));
+    assert!(idx.contains("pg_size_pretty(pg_relation_size(indexrelid))"));
+
+    let nulls = build_column_null_check_sql("public", "orders", "note\"col").unwrap();
+    assert!(nulls.contains("count(\"note\"\"col\") AS non_null_rows"));
+    assert!(nulls.contains("FROM \"public\".\"orders\";"));
+
+    let analyze = build_analyze_template_sql("Analytics", "o'connor\"v1").unwrap();
+    assert_eq!(analyze, "ANALYZE VERBOSE \"Analytics\".\"o'connor\"\"v1\";");
+
+    assert_eq!(
+        build_column_null_check_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_table_stats_sql("public", "bad\0name"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_analyze_template_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+}

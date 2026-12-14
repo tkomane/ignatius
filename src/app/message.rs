@@ -367,6 +367,14 @@ pub enum Action {
     ObjectColumnDistinct,
     /// Insert a `pg_size_pretty(...)` relation storage-size query for the selected table or materialized view.
     ObjectTableSize,
+    /// Draft a `pg_stat_user_tables` health query for the selected table or materialized view.
+    ObjectTableStats,
+    /// Draft a `pg_stat_user_indexes` scan/size query for the selected table or materialized view.
+    ObjectIndexUsage,
+    /// Draft a NULL coverage query for the selected Object Tree column.
+    ObjectColumnNullCheck,
+    /// Draft an `ANALYZE VERBOSE` statement for the selected table or materialized view.
+    ObjectAnalyzeTemplate,
     /// Insert a `SELECT count(*)` query for the selected Object Tree relation.
     ObjectCountRows,
     /// Insert an `INSERT INTO ... VALUES (:...)` template for the selected Object Tree table.
@@ -620,6 +628,10 @@ impl Action {
             Self::ObjectColumnDistribution,
             Self::ObjectColumnDistinct,
             Self::ObjectTableSize,
+            Self::ObjectTableStats,
+            Self::ObjectIndexUsage,
+            Self::ObjectColumnNullCheck,
+            Self::ObjectAnalyzeTemplate,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,
             Self::ObjectUpdateTemplate,

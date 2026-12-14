@@ -22298,3 +22298,91 @@ fn query_plan_navigation_and_summary_copy_work_locally() {
     }
     assert_eq!(model.editor.revision(), rev);
 }
+
+#[test]
+fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Analytics".to_owned(),
+        name: "o'connor".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "note".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+
+    // 1. ObjectTableStats, ObjectIndexUsage, and ObjectAnalyzeTemplate draft as 1 undo step.
+    for (action, needle) in [
+        (Action::ObjectTableStats, "FROM pg_stat_user_tables"),
+        (Action::ObjectIndexUsage, "FROM pg_stat_user_indexes"),
+        (
+            Action::ObjectAnalyzeTemplate,
+            "ANALYZE VERBOSE \"Analytics\".\"o'connor\";",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        model.tree.selected = 0;
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(needle),
+            "{}",
+            model.editor.text()
+        );
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // 2. Column node selected: ObjectColumnNullCheck drafts count(*)/null_pct query cleanly.
+    model.focus = Focus::Objects;
+    model.tree.selected = 1; // "note"
+    assert!(update(&mut model, Message::Action(Action::ObjectColumnNullCheck)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("count(\"note\") AS non_null_rows")
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. Plain view refuses sized-relation SQL builders cleanly without mutating editor.
+    model.tree.roots = vec![Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }))];
+    for action in [
+        Action::ObjectTableStats,
+        Action::ObjectIndexUsage,
+        Action::ObjectAnalyzeTemplate,
+    ] {
+        model.focus = Focus::Objects;
+        model.tree.selected = 0;
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(model.editor.text().is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not supported for view"))
+        );
+    }
+}
