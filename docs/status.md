@@ -4,6 +4,52 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session bitmap scan, merge join, and memory controls (`104`, M58) - 14 December 2026
+
+Implemented `104-live-session-bitmapscan-mergejoin-and-memory-controls` (`M58`)
+on `feat/m58-live-session-bitmapscan-mergejoin-and-memory-controls`:
+
+- Added `MIN_MAINTENANCE_WORK_MEM_KB`, `MAX_MAINTENANCE_WORK_MEM_KB`,
+  `MIN_EFFECTIVE_CACHE_SIZE_KB`, `MAX_EFFECTIVE_CACHE_SIZE_KB`, shared
+  `parse_pg_memory_guc_input`, `parse_maintenance_work_mem_input`,
+  `parse_effective_cache_size_input`, and
+  `SessionPlannerGuc::{EnableBitmapscan, EnableMergejoin, MaintenanceWorkMem,
+  EffectiveCacheSize}` in `src/connection/target.rs` (re-exported in
+  `src/connection/mod.rs`, unit tests in `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableBitmapscan, SetEnableMergejoin,
+  SetMaintenanceWorkMem, SetEffectiveCacheSize}` (`set-enable-bitmapscan`,
+  `set-enable-mergejoin`, `set-maintenance-work-mem`,
+  `set-effective-cache-size`), `Model` fields
+  (`session_enable_bitmapscan`, `session_enable_mergejoin`,
+  `session_maintenance_work_mem`, `session_effective_cache_size`),
+  `NamePrompt::for_planner_guc`, keymap/discovery registration, reducer
+  dispatch/pool-swap/disconnect reset, and conditional `Maint work_mem`,
+  `Effective cache`, `Bitmap scan`, and `Merge join` rows in **Connection
+  details** (`src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, `src/app/update.rs`, plus
+  tests in `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live parameterized
+  `pg_catalog.set_config`/`RESET` and `SHOW` read-back plus invalid-input
+  refusals.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanly`
+  (1), and live PostgreSQL 18.7
+  `interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,110 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Statement EXPLAIN toggle, subquery/temp-table wrap, and delete (`103`, M57) - 14 December 2026
 
 Implemented `103-statement-explain-subquery-temp-table-and-delete` (`M57`) on

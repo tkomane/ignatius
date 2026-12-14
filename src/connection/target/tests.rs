@@ -1489,4 +1489,88 @@ fn planner_guc_validators_normalize_aliases_and_enforce_bounds() {
             .parse_input("1\n")
             .is_err()
     );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableBitmapscan.parse_input("FALSE"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMergejoin.parse_input("yes"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EnableBitmapscan
+            .parse_input("maybe")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::EnableMergejoin
+            .parse_input("on\n")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input("256mb"),
+        Ok(Some("256MB".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input("2048kB"),
+        Ok(Some("2MB".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input("64GB"),
+        Ok(Some("64GB".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("512kB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("65GB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("abc")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("64MB\0")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EffectiveCacheSize.parse_input(" RESET "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::EffectiveCacheSize.parse_input("4096mb"),
+        Ok(Some("4GB".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EffectiveCacheSize.parse_input("1024GB"),
+        Ok(Some("1024GB".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EffectiveCacheSize
+            .parse_input("512kB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::EffectiveCacheSize
+            .parse_input("1025GB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::EffectiveCacheSize
+            .parse_input("1TB")
+            .is_err()
+    );
 }

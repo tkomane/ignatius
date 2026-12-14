@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 40), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 44), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2084,20 +2084,28 @@ pub(crate) fn render_connection_details(
                 }),
             );
         }
-        if let Some(work_mem) = &model.session_work_mem {
-            push_detail(
-                &mut lines,
-                "work_mem",
-                sanitize_for_display(work_mem),
-                theme.style(Token::Text),
-            );
+        for (label, value_opt) in [
+            ("work_mem", &model.session_work_mem),
+            ("Maint work_mem", &model.session_maintenance_work_mem),
+            ("Effective cache", &model.session_effective_cache_size),
+        ] {
+            if let Some(value) = value_opt {
+                push_detail(
+                    &mut lines,
+                    label,
+                    sanitize_for_display(value),
+                    theme.style(Token::Text),
+                );
+            }
         }
         for (label, value_opt) in [
             ("JIT", &model.session_jit),
             ("Seq scan", &model.session_enable_seqscan),
             ("Index scan", &model.session_enable_indexscan),
+            ("Bitmap scan", &model.session_enable_bitmapscan),
             ("Hash join", &model.session_enable_hashjoin),
             ("Nested loop", &model.session_enable_nestloop),
+            ("Merge join", &model.session_enable_mergejoin),
         ] {
             if let Some(value) = value_opt {
                 push_detail(

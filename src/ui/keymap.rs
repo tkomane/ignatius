@@ -235,10 +235,14 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-session-jit", Action::SetSessionJit),
     ("set-enable-seqscan", Action::SetEnableSeqscan),
     ("set-enable-indexscan", Action::SetEnableIndexscan),
+    ("set-enable-bitmapscan", Action::SetEnableBitmapscan),
     ("set-enable-hashjoin", Action::SetEnableHashjoin),
     ("set-enable-nestloop", Action::SetEnableNestloop),
+    ("set-enable-mergejoin", Action::SetEnableMergejoin),
     ("set-parallel-workers", Action::SetParallelWorkers),
     ("set-random-page-cost", Action::SetRandomPageCost),
+    ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
+    ("set-effective-cache-size", Action::SetEffectiveCacheSize),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -1486,17 +1490,29 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetEnableIndexscan) {
         return "Toggle or reset PostgreSQL session enable_indexscan live";
     }
+    if matches!(action, Action::SetEnableBitmapscan) {
+        return "Toggle or reset PostgreSQL session enable_bitmapscan live";
+    }
     if matches!(action, Action::SetEnableHashjoin) {
         return "Toggle or reset PostgreSQL session enable_hashjoin live";
     }
     if matches!(action, Action::SetEnableNestloop) {
         return "Toggle or reset PostgreSQL session enable_nestloop live";
     }
+    if matches!(action, Action::SetEnableMergejoin) {
+        return "Toggle or reset PostgreSQL session enable_mergejoin live";
+    }
     if matches!(action, Action::SetParallelWorkers) {
         return "Set PostgreSQL session max_parallel_workers_per_gather live";
     }
     if matches!(action, Action::SetRandomPageCost) {
         return "Set or reset PostgreSQL session random_page_cost live";
+    }
+    if matches!(action, Action::SetMaintenanceWorkMem) {
+        return "Set or reset PostgreSQL session maintenance_work_mem live";
+    }
+    if matches!(action, Action::SetEffectiveCacheSize) {
+        return "Set or reset PostgreSQL session effective_cache_size live";
     }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
@@ -1871,10 +1887,14 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetSessionJit => "Session JIT",
         Action::SetEnableSeqscan => "Seq scan",
         Action::SetEnableIndexscan => "Index scan",
+        Action::SetEnableBitmapscan => "Bitmap scan",
         Action::SetEnableHashjoin => "Hash join",
         Action::SetEnableNestloop => "Nested loop",
+        Action::SetEnableMergejoin => "Merge join",
         Action::SetParallelWorkers => "Parallel workers",
         Action::SetRandomPageCost => "Random page cost",
+        Action::SetMaintenanceWorkMem => "Maint work_mem",
+        Action::SetEffectiveCacheSize => "Effective cache",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

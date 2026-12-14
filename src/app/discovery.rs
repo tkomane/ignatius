@@ -531,10 +531,14 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetWorkMem,
         Action::SetSessionJit,
         Action::SetEnableSeqscan,
+        Action::SetEnableBitmapscan,
+        Action::SetEnableMergejoin,
         Action::SetEnableIndexscan,
         Action::SetEnableHashjoin,
         Action::SetEnableNestloop,
         Action::SetParallelWorkers,
+        Action::SetMaintenanceWorkMem,
+        Action::SetEffectiveCacheSize,
         Action::SetRandomPageCost,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
@@ -1179,10 +1183,14 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetWorkMem
         | Action::SetSessionJit
         | Action::SetEnableSeqscan
+        | Action::SetEnableBitmapscan
+        | Action::SetEnableMergejoin
         | Action::SetEnableIndexscan
         | Action::SetEnableHashjoin
         | Action::SetEnableNestloop
         | Action::SetParallelWorkers
+        | Action::SetMaintenanceWorkMem
+        | Action::SetEffectiveCacheSize
         | Action::SetRandomPageCost => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
@@ -1804,10 +1812,14 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetWorkMem
         | Action::SetSessionJit
         | Action::SetEnableSeqscan
+        | Action::SetEnableBitmapscan
+        | Action::SetEnableMergejoin
         | Action::SetEnableIndexscan
         | Action::SetEnableHashjoin
         | Action::SetEnableNestloop
         | Action::SetParallelWorkers
+        | Action::SetMaintenanceWorkMem
+        | Action::SetEffectiveCacheSize
         | Action::SetRandomPageCost => {
             if let Some(reason) = connection {
                 reason.to_owned()
@@ -2138,10 +2150,14 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetWorkMem
         | Action::SetSessionJit
         | Action::SetEnableSeqscan
+        | Action::SetEnableBitmapscan
+        | Action::SetEnableMergejoin
         | Action::SetEnableIndexscan
         | Action::SetEnableHashjoin
         | Action::SetEnableNestloop
         | Action::SetParallelWorkers
+        | Action::SetMaintenanceWorkMem
+        | Action::SetEffectiveCacheSize
         | Action::SetRandomPageCost
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation

@@ -3413,8 +3413,10 @@ impl NamePrompt {
             crate::connection::SessionPlannerGuc::Jit
             | crate::connection::SessionPlannerGuc::EnableSeqscan
             | crate::connection::SessionPlannerGuc::EnableIndexscan
+            | crate::connection::SessionPlannerGuc::EnableBitmapscan
             | crate::connection::SessionPlannerGuc::EnableHashjoin
-            | crate::connection::SessionPlannerGuc::EnableNestloop => format!(
+            | crate::connection::SessionPlannerGuc::EnableNestloop
+            | crate::connection::SessionPlannerGuc::EnableMergejoin => format!(
                 "Enter on or off for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
@@ -3427,6 +3429,14 @@ impl NamePrompt {
                 "Enter {}..={} for {} (or empty/default to RESET).",
                 crate::connection::MIN_RANDOM_PAGE_COST,
                 crate::connection::MAX_RANDOM_PAGE_COST,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::MaintenanceWorkMem => format!(
+                "Enter 1MB..=64GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::EffectiveCacheSize => format!(
+                "Enter 1MB..=1024GB for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
         };
@@ -4709,6 +4719,14 @@ pub struct Model {
     pub session_parallel_workers: Option<String>,
     /// Server-confirmed session `random_page_cost` when updated via session controls.
     pub session_random_page_cost: Option<String>,
+    /// Server-confirmed session `enable_bitmapscan` when updated via session controls.
+    pub session_enable_bitmapscan: Option<String>,
+    /// Server-confirmed session `enable_mergejoin` when updated via session controls.
+    pub session_enable_mergejoin: Option<String>,
+    /// Server-confirmed session `maintenance_work_mem` when updated via session controls.
+    pub session_maintenance_work_mem: Option<String>,
+    /// Server-confirmed session `effective_cache_size` when updated via session controls.
+    pub session_effective_cache_size: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.
