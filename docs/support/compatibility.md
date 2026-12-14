@@ -780,14 +780,15 @@ Actual startup and total time, rows, and loops are displayed only when supplied;
 observed values are per-loop where PostgreSQL defines them. The slowest analyzed
 node is marked using measured time, while a plain plan uses estimated cost.
 
-Plan selection, expansion, collapse, hotspot/mismatch navigation
-(`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
+Plan selection, expansion, collapse, hotspot/mismatch/scan/spill/filter navigation
+(`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
+`plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
-history entry. `copy-plan-summary` formats a deterministic, control-char
-sanitized plain-text summary (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`) and
-routes strictly through the value-free opt-in `[clipboard] osc52 = true`
-confirmation review. A malformed, failed, connection-lost, or bounded plan
+history entry. `copy-plan-summary` and `copy-plan-node` format deterministic,
+control-char sanitized plain-text outlines and node details (bounded to
+`MAX_PLAN_JSON_BYTES = 1 MiB`) and route strictly through the value-free opt-in
+`[clipboard] osc52 = true` confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.
 
 ## Server notice retention

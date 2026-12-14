@@ -22382,6 +22382,74 @@ fn query_plan_navigation_and_summary_copy_work_locally() {
 }
 
 #[test]
+fn plan_scan_spill_filter_jumps_and_node_copy_work_locally() {
+    let mut model = connected();
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Nested Loop","Total Cost":50.0,"Plan Rows":10,"Actual Total Time":25.0,"Actual Rows":10,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Sort","Total Cost":30.0,"Plan Rows":500,"Actual Total Time":15.0,"Actual Rows":500,"Actual Loops":1,"Sort Method":"external merge","Sort Space Type":"Disk","Temp Written Blocks":64,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"accounts","Total Cost":12.0,"Plan Rows":10,"Actual Total Time":5.0,"Actual Rows":500,"Actual Loops":1,"Rows Removed by Filter":9500}"#,
+        r#"]},"#,
+        r#"{"Node Type":"Index Scan","Total Cost":4.0,"Plan Rows":1,"Actual Total Time":1.0,"Actual Rows":1,"Actual Loops":1}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, true).expect("analyzed plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanCollapseAll)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSeqScan)).is_empty());
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert!(model.plan.collapsed.is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .unwrap()
+            .contains("Seq Scan on accounts (1 of 1)")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpDiskSpill)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpFilterDiscard)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+
+    // CopyPlanNode respects OSC 52 opt-in, confirms exact detail, and rejects stale node changes.
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNode)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNode)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanNode
+    );
+    assert!(model.pending_copy.is_some());
+
+    // Moving selection before confirming rejects the pending copy as stale.
+    model.plan.selected_path = vec![0];
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    // Re-open CopyPlanNode on Sort node and confirm cleanly.
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNode)).is_empty());
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let expected = doc.render_node_detail(&[0]).unwrap();
+            assert_eq!(payload.clone().into_inner(), expected);
+            assert!(expected.contains("Sort Space Type: Disk"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}
+
+#[test]
 fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};

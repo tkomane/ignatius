@@ -908,11 +908,15 @@ plan for the statement under the cursor. `Ctrl+K a` opens a confirmation before
 arrow keys move through it, Enter expands or collapses a branch, and Esc returns
 to the prior ordinary result without a rerun. From the Command Palette (or
 configurable `[keys]` bindings) while a plan is ready, `plan-jump-hotspot`
-jumps directly to the bottleneck node, `plan-jump-mismatch` cycles across
-`>= 10x` row-estimate mismatches (expanding collapsed ancestors),
-`plan-expand-all` / `plan-collapse-all` toggle branch visibility locally, and
-`copy-plan-summary` stages the sanitized plain-text outline through the
-opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`). The plan
+`plan-jump-hotspot` jumps directly to the bottleneck node,
+`plan-jump-mismatch` cycles across `>= 10x` row-estimate mismatches,
+`plan-jump-seq-scan` cycles across `Seq Scan` nodes, `plan-jump-disk-spill`
+cycles across disk-spilling sort/hash/temp-block nodes,
+`plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
+Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
+`plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
+`copy-plan-node` stage the sanitized plain-text outline or selected node detail
+block through the opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
 everywhere else.
 
@@ -1075,8 +1079,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `lowercase-statement-keywords`, `duplicate-statement`, `copy-statement-sql`,
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
 `toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
-`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
-`plan-collapse-all`, `copy-plan-summary`,
+`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
+`plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
+`plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
 `show-all-result-columns`, `insert-where-clause`, `insert-filter-where-clause`,
 `insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,
 `insert-result-column-name`, `insert-visible-column-list`, `copy-row-json`,

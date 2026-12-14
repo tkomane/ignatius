@@ -29,12 +29,20 @@ pub enum Action {
     PlanJumpHotspot,
     /// Cycle to the next node with a row-estimate mismatch (`>= 10x`) in the active query plan.
     PlanJumpEstimateMismatch,
+    /// Cycle depth-first to the next `Seq Scan` node in the active query plan.
+    PlanJumpSeqScan,
+    /// Cycle depth-first to the next disk-spilling node in the active query plan.
+    PlanJumpDiskSpill,
+    /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
+    PlanJumpFilterDiscard,
     /// Expand all collapsed branches in the active query plan.
     PlanExpandAll,
     /// Collapse nested branches in the active query plan.
     PlanCollapseAll,
     /// Copy the sanitized active query plan summary via opt-in value-free OSC 52 review.
     CopyPlanSummary,
+    /// Copy the sanitized selected query plan node detail block via opt-in OSC 52 review.
+    CopyPlanNode,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -488,9 +496,13 @@ impl Action {
             Self::AnalyzePlan,
             Self::PlanJumpHotspot,
             Self::PlanJumpEstimateMismatch,
+            Self::PlanJumpSeqScan,
+            Self::PlanJumpDiskSpill,
+            Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
             Self::PlanCollapseAll,
             Self::CopyPlanSummary,
+            Self::CopyPlanNode,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

@@ -4,6 +4,45 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan scan, spill, and filter jumps plus node copy (`100`, M54) - 14 December 2026
+
+Implemented `100-plan-scan-spill-filter-jumps-and-node-copy` (`M54`) on
+`feat/m54-plan-scan-spill-filter-jumps-and-node-copy`:
+
+- Retained `"Hash Batches"`, `"Sort Method"`, `"Sort Space Type"`, and `"Sort
+  Space Used"` in `DISPLAY_FACTS`, added `PlanNode::{is_seq_scan,
+  has_disk_spill, filter_removed_rows, has_filter_discards}`, and added
+  `PlanDocument::{seq_scan_paths, disk_spill_paths, filter_discard_paths,
+  render_node_detail}` in `src/query/plan.rs` (+ `src/query/plan/tests.rs`).
+- Added `PlanView::{jump_to_next_seq_scan, jump_to_next_disk_spill,
+  jump_to_next_filter_discard, selected_preorder_index}` sharing
+  `jump_to_next_in` in `src/app/plan.rs` (+ `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpSeqScan, PlanJumpDiskSpill, PlanJumpFilterDiscard,
+  CopyPlanNode}` (`plan-jump-seq-scan`, `plan-jump-disk-spill`,
+  `plan-jump-filter-discard`, `copy-plan-node`) and `CopyKind::PlanNode` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests.
+- Added live PostgreSQL integration test
+  `interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `Seq Scan`, `Rows Removed by
+  Filter`, and `work_mem = '64kB'` disk sort (`Sort Space Type: Disk`) plan
+  detection and node detail rendering.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (10), `app::plan::tests` (6), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests`,
+  `plan_scan_spill_filter_jumps_and_node_copy_work_locally` (1), and live
+  PostgreSQL 18.7
+  `interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,099 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Live session index scan, join, and random page cost controls (`099`, M53) - 14 December 2026
 
 Implemented `099-live-session-indexscan-join-and-cost-controls` (`M53`) on

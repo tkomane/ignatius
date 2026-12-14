@@ -86,3 +86,46 @@ fn jump_hotspot_mismatch_expand_all_and_collapse_all_work_locally() {
     assert_eq!(view.expand_all(), 1);
     assert_eq!(view.visible_paths().len(), 4);
 }
+
+#[test]
+fn jump_scan_spill_filter_and_selected_preorder_index_work_locally() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Hash Join","Total Cost":20.0,"Plan Rows":10,"Actual Total Time":10.0,"Actual Rows":10,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Sort","Total Cost":12.0,"Plan Rows":10,"Actual Total Time":5.0,"Actual Rows":10,"Actual Loops":1,"Sort Space Type":"Disk","Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"a","Total Cost":5.0,"Plan Rows":10,"Actual Total Time":2.0,"Actual Rows":10,"Actual Loops":1,"Rows Removed by Filter":25}"#,
+        r#"]},"#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"b","Total Cost":6.0,"Plan Rows":5,"Actual Total Time":3.0,"Actual Rows":5,"Actual Loops":1,"Temp Read Blocks":4,"Rows Removed by Index Recheck":8}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    assert_eq!(view.selected_preorder_index(), None);
+    view.ready(PlanDocument::parse(json, true).expect("valid plan"));
+    assert_eq!(view.selected_preorder_index(), Some(0));
+
+    assert_eq!(view.collapse_all(), 1);
+    assert_eq!(view.jump_to_next_seq_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert_eq!(view.selected_preorder_index(), Some(2));
+    assert!(view.collapsed.is_empty());
+
+    assert_eq!(view.jump_to_next_seq_scan(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![1]);
+    assert_eq!(view.selected_preorder_index(), Some(3));
+
+    assert_eq!(view.jump_to_next_seq_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.collapse_all(), 1);
+    assert!(view.selected_path.is_empty());
+    assert_eq!(view.jump_to_next_disk_spill(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert_eq!(view.jump_to_next_disk_spill(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![1]);
+    assert_eq!(view.jump_to_next_disk_spill(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_filter_discard(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert_eq!(view.jump_to_next_filter_discard(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![1]);
+}

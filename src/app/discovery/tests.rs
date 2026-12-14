@@ -232,19 +232,28 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Some("connect first".to_owned())
     );
 
-    // Local plan navigation and summary copy track ready plan, collapsed state, and mismatches.
+    // Local plan navigation and summary/node copy track ready plan, collapsed state, scans, spills, and filter discards.
     for action in [
         Action::PlanJumpHotspot,
         Action::PlanJumpEstimateMismatch,
+        Action::PlanJumpSeqScan,
+        Action::PlanJumpDiskSpill,
+        Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
         Action::PlanCollapseAll,
         Action::CopyPlanSummary,
+        Action::CopyPlanNode,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
     }
 
-    let json = r#"[{"Plan":{"Node Type":"Nested Loop","Total Cost":15.0,"Plan Rows":5,"Actual Total Time":10.0,"Actual Rows":5,"Actual Loops":1,"Plans":[{"Node Type":"Hash Join","Total Cost":5.0,"Plan Rows":1,"Actual Total Time":5.0,"Actual Rows":100,"Actual Loops":1,"Plans":[{"Node Type":"Seq Scan"}]}]}}]"#;
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Nested Loop","Total Cost":15.0,"Plan Rows":5,"Actual Total Time":10.0,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Sort","Total Cost":8.0,"Plan Rows":1,"Actual Total Time":5.0,"Actual Rows":100,"Actual Loops":1,"Sort Space Type":"Disk","Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":4.0,"Plan Rows":5,"Actual Total Time":2.0,"Actual Rows":5,"Actual Loops":1,"Rows Removed by Filter":42}"#,
+        r#"]}]}}]"#,
+    );
     model
         .plan
         .ready(crate::query::plan::PlanDocument::parse(json, true).expect("plan"));
@@ -253,8 +262,12 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         &model,
         &Action::PlanJumpEstimateMismatch
     ));
+    assert!(action_is_available(&model, &Action::PlanJumpSeqScan));
+    assert!(action_is_available(&model, &Action::PlanJumpDiskSpill));
+    assert!(action_is_available(&model, &Action::PlanJumpFilterDiscard));
     assert!(action_is_available(&model, &Action::PlanCollapseAll));
     assert!(action_is_available(&model, &Action::CopyPlanSummary));
+    assert!(action_is_available(&model, &Action::CopyPlanNode));
     assert!(!action_is_available(&model, &Action::PlanExpandAll));
 
     model.plan.collapse_all();

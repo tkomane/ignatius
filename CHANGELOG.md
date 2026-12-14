@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan `Seq Scan`, disk-spill, and filter-discard node jumps plus
+  selected node detail OSC 52 copy (`plan-jump-seq-scan`,
+  `plan-jump-disk-spill`, `plan-jump-filter-discard`, `copy-plan-node`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Hash Batches`, `Sort Method`, `Sort Space
+  Type`, and `Sort Space Used` in `DISPLAY_FACTS`, cycling depth-first with
+  auto-expanded ancestors, and copying sanitized bounded node details through
+  opt-in OSC 52 confirmation review (`100`).
 - New: Live PostgreSQL session index scan, join, and random page cost
   controls (`set-enable-indexscan`, `set-enable-hashjoin`,
   `set-enable-nestloop`, `set-random-page-cost`) extending `SessionPlannerGuc`

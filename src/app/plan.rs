@@ -169,13 +169,9 @@ impl PlanView {
         self.selected_node()
     }
 
-    /// Cycles depth-first (with wrap-around) to the next node whose row estimate diverges by `>= 10x`.
-    ///
-    /// Returns the 1-based `(index, total)` mismatch position, or `None` when none exist.
-    pub fn jump_to_next_mismatch(&mut self) -> Option<(usize, usize)> {
+    fn jump_to_next_in(&mut self, targets: Vec<Vec<usize>>) -> Option<(usize, usize)> {
         let document = self.document()?;
-        let mismatches = document.estimate_mismatch_paths();
-        if mismatches.is_empty() {
+        if targets.is_empty() {
             return None;
         }
         let mut preorder = Vec::new();
@@ -184,7 +180,7 @@ impl PlanView {
             .iter()
             .position(|path| path == &self.selected_path)
             .unwrap_or(0);
-        let next_idx = mismatches
+        let next_idx = targets
             .iter()
             .position(|candidate| {
                 preorder
@@ -193,10 +189,45 @@ impl PlanView {
                     .is_some_and(|pos| pos > current_pos)
             })
             .unwrap_or(0);
-        let target = mismatches[next_idx].clone();
+        let target = targets[next_idx].clone();
         self.expand_ancestors(&target);
         self.selected_path = target;
-        Some((next_idx + 1, mismatches.len()))
+        Some((next_idx + 1, targets.len()))
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next node whose row estimate diverges by `>= 10x`.
+    ///
+    /// Returns the 1-based `(index, total)` mismatch position, or `None` when none exist.
+    pub fn jump_to_next_mismatch(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.estimate_mismatch_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Seq Scan` node.
+    pub fn jump_to_next_seq_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.seq_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next disk-spilling node.
+    pub fn jump_to_next_disk_spill(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.disk_spill_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next filter-discarding node.
+    pub fn jump_to_next_filter_discard(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.filter_discard_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
+    #[must_use]
+    pub fn selected_preorder_index(&self) -> Option<usize> {
+        let document = self.document()?;
+        let mut preorder = Vec::new();
+        collect_all_paths(&document.root, &mut Vec::new(), &mut preorder);
+        preorder.iter().position(|path| path == &self.selected_path)
     }
 
     /// Expands every collapsed branch in the active plan, returning how many were expanded.

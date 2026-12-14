@@ -258,3 +258,75 @@ fn mismatch_paths_and_render_summary_sanitize_and_mark_hotspot_and_bounds() {
     assert!(!summary.contains('\x1b'));
     assert!(!summary.contains("orders\nname"));
 }
+
+#[test]
+fn scan_spill_filter_paths_and_render_node_detail_capture_planner_facts() {
+    let json = concat!(
+        r#"[{"Planning Time":0.4,"Execution Time":22.0,"Plan":{"#,
+        r#""Node Type":"Hash Join","Startup Cost":1.0,"Total Cost":120.0,"Plan Rows":50,"Actual Startup Time":0.2,"Actual Total Time":20.0,"Actual Rows":50,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Sort","Relation Name":null,"Startup Cost":50.0,"Total Cost":80.0,"Plan Rows":500,"Actual Startup Time":2.0,"Actual Total Time":12.0,"Actual Rows":500,"Actual Loops":1,"Sort Method":"external merge","Sort Space Type":"Disk","Sort Space Used":1024,"Temp Written Blocks":128,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders\u001b[31m","Startup Cost":0.0,"Total Cost":30.0,"Plan Rows":10,"Actual Total Time":5.0,"Actual Rows":500,"Actual Loops":1,"Filter":"(status = 'open')","Rows Removed by Filter":9500,"Temp Written Blocks":0}"#,
+        r#"]},"#,
+        r#"{"Node Type":"Hash","Total Cost":10.0,"Plan Rows":50,"Actual Total Time":2.0,"Actual Rows":50,"Actual Loops":1,"Hash Batches":4,"Plans":["#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"line_items","Total Cost":8.0,"Plan Rows":50,"Actual Total Time":1.5,"Actual Rows":50,"Actual Loops":1,"Recheck Cond":"(id > 0)","Rows Removed by Index Recheck":12,"Sort Space Type":"Memory"}"#,
+        r#"]}"#,
+        r#"]}}]"#
+    );
+    let doc = PlanDocument::parse(json, true).expect("valid analyzed plan");
+    assert_eq!(doc.seq_scan_paths(), vec![vec![0, 0]]);
+    assert_eq!(doc.disk_spill_paths(), vec![vec![0], vec![1]]);
+    assert_eq!(doc.filter_discard_paths(), vec![vec![0, 0], vec![1, 0]]);
+
+    let sort_detail = doc.render_node_detail(&[0]).expect("sort detail");
+    assert!(sort_detail.starts_with("Sort\nMode: EXPLAIN ANALYZE | Depth: 1"));
+    assert!(sort_detail.contains("[hotspot]"), "{sort_detail}");
+    assert!(sort_detail.contains("[disk spill]"), "{sort_detail}");
+    assert!(
+        sort_detail.contains("Sort Method: external merge"),
+        "{sort_detail}"
+    );
+    assert!(
+        sort_detail.contains("Sort Space Type: Disk"),
+        "{sort_detail}"
+    );
+    assert!(
+        sort_detail.contains("Sort Space Used: 1024"),
+        "{sort_detail}"
+    );
+    assert!(
+        sort_detail.contains("Temp Written Blocks: 128"),
+        "{sort_detail}"
+    );
+
+    let scan_detail = doc.render_node_detail(&[0, 0]).expect("scan detail");
+    assert!(
+        scan_detail.starts_with("Seq Scan on orders"),
+        "{scan_detail}"
+    );
+    assert!(
+        scan_detail.contains("\nMode: EXPLAIN ANALYZE | Depth: 2"),
+        "{scan_detail}"
+    );
+    assert!(scan_detail.contains("[estimate mismatch]"), "{scan_detail}");
+    assert!(scan_detail.contains("[filter discards]"), "{scan_detail}");
+    assert!(!scan_detail.contains("[disk spill]"), "{scan_detail}");
+    assert!(
+        scan_detail.contains("Rows Removed by Filter: 9500"),
+        "{scan_detail}"
+    );
+    assert!(!scan_detail.contains('\x1b'));
+
+    let hash_detail = doc.render_node_detail(&[1]).expect("hash detail");
+    assert!(hash_detail.contains("Hash Batches: 4"), "{hash_detail}");
+    assert!(hash_detail.contains("[disk spill]"), "{hash_detail}");
+
+    // Single batch and Memory sort do not count as disk spill.
+    let clean_json = r#"[{"Plan":{"Node Type":"Hash","Hash Batches":1,"Sort Space Type":"Memory","Temp Read Blocks":0,"Rows Removed by Filter":0}}]"#;
+    let clean_doc = PlanDocument::parse(clean_json, true).expect("clean plan");
+    assert!(clean_doc.disk_spill_paths().is_empty());
+    assert!(clean_doc.filter_discard_paths().is_empty());
+    assert!(clean_doc.seq_scan_paths().is_empty());
+
+    assert!(doc.render_node_detail(&[9, 9]).is_err());
+}
