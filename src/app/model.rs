@@ -3759,6 +3759,8 @@ pub enum CopyKind {
     TableJson,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
+    /// Plain-text quick-stats summary of the selected result column.
+    ColumnStats,
     /// Active SQL statement extracted from the editor buffer.
     StatementSql,
     /// Double-quoted `"schema"."object"` name from Objects tree.

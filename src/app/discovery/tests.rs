@@ -1308,3 +1308,65 @@ fn result_column_visibility_and_projection_actions_discover_by_state() {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
 }
+
+#[test]
+fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
+    let mut model = Model::new(100);
+    connected(&mut model);
+    model.focus = Focus::Editor;
+    for action in [
+        Action::InsertFilterWhereClause,
+        Action::InsertResultOrderBy,
+        Action::InsertCellSqlLiteral,
+        Action::CopyColumnStats,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+        assert_eq!(palette_group(&action), "Results");
+    }
+
+    let mut set = ResultSet::new(vec!["id".into(), "status".into()], 100);
+    assert!(set.push(vec![Cell::Text("1".into()), Cell::Text("Paid".into())]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(21),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(1),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    model.focus = Focus::Results;
+
+    // Filter and sort are not active yet; cell literal and column stats are already available.
+    assert!(!action_is_available(
+        &model,
+        &Action::InsertFilterWhereClause
+    ));
+    assert!(!action_is_available(&model, &Action::InsertResultOrderBy));
+    assert!(action_is_available(&model, &Action::InsertCellSqlLiteral));
+    assert!(action_is_available(&model, &Action::CopyColumnStats));
+
+    model.result_filter = "status:=Paid".to_owned();
+    model.result_grid.toggle_sort(1);
+    assert!(action_is_available(
+        &model,
+        &Action::InsertFilterWhereClause
+    ));
+    assert!(action_is_available(&model, &Action::InsertResultOrderBy));
+
+    // Query plan view blocks all four.
+    model.plan = crate::app::plan::PlanView::loading(crate::query::result::JobId(22), false);
+    for action in [
+        Action::InsertFilterWhereClause,
+        Action::InsertResultOrderBy,
+        Action::InsertCellSqlLiteral,
+        Action::CopyColumnStats,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+    }
+}

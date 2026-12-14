@@ -782,6 +782,12 @@ without executing SQL automatically:
   PostgreSQL-quoted identifier of the selected Results column or all currently
   visible Results columns into the active SQL editor as one undo step without
   running SQL.
+- `insert-filter-where-clause`, `insert-result-order-by`, and
+  `insert-cell-sql-literal` draft a PostgreSQL `WHERE` clause from the active
+  Results filter, an `ORDER BY ... NULLS LAST` clause from the active column
+  sort, or an escaped scalar SQL literal / `NULL` for the selected cell as one
+  undo step without executing SQL, while `copy-column-stats` copies the
+  selected column's `ColumnQuickStats` summary through opt-in OSC 52 review.
 - `filter-by-cell` applies a local structured Results filter (`col:=value` or
   `col:null`) matching the selected retained cell without executing SQL;
   `exclude-by-cell` appends `col:!=value` / `col:!null` idempotently;
@@ -1049,10 +1055,12 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
 `plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`,
-`show-all-result-columns`, `insert-where-clause`, `insert-in-list`,
+`show-all-result-columns`, `insert-where-clause`, `insert-filter-where-clause`,
+`insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,
 `insert-result-column-name`, `insert-visible-column-list`, `copy-row-json`,
 `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
-`copy-table-csv`, `copy-table-json`, `copy-column-values`, `insert-values-cte`,
+`copy-table-csv`, `copy-table-json`, `copy-column-values`, `copy-column-stats`,
+`insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-parallel-workers`, `toggle-read-only`, `set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`, `commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
 `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, `filter-column-not-null`, `clear-result-filter`, `object-select-preview`, `object-count-rows`,

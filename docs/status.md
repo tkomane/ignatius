@@ -1,8 +1,51 @@
 # Status
 
-**Updated: 2026-12-08.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-14.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Results filter SQL, ORDER BY, cell literal, and column stats copy (`096`, M50) - 14 December 2026
+
+Implemented `096-results-filter-sql-order-by-literal-and-stats-copy` (`M50`) on
+`feat/m50-results-filter-sql-order-by-literal-and-stats-copy`:
+
+- Added `MAX_SQL_FILTER_ANY_COLUMNS = 64` and `build_filter_where_clause` in
+  `src/app/result_filter.rs` (+ sidecar `src/app/result_filter/tests.rs`),
+  compiling active structured Results filters into quoted PostgreSQL `WHERE` SQL
+  (`=`, `IS DISTINCT FROM`, `ILIKE ... ESCAPE '\'`, `IS NULL`/`IS NOT NULL`,
+  `BETWEEN`, numeric comparisons, and disjoint multi-column terms) while
+  refusing unknown explicit columns, truncated filters (`>16` terms / `>1024`
+  bytes), `>64` unqualified columns, NUL bytes, and `>1 MiB` SQL.
+- Added `build_cell_sql_literal` and `build_order_by_clause` in
+  `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`) and
+  promoted `format_quick_stat_number` alongside
+  `ColumnQuickStats::render_summary` in `src/app/grid.rs` (+ sidecar
+  `src/app/grid/tests.rs`, reused by `src/ui/widgets/results.rs`).
+- Added live PostgreSQL integration test
+  `results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_postgresql`
+  in `tests/postgres_integration.rs`.
+- Wired `CopyKind::ColumnStats` and `Action::{InsertFilterWhereClause,
+  InsertResultOrderBy, InsertCellSqlLiteral, CopyColumnStats}`
+  (`insert-filter-where-clause`, `insert-result-order-by`,
+  `insert-cell-sql-literal`, `copy-column-stats`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  single-undo, stale-filter invalidation, discovery, review, and reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `app::result_filter::tests` (10), `query::copy_sql::tests` (14),
+  `app::grid::tests` (26), `app::discovery::tests` (36), `ui::review::tests`
+  (12), `ui::keymap::tests` (38),
+  `results_filter_sql_order_by_literal_and_stats_copy_execute_safely` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,084 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS `results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
 
 ## Object Tree health stats, index usage, NULL check, and ANALYZE SQL (`095`, M49) - 13 December 2026
 

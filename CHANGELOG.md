@@ -8,6 +8,15 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results filter-to-SQL `WHERE` compiler, active sort `ORDER BY`,
+  cell SQL literal paste, and column quick-stats OSC 52 summary copy
+  (`insert-filter-where-clause`, `insert-result-order-by`,
+  `insert-cell-sql-literal`, `copy-column-stats`) in `src/app/result_filter.rs`,
+  `src/query/copy_sql.rs`, `src/app/grid.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, compiling structured filters with quoted identifiers and
+  escaped `ILIKE`/`=`/`IS DISTINCT FROM`/`BETWEEN` predicates into one undoable
+  editor edit without executing SQL and routing `ColumnQuickStats::render_summary`
+  through value-free opt-in OSC 52 review (`096`).
 - New: Object Tree health stats, index usage, column NULL coverage, and
   `ANALYZE VERBOSE` template builders (`object-table-stats`,
   `object-index-usage`, `object-column-null-check`, `object-analyze-template`)

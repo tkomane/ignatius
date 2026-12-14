@@ -463,6 +463,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTableAsCsv,
         Action::CopyTableAsJson,
         Action::CopyColumnValues,
+        Action::CopyColumnStats,
         Action::InsertValuesCte,
         Action::InsertResultColumnName,
         Action::InsertVisibleColumnList,
@@ -472,6 +473,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::FilterColumnNotNull,
         Action::ClearResultFilter,
         Action::InsertCellWhereClause,
+        Action::InsertFilterWhereClause,
+        Action::InsertResultOrderBy,
+        Action::InsertCellSqlLiteral,
         Action::InsertColumnInList,
         Action::GenerateCellUpdate,
         Action::RefreshResult,
@@ -667,8 +671,33 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .is_some_and(|doc| !doc.estimate_mismatch_paths().is_empty()),
         Action::CopyValue
         | Action::InsertCellWhereClause
+        | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => copy_action_is_available(model),
+        Action::InsertFilterWhereClause => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && !model.result_filter.trim().is_empty()
+                && model
+                    .visible_result()
+                    .filter(|set| set.is_available())
+                    .is_some_and(|set| !set.columns.is_empty())
+        }
+        Action::InsertResultOrderBy => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && model
+                    .visible_result()
+                    .filter(|set| set.is_available())
+                    .is_some_and(|set| {
+                        model
+                            .result_grid
+                            .sort
+                            .is_some_and(|sort| sort.column < set.columns.len())
+                    })
+        }
         Action::FilterColumnNull | Action::FilterColumnNotNull => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -689,7 +718,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.plan.is_visible()
                 && !model.result_filter.is_empty()
         }
-        Action::InsertColumnInList | Action::CopyColumnValues => {
+        Action::InsertColumnInList | Action::CopyColumnValues | Action::CopyColumnStats => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -1260,6 +1289,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         }
         Action::CopyValue
         | Action::InsertCellWhereClause
+        | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => {
             if ctx.focus != Focus::Results {
@@ -1294,7 +1324,29 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "an active Results filter".to_owned()
             }
         }
-        Action::InsertColumnInList | Action::CopyColumnValues => {
+        Action::InsertFilterWhereClause => {
+            if ctx.focus != Focus::Results {
+                "focus the Results pane".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "an active Results filter".to_owned()
+            }
+        }
+        Action::InsertResultOrderBy => {
+            if ctx.focus != Focus::Results {
+                "focus the Results pane".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else if model.plan.is_visible() {
+                "close the query plan first".to_owned()
+            } else {
+                "an active Results column sort".to_owned()
+            }
+        }
+        Action::InsertColumnInList | Action::CopyColumnValues | Action::CopyColumnStats => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained column".to_owned()
             } else if model.phase.is_busy() {
@@ -1767,6 +1819,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
         | Action::CopyColumnValues
+        | Action::CopyColumnStats
         | Action::InsertValuesCte
         | Action::InsertResultColumnName
         | Action::InsertVisibleColumnList
@@ -1776,6 +1829,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::FilterColumnNotNull
         | Action::ClearResultFilter
         | Action::InsertCellWhereClause
+        | Action::InsertFilterWhereClause
+        | Action::InsertResultOrderBy
+        | Action::InsertCellSqlLiteral
         | Action::InsertColumnInList
         | Action::GenerateCellUpdate
         | Action::RefreshResult

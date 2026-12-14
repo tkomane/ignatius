@@ -22386,3 +22386,127 @@ fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
         );
     }
 }
+
+#[test]
+fn results_filter_sql_order_by_literal_and_stats_copy_execute_safely() {
+    let mut model = with_grid(
+        &["id", "status", "amount", "note"],
+        &[
+            &[
+                Cell::Text("1".into()),
+                Cell::Text("Paid".into()),
+                Cell::Text("150.5".into()),
+                Cell::Text("O'Reilly".into()),
+            ],
+            &[
+                Cell::Text("2".into()),
+                Cell::Text("Failed".into()),
+                Cell::Text("25".into()),
+                Cell::Null,
+            ],
+        ],
+    );
+
+    // 1. InsertFilterWhereClause compiles active structured filter as 1 undo step without SQL.
+    model.editor = crate::app::editor::Editor::with_text("SELECT * FROM orders ");
+    model.sync_active_buffer_from_editor();
+    model.focus = Focus::Results;
+    model.result_filter = "status:=Paid amount:>100".to_owned();
+    assert!(update(&mut model, Message::Action(Action::InsertFilterWhereClause)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT * FROM orders WHERE \"status\" = 'Paid' AND \"amount\" > 100"
+    );
+    assert_eq!(model.buffers.active_editor().text(), model.editor.text());
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT * FROM orders ");
+
+    // Unknown column in filter refuses cleanly without modifying editor.
+    model.focus = Focus::Results;
+    model.result_filter = "bogus:=1".to_owned();
+    assert!(update(&mut model, Message::Action(Action::InsertFilterWhereClause)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT * FROM orders ");
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("unknown filter column"))
+    );
+
+    // 2. InsertResultOrderBy inserts ASC / DESC NULLS LAST matching active sort, refuses when unsorted.
+    model.result_filter.clear();
+    assert!(update(&mut model, Message::Action(Action::InsertResultOrderBy)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Sort a Results column"))
+    );
+    model.selected_column = 2; // "amount"
+    model.result_grid.toggle_sort(2); // Asc
+    model.result_grid.toggle_sort(2); // Desc
+    assert!(update(&mut model, Message::Action(Action::InsertResultOrderBy)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT * FROM orders ORDER BY \"amount\" DESC NULLS LAST"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT * FROM orders ");
+
+    // 3. InsertCellSqlLiteral emits single-quoted escaped SQL literal or bare NULL.
+    model.editor = crate::app::editor::Editor::with_text("VALUES (");
+    model.sync_active_buffer_from_editor();
+    model.focus = Focus::Results;
+    model.selected_row = 0;
+    model.selected_column = 3; // "note" = "O'Reilly"
+    assert!(update(&mut model, Message::Action(Action::InsertCellSqlLiteral)).is_empty());
+    assert_eq!(model.editor.text(), "VALUES ('O''Reilly'");
+    model.selected_row = 1; // NULL
+    assert!(update(&mut model, Message::Action(Action::InsertCellSqlLiteral)).is_empty());
+    assert_eq!(model.editor.text(), "VALUES ('O''Reilly'NULL");
+
+    // 4. CopyColumnStats respects OSC 52 opt-in, rejects stale filter change, and copies summary.
+    model.focus = Focus::Results;
+    model.selected_column = 2; // "amount"
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnStats)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnStats)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ColumnStats
+    );
+    // Changing filter alters displayed row count, invalidating the pending copy candidate.
+    model.result_filter = "status:=Paid".to_owned();
+    let stale_effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(stale_effects.is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Stale)
+    );
+
+    // Re-open CopyColumnStats on the filtered view and confirm cleanly.
+    assert!(update(&mut model, Message::Action(Action::CopyColumnStats)).is_empty());
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(text.contains("column: amount"), "{text}");
+            assert!(text.contains("rows: 1 visible of 2 retained"), "{text}");
+            assert!(
+                text.contains("min: 150.5\nmax: 150.5\nsum: 150.5\navg: 150.5"),
+                "{text}"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}

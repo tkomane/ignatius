@@ -132,6 +132,70 @@ impl ColumnQuickStats {
             numeric,
         }
     }
+
+    /// Formats a deterministic plain-text summary of this column's quick-stats
+    /// for bounded opt-in OSC 52 copy.
+    pub fn render_summary(
+        &self,
+        column: &str,
+        retained_rows: usize,
+        filtered: bool,
+    ) -> Result<String, &'static str> {
+        let col_name = if column.is_empty() {
+            "col".to_owned()
+        } else {
+            sanitize_for_display(column)
+        };
+        let distinct_label = if self.distinct_capped {
+            format!("{}+", thousands(self.distinct as u64))
+        } else {
+            thousands(self.distinct as u64)
+        };
+        let rows_line = if filtered {
+            format!(
+                "rows: {} visible of {} retained",
+                thousands(self.total_rows as u64),
+                thousands(retained_rows as u64),
+            )
+        } else {
+            format!("rows: {}", thousands(self.total_rows as u64))
+        };
+
+        let mut lines = vec![
+            format!("column: {col_name}"),
+            rows_line,
+            format!("non_null: {}", thousands(self.non_null as u64)),
+            format!("nulls: {}", thousands(self.null_count as u64)),
+            format!("distinct: {distinct_label}"),
+        ];
+        if let Some(num) = self.numeric {
+            lines.push(format!("min: {}", format_quick_stat_number(num.min)));
+            lines.push(format!("max: {}", format_quick_stat_number(num.max)));
+            lines.push(format!("sum: {}", format_quick_stat_number(num.sum)));
+            lines.push(format!("avg: {}", format_quick_stat_number(num.avg)));
+        }
+
+        let summary = lines.join("\n");
+        if summary.len() > crate::query::copy_sql::MAX_COPY_SQL_BYTES {
+            return Err("column stats summary exceeds the 1 MiB limit");
+        }
+        Ok(summary)
+    }
+}
+
+/// Formats one finite numeric quick-stat value compactly and deterministically.
+#[must_use]
+pub fn format_quick_stat_number(value: f64) -> String {
+    let value = if value == 0.0 { 0.0 } else { value };
+    if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0 {
+        format!("{value:.0}")
+    } else if value.abs() >= 1e12 || (value.abs() > 0.0 && value.abs() < 1e-4) {
+        format!("{value:.4e}")
+    } else {
+        let formatted = format!("{value:.4}");
+        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+        trimmed.to_owned()
+    }
 }
 
 /// Formats the viewport position line for the rows actually on screen.

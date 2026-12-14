@@ -3115,6 +3115,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyColumnValues => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnValues)
         }
+        Action::CopyColumnStats => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnStats)
+        }
         Action::InsertValuesCte => insert_values_cte(model),
         Action::InsertResultColumnName => insert_result_column_sql(model, false),
         Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
@@ -3124,6 +3127,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::FilterColumnNotNull => filter_selected_column_null(model, false),
         Action::ClearResultFilter => clear_result_filter(model),
         Action::InsertCellWhereClause => insert_cell_where_clause(model),
+        Action::InsertFilterWhereClause => insert_filter_where_clause(model),
+        Action::InsertResultOrderBy => insert_result_order_by(model),
+        Action::InsertCellSqlLiteral => insert_cell_sql_literal(model),
         Action::InsertColumnInList => insert_column_in_list(model),
         Action::ObjectSelectPreview => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::SelectPreview)
@@ -8797,7 +8803,14 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
         return Vec::new();
     };
     let is_table = kind == crate::app::model::CopyKind::TableMarkdown;
-    let source_row = if is_table {
+    let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
+        let count = model.displayed_rows().len();
+        if count == 0 {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+            return Vec::new();
+        }
+        count
+    } else if is_table {
         let Some(first) = model.displayed_rows().first().copied() else {
             model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
             return Vec::new();
@@ -8985,6 +8998,27 @@ fn build_retained_copy_text(
             }
         });
     }
+    if kind == crate::app::model::CopyKind::ColumnStats {
+        let col = model.selected_column;
+        if col >= set.columns.len()
+            || !model
+                .result_grid
+                .visible_columns(set.columns.len())
+                .contains(&col)
+        {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let displayed = model.displayed_rows();
+        if displayed.is_empty() {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let stats = crate::app::grid::ColumnQuickStats::compute(set, &displayed, col);
+        let col_name = set.columns.get(col).map_or("", String::as_str);
+        let filtered = !model.result_filter.trim().is_empty();
+        return stats
+            .render_summary(col_name, set.rows.len(), filtered)
+            .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
+    }
 
     let row = set
         .rows
@@ -9011,6 +9045,7 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableCsv
         | crate::app::model::CopyKind::TableJson
         | crate::app::model::CopyKind::ColumnValues
+        | crate::app::model::CopyKind::ColumnStats
         | crate::app::model::CopyKind::StatementSql
         | crate::app::model::CopyKind::ObjectQualifiedName
         | crate::app::model::CopyKind::PlanSummary => {
@@ -9239,6 +9274,174 @@ fn insert_cell_where_clause(model: &mut Model) -> Vec<Effect> {
         model.buffer_notice = Some(
             "Cannot insert WHERE clause: generated SQL exceeds editor paste limit.".to_owned(),
         );
+    }
+    Vec::new()
+}
+
+/// Inserts a PostgreSQL `WHERE` clause matching the active Results filter into
+/// the SQL editor as a single undoable edit without executing any SQL.
+fn insert_filter_where_clause(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(
+            "Focus Results on a retained result with an active filter to insert WHERE SQL."
+                .to_owned(),
+        );
+        return Vec::new();
+    }
+    if model.result_filter.trim().is_empty() {
+        model.buffer_notice = Some("Apply a Results filter before inserting WHERE SQL.".to_owned());
+        return Vec::new();
+    }
+    let Some(set) = model.visible_result().filter(|set| set.is_available()) else {
+        model.buffer_notice = Some("No retained columns are available for WHERE SQL.".to_owned());
+        return Vec::new();
+    };
+    let sql = match crate::app::result_filter::build_filter_where_clause(
+        &model.result_filter,
+        &set.columns,
+    ) {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot insert filter WHERE clause: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.buffer_notice =
+            Some("Inserted active filter WHERE clause into SQL editor (not executed).".to_owned());
+    } else {
+        model.buffer_notice = Some(
+            "Cannot insert filter WHERE clause: generated SQL exceeds editor paste limit."
+                .to_owned(),
+        );
+    }
+    Vec::new()
+}
+
+/// Inserts a PostgreSQL `ORDER BY` clause matching the active Results sort into
+/// the SQL editor as a single undoable edit without executing any SQL.
+fn insert_result_order_by(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results with a sorted column to insert ORDER BY SQL.".to_owned());
+        return Vec::new();
+    }
+    let Some(sort) = model.result_grid.sort else {
+        model.buffer_notice =
+            Some("Sort a Results column before inserting ORDER BY SQL.".to_owned());
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let col_name = set.columns.get(sort.column)?;
+        let asc = sort.direction == crate::app::grid::SortDirection::Ascending;
+        Some((
+            col_name.clone(),
+            crate::query::copy_sql::build_order_by_clause(col_name, asc),
+        ))
+    });
+    let Some((col_name, result)) = built else {
+        model.buffer_notice =
+            Some("Sorted Results column is unavailable for ORDER BY SQL.".to_owned());
+        return Vec::new();
+    };
+    let sql = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot insert ORDER BY clause: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.buffer_notice = Some(format!(
+            "Inserted ORDER BY for {} into SQL editor (not executed).",
+            crate::query::value::sanitize_for_display(&col_name)
+        ));
+    } else {
+        model.buffer_notice = Some(
+            "Cannot insert ORDER BY clause: generated SQL exceeds editor paste limit.".to_owned(),
+        );
+    }
+    Vec::new()
+}
+
+/// Pastes the selected retained result cell as a PostgreSQL single-quoted
+/// literal or `NULL` into the SQL editor as one undoable edit without running SQL.
+fn insert_cell_sql_literal(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on a retained cell to paste a SQL literal.".to_owned());
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice =
+            Some("Select a retained result cell to paste a SQL literal.".to_owned());
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let cell = set.rows.get(source_row)?.get(model.selected_column)?;
+        Some(crate::query::copy_sql::build_cell_sql_literal(cell))
+    });
+    let Some(result) = built else {
+        model.buffer_notice =
+            Some("Select a retained result cell to paste a SQL literal.".to_owned());
+        return Vec::new();
+    };
+    let literal = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot paste SQL literal: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&literal);
+    });
+    if inserted {
+        model.buffer_notice =
+            Some("Inserted SQL literal for selected cell into editor (not executed).".to_owned());
+    } else {
+        model.buffer_notice =
+            Some("Cannot paste SQL literal: generated SQL exceeds editor paste limit.".to_owned());
     }
     Vec::new()
 }
@@ -10022,6 +10225,20 @@ fn copy_payload_for_candidate(
                     build_retained_copy_text(
                         model,
                         crate::app::model::CopyKind::ColumnValues,
+                        set,
+                        candidate.source_row,
+                    )
+                    .ok()?
+                }
+                crate::app::model::CopyKind::ColumnStats => {
+                    if model.selected_column != candidate.column
+                        || model.displayed_rows().len() != candidate.source_row
+                    {
+                        return None;
+                    }
+                    build_retained_copy_text(
+                        model,
+                        crate::app::model::CopyKind::ColumnStats,
                         set,
                         candidate.source_row,
                     )
@@ -12712,6 +12929,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert query-ready WHERE clause for selected cell into SQL editor",
         ),
         (
+            Action::InsertFilterWhereClause,
+            "Draft WHERE clause from active Results filter in SQL editor",
+        ),
+        (
+            Action::InsertResultOrderBy,
+            "Draft ORDER BY clause from active Results sort in SQL editor",
+        ),
+        (
+            Action::InsertCellSqlLiteral,
+            "Paste selected Results cell as escaped SQL literal or NULL",
+        ),
+        (
             Action::InsertColumnInList,
             "Insert query-ready IN (...) list for selected column into SQL editor",
         ),
@@ -12746,6 +12975,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyColumnValues,
             "Copy visible column values via OSC 52 review",
+        ),
+        (
+            Action::CopyColumnStats,
+            "Copy selected column quick-stats summary via OSC 52 review",
         ),
         (
             Action::InsertValuesCte,

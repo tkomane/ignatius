@@ -358,6 +358,23 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         Token::Text,
                     );
                 }
+                crate::app::model::CopyKind::ColumnStats => {
+                    doc.title = "Confirm copy column quick-stats";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send selected column quick-stats summary through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!("Column: {column} ({} visible row(s))", pending.source_row),
+                        Token::Text,
+                    );
+                }
                 crate::app::model::CopyKind::StatementSql => {
                     doc.title = "Confirm copy statement SQL";
                     push(

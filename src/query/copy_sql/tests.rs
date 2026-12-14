@@ -306,3 +306,29 @@ fn quoted_column_name_and_list_escape_identifiers_and_reject_invalid_inputs() {
     assert!(build_quoted_column_list(&[]).is_err());
     assert!(build_quoted_column_list(&["ok".to_owned(), "bad\0".to_owned()]).is_err());
 }
+
+#[test]
+fn cell_sql_literal_and_order_by_clause_escape_safely_and_refuse_invalid() {
+    assert_eq!(build_cell_sql_literal(&Cell::Null).unwrap(), "NULL");
+    assert_eq!(
+        build_cell_sql_literal(&Cell::Text("".to_owned())).unwrap(),
+        "''"
+    );
+    assert_eq!(
+        build_cell_sql_literal(&Cell::Text("O'Reilly".to_owned())).unwrap(),
+        "'O''Reilly'"
+    );
+    assert!(build_cell_sql_literal(&Cell::Text("bad\0".to_owned())).is_err());
+    assert!(build_cell_sql_literal(&Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1))).is_err());
+
+    assert_eq!(
+        build_order_by_clause("total \"amount\"", true).unwrap(),
+        "ORDER BY \"total \"\"amount\"\"\" ASC NULLS LAST"
+    );
+    assert_eq!(
+        build_order_by_clause("created_at", false).unwrap(),
+        "ORDER BY \"created_at\" DESC NULLS LAST"
+    );
+    assert!(build_order_by_clause("", true).is_err());
+    assert!(build_order_by_clause("bad\0", false).is_err());
+}

@@ -6746,3 +6746,101 @@ fn object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql() {
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "results_sql_m50";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, status text, amount numeric, note text); \
+             INSERT INTO {table} VALUES \
+             (1, 'Paid', 150.5, 'O''Reilly 100% ok'), \
+             (2, 'Failed', 25, 'debug_trace'), \
+             (3, NULL, 300, 'path\\\\tail');"
+        ),
+        100,
+        JobId(9811),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cols = vec![
+        "id".to_owned(),
+        "status".to_owned(),
+        "amount".to_owned(),
+        "note".to_owned(),
+    ];
+
+    let where_paid = ignatius::app::result_filter::build_filter_where_clause(
+        "status:!=Failed amount:>100 note:100% !debug",
+        &cols,
+    )
+    .expect("structured WHERE filter");
+    let order_desc =
+        ignatius::query::copy_sql::build_order_by_clause("amount", false).expect("ORDER BY DESC");
+    let query1 = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM {table} {where_paid} {order_desc}"),
+        100,
+        JobId(9812),
+    ));
+    assert_eq!(query1.status, ExecutionStatus::Succeeded, "{query1:?}");
+    let rows1 = &query1.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(rows1.len(), 1);
+    assert_eq!(rows1[0][0].raw(), Some("1"));
+
+    let where_backslash =
+        ignatius::app::result_filter::build_filter_where_clause("status:null note:\\tail", &cols)
+            .expect("backslash ILIKE filter");
+    let order_asc =
+        ignatius::query::copy_sql::build_order_by_clause("status", true).expect("ORDER BY ASC");
+    let query2 = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM {table} {where_backslash} {order_asc}"),
+        100,
+        JobId(9813),
+    ));
+    assert_eq!(query2.status, ExecutionStatus::Succeeded, "{query2:?}");
+    let rows2 = &query2.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(rows2.len(), 1);
+    assert_eq!(rows2[0][0].raw(), Some("3"));
+
+    // Nulls stay last in both ASC and DESC ORDER BY clauses.
+    let ordered_nulls = fx.block_on(fx.session.execute(
+        &format!("SELECT status FROM {table} {order_asc}"),
+        100,
+        JobId(9814),
+    ));
+    let ord_rows = &ordered_nulls.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows;
+    assert_eq!(ord_rows.len(), 3);
+    assert!(ord_rows[2][0].is_null());
+
+    // Cell SQL literals evaluate cleanly as scalar expressions in PostgreSQL.
+    let lit_text = ignatius::query::copy_sql::build_cell_sql_literal(
+        &ignatius::query::value::Cell::Text("O'Reilly 100%".to_owned()),
+    )
+    .expect("escaped text literal");
+    let lit_null =
+        ignatius::query::copy_sql::build_cell_sql_literal(&ignatius::query::value::Cell::Null)
+            .expect("NULL literal");
+    let query3 = fx.block_on(fx.session.execute(
+        &format!("SELECT {lit_text} AS val, {lit_null} IS NULL AS is_n"),
+        100,
+        JobId(9815),
+    ));
+    assert_eq!(query3.status, ExecutionStatus::Succeeded, "{query3:?}");
+    let rows3 = &query3.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(rows3[0][0].raw(), Some("O'Reilly 100%"));
+    assert_eq!(rows3[0][1].raw(), Some("t"));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table};"),
+        10,
+        JobId(9816),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
