@@ -470,3 +470,115 @@ fn distinct_returning_json_agg_and_do_block_transform_and_refuse_safely() {
         );
     }
 }
+
+#[test]
+fn wrap_exists_temp_view_and_materialized_cte_wrap_queries_and_preserve_neighbors() {
+    let sql = "SELECT 1;\r\n-- keep comment\r\nSELECT id FROM users;\r\nSELECT 2;";
+    let cursor = sql.find("FROM users").expect("middle query");
+
+    let exists = wrap_statement_in_exists_at(sql, cursor).expect("exists wrap");
+    let mut exists_buf = sql.to_owned();
+    exists_buf.replace_range(exists.range, &exists.replacement);
+    assert_eq!(
+        exists_buf,
+        "SELECT 1;\r\n-- keep comment\r\nSELECT EXISTS (\r\n  SELECT id FROM users\r\n) AS has_rows;\r\nSELECT 2;"
+    );
+
+    let view = wrap_statement_in_temp_view_at(sql, cursor).expect("temp view wrap");
+    let mut view_buf = sql.to_owned();
+    view_buf.replace_range(view.range, &view.replacement);
+    assert_eq!(
+        view_buf,
+        "SELECT 1;\r\n-- keep comment\r\nCREATE OR REPLACE TEMP VIEW tmp_view AS\r\n  SELECT id FROM users;\r\nSELECT 2;"
+    );
+
+    let cte = wrap_statement_in_materialized_cte_at(sql, cursor).expect("materialized cte wrap");
+    let mut cte_buf = sql.to_owned();
+    cte_buf.replace_range(cte.range, &cte.replacement);
+    assert_eq!(
+        cte_buf,
+        "SELECT 1;\r\n-- keep comment\r\nWITH base AS MATERIALIZED (\r\n  SELECT id FROM users\r\n)\r\nSELECT * FROM base;\r\nSELECT 2;"
+    );
+
+    for bad in [
+        "DELETE FROM users;",
+        "CREATE TEMP TABLE t (id int);",
+        "BEGIN;",
+    ] {
+        assert_eq!(
+            wrap_statement_in_exists_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExists)
+        );
+        assert_eq!(
+            wrap_statement_in_temp_view_at(bad, 0),
+            Err(StatementOpError::NotWrappableInTempView)
+        );
+        assert_eq!(
+            wrap_statement_in_materialized_cte_at(bad, 0),
+            Err(StatementOpError::NotWrappableInMaterializedCte)
+        );
+    }
+}
+
+#[test]
+fn toggle_for_update_adds_strips_and_refuses_complex_or_non_query_clauses() {
+    let single = "SELECT 1; SELECT id FROM jobs WHERE state = 'ready'; SELECT 2;";
+    let cursor = single.find("FROM jobs").expect("middle query");
+
+    let added = toggle_statement_for_update_at(single, cursor).expect("add skip locked");
+    let mut buf = single.to_owned();
+    buf.replace_range(added.range, &added.replacement);
+    assert_eq!(
+        buf,
+        "SELECT 1; SELECT id FROM jobs WHERE state = 'ready' FOR UPDATE SKIP LOCKED; SELECT 2;"
+    );
+
+    let stripped = toggle_statement_for_update_at(&buf, added.cursor).expect("strip skip locked");
+    buf.replace_range(stripped.range, &stripped.replacement);
+    assert_eq!(buf, single);
+
+    for variant in [
+        "SELECT id\r\nFROM jobs\r\nFOR UPDATE;",
+        "SELECT id\r\nFROM jobs\r\nFOR UPDATE NOWAIT;",
+        "SELECT id\r\nFROM jobs\r\nFOR UPDATE SKIP LOCKED;",
+    ] {
+        let stripped = toggle_statement_for_update_at(variant, 0).expect("strip lock clause");
+        let mut out = variant.to_owned();
+        out.replace_range(stripped.range, &stripped.replacement);
+        assert_eq!(out, "SELECT id\r\nFROM jobs;");
+    }
+
+    let with_sub_for = "SELECT substring(name FROM 1 FOR 3) FROM jobs;";
+    let added_sub = toggle_statement_for_update_at(with_sub_for, 0).expect("ignore paren FOR");
+    let mut sub_out = with_sub_for.to_owned();
+    sub_out.replace_range(added_sub.range, &added_sub.replacement);
+    assert_eq!(
+        sub_out,
+        "SELECT substring(name FROM 1 FOR 3) FROM jobs FOR UPDATE SKIP LOCKED;"
+    );
+
+    for complex in [
+        "SELECT id FROM jobs FOR SHARE;",
+        "SELECT id FROM jobs FOR KEY SHARE;",
+        "SELECT id FROM jobs FOR NO KEY UPDATE;",
+        "SELECT id FROM jobs FOR UPDATE OF jobs;",
+        "SELECT id FROM jobs FOR UPDATE LIMIT 5;",
+    ] {
+        assert_eq!(
+            toggle_statement_for_update_at(complex, 0),
+            Err(StatementOpError::ComplexLockClause)
+        );
+    }
+
+    for non_query in [
+        "DELETE FROM jobs;",
+        "WITH d AS (SELECT 1) DELETE FROM jobs;",
+        "BEGIN;",
+        "VALUES (1);",
+    ] {
+        assert_eq!(
+            toggle_statement_for_update_at(non_query, 0),
+            Err(StatementOpError::NotForUpdateToggleable)
+        );
+    }
+}

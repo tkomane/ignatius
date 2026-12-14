@@ -2250,6 +2250,10 @@ enum StatementTransformKind {
     WrapInTempTable,
     WrapInJsonAgg,
     WrapInDoBlock,
+    WrapInExists,
+    WrapInTempView,
+    WrapInMaterializedCte,
+    ToggleForUpdate,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2298,6 +2302,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::WrapInDoBlock => {
             crate::query::statement_ops::wrap_statement_in_do_block_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExists => {
+            crate::query::statement_ops::wrap_statement_in_exists_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTempView => {
+            crate::query::statement_ops::wrap_statement_in_temp_view_at(source, cursor)
+        }
+        StatementTransformKind::WrapInMaterializedCte => {
+            crate::query::statement_ops::wrap_statement_in_materialized_cte_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForUpdate => {
+            crate::query::statement_ops::toggle_statement_for_update_at(source, cursor)
         }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
@@ -2412,6 +2428,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::WrapInDoBlock => {
             "Wrapped active SQL statement in PL/pgSQL DO block (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExists => {
+            "Wrapped active SQL query in SELECT EXISTS (...) AS has_rows (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInTempView => {
+            "Wrapped active SQL query in CREATE OR REPLACE TEMP VIEW tmp_view (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInMaterializedCte => {
+            "Wrapped active SQL query in WITH base AS MATERIALIZED (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleForUpdate => {
+            if replacement.contains("FOR UPDATE SKIP LOCKED") {
+                "Added FOR UPDATE SKIP LOCKED to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR UPDATE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
         }
         StatementTransformKind::WrapInTransaction => {
             "Wrapped active SQL statement in BEGIN ... ROLLBACK (not executed).".to_owned()
@@ -3439,6 +3473,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::WrapStatementInDoBlock => {
             apply_statement_transform(model, StatementTransformKind::WrapInDoBlock)
+        }
+        Action::WrapStatementInExists => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExists)
+        }
+        Action::WrapStatementInTempView => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTempView)
+        }
+        Action::WrapStatementInMaterializedCte => {
+            apply_statement_transform(model, StatementTransformKind::WrapInMaterializedCte)
+        }
+        Action::ToggleStatementForUpdate => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForUpdate)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -14667,6 +14713,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::WrapStatementInDoBlock,
             "Wrap the active statement in a PL/pgSQL DO block",
+        ),
+        (
+            Action::WrapStatementInExists,
+            "Wrap the active query in SELECT EXISTS (...)",
+        ),
+        (
+            Action::WrapStatementInTempView,
+            "Wrap the active query in a temporary view",
+        ),
+        (
+            Action::WrapStatementInMaterializedCte,
+            "Wrap the active query in a materialized CTE",
+        ),
+        (
+            Action::ToggleStatementForUpdate,
+            "Toggle FOR UPDATE SKIP LOCKED on the active query",
         ),
         (
             Action::WrapStatementInTransaction,

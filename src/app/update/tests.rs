@@ -22285,6 +22285,81 @@ fn statement_distinct_returning_json_agg_and_do_block_work_offline_as_single_und
 }
 
 #[test]
+fn statement_exists_temp_view_materialized_cte_and_for_update_work_offline() {
+    let mut model = connected();
+    let base = "SELECT 1;\nSELECT id FROM jobs;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInExists)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT EXISTS (\n  SELECT id FROM jobs\n) AS has_rows;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInTempView)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nCREATE OR REPLACE TEMP VIEW tmp_view AS\n  SELECT id FROM jobs;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInMaterializedCte)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nWITH base AS MATERIALIZED (\n  SELECT id FROM jobs\n)\nSELECT * FROM base;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementForUpdate)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs FOR UPDATE SKIP LOCKED;\nSELECT 2;"
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementForUpdate)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        ("DELETE FROM jobs;", Action::WrapStatementInExists),
+        ("DELETE FROM jobs;", Action::WrapStatementInTempView),
+        ("DELETE FROM jobs;", Action::WrapStatementInMaterializedCte),
+        (
+            "SELECT id FROM jobs FOR SHARE;",
+            Action::ToggleStatementForUpdate,
+        ),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+    }
+}
+
+#[test]
 fn result_column_visibility_and_projection_sql_work_offline() {
     let mut model = connected();
     model.last_execution = Some(Execution {

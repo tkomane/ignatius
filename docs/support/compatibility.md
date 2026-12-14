@@ -462,7 +462,15 @@ literal search/replace with zero disk I/O and zero database calls:
   (`SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json FROM (...)
   AS sub`), `wrap-statement-in-do-block` (wrapping eligible statements in a
   collision-safe `DO $$ ... $$;` block while refusing transaction-control and
-  `VACUUM`/`CLUSTER`/`REINDEX`), `toggle-statement-limit` (appending or
+  `VACUUM`/`CLUSTER`/`REINDEX`), `wrap-statement-in-exists` (wrapping
+  `SELECT`/`VALUES`/`WITH`/`TABLE` queries in `SELECT EXISTS (...) AS has_rows`),
+  `wrap-statement-in-temp-view` (wrapping queries in
+  `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`),
+  `wrap-statement-in-materialized-cte` (wrapping queries in
+  `WITH base AS MATERIALIZED (...) SELECT * FROM base`),
+  `toggle-statement-for-update` (toggling trailing `FOR UPDATE SKIP LOCKED` on
+  `SELECT`/`TABLE`/`WITH SELECT` queries while stripping `FOR UPDATE`/`NOWAIT`
+  and refusing `FOR SHARE` or `OF ...` clauses), `toggle-statement-limit` (appending or
   removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
   `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
   `EXPLAIN (ANALYZE, BUFFERS)` or stripping modern `EXPLAIN (...)` and legacy

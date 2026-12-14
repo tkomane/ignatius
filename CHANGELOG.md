@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `EXISTS` wrap, temporary view wrap, materialized CTE
+  wrap, and `FOR UPDATE SKIP LOCKED` toggle (`wrap-statement-in-exists`,
+  `wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
+  `toggle-statement-for-update`) in `src/query/statement_ops.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, operating offline on only the
+  active statement under the cursor as a single undoable edit (`113`).
 - New: Results Grid keyed row `DELETE` SQL drafting, `ON CONFLICT` upsert
   SQL drafting, encounter-order deduplicated non-NULL column copy, and
   sanitized two-line row TSV copy (`insert-row-delete-sql`,
