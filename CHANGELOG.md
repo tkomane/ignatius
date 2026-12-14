@@ -8,6 +8,16 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session parallel append, partitionwise join,
+  partitionwise aggregate, and `geqo_threshold` controls
+  (`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+  `set-enable-partitionwise-aggregate`, `set-geqo-threshold`) extending
+  `SessionPlannerGuc` with bounded `geqo_threshold` validation (`2..=1000` via
+  `parse_geqo_threshold_input`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Parallel append`, `Partitionwise join`,
+  `Partitionwise agg`, and `GEQO threshold` rows inside **Connection details**
+  (`124`).
 - New: Statement-level `NOT EXISTS (...) AS is_empty` wrap,
   `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb))` wrap,
   `EXPLAIN (FORMAT JSON)` wrap, and SQL-standard `FETCH FIRST 100 ROWS ONLY`

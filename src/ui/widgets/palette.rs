@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 58), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 62), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2115,6 +2115,7 @@ pub(crate) fn render_connection_details(
             ("Gather merge", &model.session_enable_gathermerge),
             ("Parallel hash", &model.session_enable_parallel_hash),
             ("Partition pruning", &model.session_enable_partition_pruning),
+            ("Parallel append", &model.session_enable_parallel_append),
         ] {
             if let Some(value) = value_opt {
                 push_detail(
@@ -2125,6 +2126,29 @@ pub(crate) fn render_connection_details(
                         Token::Warning
                     } else {
                         Token::Text
+                    }),
+                );
+            }
+        }
+        for (label, value_opt) in [
+            (
+                "Partitionwise join",
+                &model.session_enable_partitionwise_join,
+            ),
+            (
+                "Partitionwise agg",
+                &model.session_enable_partitionwise_aggregate,
+            ),
+        ] {
+            if let Some(value) = value_opt {
+                push_detail(
+                    &mut lines,
+                    label,
+                    sanitize_for_display(value),
+                    theme.style(if value == "off" {
+                        Token::Text
+                    } else {
+                        Token::Warning
                     }),
                 );
             }
@@ -2183,6 +2207,18 @@ pub(crate) fn render_connection_details(
                 "From collapse",
                 sanitize_for_display(limit),
                 theme.style(if limit == "8" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(limit) = &model.session_geqo_threshold {
+            push_detail(
+                &mut lines,
+                "GEQO threshold",
+                sanitize_for_display(limit),
+                theme.style(if limit == "12" {
                     Token::Text
                 } else {
                     Token::Warning

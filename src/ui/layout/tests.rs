@@ -5635,8 +5635,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_enable_parallel_hash = Some("off".to_owned());
     model.session_enable_partition_pruning = Some("off".to_owned());
     model.session_from_collapse_limit = Some("2".to_owned());
+    model.session_enable_parallel_append = Some("off".to_owned());
+    model.session_enable_partitionwise_join = Some("on".to_owned());
+    model.session_enable_partitionwise_aggregate = Some("on".to_owned());
+    model.session_geqo_threshold = Some("6".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 60);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 64);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5673,11 +5677,17 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "Gather merge",
         "Parallel hash",
         "Partition pruning",
+        "Parallel append",
+        "Partitionwise join",
+        "Partitionwise agg",
         "Join collapse",
         "1",
         "From collapse",
         "2",
+        "GEQO threshold",
+        "6",
         "off",
+        "on",
         "0",
         "Transaction",
         "In transaction (1 savepoint)",

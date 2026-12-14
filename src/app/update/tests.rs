@@ -25116,3 +25116,95 @@ fn statement_not_exists_json_pretty_explain_json_and_fetch_first_work_offline() 
         assert_eq!(model.editor.text(), sql);
     }
 }
+
+#[test]
+fn session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 17;
+
+    for (action, kind, val) in [
+        (
+            Action::SetEnableParallelAppend,
+            SessionPlannerGuc::EnableParallelAppend,
+            "off",
+        ),
+        (
+            Action::SetEnablePartitionwiseJoin,
+            SessionPlannerGuc::EnablePartitionwiseJoin,
+            "on",
+        ),
+        (
+            Action::SetEnablePartitionwiseAggregate,
+            SessionPlannerGuc::EnablePartitionwiseAggregate,
+            "on",
+        ),
+        (
+            Action::SetGeqoThreshold,
+            SessionPlannerGuc::GeqoThreshold,
+            "6",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 17,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 17,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_enable_parallel_append.as_deref(), Some("off"));
+    assert_eq!(
+        model.session_enable_partitionwise_join.as_deref(),
+        Some("on")
+    );
+    assert_eq!(
+        model.session_enable_partitionwise_aggregate.as_deref(),
+        Some("on")
+    );
+    assert_eq!(model.session_geqo_threshold.as_deref(), Some("6"));
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetGeqoThreshold)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "6");
+    model.name_prompt.as_mut().unwrap().typed = "1".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("geqo_threshold"))
+    );
+    assert_eq!(model.session_geqo_threshold.as_deref(), Some("6"));
+
+    // Empty submit resets geqo_threshold; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetGeqoThreshold)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 17,
+            kind: SessionPlannerGuc::GeqoThreshold,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_enable_parallel_append, None);
+    assert_eq!(model.session_enable_partitionwise_join, None);
+    assert_eq!(model.session_enable_partitionwise_aggregate, None);
+    assert_eq!(model.session_geqo_threshold, None);
+}

@@ -1859,3 +1859,115 @@ fn gathermerge_parallel_hash_partition_pruning_and_from_collapse_gucs_validate_i
         );
     }
 }
+
+#[test]
+fn parallel_append_partitionwise_and_geqo_threshold_gucs_validate_inputs() {
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.guc_name(),
+        "enable_parallel_append"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.guc_name(),
+        "enable_partitionwise_join"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.guc_name(),
+        "enable_partitionwise_aggregate"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.guc_name(),
+        "geqo_threshold"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.label(),
+        "enable_parallel_append"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.label(),
+        "enable_partitionwise_join"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.label(),
+        "enable_partitionwise_aggregate"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoThreshold.label(), "geqo_threshold");
+
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.prompt_label(),
+        "Parallel append: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.prompt_label(),
+        "Partitionwise join: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.prompt_label(),
+        "Partitionwise agg: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.prompt_label(),
+        "GEQO threshold: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.prompt_title(),
+        "Set enable_parallel_append"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.prompt_title(),
+        "Set enable_partitionwise_join"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.prompt_title(),
+        "Set enable_partitionwise_aggregate"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.prompt_title(),
+        "Set geqo_threshold"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableParallelAppend,
+        SessionPlannerGuc::EnablePartitionwiseJoin,
+        SessionPlannerGuc::EnablePartitionwiseAggregate,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input("1"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(SessionPlannerGuc::GeqoThreshold.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("2"),
+        Ok(Some("2".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("12"),
+        Ok(Some("12".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0", "1", "1001", "-1", "12.5", "abc", "2\n", "2\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoThreshold.parse_input(bad).is_err(),
+            "geqo_threshold should reject {bad:?}"
+        );
+    }
+}

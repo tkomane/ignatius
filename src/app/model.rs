@@ -3425,7 +3425,10 @@ impl NamePrompt {
             | crate::connection::SessionPlannerGuc::EnableIncrementalSort
             | crate::connection::SessionPlannerGuc::EnableGathermerge
             | crate::connection::SessionPlannerGuc::EnableParallelHash
-            | crate::connection::SessionPlannerGuc::EnablePartitionPruning => format!(
+            | crate::connection::SessionPlannerGuc::EnablePartitionPruning
+            | crate::connection::SessionPlannerGuc::EnableParallelAppend
+            | crate::connection::SessionPlannerGuc::EnablePartitionwiseJoin
+            | crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate => format!(
                 "Enter on or off for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
@@ -3444,6 +3447,12 @@ impl NamePrompt {
                 "Enter integer {}..={} for {} (or empty/default to RESET).",
                 crate::connection::MIN_FROM_COLLAPSE_LIMIT,
                 crate::connection::MAX_FROM_COLLAPSE_LIMIT,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::GeqoThreshold => format!(
+                "Enter integer {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_GEQO_THRESHOLD,
+                crate::connection::MAX_GEQO_THRESHOLD,
                 kind.guc_name()
             ),
             crate::connection::SessionPlannerGuc::SeqPageCost => format!(
@@ -4802,6 +4811,14 @@ pub struct Model {
     pub session_enable_partition_pruning: Option<String>,
     /// Server-confirmed session `from_collapse_limit` when updated via session controls.
     pub session_from_collapse_limit: Option<String>,
+    /// Server-confirmed session `enable_parallel_append` when updated via session controls.
+    pub session_enable_parallel_append: Option<String>,
+    /// Server-confirmed session `enable_partitionwise_join` when updated via session controls.
+    pub session_enable_partitionwise_join: Option<String>,
+    /// Server-confirmed session `enable_partitionwise_aggregate` when updated via session controls.
+    pub session_enable_partitionwise_aggregate: Option<String>,
+    /// Server-confirmed session `geqo_threshold` when updated via session controls.
+    pub session_geqo_threshold: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.
