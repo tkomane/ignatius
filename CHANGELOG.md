@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree index definitions/validity, vacuum/dead-tuple/XID-age status,
+  ordered column metadata with defaults/comments, and column text
+  length/empty-string stats SQL builders (`object-table-indexes`,
+  `object-table-vacuum-status`, `object-table-columns`,
+  `object-column-length-stats`) in `src/query/object_sql.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, drafting quoted/escaped
+  non-executing PostgreSQL diagnostic queries into the active editor as one
+  undoable edit (`116`).
 - New: Query Plan CTE/subplan, bitmap scan, and aggregate/window node jumps
   plus opt-in OSC 52 RFC 4180 CSV plan export (`plan-jump-cte`,
   `plan-jump-bitmap-scan`, `plan-jump-aggregate`, `copy-plan-csv`) in

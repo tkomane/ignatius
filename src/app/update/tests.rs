@@ -23681,6 +23681,110 @@ fn object_foreign_keys_options_toast_and_column_minmax_draft_sql_offline() {
 }
 
 #[test]
+fn object_indexes_vacuum_columns_and_length_stats_draft_sql_offline() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "analytics".to_owned(),
+        name: "events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "payload".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (Action::ObjectTableIndexes, "FROM pg_catalog.pg_index i"),
+        (
+            Action::ObjectTableVacuumStatus,
+            "FROM pg_catalog.pg_stat_user_tables s",
+        ),
+        (Action::ObjectTableColumns, "FROM pg_catalog.pg_attribute a"),
+        (
+            Action::ObjectColumnLengthStats,
+            "min(char_length(\"payload\"::text)) AS min_chars",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // View supports ObjectTableColumns and ObjectColumnLengthStats, while indexes/vacuum refuse cleanly.
+    let mut view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    view.expanded = true;
+    view.loaded = true;
+    view.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "note".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![view];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (Action::ObjectTableColumns, "FROM pg_catalog.pg_attribute a"),
+        (
+            Action::ObjectColumnLengthStats,
+            "min(char_length(\"note\"::text)) AS min_chars",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(model.editor.text().contains(snippet));
+    }
+
+    model.tree.selected = 0;
+    for action in [Action::ObjectTableIndexes, Action::ObjectTableVacuumStatus] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "-- intact");
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not supported for view")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+}
+
+#[test]
 fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
     use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
     use crate::query::value::Cell;

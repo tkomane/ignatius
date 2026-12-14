@@ -8453,3 +8453,88 @@ fn plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql() {
     assert!(csv.contains("CTE Scan") && csv.contains("Bitmap"), "{csv}");
     assert!(csv.contains("Aggregate"), "{csv}");
 }
+
+#[test]
+fn object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_length_stats_sql, build_table_columns_sql, build_table_indexes_sql,
+        build_table_vacuum_status_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m70_items_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE; \
+         CREATE TABLE \"public\".\"{table}\" (id int PRIMARY KEY, note text NOT NULL DEFAULT ''); \
+         CREATE INDEX \"m70_note_idx_{pid}\" ON \"public\".\"{table}\" (note); \
+         COMMENT ON COLUMN \"public\".\"{table}\".note IS 'note text'; \
+         INSERT INTO \"public\".\"{table}\" VALUES (1, ''), (2, 'alpha'), (3, 'alphabet'); \
+         ANALYZE \"public\".\"{table}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9992)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 1. Indexes query returns PK and secondary index definitions.
+    let idx_sql = build_table_indexes_sql("public", &table).expect("indexes sql");
+    let idx_res = fx.block_on(fx.session.execute(&idx_sql, 100, JobId(9993)));
+    assert_eq!(idx_res.status, ExecutionStatus::Succeeded, "{idx_res:?}");
+    let idx_cells = cell_strings(&idx_res);
+    assert!(
+        idx_cells
+            .iter()
+            .any(|v| v.contains(&format!("m70_note_idx_{pid}"))),
+        "{idx_cells:?}"
+    );
+
+    // 2. Vacuum status query returns live pg_stat_user_tables row.
+    let vac_sql = build_table_vacuum_status_sql("public", &table).expect("vacuum sql");
+    let vac_res = fx.block_on(fx.session.execute(&vac_sql, 100, JobId(9994)));
+    assert_eq!(vac_res.status, ExecutionStatus::Succeeded, "{vac_res:?}");
+    let vac_set = vac_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(vac_set.rows.len(), 1);
+    assert_eq!(vac_set.rows[0][1], Cell::Text(table.clone()));
+
+    // 3. Columns query returns metadata, defaults, and column comment.
+    let cols_sql = build_table_columns_sql("public", &table).expect("columns sql");
+    let cols_res = fx.block_on(fx.session.execute(&cols_sql, 100, JobId(9995)));
+    assert_eq!(cols_res.status, ExecutionStatus::Succeeded, "{cols_res:?}");
+    let cols_cells = cell_strings(&cols_res);
+    assert!(
+        cols_cells.iter().any(|v| v == "note text"),
+        "{cols_cells:?}"
+    );
+
+    // 4. Column length stats query reports min/max chars, bytes, empty strings, and totals.
+    let len_sql = build_column_length_stats_sql("public", &table, "note").expect("length sql");
+    let len_res = fx.block_on(fx.session.execute(&len_sql, 100, JobId(9996)));
+    assert_eq!(len_res.status, ExecutionStatus::Succeeded, "{len_res:?}");
+    let len_set = len_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(len_set.rows.len(), 1);
+    assert_eq!(len_set.rows[0][0], Cell::Text("0".into()));
+    assert_eq!(len_set.rows[0][1], Cell::Text("8".into()));
+    assert_eq!(len_set.rows[0][4], Cell::Text("1".into()));
+    assert_eq!(len_set.rows[0][6], Cell::Text("3".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE;"),
+        100,
+        JobId(9997),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}

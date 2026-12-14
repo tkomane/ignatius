@@ -949,7 +949,12 @@ single undoable edit without executing anything against PostgreSQL:
   options, persistence, replica identity, and RLS status SQL,
   `object-table-toast` drafts TOAST table size and page/tuple breakdown SQL,
   `object-column-minmax` drafts `min`, `max`, distinct, and non-NULL summary SQL
-  for a selected column, `object-vacuum-template` drafts `VACUUM (VERBOSE,
+  for a selected column, `object-table-indexes` drafts `pg_index` index
+  definitions, size, and validity SQL, `object-table-vacuum-status` drafts
+  `pg_stat_user_tables` live/dead tuple and XID age SQL, `object-table-columns`
+  drafts `pg_attribute` ordered column metadata, defaults, and comment SQL,
+  `object-column-length-stats` drafts text character length, byte size, and
+  empty-string stats SQL for a selected column, `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
   63-byte-bounded `CREATE INDEX CONCURRENTLY` (or plain `CREATE INDEX` on
@@ -1201,7 +1206,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-policies`, `object-table-grants`, `object-table-io-stats`,
 `object-table-partitions`, `object-column-stats`,
 `object-table-foreign-keys`, `object-table-options`, `object-table-toast`,
-`object-column-minmax`, `object-vacuum-template`,
+`object-column-minmax`, `object-table-indexes`, `object-table-vacuum-status`,
+`object-table-columns`, `object-column-length-stats`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 
