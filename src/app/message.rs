@@ -267,8 +267,16 @@ pub enum Action {
     WrapStatementInCount,
     /// Append `LIMIT 100` to or remove a trailing simple `LIMIT` from the active query.
     ToggleStatementLimit,
+    /// Toggle `EXPLAIN (ANALYZE, BUFFERS)` on or strip `EXPLAIN` prefixes from the active statement.
+    ToggleStatementExplain,
+    /// Wrap the active query in `SELECT * FROM (...) AS sub`.
+    WrapStatementInSubquery,
+    /// Wrap the active query in `CREATE TEMP TABLE tmp_result AS ...`.
+    WrapStatementInTempTable,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
+    /// Delete only the active SQL statement under the cursor cleanly.
+    DeleteStatement,
     /// Remove `--` line comments and nested `/* ... */` block comments from the active statement.
     StripStatementComments,
     /// Collapse the active statement onto a single clean line.
@@ -636,7 +644,11 @@ impl Action {
             Self::WrapStatementInCte,
             Self::WrapStatementInCount,
             Self::ToggleStatementLimit,
+            Self::ToggleStatementExplain,
+            Self::WrapStatementInSubquery,
+            Self::WrapStatementInTempTable,
             Self::WrapStatementInTransaction,
+            Self::DeleteStatement,
             Self::StripStatementComments,
             Self::MinifyStatement,
             Self::UppercaseStatementKeywords,

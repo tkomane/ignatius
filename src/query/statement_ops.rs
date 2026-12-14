@@ -60,6 +60,12 @@ pub enum StatementOpError {
     NotLimitable,
     /// Query uses `OFFSET`, `FETCH`, `FOR UPDATE/SHARE`, or a non-simple `LIMIT` clause.
     ComplexLimitClause,
+    /// Statement head does not support `EXPLAIN (ANALYZE, BUFFERS)` toggling.
+    NotExplainable,
+    /// Query head cannot be wrapped in a subquery (`SELECT * FROM (...) AS sub`).
+    NotWrappableInSubquery,
+    /// Query head cannot be wrapped in `CREATE TEMP TABLE tmp_result AS`.
+    NotWrappableInTempTable,
     /// Transaction-control and non-transactional statements cannot wrap in `BEGIN ... ROLLBACK`.
     NotWrappableInTransaction,
     /// Statement contains `--` line comments that cannot be collapsed onto one line.
@@ -91,6 +97,16 @@ impl StatementOpError {
             Self::ComplexLimitClause => {
                 "Statement has an OFFSET, FETCH, FOR UPDATE/SHARE, or non-simple LIMIT clause; edit it directly."
                     .to_owned()
+            }
+            Self::NotExplainable => {
+                "Toggle EXPLAIN supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInSubquery => {
+                "Wrap in subquery supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+            }
+            Self::NotWrappableInTempTable => {
+                "Wrap in TEMP TABLE supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
             }
             Self::NotWrappableInTransaction => {
                 "Active statement cannot be wrapped in BEGIN ... ROLLBACK.".to_owned()
@@ -327,6 +343,8 @@ fn uncomment_line_range(sql: &str, block: &[LineSpan], cursor: usize) -> Stateme
 enum WrapKind {
     Cte,
     Count,
+    Subquery,
+    TempTable,
 }
 
 fn ensure_post_edit_within_limit(
@@ -366,17 +384,26 @@ fn wrap_query_statement_at(
         return Err(match kind {
             WrapKind::Cte => StatementOpError::NotWrappableInCte,
             WrapKind::Count => StatementOpError::NotWrappableInCount,
+            WrapKind::Subquery => StatementOpError::NotWrappableInSubquery,
+            WrapKind::TempTable => StatementOpError::NotWrappableInTempTable,
         });
     };
     let is_select_or_values =
         keyword.eq_ignore_ascii_case("SELECT") || keyword.eq_ignore_ascii_case("VALUES");
     let is_with = keyword.eq_ignore_ascii_case("WITH");
+    let is_table = keyword.eq_ignore_ascii_case("TABLE");
     match kind {
         WrapKind::Cte if !is_select_or_values => {
             return Err(StatementOpError::NotWrappableInCte);
         }
         WrapKind::Count if !(is_select_or_values || is_with) => {
             return Err(StatementOpError::NotWrappableInCount);
+        }
+        WrapKind::Subquery if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInSubquery);
+        }
+        WrapKind::TempTable if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInTempTable);
         }
         _ => {}
     }
@@ -408,6 +435,14 @@ fn wrap_query_statement_at(
             ),
             leading_comments.len() + "SELECT count(*) AS ".len(),
         ),
+        WrapKind::Subquery => (
+            format!("{leading_comments}SELECT *{eol}FROM ({eol}{indented_body}{eol}) AS sub"),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::TempTable => (
+            format!("{leading_comments}CREATE TEMP TABLE tmp_result AS{eol}{trimmed_body}"),
+            leading_comments.len() + "CREATE TEMP TABLE ".len(),
+        ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let mapped_cursor = stmt.start + relative_cursor;
@@ -434,6 +469,22 @@ pub fn wrap_statement_in_count_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::Count)
+}
+
+/// Wraps a `SELECT`, `VALUES`, `WITH`, or `TABLE` statement under `cursor` in `SELECT * FROM (...) AS sub`.
+pub fn wrap_statement_in_subquery_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::Subquery)
+}
+
+/// Wraps a `SELECT`, `VALUES`, `WITH`, or `TABLE` statement under `cursor` in `CREATE TEMP TABLE tmp_result AS ...`.
+pub fn wrap_statement_in_temp_table_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::TempTable)
 }
 
 fn transform_statement_keywords_at(
@@ -1202,6 +1253,214 @@ pub fn minify_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, St
         replacement: out,
         cursor: stmt.start + rel_cursor,
         changed,
+    })
+}
+
+fn skip_ws_and_comments(text: &str, mut i: usize) -> usize {
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i = skip_line_comment(text, i);
+        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i = skip_block_comment(text, i);
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+fn skip_balanced_parens(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(start) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => i = skip_single_quoted(text, i),
+            b'e' | b'E'
+                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
+            {
+                i = skip_single_quoted(text, i + 1);
+            }
+            b'"' => i = skip_double_quoted(text, i),
+            b'$' => {
+                let after = skip_dollar_quoted(text, i);
+                i = if after > i { after } else { i + 1 };
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(text, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(text, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Toggles `EXPLAIN (ANALYZE, BUFFERS)` on the active statement under `cursor`,
+/// stripping modern `EXPLAIN (...)` or legacy `EXPLAIN [ANALYZE|ANALYSE|VERBOSE]` prefixes when present.
+pub fn toggle_statement_explain_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let (leading_comments, body) = split_leading_line_comments(slice);
+    let trimmed_body = body.trim_start();
+    let keyword = first_sql_keyword(trimmed_body).ok_or(StatementOpError::NotExplainable)?;
+
+    let replacement = if keyword.eq_ignore_ascii_case("EXPLAIN") {
+        let mut pos = unquoted_identifier_end(trimmed_body.as_bytes(), 0);
+        pos = skip_ws_and_comments(trimmed_body, pos);
+        if trimmed_body.as_bytes().get(pos) == Some(&b'(') {
+            let after =
+                skip_balanced_parens(trimmed_body, pos).ok_or(StatementOpError::NotExplainable)?;
+            pos = skip_ws_and_comments(trimmed_body, after);
+        } else {
+            loop {
+                let bytes = trimmed_body.as_bytes();
+                let Some(&b) = bytes.get(pos) else {
+                    break;
+                };
+                if !is_word_byte(b) {
+                    break;
+                }
+                let end = unquoted_identifier_end(bytes, pos);
+                let opt = &trimmed_body[pos..end];
+                if opt.eq_ignore_ascii_case("ANALYZE")
+                    || opt.eq_ignore_ascii_case("ANALYSE")
+                    || opt.eq_ignore_ascii_case("VERBOSE")
+                {
+                    pos = skip_ws_and_comments(trimmed_body, end);
+                } else {
+                    break;
+                }
+            }
+        }
+        let inner = trimmed_body[pos..].trim_start();
+        if inner.is_empty() {
+            return Err(StatementOpError::NotExplainable);
+        }
+        format!("{leading_comments}{inner}")
+    } else if [
+        "SELECT", "WITH", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE", "REFRESH",
+        "EXECUTE",
+    ]
+    .iter()
+    .any(|head| keyword.eq_ignore_ascii_case(head))
+    {
+        format!("{leading_comments}EXPLAIN (ANALYZE, BUFFERS){eol}{trimmed_body}")
+    } else {
+        return Err(StatementOpError::NotExplainable);
+    };
+
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + leading_comments.len(),
+        changed,
+    })
+}
+
+fn consume_line_break_at(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) == Some(&b'\r') && bytes.get(i + 1) == Some(&b'\n') {
+        Some(i + 2)
+    } else if bytes.get(i) == Some(&b'\n') {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// Deletes only the active SQL statement under `cursor` (including its `;` terminator
+/// and redundant blank separator lines) without touching sibling statements.
+pub fn delete_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let bytes = sql.as_bytes();
+    let mut start = stmt.start;
+    let mut end = if stmt.terminated {
+        sql[stmt.end..]
+            .bytes()
+            .position(|b| b == b';')
+            .map_or(stmt.end, |rel| stmt.end + rel + 1)
+    } else {
+        stmt.end
+    };
+
+    while end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
+        end += 1;
+    }
+
+    if sql[end..].trim().is_empty() {
+        end = sql.len();
+    } else if let Some(after_first) = consume_line_break_at(bytes, end) {
+        end = after_first;
+        let mut scan = end;
+        while scan < bytes.len() && matches!(bytes[scan], b' ' | b'\t') {
+            scan += 1;
+        }
+        if let Some(after_second) = consume_line_break_at(bytes, scan) {
+            end = after_second;
+        }
+    }
+
+    if end == sql.len() && start > 0 {
+        let mut trimmed_start = start;
+        while trimmed_start > 0 && matches!(bytes[trimmed_start - 1], b' ' | b'\t') {
+            trimmed_start -= 1;
+        }
+        if trimmed_start == 0 {
+            start = 0;
+        } else {
+            let mut probe = trimmed_start;
+            while probe > 0 && bytes[probe - 1] == b'\n' {
+                probe -= 1;
+                if probe > 0 && bytes[probe - 1] == b'\r' {
+                    probe -= 1;
+                }
+                while probe > 0 && matches!(bytes[probe - 1], b' ' | b'\t') {
+                    probe -= 1;
+                }
+                start = probe;
+                if probe == 0 || !matches!(bytes[probe - 1], b'\n') {
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(StatementEdit {
+        range: start..end,
+        replacement: String::new(),
+        cursor: start,
+        changed: true,
     })
 }
 

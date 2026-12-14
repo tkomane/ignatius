@@ -175,10 +175,20 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("wrap-statement-in-cte", Action::WrapStatementInCte),
     ("wrap-statement-in-count", Action::WrapStatementInCount),
     ("toggle-statement-limit", Action::ToggleStatementLimit),
+    ("toggle-statement-explain", Action::ToggleStatementExplain),
+    (
+        "wrap-statement-in-subquery",
+        Action::WrapStatementInSubquery,
+    ),
+    (
+        "wrap-statement-in-temp-table",
+        Action::WrapStatementInTempTable,
+    ),
     (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
+    ("delete-statement", Action::DeleteStatement),
     ("strip-statement-comments", Action::StripStatementComments),
     ("minify-statement", Action::MinifyStatement),
     (
@@ -1527,8 +1537,20 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementLimit) {
         return "Add or remove LIMIT 100 on the active SQL statement";
     }
+    if matches!(action, Action::ToggleStatementExplain) {
+        return "Toggle EXPLAIN (ANALYZE, BUFFERS) on the active SQL statement";
+    }
+    if matches!(action, Action::WrapStatementInSubquery) {
+        return "Wrap the active query in SELECT * FROM (...) AS sub";
+    }
+    if matches!(action, Action::WrapStatementInTempTable) {
+        return "Wrap the active query in CREATE TEMP TABLE tmp_result AS";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
+    }
+    if matches!(action, Action::DeleteStatement) {
+        return "Delete the active SQL statement under the cursor";
     }
     if matches!(action, Action::StripStatementComments) {
         return "Remove SQL comments from the active statement";
@@ -1798,7 +1820,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInCte => "Wrap CTE",
         Action::WrapStatementInCount => "Wrap count(*)",
         Action::ToggleStatementLimit => "Toggle LIMIT",
+        Action::ToggleStatementExplain => "Toggle EXPLAIN",
+        Action::WrapStatementInSubquery => "Wrap subquery",
+        Action::WrapStatementInTempTable => "Wrap temp tbl",
         Action::WrapStatementInTransaction => "Wrap in tx",
+        Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",
         Action::MinifyStatement => "Minify stmt",
         Action::UppercaseStatementKeywords => "UPPER keywords",

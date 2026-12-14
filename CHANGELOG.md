@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` toggle, subquery wrap,
+  `CREATE TEMP TABLE tmp_result AS` wrap, and isolated statement delete
+  (`toggle-statement-explain`, `wrap-statement-in-subquery`,
+  `wrap-statement-in-temp-table`, `delete-statement`) in
+  `src/query/statement_ops.rs` and `src/app/update.rs`, operating offline on
+  only the active statement under the cursor as a single undoable edit (`103`).
 - New: Results Grid bounded TSV copy, composite row `WHERE`, PostgreSQL
   `jsonb` row literal, and column `IN (...)` OSC 52 copy (`copy-table-tsv`,
   `insert-row-where-clause`, `insert-row-jsonb-literal`,

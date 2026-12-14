@@ -7312,3 +7312,78 @@ fn results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql(
         Cell::Text("3".into())
     );
 }
+
+#[test]
+fn statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        StatementEdit, toggle_statement_explain_at, wrap_statement_in_subquery_at,
+        wrap_statement_in_temp_table_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let apply = |sql: &str, edit: StatementEdit| -> String {
+        let mut out = sql.to_owned();
+        out.replace_range(edit.range, &edit.replacement);
+        out
+    };
+
+    let base = "SELECT g, g * 2 AS doubled FROM generate_series(1, 5) AS g;";
+
+    let explained = apply(
+        base,
+        toggle_statement_explain_at(base, 0).expect("toggle explain on"),
+    );
+    let exp_res = fx.block_on(fx.session.execute(&explained, 100, JobId(9931)));
+    assert_eq!(exp_res.status, ExecutionStatus::Succeeded, "{exp_res:?}");
+    let restored = apply(
+        &explained,
+        toggle_statement_explain_at(&explained, 0).expect("toggle explain off"),
+    );
+    assert_eq!(restored, base);
+
+    let sub_sql = apply(
+        base,
+        wrap_statement_in_subquery_at(base, 0).expect("wrap subquery"),
+    );
+    let sub_res = fx.block_on(fx.session.execute(&sub_sql, 100, JobId(9932)));
+    assert_eq!(sub_res.status, ExecutionStatus::Succeeded, "{sub_res:?}");
+    assert_eq!(
+        sub_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        5
+    );
+
+    let tmp_sql = apply(
+        base,
+        wrap_statement_in_temp_table_at(base, 0).expect("wrap temp table"),
+    );
+    let tmp_res = fx.block_on(fx.session.execute(&tmp_sql, 100, JobId(9933)));
+    assert_eq!(tmp_res.status, ExecutionStatus::Succeeded, "{tmp_res:?}");
+
+    let verify_tmp = fx.block_on(fx.session.execute(
+        "SELECT count(*)::text FROM tmp_result;",
+        10,
+        JobId(9934),
+    ));
+    assert_eq!(
+        verify_tmp.status,
+        ExecutionStatus::Succeeded,
+        "{verify_tmp:?}"
+    );
+    assert_eq!(
+        verify_tmp.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("5".into())
+    );
+
+    let drop_res = fx.block_on(fx.session.execute(
+        "DROP TABLE IF EXISTS tmp_result;",
+        10,
+        JobId(9935),
+    ));
+    assert_eq!(drop_res.status, ExecutionStatus::Succeeded);
+}

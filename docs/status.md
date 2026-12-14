@@ -4,6 +4,42 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN toggle, subquery/temp-table wrap, and delete (`103`, M57) - 14 December 2026
+
+Implemented `103-statement-explain-subquery-temp-table-and-delete` (`M57`) on
+`feat/m57-statement-explain-subquery-temp-table-and-delete`:
+
+- Extended `StatementOpError` (`NotExplainable`, `NotWrappableInSubquery`,
+  `NotWrappableInTempTable`) and `WrapKind` (`Subquery`, `TempTable`), and
+  implemented `toggle_statement_explain_at`, `wrap_statement_in_subquery_at`,
+  `wrap_statement_in_temp_table_at`, and `delete_statement_at` in
+  `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`).
+- Wired `Action::{ToggleStatementExplain, WrapStatementInSubquery,
+  WrapStatementInTempTable, DeleteStatement}` (`toggle-statement-explain`,
+  `wrap-statement-in-subquery`, `wrap-statement-in-temp-table`,
+  `delete-statement`) and `StatementTransformKind` variants across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, with discovery and reducer tests.
+- Added live PostgreSQL integration test
+  `statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN (ANALYZE, BUFFERS)`
+  execution and stripping, subquery wrapping, and `CREATE TEMP TABLE tmp_result
+  AS ...` round-trip verification.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (11), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `statement_explain_subquery_temp_table_and_delete_work_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,108 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Results TSV, row WHERE, JSONB literal, and IN-list copy (`102`, M56) - 14 December 2026
 
 Implemented `102-results-tsv-row-where-jsonb-literal-and-in-list-copy` (`M56`)

@@ -507,7 +507,11 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::WrapStatementInCte,
         Action::WrapStatementInCount,
         Action::ToggleStatementLimit,
+        Action::ToggleStatementExplain,
+        Action::WrapStatementInSubquery,
+        Action::WrapStatementInTempTable,
         Action::WrapStatementInTransaction,
+        Action::DeleteStatement,
         Action::StripStatementComments,
         Action::MinifyStatement,
         Action::UppercaseStatementKeywords,
@@ -890,7 +894,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::WrapStatementInCte
         | Action::WrapStatementInCount
         | Action::ToggleStatementLimit
+        | Action::ToggleStatementExplain
+        | Action::WrapStatementInSubquery
+        | Action::WrapStatementInTempTable
         | Action::WrapStatementInTransaction
+        | Action::DeleteStatement
         | Action::StripStatementComments
         | Action::MinifyStatement
         | Action::UppercaseStatementKeywords
@@ -1733,7 +1741,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::WrapStatementInCte
         | Action::WrapStatementInCount
         | Action::ToggleStatementLimit
+        | Action::ToggleStatementExplain
+        | Action::WrapStatementInSubquery
+        | Action::WrapStatementInTempTable
         | Action::WrapStatementInTransaction
+        | Action::DeleteStatement
         | Action::StripStatementComments
         | Action::MinifyStatement
         | Action::UppercaseStatementKeywords
@@ -1964,7 +1976,11 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::WrapStatementInCte
         | Action::WrapStatementInCount
         | Action::ToggleStatementLimit
+        | Action::ToggleStatementExplain
+        | Action::WrapStatementInSubquery
+        | Action::WrapStatementInTempTable
         | Action::WrapStatementInTransaction
+        | Action::DeleteStatement
         | Action::StripStatementComments
         | Action::MinifyStatement
         | Action::UppercaseStatementKeywords

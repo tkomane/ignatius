@@ -2211,7 +2211,11 @@ enum StatementTransformKind {
     WrapInCte,
     WrapInCount,
     ToggleLimit,
+    ToggleExplain,
+    WrapInSubquery,
+    WrapInTempTable,
     WrapInTransaction,
+    DeleteStatement,
     StripComments,
     Minify,
     UppercaseKeywords,
@@ -2238,8 +2242,20 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleLimit => {
             crate::query::statement_ops::toggle_statement_limit_at(source, cursor)
         }
+        StatementTransformKind::ToggleExplain => {
+            crate::query::statement_ops::toggle_statement_explain_at(source, cursor)
+        }
+        StatementTransformKind::WrapInSubquery => {
+            crate::query::statement_ops::wrap_statement_in_subquery_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTempTable => {
+            crate::query::statement_ops::wrap_statement_in_temp_table_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
+        }
+        StatementTransformKind::DeleteStatement => {
+            crate::query::statement_ops::delete_statement_at(source, cursor)
         }
         StatementTransformKind::StripComments => {
             crate::query::statement_ops::strip_statement_comments_at(source, cursor)
@@ -2311,8 +2327,25 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Removed trailing LIMIT clause from active SQL statement (not executed).".to_owned()
             }
         }
+        StatementTransformKind::ToggleExplain => {
+            if replacement.contains("EXPLAIN (ANALYZE, BUFFERS)") {
+                "Added EXPLAIN (ANALYZE, BUFFERS) to active SQL statement (not executed)."
+                    .to_owned()
+            } else {
+                "Removed EXPLAIN prefix from active SQL statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInSubquery => {
+            "Wrapped active SQL query in SELECT * FROM (...) AS sub (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInTempTable => {
+            "Wrapped active SQL query in CREATE TEMP TABLE tmp_result (not executed).".to_owned()
+        }
         StatementTransformKind::WrapInTransaction => {
             "Wrapped active SQL statement in BEGIN ... ROLLBACK (not executed).".to_owned()
+        }
+        StatementTransformKind::DeleteStatement => {
+            "Deleted active SQL statement (not executed).".to_owned()
         }
         StatementTransformKind::StripComments => {
             "Stripped SQL comments from active statement (not executed).".to_owned()
@@ -3270,8 +3303,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ToggleStatementLimit => {
             apply_statement_transform(model, StatementTransformKind::ToggleLimit)
         }
+        Action::ToggleStatementExplain => {
+            apply_statement_transform(model, StatementTransformKind::ToggleExplain)
+        }
+        Action::WrapStatementInSubquery => {
+            apply_statement_transform(model, StatementTransformKind::WrapInSubquery)
+        }
+        Action::WrapStatementInTempTable => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTempTable)
+        }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
+        }
+        Action::DeleteStatement => {
+            apply_statement_transform(model, StatementTransformKind::DeleteStatement)
         }
         Action::StripStatementComments => {
             apply_statement_transform(model, StatementTransformKind::StripComments)
@@ -13733,8 +13778,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Add or remove LIMIT 100 on the active SQL statement",
         ),
         (
+            Action::ToggleStatementExplain,
+            "Toggle EXPLAIN (ANALYZE, BUFFERS) on the active SQL statement",
+        ),
+        (
+            Action::WrapStatementInSubquery,
+            "Wrap the active query in SELECT * FROM (...) AS sub",
+        ),
+        (
+            Action::WrapStatementInTempTable,
+            "Wrap the active query in CREATE TEMP TABLE tmp_result AS",
+        ),
+        (
             Action::WrapStatementInTransaction,
             "Wrap the active SQL statement in BEGIN ... ROLLBACK",
+        ),
+        (
+            Action::DeleteStatement,
+            "Delete the active SQL statement under the cursor",
         ),
         (
             Action::StripStatementComments,

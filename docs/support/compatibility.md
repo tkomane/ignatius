@@ -449,8 +449,13 @@ literal search/replace with zero disk I/O and zero database calls:
   `toggle-statement-comment`, `wrap-statement-in-cte` (`SELECT`/`VALUES`
   into `WITH base AS (...) SELECT * FROM base`), `wrap-statement-in-count`
   (`SELECT`/`VALUES`/`WITH` into `SELECT count(*) AS row_count FROM (...) AS
-  sub`), `toggle-statement-limit` (appending or removing a trailing simple
-  `LIMIT 100` while refusing `OFFSET`, `FETCH`, or `FOR UPDATE`/`SHARE`),
+  sub`), `wrap-statement-in-subquery` (`SELECT`/`VALUES`/`WITH`/`TABLE` into
+  `SELECT * FROM (...) AS sub`), `wrap-statement-in-temp-table`
+  (`CREATE TEMP TABLE tmp_result AS`), `toggle-statement-limit` (appending or
+  removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
+  `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
+  `EXPLAIN (ANALYZE, BUFFERS)` or stripping modern `EXPLAIN (...)` and legacy
+  `EXPLAIN ANALYZE/VERBOSE` prefixes on explainable statements),
   `wrap-statement-in-transaction` (`BEGIN; ... ROLLBACK;` while refusing
   transaction-control, `VACUUM`/`CLUSTER`/`REINDEX`, `CREATE`/`DROP DATABASE`,
   `ALTER SYSTEM`, and `CONCURRENTLY` statements), `strip-statement-comments`
@@ -459,8 +464,10 @@ literal search/replace with zero disk I/O and zero database calls:
   `minify-statement` (collapsing whitespace onto one line while refusing `--`
   line comments and multi-line tokens), lexer-aware `uppercase-statement-keywords` /
   `lowercase-statement-keywords` (skipping strings, comments, quoted
-  identifiers, `.` members, and `::` casts), and `duplicate-statement` transform
-  only the active statement under the cursor within `MAX_STATEMENT_OP_BYTES`
+  identifiers, `.` members, and `::` casts), `duplicate-statement`, and
+  `delete-statement` (removing only the active statement and redundant blank
+  separator lines) transform only the active statement under the cursor within
+  `MAX_STATEMENT_OP_BYTES`
   (`1 MiB`) as single undoable edits while preserving neighboring SQL and
   LF/CRLF line endings. `copy-statement-sql` routes the active statement strictly
   through the opt-in `[clipboard] osc52 = true` value-free confirmation review.
