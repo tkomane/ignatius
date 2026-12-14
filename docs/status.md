@@ -4,6 +4,46 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree Foreign Keys, Table Options, TOAST & Column Min/Max SQL (`111`, M65) - 14 December 2026
+
+Implemented `111-object-foreign-keys-table-options-toast-and-column-minmax-sql`
+(`M65`) on
+`feat/m65-object-foreign-keys-table-options-toast-and-column-minmax-sql`:
+
+- Added `build_table_foreign_keys_sql`, `build_table_options_sql`,
+  `build_table_toast_sql`, and `build_column_minmax_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  identifier validation/quoting, single-quote `regclass` escaping, and
+  `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableForeignKeys, ObjectTableOptions,
+  ObjectTableToast, ObjectColumnMinMax}` (`object-table-foreign-keys`,
+  `object-table-options`, `object-table-toast`, `object-column-minmax`) and
+  `ObjectQuickSqlKind::{TableForeignKeys, TableOptions, TableToast,
+  ColumnMinMax}` across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, drafting non-executing SQL
+  as one atomic undo step without executing queries (+
+  `src/app/discovery/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of incoming/outgoing
+  FKs, `reloptions`/`fillfactor`, `pg_toast_*` size/pages lookup, and column
+  `min`/`max`/`count(DISTINCT ...)` metrics.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::object_sql::tests`
+  (22), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `object_foreign_keys_options_toast_and_column_minmax_draft_sql_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,132 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Query Plan Sort, Hash & Buffer Read Jumps + JSON Copy (`110`, M64) - 14 December 2026
 
 Implemented `110-plan-sort-hash-buffer-read-jumps-and-json-copy` (`M64`) on

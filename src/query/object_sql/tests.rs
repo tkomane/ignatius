@@ -646,3 +646,49 @@ fn grants_io_partitions_and_column_stats_builders_quote_escape_and_validate() {
         Err(ObjectSqlError::EmbeddedNul { what: "column" })
     );
 }
+
+#[test]
+fn foreign_keys_options_toast_and_column_minmax_builders_quote_escape_and_validate() {
+    let fks = build_table_foreign_keys_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(fks.contains("FROM pg_catalog.pg_constraint c"));
+    assert!(fks.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(fks.contains("WHERE c.contype = 'f'"));
+
+    let opts = build_table_options_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(opts.contains("FROM pg_catalog.pg_class c"));
+    assert!(opts.contains("LEFT JOIN pg_catalog.pg_tablespace ts"));
+    assert!(opts.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(opts.contains("c.reloptions"));
+
+    let toast = build_table_toast_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(toast.contains("LEFT JOIN pg_catalog.pg_class t ON t.oid = c.reltoastrelid"));
+    assert!(toast.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(toast.contains("AS toast_total_size"));
+
+    let minmax = build_column_minmax_sql("Analytics", "o'connor\"1", "unit\"price").unwrap();
+    assert_eq!(
+        minmax,
+        "SELECT min(\"unit\"\"price\") AS min_value,\n       max(\"unit\"\"price\") AS max_value,\n       count(DISTINCT \"unit\"\"price\") AS distinct_values,\n       count(\"unit\"\"price\") AS non_null_rows,\n       count(*) AS total_rows\nFROM \"Analytics\".\"o'connor\"\"1\";"
+    );
+
+    assert_eq!(
+        build_table_foreign_keys_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_options_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_toast_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_column_minmax_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_minmax_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}

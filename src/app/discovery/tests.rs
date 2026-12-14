@@ -1315,6 +1315,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableGrants,
         Action::ObjectTableIoStats,
         Action::ObjectTablePartitions,
+        Action::ObjectTableForeignKeys,
+        Action::ObjectTableOptions,
+        Action::ObjectTableToast,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1366,6 +1369,11 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectTableIoStats));
     assert!(action_is_available(&model, &Action::ObjectTablePartitions));
     assert!(action_is_available(&model, &Action::ObjectColumnStats));
+    assert!(action_is_available(&model, &Action::ObjectTableForeignKeys));
+    assert!(action_is_available(&model, &Action::ObjectTableOptions));
+    assert!(action_is_available(&model, &Action::ObjectTableToast));
+    assert!(action_is_available(&model, &Action::ObjectColumnMinMax));
+    assert_eq!(palette_group(&Action::ObjectColumnMinMax), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1399,12 +1407,15 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableIoStats,
         Action::ObjectTablePartitions,
         Action::ObjectColumnStats,
+        Action::ObjectTableForeignKeys,
+        Action::ObjectTableOptions,
+        Action::ObjectTableToast,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
 
-    // Materialized views support VacuumTemplate, Grants, and IoStats, not constraints/triggers/policies/partitions.
+    // Materialized views support VacuumTemplate, Grants, Options, TOAST, and IoStats, not constraints/triggers/policies/partitions/FKs.
     let matview = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::MaterializedView,
         schema: "public".to_owned(),
@@ -1417,11 +1428,14 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(&model, &Action::ObjectTableGrants));
     assert!(action_is_available(&model, &Action::ObjectTableIoStats));
+    assert!(action_is_available(&model, &Action::ObjectTableOptions));
+    assert!(action_is_available(&model, &Action::ObjectTableToast));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
         Action::ObjectTablePolicies,
         Action::ObjectTablePartitions,
+        Action::ObjectTableForeignKeys,
         Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1445,6 +1459,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableIoStats,
         Action::ObjectTablePartitions,
         Action::ObjectColumnStats,
+        Action::ObjectTableForeignKeys,
+        Action::ObjectTableOptions,
+        Action::ObjectTableToast,
+        Action::ObjectColumnMinMax,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

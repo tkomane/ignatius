@@ -929,7 +929,13 @@ single undoable edit without executing anything against PostgreSQL:
   selected table or materialized view, `object-table-partitions` drafts a
   `pg_catalog.pg_inherits` child partitions and bounds query for a selected
   table, `object-column-stats` drafts a `pg_catalog.pg_stats` planner statistics
-  query for a selected column, `object-vacuum-template` drafts `VACUUM (VERBOSE,
+  query for a selected column, `object-table-foreign-keys` drafts
+  outgoing/incoming `pg_constraint` foreign key inspection SQL for a selected
+  table, `object-table-options` drafts `pg_class` / `pg_tablespace` storage
+  options, persistence, replica identity, and RLS status SQL,
+  `object-table-toast` drafts TOAST table size and page/tuple breakdown SQL,
+  `object-column-minmax` drafts `min`, `max`, distinct, and non-NULL summary SQL
+  for a selected column, `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
   63-byte-bounded `CREATE INDEX CONCURRENTLY` (or plain `CREATE INDEX` on
@@ -1168,7 +1174,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-collapse-all`, `clear-object-filter`, `object-column-duplicates`,
 `object-table-locks`, `object-table-constraints`, `object-table-triggers`,
 `object-table-policies`, `object-table-grants`, `object-table-io-stats`,
-`object-table-partitions`, `object-column-stats`, `object-vacuum-template`,
+`object-table-partitions`, `object-column-stats`,
+`object-table-foreign-keys`, `object-table-options`, `object-table-toast`,
+`object-column-minmax`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 
