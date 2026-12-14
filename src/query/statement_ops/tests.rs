@@ -392,3 +392,81 @@ fn toggle_explain_wrap_subquery_temp_table_and_delete_statement_work_cleanly() {
     after_last.replace_range(del_last.range, &del_last.replacement);
     assert_eq!(after_last, "SELECT 1;");
 }
+
+#[test]
+fn distinct_returning_json_agg_and_do_block_transform_and_refuse_safely() {
+    // 1. DISTINCT toggle on single-line, multi-line, SELECT ALL, and DISTINCT ON refusal.
+    let add_dist = toggle_statement_distinct_at("SELECT a, b FROM t", 3).unwrap();
+    assert_eq!(add_dist.replacement, "SELECT DISTINCT a, b FROM t");
+    let strip_dist = toggle_statement_distinct_at(&add_dist.replacement, 3).unwrap();
+    assert_eq!(strip_dist.replacement, "SELECT a, b FROM t");
+
+    let ml_dist = toggle_statement_distinct_at("SELECT DISTINCT\n  a FROM t", 0).unwrap();
+    assert_eq!(ml_dist.replacement, "SELECT\n  a FROM t");
+
+    let all_dist = toggle_statement_distinct_at("SELECT ALL a FROM t", 0).unwrap();
+    assert_eq!(all_dist.replacement, "SELECT DISTINCT a FROM t");
+
+    assert_eq!(
+        toggle_statement_distinct_at("SELECT DISTINCT ON (a) a FROM t", 0),
+        Err(StatementOpError::ComplexDistinctClause)
+    );
+    assert_eq!(
+        toggle_statement_distinct_at("INSERT INTO t VALUES (1)", 0),
+        Err(StatementOpError::NotDistinctToggleable)
+    );
+
+    // 2. RETURNING * toggle on single-line, multiline/trailing-comment, DELETE/MERGE, and custom refusal.
+    let add_ret = toggle_statement_returning_at("INSERT INTO t VALUES (1)", 0).unwrap();
+    assert_eq!(add_ret.replacement, "INSERT INTO t VALUES (1) RETURNING *");
+    let strip_ret = toggle_statement_returning_at(&add_ret.replacement, 0).unwrap();
+    assert_eq!(strip_ret.replacement, "INSERT INTO t VALUES (1)");
+
+    let ml_ret = toggle_statement_returning_at("DELETE FROM t\nWHERE id = 1 -- filter", 0).unwrap();
+    assert_eq!(
+        ml_ret.replacement,
+        "DELETE FROM t\nWHERE id = 1 -- filter\nRETURNING *"
+    );
+    let ml_strip = toggle_statement_returning_at(&ml_ret.replacement, 0).unwrap();
+    assert_eq!(
+        ml_strip.replacement,
+        "DELETE FROM t\nWHERE id = 1 -- filter"
+    );
+
+    assert_eq!(
+        toggle_statement_returning_at("INSERT INTO t VALUES (1) RETURNING id", 0),
+        Err(StatementOpError::ComplexReturningClause)
+    );
+    assert_eq!(
+        toggle_statement_returning_at("SELECT 1", 0),
+        Err(StatementOpError::NotReturningToggleable)
+    );
+
+    // 3. jsonb_agg wrapping preserves CRLF / leading comments and refuses non-queries.
+    let jwrap = wrap_statement_in_json_agg_at("-- keep\r\nSELECT id FROM t;", 10).unwrap();
+    assert_eq!(
+        jwrap.replacement,
+        "-- keep\r\nSELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json\r\nFROM (\r\n  SELECT id FROM t\r\n) AS sub"
+    );
+    assert_eq!(
+        wrap_statement_in_json_agg_at("DELETE FROM t;", 0),
+        Err(StatementOpError::NotWrappableInJsonAgg)
+    );
+
+    // 4. DO block wrapping chooses collision-free dollar tag, handles trailing comment, and refuses BEGIN/DO.
+    let do_basic = wrap_statement_in_do_block_at("UPDATE t SET x = 1 -- note", 0).unwrap();
+    assert_eq!(
+        do_basic.replacement,
+        "DO $$\nBEGIN\n  UPDATE t SET x = 1 -- note\n  ;\nEND\n$$"
+    );
+    let do_dollar = wrap_statement_in_do_block_at("SELECT $$hi$$", 0).unwrap();
+    assert!(do_dollar.replacement.starts_with("DO $do$\nBEGIN\n"));
+    assert!(do_dollar.replacement.ends_with("\nEND\n$do$"));
+
+    for bad in ["DO $$ BEGIN NULL; END $$;", "BEGIN;", "VACUUM t;"] {
+        assert_eq!(
+            wrap_statement_in_do_block_at(bad, 0),
+            Err(StatementOpError::NotWrappableInDoBlock)
+        );
+    }
+}

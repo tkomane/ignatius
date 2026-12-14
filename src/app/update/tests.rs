@@ -22211,6 +22211,80 @@ fn statement_explain_subquery_temp_table_and_delete_work_offline_as_single_undo(
 }
 
 #[test]
+fn statement_distinct_returning_json_agg_and_do_block_work_offline_as_single_undo() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+
+    // 1. ToggleStatementDistinct adds/strips DISTINCT on active statement cleanly.
+    model.editor.set_text("SELECT grp FROM items; SELECT 2;");
+    model.editor.set_cursor(3);
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementDistinct)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT DISTINCT grp FROM items; SELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT grp FROM items; SELECT 2;");
+
+    // 2. ToggleStatementReturning adds/strips RETURNING * on DML without running SQL.
+    model.editor.set_text("INSERT INTO items VALUES (1);");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementReturning)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "INSERT INTO items VALUES (1) RETURNING *;"
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementReturning)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "INSERT INTO items VALUES (1);");
+
+    // 3. WrapStatementInJsonAgg wraps query in jsonb_agg(to_jsonb(sub)) as one undo step.
+    model.editor.set_text("SELECT id FROM items;");
+    model.editor.set_cursor(0);
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInJsonAgg)).is_empty());
+    assert!(model.editor.text().contains("jsonb_agg(to_jsonb(sub))"));
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT id FROM items;");
+
+    // 4. WrapStatementInDoBlock wraps DML in PL/pgSQL DO $$ block cleanly.
+    model.editor.set_text("UPDATE items SET qty = 1;");
+    model.editor.set_cursor(0);
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInDoBlock)).is_empty());
+    assert!(model.editor.text().starts_with("DO $$\nBEGIN\n"));
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "UPDATE items SET qty = 1;");
+
+    // 5. Unsupported forms refuse cleanly without modifying the buffer.
+    for (sql, action) in [
+        (
+            "SELECT DISTINCT ON (id) id FROM items;",
+            Action::ToggleStatementDistinct,
+        ),
+        (
+            "INSERT INTO items VALUES (1) RETURNING id;",
+            Action::ToggleStatementReturning,
+        ),
+        ("DO $$ BEGIN NULL; END $$;", Action::WrapStatementInDoBlock),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+    }
+}
+
+#[test]
 fn result_column_visibility_and_projection_sql_work_offline() {
     let mut model = connected();
     model.last_execution = Some(Execution {

@@ -455,11 +455,19 @@ literal search/replace with zero disk I/O and zero database calls:
   (`SELECT`/`VALUES`/`WITH` into `SELECT count(*) AS row_count FROM (...) AS
   sub`), `wrap-statement-in-subquery` (`SELECT`/`VALUES`/`WITH`/`TABLE` into
   `SELECT * FROM (...) AS sub`), `wrap-statement-in-temp-table`
-  (`CREATE TEMP TABLE tmp_result AS`), `toggle-statement-limit` (appending or
+  `CREATE TEMP TABLE tmp_result AS`), `wrap-statement-in-json-agg`
+  (`SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json FROM (...)
+  AS sub`), `wrap-statement-in-do-block` (wrapping eligible statements in a
+  collision-safe `DO $$ ... $$;` block while refusing transaction-control and
+  `VACUUM`/`CLUSTER`/`REINDEX`), `toggle-statement-limit` (appending or
   removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
   `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
   `EXPLAIN (ANALYZE, BUFFERS)` or stripping modern `EXPLAIN (...)` and legacy
   `EXPLAIN ANALYZE/VERBOSE` prefixes on explainable statements),
+  `toggle-statement-distinct` (toggling top-level `DISTINCT` on `SELECT` while
+  replacing `ALL` and refusing `DISTINCT ON (...)`),
+  `toggle-statement-returning` (appending or stripping trailing `RETURNING *` on
+  `INSERT`/`UPDATE`/`DELETE`/`MERGE` while refusing custom `RETURNING` clauses),
   `wrap-statement-in-transaction` (`BEGIN; ... ROLLBACK;` while refusing
   transaction-control, `VACUUM`/`CLUSTER`/`REINDEX`, `CREATE`/`DROP DATABASE`,
   `ALTER SYSTEM`, and `CONCURRENTLY` statements), `strip-statement-comments`

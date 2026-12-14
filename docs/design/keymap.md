@@ -738,10 +738,17 @@ queries, `format-statement` formats the active statement offline,
 count(*) AS row_count FROM (...) AS sub`, `wrap-statement-in-subquery` wraps a
 `SELECT`, `VALUES`, `WITH`, or `TABLE` query in `SELECT * FROM (...) AS sub`,
 `wrap-statement-in-temp-table` wraps it in `CREATE TEMP TABLE tmp_result AS`,
+`wrap-statement-in-json-agg` wraps it in
+`SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json FROM (...) AS sub`,
 `toggle-statement-limit` appends or removes a trailing simple `LIMIT 100` on
 `SELECT`/`VALUES`/`WITH` queries (refusing `OFFSET`/`FETCH`/`FOR UPDATE`),
 `toggle-statement-explain` prepends `EXPLAIN (ANALYZE, BUFFERS)` or strips
-modern/legacy `EXPLAIN` prefixes, `wrap-statement-in-transaction` wraps eligible
+modern/legacy `EXPLAIN` prefixes, `toggle-statement-distinct` toggles `DISTINCT`
+on `SELECT` queries (replacing `SELECT ALL` and refusing `DISTINCT ON (...)`),
+`toggle-statement-returning` toggles trailing `RETURNING *` on `INSERT`, `UPDATE`,
+`DELETE`, or `MERGE` statements (refusing custom `RETURNING` lists),
+`wrap-statement-in-do-block` wraps eligible statements in a collision-safe
+PL/pgSQL `DO` block, `wrap-statement-in-transaction` wraps eligible
 transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
 `--` and nested `/* ... */` comments outside literals/identifiers,
 `minify-statement` flattens clean SQL without line comments or multi-line tokens
@@ -1109,8 +1116,10 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`, `prev-statement`, `delete-line`, `statement-outline`,
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`,
 `wrap-statement-in-count`, `wrap-statement-in-subquery`,
-`wrap-statement-in-temp-table`, `toggle-statement-limit`,
-`toggle-statement-explain`, `wrap-statement-in-transaction`,
+`wrap-statement-in-temp-table`, `wrap-statement-in-json-agg`,
+`wrap-statement-in-do-block`, `toggle-statement-limit`,
+`toggle-statement-explain`, `toggle-statement-distinct`,
+`toggle-statement-returning`, `wrap-statement-in-transaction`,
 `strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,
 `lowercase-statement-keywords`, `duplicate-statement`, `delete-statement`,
 `copy-statement-sql`,
