@@ -3807,6 +3807,8 @@ pub enum CopyKind {
     PlanNode,
     /// Deterministic Markdown report and table for the active query plan.
     PlanMarkdown,
+    /// Deterministic sanitized structured JSON report for the active query plan.
+    PlanJson,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

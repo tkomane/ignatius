@@ -598,6 +598,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "Confirm copy query plan as Markdown",
             "active query plan Markdown table",
         ),
+        (
+            crate::app::model::CopyKind::PlanJson,
+            "Confirm copy query plan as JSON",
+            "active query plan JSON report",
+        ),
     ] {
         model.pending_copy_kind = kind;
         let wide = view(&model, Kind::Copy, 80, 24);

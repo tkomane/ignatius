@@ -7963,3 +7963,96 @@ fn session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_po
         );
     }
 }
+
+#[test]
+fn plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    fx.block_on(fx.session.set_work_mem(Some("64kB")))
+        .expect("set work_mem 64kB for external sort");
+
+    let sort_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) \
+         SELECT x, repeat('a', 64) AS pad \
+         FROM generate_series(1, 15000) AS g(x) \
+         ORDER BY md5(x::text)",
+        10,
+        JobId(9960),
+    ));
+    fx.block_on(fx.session.set_work_mem(None))
+        .expect("reset work_mem");
+    assert_eq!(
+        sort_exec.status,
+        ExecutionStatus::Succeeded,
+        "{sort_exec:?}"
+    );
+    let Cell::Text(sort_json) = &sort_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sort_doc = PlanDocument::parse(sort_json, true).expect("parse live sort plan");
+    assert!(!sort_doc.sort_node_paths().is_empty(), "{sort_json}");
+    assert!(!sort_doc.buffer_read_paths().is_empty(), "{sort_json}");
+
+    let mut sort_view = PlanView::default();
+    sort_view.ready(sort_doc.clone());
+    assert!(sort_view.jump_to_next_sort().is_some());
+    assert!(sort_view.selected_node().unwrap().is_sort_node());
+    assert!(sort_view.jump_to_next_buffer_read().is_some());
+    assert!(sort_view.selected_node().unwrap().has_buffer_reads());
+
+    let sort_rendered = sort_doc.render_json().expect("render sort plan JSON");
+    let sort_val: serde_json::Value =
+        serde_json::from_str(&sort_rendered).expect("valid sort plan JSON");
+    assert_eq!(sort_val["mode"], "EXPLAIN ANALYZE");
+    assert!(
+        sort_val["counts"]["sorts"].as_u64().unwrap_or(0) >= 1,
+        "{sort_rendered}"
+    );
+    assert!(
+        sort_val["counts"]["buffer_reads"].as_u64().unwrap_or(0) >= 1,
+        "{sort_rendered}"
+    );
+    assert!(
+        !sort_val["nodes"].as_array().unwrap().is_empty(),
+        "{sort_rendered}"
+    );
+
+    let hash_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) \
+         SELECT (x % 50) AS bucket, count(*) \
+         FROM generate_series(1, 5000) AS g(x) \
+         GROUP BY 1",
+        10,
+        JobId(9961),
+    ));
+    assert_eq!(
+        hash_exec.status,
+        ExecutionStatus::Succeeded,
+        "{hash_exec:?}"
+    );
+    let Cell::Text(hash_json) = &hash_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN hash JSON text cell");
+    };
+    let hash_doc = PlanDocument::parse(hash_json, true).expect("parse live hash plan");
+    assert!(!hash_doc.hash_node_paths().is_empty(), "{hash_json}");
+
+    let mut hash_view = PlanView::default();
+    hash_view.ready(hash_doc.clone());
+    assert!(hash_view.jump_to_next_hash().is_some());
+    assert!(hash_view.selected_node().unwrap().is_hash_node());
+
+    let hash_rendered = hash_doc.render_json().expect("render hash plan JSON");
+    let hash_val: serde_json::Value =
+        serde_json::from_str(&hash_rendered).expect("valid hash plan JSON");
+    assert_eq!(hash_val["mode"], "EXPLAIN ANALYZE");
+    assert!(
+        hash_val["counts"]["hashes"].as_u64().unwrap_or(0) >= 1,
+        "{hash_rendered}"
+    );
+}

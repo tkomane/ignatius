@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Sort, Hash & Buffer Read Jumps + JSON Copy (`110`, M64) - 14 December 2026
+
+Implemented `110-plan-sort-hash-buffer-read-jumps-and-json-copy` (`M64`) on
+`feat/m64-plan-sort-hash-buffer-read-jumps-and-json-copy`:
+
+- Added `"Local Read Blocks"`, `"Shared Read Blocks"`, `"HashAgg Batches"`, and
+  `"Strategy"` to `DISPLAY_FACTS`, implemented `PlanNode::{is_sort_node,
+  is_hash_node, has_buffer_reads}` (recognizing real PostgreSQL JSON `EXPLAIN`
+  `"Aggregate"` + `"Strategy": "Hashed"` / `"HashAgg Batches"` as well as `Hash`
+  / `Hash Join` / `HashAggregate`), added `PlanDocument::{sort_node_paths,
+  hash_node_paths, buffer_read_paths, render_json}`, and included positive
+  `sorts`/`hashes`/`buffer_reads` counts in `PlanDocument::render_markdown` in
+  `src/query/plan.rs` (+ `src/query/plan/tests.rs`).
+- Added `PlanView::{jump_to_next_sort, jump_to_next_hash,
+  jump_to_next_buffer_read}` in `src/app/plan.rs` (+ `src/app/plan/tests.rs`),
+  and wired `Action::{PlanJumpSort, PlanJumpHash, PlanJumpBufferRead,
+  CopyPlanJson}` (`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
+  `copy-plan-json`) and `CopyKind::PlanJson` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (+ `src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN (ANALYZE, BUFFERS,
+  FORMAT JSON)` external sort spill/buffer-read and hashed aggregate jumps plus
+  structured `render_json` output.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (12), `app::plan::tests` (8), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `plan_sort_hash_buffer_read_jumps_and_json_copy_work_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,129 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Live session index-only scan, sort, hash agg, and seq cost controls (`109`, M63) - 14 December 2026
 
 Implemented `109-live-session-indexonlyscan-sort-hashagg-and-seq-cost-controls`

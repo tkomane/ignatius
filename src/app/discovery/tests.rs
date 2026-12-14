@@ -240,6 +240,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpNestedLoop,
         Action::PlanJumpIndexScan,
         Action::PlanJumpParallel,
+        Action::PlanJumpSort,
+        Action::PlanJumpHash,
+        Action::PlanJumpBufferRead,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -247,6 +250,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanSummary,
         Action::CopyPlanNode,
         Action::CopyPlanMarkdown,
+        Action::CopyPlanJson,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -292,6 +296,23 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(!action_is_available(&model, &Action::PlanJumpNestedLoop));
     assert!(action_is_available(&model, &Action::PlanJumpIndexScan));
     assert!(action_is_available(&model, &Action::PlanJumpParallel));
+    assert!(!action_is_available(&model, &Action::PlanJumpSort));
+    assert!(!action_is_available(&model, &Action::PlanJumpHash));
+    assert!(!action_is_available(&model, &Action::PlanJumpBufferRead));
+    assert!(action_is_available(&model, &Action::CopyPlanJson));
+
+    let sort_hash_buf_json = concat!(
+        r#"[{"Plan":{"Node Type":"Sort","Total Cost":50.0,"Temp Read Blocks":2,"Plans":["#,
+        r#"{"Node Type":"HashAggregate","Total Cost":20.0,"Shared Read Blocks":4}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(sort_hash_buf_json, true).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpSort));
+    assert!(action_is_available(&model, &Action::PlanJumpHash));
+    assert!(action_is_available(&model, &Action::PlanJumpBufferRead));
+    assert!(action_is_available(&model, &Action::CopyPlanJson));
 }
 
 #[test]

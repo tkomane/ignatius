@@ -289,6 +289,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-nested-loop", Action::PlanJumpNestedLoop),
     ("plan-jump-index-scan", Action::PlanJumpIndexScan),
     ("plan-jump-parallel", Action::PlanJumpParallel),
+    ("plan-jump-sort", Action::PlanJumpSort),
+    ("plan-jump-hash", Action::PlanJumpHash),
+    ("plan-jump-buffer-read", Action::PlanJumpBufferRead),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -296,6 +299,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-plan-summary", Action::CopyPlanSummary),
     ("copy-plan-node", Action::CopyPlanNode),
     ("copy-plan-markdown", Action::CopyPlanMarkdown),
+    ("copy-plan-json", Action::CopyPlanJson),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1381,6 +1385,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpParallel) {
         return "Jump to the next parallel execution node in the active query plan";
     }
+    if matches!(action, Action::PlanJumpSort) {
+        return "Jump to the next Sort or Incremental Sort node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpHash) {
+        return "Jump to the next Hash, Hash Join, or HashAggregate node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpBufferRead) {
+        return "Jump to the next query plan node with physical, local, or temp buffer reads";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -1401,6 +1414,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanMarkdown) {
         return "Copy the active query plan as a Markdown table via OSC 52";
+    }
+    if matches!(action, Action::CopyPlanJson) {
+        return "Copy the active query plan as a structured JSON report through the terminal";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -1821,6 +1837,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpNestedLoop => "Plan nested loop",
         Action::PlanJumpIndexScan => "Plan index scan",
         Action::PlanJumpParallel => "Plan parallel",
+        Action::PlanJumpSort => "Next sort",
+        Action::PlanJumpHash => "Next hash",
+        Action::PlanJumpBufferRead => "Next buffer read",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
@@ -1828,6 +1847,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyPlanSummary => "Copy plan",
         Action::CopyPlanNode => "Copy plan node",
         Action::CopyPlanMarkdown => "Copy plan MD",
+        Action::CopyPlanJson => "Copy plan JSON",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

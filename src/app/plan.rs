@@ -239,6 +239,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Sort` or `Incremental Sort` node.
+    pub fn jump_to_next_sort(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.sort_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next hash operation node.
+    pub fn jump_to_next_hash(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.hash_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next node reporting buffer reads.
+    pub fn jump_to_next_buffer_read(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.buffer_read_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

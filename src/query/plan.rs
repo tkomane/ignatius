@@ -33,8 +33,10 @@ const DISPLAY_FACTS: &[&str] = &[
     "Group Key",
     "Hash Batches",
     "Hash Cond",
+    "HashAgg Batches",
     "Index Cond",
     "Join Filter",
+    "Local Read Blocks",
     "Merge Cond",
     "Output",
     "Parallel Aware",
@@ -43,10 +45,12 @@ const DISPLAY_FACTS: &[&str] = &[
     "Rows Removed by Filter",
     "Rows Removed by Index Recheck",
     "Schema",
+    "Shared Read Blocks",
     "Sort Key",
     "Sort Method",
     "Sort Space Type",
     "Sort Space Used",
+    "Strategy",
     "Subplan Name",
     "Temp Read Blocks",
     "Temp Written Blocks",
@@ -243,6 +247,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_parallel_node)
     }
 
+    /// Depth-first paths of every retained `Sort` or `Incremental Sort` node.
+    #[must_use]
+    pub fn sort_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_sort_node)
+    }
+
+    /// Depth-first paths of every retained hash operation (`Hash`, `Hash Join`, `HashAggregate`).
+    #[must_use]
+    pub fn hash_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_hash_node)
+    }
+
+    /// Depth-first paths of every retained node reporting physical, local, or temp buffer reads.
+    #[must_use]
+    pub fn buffer_read_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_buffer_reads)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -410,6 +432,9 @@ impl PlanDocument {
             ("disk_spills", self.disk_spill_paths().len()),
             ("filter_discards", self.filter_discard_paths().len()),
             ("estimate_mismatches", self.estimate_mismatch_paths().len()),
+            ("sorts", self.sort_node_paths().len()),
+            ("hashes", self.hash_node_paths().len()),
+            ("buffer_reads", self.buffer_read_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -428,6 +453,107 @@ impl PlanDocument {
         let mut row_num = 0usize;
         append_node_markdown(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
         Ok(out)
+    }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) structured JSON
+    /// report for automation and incident triage.
+    pub fn render_json(&self) -> Result<String, &'static str> {
+        let mut nodes = Vec::new();
+        append_node_json(self, &self.root, &mut Vec::new(), &mut nodes);
+        let payload = serde_json::json!({
+            "mode": if self.analyzed {
+                "EXPLAIN ANALYZE"
+            } else {
+                "EXPLAIN"
+            },
+            "analyzed": self.analyzed,
+            "truncated": self.truncated,
+            "node_count": self.node_count,
+            "planning_time_ms": self.planning_time_ms.filter(|ms| ms.is_finite()),
+            "execution_time_ms": self.execution_time_ms.filter(|ms| ms.is_finite()),
+            "counts": {
+                "seq_scans": self.seq_scan_paths().len(),
+                "index_scans": self.index_scan_paths().len(),
+                "nested_loops": self.nested_loop_paths().len(),
+                "parallel": self.parallel_node_paths().len(),
+                "sorts": self.sort_node_paths().len(),
+                "hashes": self.hash_node_paths().len(),
+                "buffer_reads": self.buffer_read_paths().len(),
+                "disk_spills": self.disk_spill_paths().len(),
+                "filter_discards": self.filter_discard_paths().len(),
+                "estimate_mismatches": self.estimate_mismatch_paths().len(),
+            },
+            "nodes": nodes,
+        });
+        let out =
+            serde_json::to_string_pretty(&payload).map_err(|_| "failed to serialize plan JSON")?;
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan JSON exceeds the 1 MiB limit");
+        }
+        Ok(out)
+    }
+}
+
+fn append_node_json(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    nodes: &mut Vec<Value>,
+) {
+    let index = nodes.len() + 1;
+    let mut markers = Vec::new();
+    if doc.is_attention_path(path) {
+        markers.push("hotspot");
+    }
+    if node.estimate_mismatch() {
+        markers.push("estimate_mismatch");
+    }
+    if node.has_disk_spill() {
+        markers.push("disk_spill");
+    }
+    if node.has_filter_discards() {
+        markers.push("filter_discards");
+    }
+    if node.has_buffer_reads() {
+        markers.push("buffer_reads");
+    }
+    let facts: Vec<Value> = node
+        .facts
+        .iter()
+        .map(|fact| {
+            serde_json::json!({
+                "label": crate::query::value::sanitize_for_display(&fact.label),
+                "value": crate::query::value::sanitize_for_display(&fact.value),
+            })
+        })
+        .collect();
+    let share_pct = node
+        .share_of_root(&doc.root, doc.analyzed)
+        .map(|share| (share * 1000.0).round() / 10.0);
+    nodes.push(serde_json::json!({
+        "index": index,
+        "path": path.clone(),
+        "depth": path.len(),
+        "node_type": crate::query::value::sanitize_for_display(&node.node_type),
+        "relation": node.relation.as_deref().map(crate::query::value::sanitize_for_display),
+        "index_name": node.index.as_deref().map(crate::query::value::sanitize_for_display),
+        "startup_cost": node.startup_cost.filter(|c| c.is_finite()),
+        "total_cost": node.total_cost.filter(|c| c.is_finite()),
+        "self_cost": node.exclusive_cost(),
+        "plan_rows": node.plan_rows.filter(|r| r.is_finite()),
+        "actual_rows": node.actual_rows.filter(|r| r.is_finite()),
+        "actual_loops": node.actual_loops.filter(|l| l.is_finite()),
+        "estimate_ratio": node.estimate_ratio(),
+        "actual_total_time_ms": node.actual_total_time.filter(|t| t.is_finite()),
+        "self_time_ms": node.exclusive_time_ms(),
+        "share_pct": share_pct,
+        "markers": markers,
+        "facts": facts,
+    }));
+    for (child_idx, child) in node.children.iter().enumerate() {
+        path.push(child_idx);
+        append_node_json(doc, child, path, nodes);
+        path.pop();
     }
 }
 
@@ -726,6 +852,43 @@ impl PlanNode {
                 .parse::<u64>()
                 .is_ok_and(|workers| workers > 0),
             _ => false,
+        })
+    }
+
+    /// Whether this node is a PostgreSQL `Sort` or `Incremental Sort` operation.
+    #[must_use]
+    pub fn is_sort_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Sort")
+            || self.node_type.eq_ignore_ascii_case("Incremental Sort")
+    }
+
+    /// Whether this node is a PostgreSQL hash operation (`Hash`, `Hash Join`, `HashAggregate`,
+    /// `Aggregate` with `Strategy = Hashed`, or batching hash node).
+    #[must_use]
+    pub fn is_hash_node(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "hash" | "hash join" | "hashaggregate" | "parallel hash" | "parallel hash join"
+        ) || self.facts.iter().any(|fact| {
+            matches!(
+                fact.label.as_str(),
+                "Hash Batches" | "Original Hash Batches" | "HashAgg Batches"
+            ) || (fact.label == "Strategy" && fact.value.trim().eq_ignore_ascii_case("Hashed"))
+        })
+    }
+
+    /// Whether this node reports positive physical, local, or temp buffer reads.
+    #[must_use]
+    pub fn has_buffer_reads(&self) -> bool {
+        self.facts.iter().any(|fact| {
+            matches!(
+                fact.label.as_str(),
+                "Shared Read Blocks" | "Local Read Blocks" | "Temp Read Blocks"
+            ) && fact
+                .value
+                .trim()
+                .parse::<f64>()
+                .is_ok_and(|blocks| blocks.is_finite() && blocks > 0.0)
         })
     }
 
