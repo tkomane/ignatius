@@ -205,6 +205,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("insert-where-clause", Action::InsertCellWhereClause),
     ("insert-row-where-clause", Action::InsertRowWhereClause),
     ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
+    ("copy-table-ndjson", Action::CopyTableAsNdjson),
+    ("copy-table-insert-sql", Action::CopyTableAsInsertSql),
+    (
+        "insert-column-array-literal",
+        Action::InsertColumnArrayLiteral,
+    ),
+    ("insert-row-update-sql", Action::InsertRowUpdateSql),
     (
         "insert-filter-where-clause",
         Action::InsertFilterWhereClause,
@@ -1405,6 +1412,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertRowJsonbLiteral) {
         return "Draft the selected result row as a PostgreSQL jsonb literal";
     }
+    if matches!(action, Action::CopyTableAsNdjson) {
+        return "Copy visible retained result rows as NDJSON lines via OSC 52";
+    }
+    if matches!(action, Action::CopyTableAsInsertSql) {
+        return "Copy visible retained result rows as multi-row SQL VALUES via OSC 52";
+    }
+    if matches!(action, Action::InsertColumnArrayLiteral) {
+        return "Draft a PostgreSQL ARRAY[...] literal from distinct column values";
+    }
+    if matches!(action, Action::InsertRowUpdateSql) {
+        return "Draft a PostgreSQL UPDATE statement for the selected result row";
+    }
     if matches!(action, Action::InsertFilterWhereClause) {
         return "Draft WHERE clause from active Results filter in SQL editor";
     }
@@ -1896,6 +1915,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertRowWhereClause => "Row WHERE",
         Action::InsertRowJsonbLiteral => "Row JSONB",
+        Action::CopyTableAsNdjson => "Table NDJSON",
+        Action::CopyTableAsInsertSql => "Table INSERT",
+        Action::InsertColumnArrayLiteral => "Column ARRAY",
+        Action::InsertRowUpdateSql => "Row UPDATE",
         Action::InsertFilterWhereClause => "Filter WHERE",
         Action::InsertResultOrderBy => "Sort ORDER BY",
         Action::InsertCellSqlLiteral => "Paste literal",

@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid bounded NDJSON copy, multi-row `INSERT INTO ... VALUES ...`
+  copy, column `ARRAY[...]` literal drafting, and selected-row `UPDATE` SQL
+  drafting (`copy-table-ndjson`, `copy-table-insert-sql`,
+  `insert-column-array-literal`, `insert-row-update-sql`) in
+  `src/query/copy_sql.rs`, `src/ui/review.rs`, and `src/app/update.rs`,
+  projecting visible columns/rows through opt-in OSC 52 confirmation review or
+  inserting quoted/escaped non-executing PostgreSQL drafts into the active
+  editor as one undoable edit (`107`).
 - New: Object Tree grants, buffer I/O stats, child partitions, and column
   planner stats SQL builders (`object-table-grants`, `object-table-io-stats`,
   `object-table-partitions`, `object-column-stats`) in

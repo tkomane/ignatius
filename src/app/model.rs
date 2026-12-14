@@ -3778,6 +3778,10 @@ pub enum CopyKind {
     TableJson,
     /// Visible retained result rows serialized as bounded TSV.
     TableTsv,
+    /// Visible retained result rows serialized as bounded NDJSON lines.
+    TableNdjson,
+    /// Visible retained result rows serialized as a bounded multi-row INSERT statement.
+    TableInsertSql,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Visible distinct non-NULL `"col" IN (...)` predicate for the selected column.

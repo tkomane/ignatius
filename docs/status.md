@@ -4,6 +4,45 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results NDJSON, multi-row INSERT, ARRAY literal, and row UPDATE SQL (`107`, M61) - 14 December 2026
+
+Implemented
+`107-results-ndjson-table-insert-array-literal-and-row-update-sql` (`M61`) on
+`feat/m61-results-ndjson-table-insert-array-literal-and-row-update-sql`:
+
+- Extracted shared `format_sql_target` and implemented `build_table_ndjson`,
+  `build_table_insert_sql`, `build_column_array_literal`, and
+  `build_row_update_sql` in `src/query/copy_sql.rs` (+
+  `src/query/copy_sql/tests.rs`), enforcing NUL-byte refusal, escaping,
+  deduplication, and `MAX_COPY_SQL_BYTES`.
+- Wired `Action::{CopyTableAsNdjson, CopyTableAsInsertSql,
+  InsertColumnArrayLiteral, InsertRowUpdateSql}` (`copy-table-ndjson`,
+  `copy-table-insert-sql`, `insert-column-array-literal`,
+  `insert-row-update-sql`) and `CopyKind::{TableNdjson, TableInsertSql}` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests (`src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of multi-row
+  `INSERT`, `= ANY (ARRAY[...])`, single-row `UPDATE`, and valid NDJSON rows.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (16), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_ndjson_table_insert_array_literal_and_row_update_work_cleanly` (1),
+  `guided_commands_contract` (51), and live PostgreSQL 18.7
+  `results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,120 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Object Tree grants, I/O stats, partitions, and column stats SQL (`106`, M60) - 14 December 2026
 
 Implemented `106-object-grants-io-partitions-and-column-stats-sql` (`M60`) on
