@@ -314,3 +314,81 @@ fn strip_comments_and_minify_preserve_literals_and_reject_unsafe_flattening() {
         Err(StatementOpError::CannotMinifyMultilineToken)
     );
 }
+
+#[test]
+fn toggle_explain_wrap_subquery_temp_table_and_delete_statement_work_cleanly() {
+    let commented = "-- @name orders_probe\nSELECT id FROM orders WHERE total > 0;";
+    let explained = toggle_statement_explain_at(commented, commented.len()).unwrap();
+    assert!(explained.changed);
+    assert_eq!(
+        explained.replacement,
+        "-- @name orders_probe\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id FROM orders WHERE total > 0"
+    );
+
+    let toggled_off = toggle_statement_explain_at(&explained.replacement, 0).unwrap();
+    assert_eq!(
+        toggled_off.replacement,
+        "-- @name orders_probe\nSELECT id FROM orders WHERE total > 0"
+    );
+
+    let legacy = toggle_statement_explain_at("EXPLAIN ANALYZE VERBOSE SELECT 1;", 0).unwrap();
+    assert_eq!(legacy.replacement, "SELECT 1");
+    let modern = toggle_statement_explain_at(
+        "EXPLAIN (FORMAT JSON, COSTS false) WITH c AS (SELECT 1) SELECT * FROM c;",
+        0,
+    )
+    .unwrap();
+    assert_eq!(modern.replacement, "WITH c AS (SELECT 1) SELECT * FROM c");
+
+    assert_eq!(
+        toggle_statement_explain_at("BEGIN;", 0),
+        Err(StatementOpError::NotExplainable)
+    );
+    assert_eq!(
+        toggle_statement_explain_at("SET work_mem = '8MB';", 0),
+        Err(StatementOpError::NotExplainable)
+    );
+
+    let sub = wrap_statement_in_subquery_at("WITH x AS (SELECT 1)\r\nSELECT * FROM x;", 0).unwrap();
+    assert_eq!(
+        sub.replacement,
+        "SELECT *\r\nFROM (\r\n  WITH x AS (SELECT 1)\r\n  SELECT * FROM x\r\n) AS sub"
+    );
+    let tmp = wrap_statement_in_temp_table_at("-- keep\nTABLE orders;", 10).unwrap();
+    assert_eq!(
+        tmp.replacement,
+        "-- keep\nCREATE TEMP TABLE tmp_result AS\nTABLE orders"
+    );
+    assert_eq!(tmp.cursor, "-- keep\nCREATE TEMP TABLE ".len());
+
+    for bad in ["INSERT INTO t VALUES (1);", "DELETE FROM t;", "BEGIN;"] {
+        assert_eq!(
+            wrap_statement_in_subquery_at(bad, 0),
+            Err(StatementOpError::NotWrappableInSubquery)
+        );
+        assert_eq!(
+            wrap_statement_in_temp_table_at(bad, 0),
+            Err(StatementOpError::NotWrappableInTempTable)
+        );
+    }
+
+    let one_del = delete_statement_at("SELECT 1;", 2).unwrap();
+    assert_eq!(one_del.range, 0..9);
+    assert!(one_del.replacement.is_empty());
+
+    let multi = "SELECT 1;\n\nSELECT 2;\n\nSELECT 3;";
+    let del_first = delete_statement_at(multi, 2).unwrap();
+    assert_eq!(del_first.range, 0..11);
+    assert_eq!(&multi[del_first.range.end..], "SELECT 2;\n\nSELECT 3;");
+
+    let del_mid = delete_statement_at(multi, 13).unwrap();
+    let mut after_mid = multi.to_owned();
+    after_mid.replace_range(del_mid.range, &del_mid.replacement);
+    assert_eq!(after_mid, "SELECT 1;\n\nSELECT 3;");
+
+    let two = "SELECT 1;\n\nSELECT 2;";
+    let del_last = delete_statement_at(two, two.len() - 2).unwrap();
+    let mut after_last = two.to_owned();
+    after_last.replace_range(del_last.range, &del_last.replacement);
+    assert_eq!(after_last, "SELECT 1;");
+}

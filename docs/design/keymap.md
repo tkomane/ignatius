@@ -735,9 +735,13 @@ queries, `format-statement` formats the active statement offline,
 (or uncomments a comment block), `wrap-statement-in-cte` wraps a `SELECT` or
 `VALUES` query in `WITH base AS (...) SELECT * FROM base`,
 `wrap-statement-in-count` wraps a `SELECT`, `VALUES`, or `WITH` query in `SELECT
-count(*) AS row_count FROM (...) AS sub`, `toggle-statement-limit` appends or
-removes a trailing simple `LIMIT 100` on `SELECT`/`VALUES`/`WITH` queries (refusing
-`OFFSET`/`FETCH`/`FOR UPDATE`), `wrap-statement-in-transaction` wraps eligible
+count(*) AS row_count FROM (...) AS sub`, `wrap-statement-in-subquery` wraps a
+`SELECT`, `VALUES`, `WITH`, or `TABLE` query in `SELECT * FROM (...) AS sub`,
+`wrap-statement-in-temp-table` wraps it in `CREATE TEMP TABLE tmp_result AS`,
+`toggle-statement-limit` appends or removes a trailing simple `LIMIT 100` on
+`SELECT`/`VALUES`/`WITH` queries (refusing `OFFSET`/`FETCH`/`FOR UPDATE`),
+`toggle-statement-explain` prepends `EXPLAIN (ANALYZE, BUFFERS)` or strips
+modern/legacy `EXPLAIN` prefixes, `wrap-statement-in-transaction` wraps eligible
 transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
 `--` and nested `/* ... */` comments outside literals/identifiers,
 `minify-statement` flattens clean SQL without line comments or multi-line tokens
@@ -745,8 +749,10 @@ onto one line, `uppercase-statement-keywords` and
 `lowercase-statement-keywords` re-case only lexer-recognized SQL keywords while
 preserving strings, comments, quoted identifiers, dot-qualified members, and
 `::` casts, `duplicate-statement` duplicates only the active statement below a
-blank line, and `copy-statement-sql` copies the active statement through the
-opt-in OSC 52 confirmation review (`[clipboard] osc52 = true`).
+blank line, `delete-statement` deletes only the active statement (and
+redundant blank separator lines), and `copy-statement-sql` copies the active
+statement through the opt-in OSC 52 confirmation review (`[clipboard] osc52 =
+true`).
 
 When Results has focus, `Ctrl+K g` opens the same searchable palette over the
 current retained result. It lists direct result column/row jumps
@@ -1085,10 +1091,12 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
 `toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`, `prev-statement`, `delete-line`, `statement-outline`,
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`,
-`wrap-statement-in-count`, `toggle-statement-limit`,
-`wrap-statement-in-transaction`, `strip-statement-comments`,
-`minify-statement`, `uppercase-statement-keywords`,
-`lowercase-statement-keywords`, `duplicate-statement`, `copy-statement-sql`,
+`wrap-statement-in-count`, `wrap-statement-in-subquery`,
+`wrap-statement-in-temp-table`, `toggle-statement-limit`,
+`toggle-statement-explain`, `wrap-statement-in-transaction`,
+`strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,
+`lowercase-statement-keywords`, `duplicate-statement`, `delete-statement`,
+`copy-statement-sql`,
 `toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
 `toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
 `plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,

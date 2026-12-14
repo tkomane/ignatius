@@ -22141,6 +22141,76 @@ fn statement_limit_tx_wrap_strip_comments_and_minify_execute_safely() {
 }
 
 #[test]
+fn statement_explain_subquery_temp_table_and_delete_work_offline_as_single_undo() {
+    let mut model = Model::new(100);
+    model.focus = Focus::Editor;
+
+    // 1. ToggleStatementExplain adds and removes EXPLAIN (ANALYZE, BUFFERS) isolating active stmt.
+    model
+        .editor
+        .set_text("SELECT 1;\nSELECT id FROM orders;\nSELECT 3;");
+    model.editor.set_cursor("SELECT 1;\n".len() + 2);
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementExplain)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id FROM orders;\nSELECT 3;"
+    );
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementExplain)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM orders;\nSELECT 3;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id FROM orders;\nSELECT 3;"
+    );
+
+    // 2. WrapStatementInSubquery and WrapStatementInTempTable wrap cleanly and undo in one step.
+    model.editor.set_text("SELECT 1;");
+    model.editor.set_cursor(0);
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInSubquery)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT *\nFROM (\n  SELECT 1\n) AS sub;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;");
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInTempTable)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "CREATE TEMP TABLE tmp_result AS\nSELECT 1;"
+    );
+
+    // 3. DeleteStatement deletes only the middle statement and collapses blank lines.
+    model.editor.set_text("SELECT 1;\n\nSELECT 2;\n\nSELECT 3;");
+    model.editor.set_cursor("SELECT 1;\n\n".len() + 2);
+    assert!(update(&mut model, Message::Action(Action::DeleteStatement)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;\n\nSELECT 3;");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;\n\nSELECT 2;\n\nSELECT 3;");
+
+    // 4. Unsupported BEGIN; refuses cleanly without modifying the buffer.
+    model.editor.set_text("BEGIN;");
+    model.editor.set_cursor(0);
+    for action in [
+        Action::ToggleStatementExplain,
+        Action::WrapStatementInSubquery,
+        Action::WrapStatementInTempTable,
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), "BEGIN;");
+    }
+}
+
+#[test]
 fn result_column_visibility_and_projection_sql_work_offline() {
     let mut model = connected();
     model.last_execution = Some(Execution {
