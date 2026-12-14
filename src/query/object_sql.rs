@@ -768,6 +768,48 @@ pub fn build_column_minmax_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_index` index definitions and validity query for `"schema"."name"`.
+pub fn build_table_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       COALESCE(am.amname, 'partitioned') AS access_method,\n       i.indisprimary AS is_primary,\n       i.indisunique AS is_unique,\n       i.indisvalid AS is_valid,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(ic.oid)) AS index_size,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_index i\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE i.indrelid = {regclass}\nORDER BY i.indisprimary DESC, ic.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` vacuum, dead-tuple, and XID age query for `"schema"."name"`.
+pub fn build_table_vacuum_status_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       s.n_live_tup,\n       s.n_dead_tup,\n       round(100.0 * s.n_dead_tup / NULLIF(s.n_live_tup + s.n_dead_tup, 0), 2) AS dead_pct,\n       pg_catalog.age(c.relfrozenxid) AS xid_age,\n       s.last_vacuum,\n       s.last_autovacuum,\n       s.last_analyze,\n       s.last_autoanalyze,\n       s.vacuum_count,\n       s.autovacuum_count\nFROM pg_catalog.pg_stat_user_tables s\nJOIN pg_catalog.pg_class c ON c.oid = s.relid\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` ordered column metadata query for `"schema"."name"`.
+pub fn build_table_columns_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum AS position,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       a.attnotnull AS not_null,\n       pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expr,\n       CASE a.attstorage\n           WHEN 'p' THEN 'plain'\n           WHEN 'e' THEN 'external'\n           WHEN 'x' THEN 'extended'\n           WHEN 'm' THEN 'main'\n           ELSE a.attstorage::text\n       END AS storage,\n       CASE a.attidentity\n           WHEN 'a' THEN 'always'\n           WHEN 'd' THEN 'by default'\n           ELSE 'none'\n       END AS identity,\n       pg_catalog.col_description(a.attrelid, a.attnum) AS comment\nFROM pg_catalog.pg_attribute a\nLEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a text character length, byte size, and empty-string distribution query for `(schema, name, column)`.
+pub fn build_column_length_stats_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT min(char_length({col}::text)) AS min_chars,\n       max(char_length({col}::text)) AS max_chars,\n       round(avg(char_length({col}::text)), 2) AS avg_chars,\n       max(octet_length({col}::text)) AS max_bytes,\n       count(*) FILTER (WHERE {col}::text = '') AS empty_strings,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

@@ -361,6 +361,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("object-table-options", Action::ObjectTableOptions),
     ("object-table-toast", Action::ObjectTableToast),
     ("object-column-minmax", Action::ObjectColumnMinMax),
+    ("object-table-indexes", Action::ObjectTableIndexes),
+    (
+        "object-table-vacuum-status",
+        Action::ObjectTableVacuumStatus,
+    ),
+    ("object-table-columns", Action::ObjectTableColumns),
+    (
+        "object-column-length-stats",
+        Action::ObjectColumnLengthStats,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -1842,6 +1852,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnMinMax) {
         return "Draft min, max, distinct, and non-NULL summary query for the selected column";
     }
+    if matches!(action, Action::ObjectTableIndexes) {
+        return "Draft index definitions and validity query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableVacuumStatus) {
+        return "Draft vacuum, dead-tuple, and XID age query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableColumns) {
+        return "Draft catalog column metadata query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnLengthStats) {
+        return "Draft text length and empty-string query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2162,6 +2184,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableOptions => "Table options",
         Action::ObjectTableToast => "TOAST size",
         Action::ObjectColumnMinMax => "Col min/max",
+        Action::ObjectTableIndexes => "Table indexes",
+        Action::ObjectTableVacuumStatus => "Vacuum status",
+        Action::ObjectTableColumns => "Table columns",
+        Action::ObjectColumnLengthStats => "Col lengths",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

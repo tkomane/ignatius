@@ -692,3 +692,47 @@ fn foreign_keys_options_toast_and_column_minmax_builders_quote_escape_and_valida
         Err(ObjectSqlError::EmbeddedNul { what: "column" })
     );
 }
+
+#[test]
+fn indexes_vacuum_columns_and_length_stats_builders_quote_escape_and_validate() {
+    let idx = build_table_indexes_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(idx.contains("FROM pg_catalog.pg_index i"));
+    assert!(idx.contains("LEFT JOIN pg_catalog.pg_am am"));
+    assert!(idx.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+
+    let vac = build_table_vacuum_status_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(vac.contains("FROM pg_catalog.pg_stat_user_tables s"));
+    assert!(vac.contains("pg_catalog.age(c.relfrozenxid) AS xid_age"));
+    assert!(vac.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+
+    let cols = build_table_columns_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(cols.contains("FROM pg_catalog.pg_attribute a"));
+    assert!(cols.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+    assert!(cols.contains("AND NOT a.attisdropped"));
+
+    let len = build_column_length_stats_sql("Analytics", "o'connor\"1", "full\"name").unwrap();
+    assert!(len.contains("min(char_length(\"full\"\"name\"::text)) AS min_chars"));
+    assert!(len.contains("max(octet_length(\"full\"\"name\"::text)) AS max_bytes"));
+    assert!(len.contains("FROM \"Analytics\".\"o'connor\"\"1\";"));
+
+    assert_eq!(
+        build_table_indexes_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_vacuum_status_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_columns_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_column_length_stats_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_length_stats_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}

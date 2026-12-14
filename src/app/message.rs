@@ -533,6 +533,14 @@ pub enum Action {
     ObjectTableToast,
     /// Draft a `min` / `max` / `count(DISTINCT ...)` summary query for the selected column.
     ObjectColumnMinMax,
+    /// Draft a `pg_index` index definitions and validity query for the selected relation.
+    ObjectTableIndexes,
+    /// Draft a `pg_stat_user_tables` vacuum, dead-tuple, and XID age query for the selected table.
+    ObjectTableVacuumStatus,
+    /// Draft a `pg_attribute` ordered column metadata query for the selected relation.
+    ObjectTableColumns,
+    /// Draft a text length, byte size, and empty-string query for the selected column.
+    ObjectColumnLengthStats,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -873,6 +881,10 @@ impl Action {
             Self::ObjectTableOptions,
             Self::ObjectTableToast,
             Self::ObjectColumnMinMax,
+            Self::ObjectTableIndexes,
+            Self::ObjectTableVacuumStatus,
+            Self::ObjectTableColumns,
+            Self::ObjectColumnLengthStats,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

@@ -4,6 +4,47 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Indexes, Vacuum Status, Columns & Column Length Stats SQL (`116`, M70) - 14 December 2026
+
+Implemented `116-object-indexes-vacuum-status-columns-and-column-length-stats-sql` (`M70`) on
+`feat/m70-object-indexes-vacuum-status-columns-and-column-length-stats-sql`:
+
+- Implemented `build_table_indexes_sql`, `build_table_vacuum_status_sql`,
+  `build_table_columns_sql`, and `build_column_length_stats_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  table/column identifier validation, quoting, single-quote regclass escaping,
+  partitioned-index `LEFT JOIN pg_am`, and `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableIndexes, ObjectTableVacuumStatus,
+  ObjectTableColumns, ObjectColumnLengthStats}` (`object-table-indexes`,
+  `object-table-vacuum-status`, `object-table-columns`,
+  `object-column-length-stats`) and `ObjectQuickSqlKind::{TableIndexes,
+  TableVacuumStatus, TableColumns, ColumnLengthStats}` across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs` (+ `src/app/discovery/tests.rs` and
+  `src/app/update/tests.rs`), drafting quoted non-executing SQL as one
+  undoable edit.
+- Added live PostgreSQL integration test
+  `object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of index
+  definitions, `pg_stat_user_tables` vacuum/XID age status, `pg_attribute`
+  metadata/comments, and column text length/empty-string distributions against
+  disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::object_sql::tests`
+  (23), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `object_indexes_vacuum_columns_and_length_stats_draft_sql_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,148 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Query Plan CTE, Bitmap & Aggregate Jumps + CSV Copy (`115`, M69) - 14 December 2026
 
 Implemented `115-plan-cte-bitmap-aggregate-jumps-and-csv-copy` (`M69`) on

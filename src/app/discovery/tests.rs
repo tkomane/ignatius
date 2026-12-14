@@ -1358,6 +1358,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableForeignKeys,
         Action::ObjectTableOptions,
         Action::ObjectTableToast,
+        Action::ObjectTableIndexes,
+        Action::ObjectTableVacuumStatus,
+        Action::ObjectTableColumns,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1414,6 +1417,17 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectTableToast));
     assert!(action_is_available(&model, &Action::ObjectColumnMinMax));
     assert_eq!(palette_group(&Action::ObjectColumnMinMax), "Objects");
+    assert!(action_is_available(&model, &Action::ObjectTableIndexes));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableVacuumStatus
+    ));
+    assert!(action_is_available(&model, &Action::ObjectTableColumns));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnLengthStats
+    ));
+    assert_eq!(palette_group(&Action::ObjectColumnLengthStats), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1437,6 +1451,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     model.tree.selected = 0;
     assert!(action_is_available(&model, &Action::ObjectTableTriggers));
     assert!(action_is_available(&model, &Action::ObjectTableGrants));
+    assert!(action_is_available(&model, &Action::ObjectTableColumns));
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
@@ -1450,6 +1465,8 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableForeignKeys,
         Action::ObjectTableOptions,
         Action::ObjectTableToast,
+        Action::ObjectTableIndexes,
+        Action::ObjectTableVacuumStatus,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1470,12 +1487,15 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectTableIoStats));
     assert!(action_is_available(&model, &Action::ObjectTableOptions));
     assert!(action_is_available(&model, &Action::ObjectTableToast));
+    assert!(action_is_available(&model, &Action::ObjectTableIndexes));
+    assert!(action_is_available(&model, &Action::ObjectTableColumns));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
         Action::ObjectTablePolicies,
         Action::ObjectTablePartitions,
         Action::ObjectTableForeignKeys,
+        Action::ObjectTableVacuumStatus,
         Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1503,6 +1523,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableOptions,
         Action::ObjectTableToast,
         Action::ObjectColumnMinMax,
+        Action::ObjectTableIndexes,
+        Action::ObjectTableVacuumStatus,
+        Action::ObjectTableColumns,
+        Action::ObjectColumnLengthStats,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
