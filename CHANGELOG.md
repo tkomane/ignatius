@@ -8,6 +8,16 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session gather merge, parallel hash, partition pruning,
+  and `FROM` collapse limit controls (`set-enable-gathermerge`,
+  `set-enable-parallel-hash`, `set-enable-partition-pruning`,
+  `set-from-collapse-limit`) extending `SessionPlannerGuc` with bounded
+  `from_collapse_limit` validation (`1..=1000` via
+  `parse_from_collapse_limit_input`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Gather merge`, `Parallel hash`,
+  `Partition pruning`, and `From collapse` rows inside **Connection details**
+  (`119`).
 - New: Statement-level `NOT MATERIALIZED` CTE wrap, `row_number() OVER ()`
   wrap, `PREPARE ignatius_stmt AS` wrap, and `ON CONFLICT DO NOTHING` toggle
   (`wrap-statement-in-not-materialized-cte`, `wrap-statement-in-row-number`,

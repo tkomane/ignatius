@@ -461,10 +461,18 @@ pub enum Action {
     SetEnableMemoize,
     /// Open a prompt to update or reset PostgreSQL session `enable_incremental_sort` (`on`/`off`) live.
     SetEnableIncrementalSort,
+    /// Open a prompt to update or reset PostgreSQL session `enable_gathermerge` (`on`/`off`) live.
+    SetEnableGathermerge,
+    /// Open a prompt to update or reset PostgreSQL session `enable_parallel_hash` (`on`/`off`) live.
+    SetEnableParallelHash,
+    /// Open a prompt to update or reset PostgreSQL session `enable_partition_pruning` (`on`/`off`) live.
+    SetEnablePartitionPruning,
     /// Open a prompt to update or reset PostgreSQL session `max_parallel_workers_per_gather` live.
     SetParallelWorkers,
     /// Open a prompt to update or reset PostgreSQL session `join_collapse_limit` (`1..=1000`) live.
     SetJoinCollapseLimit,
+    /// Open a prompt to update or reset PostgreSQL session `from_collapse_limit` (`1..=1000`) live.
+    SetFromCollapseLimit,
     /// Open a prompt to update or reset PostgreSQL session `seq_page_cost` live.
     SetSeqPageCost,
     /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
@@ -861,8 +869,12 @@ impl Action {
             Self::SetEnableMaterial,
             Self::SetEnableMemoize,
             Self::SetEnableIncrementalSort,
+            Self::SetEnableGathermerge,
+            Self::SetEnableParallelHash,
+            Self::SetEnablePartitionPruning,
             Self::SetParallelWorkers,
             Self::SetJoinCollapseLimit,
+            Self::SetFromCollapseLimit,
             Self::SetSeqPageCost,
             Self::SetRandomPageCost,
             Self::SetMaintenanceWorkMem,

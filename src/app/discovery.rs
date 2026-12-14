@@ -578,8 +578,12 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetEnableMaterial,
         Action::SetEnableMemoize,
         Action::SetEnableIncrementalSort,
+        Action::SetEnableGathermerge,
+        Action::SetEnableParallelHash,
+        Action::SetEnablePartitionPruning,
         Action::SetParallelWorkers,
         Action::SetJoinCollapseLimit,
+        Action::SetFromCollapseLimit,
         Action::SetMaintenanceWorkMem,
         Action::SetEffectiveCacheSize,
         Action::SetSeqPageCost,
@@ -1345,8 +1349,12 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetEnableMaterial
         | Action::SetEnableMemoize
         | Action::SetEnableIncrementalSort
+        | Action::SetEnableGathermerge
+        | Action::SetEnableParallelHash
+        | Action::SetEnablePartitionPruning
         | Action::SetParallelWorkers
         | Action::SetJoinCollapseLimit
+        | Action::SetFromCollapseLimit
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
@@ -2091,8 +2099,12 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetEnableMaterial
         | Action::SetEnableMemoize
         | Action::SetEnableIncrementalSort
+        | Action::SetEnableGathermerge
+        | Action::SetEnableParallelHash
+        | Action::SetEnablePartitionPruning
         | Action::SetParallelWorkers
         | Action::SetJoinCollapseLimit
+        | Action::SetFromCollapseLimit
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
@@ -2485,8 +2497,12 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetEnableMaterial
         | Action::SetEnableMemoize
         | Action::SetEnableIncrementalSort
+        | Action::SetEnableGathermerge
+        | Action::SetEnableParallelHash
+        | Action::SetEnablePartitionPruning
         | Action::SetParallelWorkers
         | Action::SetJoinCollapseLimit
+        | Action::SetFromCollapseLimit
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost

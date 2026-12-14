@@ -8731,3 +8731,61 @@ fn statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_agains
         Cell::Text("3".into())
     );
 }
+
+#[test]
+fn session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableGathermerge,
+        SessionPlannerGuc::EnableParallelHash,
+        SessionPlannerGuc::EnablePartitionPruning,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let limit = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::FromCollapseLimit, Some("1")),
+        )
+        .expect("set from_collapse_limit 1");
+    assert_eq!(limit, "1");
+    let limit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::FromCollapseLimit, None),
+        )
+        .expect("reset from_collapse_limit");
+    assert_eq!(limit_reset, "8");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableGathermerge, "maybe"),
+        (SessionPlannerGuc::EnableParallelHash, "on\n"),
+        (SessionPlannerGuc::EnablePartitionPruning, "off\0"),
+        (SessionPlannerGuc::FromCollapseLimit, "0"),
+        (SessionPlannerGuc::FromCollapseLimit, "1001"),
+        (SessionPlannerGuc::FromCollapseLimit, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

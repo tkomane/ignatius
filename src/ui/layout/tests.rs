@@ -5631,8 +5631,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_enable_memoize = Some("off".to_owned());
     model.session_enable_incremental_sort = Some("off".to_owned());
     model.session_join_collapse_limit = Some("1".to_owned());
+    model.session_enable_gathermerge = Some("off".to_owned());
+    model.session_enable_parallel_hash = Some("off".to_owned());
+    model.session_enable_partition_pruning = Some("off".to_owned());
+    model.session_from_collapse_limit = Some("2".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 56);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 60);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5666,8 +5670,13 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "Materialize",
         "Memoize",
         "Incremental sort",
+        "Gather merge",
+        "Parallel hash",
+        "Partition pruning",
         "Join collapse",
         "1",
+        "From collapse",
+        "2",
         "off",
         "0",
         "Transaction",

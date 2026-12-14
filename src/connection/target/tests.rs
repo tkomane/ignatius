@@ -1746,3 +1746,116 @@ fn session_material_memoize_incremental_sort_and_join_collapse_validate_cleanly(
         );
     }
 }
+
+#[test]
+fn gathermerge_parallel_hash_partition_pruning_and_from_collapse_gucs_validate_inputs() {
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.guc_name(),
+        "enable_gathermerge"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.guc_name(),
+        "enable_parallel_hash"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.guc_name(),
+        "enable_partition_pruning"
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.guc_name(),
+        "from_collapse_limit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.label(),
+        "enable_gathermerge"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.label(),
+        "enable_parallel_hash"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.label(),
+        "enable_partition_pruning"
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.label(),
+        "from_collapse_limit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.prompt_label(),
+        "Gather merge: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.prompt_label(),
+        "Parallel hash: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.prompt_label(),
+        "Partition pruning: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.prompt_label(),
+        "From collapse: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.prompt_title(),
+        "Set enable_gathermerge"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.prompt_title(),
+        "Set enable_parallel_hash"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.prompt_title(),
+        "Set enable_partition_pruning"
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.prompt_title(),
+        "Set from_collapse_limit"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableGathermerge,
+        SessionPlannerGuc::EnableParallelHash,
+        SessionPlannerGuc::EnablePartitionPruning,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input("1"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0", "1001", "-1", "8.5", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::FromCollapseLimit
+                .parse_input(bad)
+                .is_err(),
+            "from_collapse_limit should reject {bad:?}"
+        );
+    }
+}
