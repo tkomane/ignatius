@@ -1573,4 +1573,85 @@ fn planner_guc_validators_normalize_aliases_and_enforce_bounds() {
             .parse_input("1TB")
             .is_err()
     );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexonlyscan.guc_name(),
+        "enable_indexonlyscan"
+    );
+    assert_eq!(SessionPlannerGuc::EnableSort.guc_name(), "enable_sort");
+    assert_eq!(
+        SessionPlannerGuc::EnableHashagg.guc_name(),
+        "enable_hashagg"
+    );
+    assert_eq!(SessionPlannerGuc::SeqPageCost.guc_name(), "seq_page_cost");
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexonlyscan.prompt_label(),
+        "Index-only scan: "
+    );
+    assert_eq!(SessionPlannerGuc::EnableSort.prompt_label(), "Sort: ");
+    assert_eq!(
+        SessionPlannerGuc::EnableHashagg.prompt_label(),
+        "Hash agg: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.prompt_label(),
+        "Seq page cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexonlyscan.prompt_title(),
+        "Set enable_indexonlyscan"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableSort.prompt_title(),
+        "Set enable_sort"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableHashagg.prompt_title(),
+        "Set enable_hashagg"
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.prompt_title(),
+        "Set seq_page_cost"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableSort,
+        SessionPlannerGuc::EnableHashagg,
+    ] {
+        assert_eq!(kind.parse_input("true"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("off\0").is_err());
+    }
+
+    assert_eq!(SessionPlannerGuc::SeqPageCost.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("0.1"),
+        Ok(Some("0.1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("2.5000"),
+        Ok(Some("2.5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("100.0"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["0", "0.05", "100.1", "NaN", "inf", "-1", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::SeqPageCost.parse_input(bad).is_err(),
+            "seq_page_cost should reject {bad:?}"
+        );
+    }
 }

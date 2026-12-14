@@ -925,8 +925,7 @@ impl Session {
         self.apply_session_guc_setting("work_mem", validated).await
     }
 
-    /// Updates or resets one PostgreSQL session planner diagnostic GUC (`jit`,
-    /// `enable_seqscan`, or `max_parallel_workers_per_gather`) under
+    /// Updates or resets one configured `SessionPlannerGuc` variant under
     /// `user_sql_gate` and reads back `SHOW <guc>`.
     pub async fn set_planner_guc(
         &self,

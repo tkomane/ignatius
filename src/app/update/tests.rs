@@ -23609,3 +23609,94 @@ fn session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanl
         }]
     );
 }
+
+#[test]
+fn session_indexonlyscan_sort_hashagg_and_seq_cost_prompts_emit_effects_and_clear_on_disconnect() {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 12;
+
+    for (action, kind, val) in [
+        (
+            Action::SetEnableIndexonlyscan,
+            SessionPlannerGuc::EnableIndexonlyscan,
+            "off",
+        ),
+        (Action::SetEnableSort, SessionPlannerGuc::EnableSort, "off"),
+        (
+            Action::SetEnableHashagg,
+            SessionPlannerGuc::EnableHashagg,
+            "off",
+        ),
+        (
+            Action::SetSeqPageCost,
+            SessionPlannerGuc::SeqPageCost,
+            "0.5",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 12,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 12,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_enable_indexonlyscan.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_sort.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_hashagg.as_deref(), Some("off"));
+    assert_eq!(model.session_seq_page_cost.as_deref(), Some("0.5"));
+
+    // Invalid seq_page_cost refuses cleanly without emitting SQL effects or altering state.
+    assert!(update(&mut model, Message::Action(Action::SetSeqPageCost)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed = "0.05".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("seq_page_cost"))
+    );
+    assert_eq!(model.session_seq_page_cost.as_deref(), Some("0.5"));
+
+    // Stale generation update is ignored; empty submit triggers RESET.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 99,
+            kind: SessionPlannerGuc::SeqPageCost,
+            result: Box::new(Ok("2.5".to_owned())),
+        },
+    );
+    assert_eq!(model.session_seq_page_cost.as_deref(), Some("0.5"));
+
+    assert!(update(&mut model, Message::Action(Action::SetSeqPageCost)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 12,
+            kind: SessionPlannerGuc::SeqPageCost,
+            value: None,
+        }]
+    );
+
+    // Connection loss clears all four session GUC overrides.
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_enable_indexonlyscan, None);
+    assert_eq!(model.session_enable_sort, None);
+    assert_eq!(model.session_enable_hashagg, None);
+    assert_eq!(model.session_seq_page_cost, None);
+}

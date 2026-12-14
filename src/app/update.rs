@@ -88,6 +88,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_enable_mergejoin = None;
     model.session_maintenance_work_mem = None;
     model.session_effective_cache_size = None;
+    model.session_enable_indexonlyscan = None;
+    model.session_enable_sort = None;
+    model.session_enable_hashagg = None;
+    model.session_seq_page_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1898,8 +1902,17 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         crate::connection::SessionPlannerGuc::EnableIndexscan => {
                             model.session_enable_indexscan = Some(confirmed);
                         }
+                        crate::connection::SessionPlannerGuc::EnableIndexonlyscan => {
+                            model.session_enable_indexonlyscan = Some(confirmed);
+                        }
                         crate::connection::SessionPlannerGuc::EnableBitmapscan => {
                             model.session_enable_bitmapscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableSort => {
+                            model.session_enable_sort = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableHashagg => {
+                            model.session_enable_hashagg = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::EnableHashjoin => {
                             model.session_enable_hashjoin = Some(confirmed);
@@ -1912,6 +1925,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::ParallelWorkers => {
                             model.session_parallel_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::SeqPageCost => {
+                            model.session_seq_page_cost = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::RandomPageCost => {
                             model.session_random_page_cost = Some(confirmed);
@@ -3555,10 +3571,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetEnableIndexscan => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableIndexscan)
         }
+        Action::SetEnableIndexonlyscan => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableIndexonlyscan,
+        ),
         Action::SetEnableBitmapscan => begin_set_planner_guc(
             model,
             crate::connection::SessionPlannerGuc::EnableBitmapscan,
         ),
+        Action::SetEnableSort => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableSort)
+        }
+        Action::SetEnableHashagg => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableHashagg)
+        }
         Action::SetEnableHashjoin => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableHashjoin)
         }
@@ -3570,6 +3596,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::SetParallelWorkers => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
+        }
+        Action::SetSeqPageCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::SeqPageCost)
         }
         Action::SetRandomPageCost => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RandomPageCost)
@@ -13586,6 +13615,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_enable_mergejoin = None;
     model.session_maintenance_work_mem = None;
     model.session_effective_cache_size = None;
+    model.session_enable_indexonlyscan = None;
+    model.session_enable_sort = None;
+    model.session_enable_hashagg = None;
+    model.session_seq_page_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -14090,8 +14123,20 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle or reset PostgreSQL session enable_indexscan live",
         ),
         (
+            Action::SetEnableIndexonlyscan,
+            "Set or reset PostgreSQL session enable_indexonlyscan live",
+        ),
+        (
             Action::SetEnableBitmapscan,
             "Toggle or reset PostgreSQL session enable_bitmapscan live",
+        ),
+        (
+            Action::SetEnableSort,
+            "Set or reset PostgreSQL session enable_sort live",
+        ),
+        (
+            Action::SetEnableHashagg,
+            "Set or reset PostgreSQL session enable_hashagg live",
         ),
         (
             Action::SetEnableHashjoin,
@@ -14108,6 +14153,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetParallelWorkers,
             "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
+        ),
+        (
+            Action::SetSeqPageCost,
+            "Set or reset PostgreSQL session seq_page_cost live",
         ),
         (
             Action::SetRandomPageCost,
@@ -15439,8 +15488,15 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::EnableIndexscan => {
             model.session_enable_indexscan.as_deref()
         }
+        crate::connection::SessionPlannerGuc::EnableIndexonlyscan => {
+            model.session_enable_indexonlyscan.as_deref()
+        }
         crate::connection::SessionPlannerGuc::EnableBitmapscan => {
             model.session_enable_bitmapscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableSort => model.session_enable_sort.as_deref(),
+        crate::connection::SessionPlannerGuc::EnableHashagg => {
+            model.session_enable_hashagg.as_deref()
         }
         crate::connection::SessionPlannerGuc::EnableHashjoin => {
             model.session_enable_hashjoin.as_deref()
@@ -15454,6 +15510,7 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::ParallelWorkers => {
             model.session_parallel_workers.as_deref()
         }
+        crate::connection::SessionPlannerGuc::SeqPageCost => model.session_seq_page_cost.as_deref(),
         crate::connection::SessionPlannerGuc::RandomPageCost => {
             model.session_random_page_cost.as_deref()
         }

@@ -7905,3 +7905,61 @@ fn statement_distinct_returning_json_agg_and_do_block_work_against_live_postgres
         Cell::Text("z".into())
     );
 }
+
+#[test]
+fn session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableSort,
+        SessionPlannerGuc::EnableHashagg,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let cost = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SeqPageCost, Some("0.5")),
+        )
+        .expect("set seq_page_cost 0.5");
+    assert_eq!(cost, "0.5");
+    let cost_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SeqPageCost, None),
+        )
+        .expect("reset seq_page_cost");
+    assert_eq!(cost_reset, "1");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableIndexonlyscan, "maybe"),
+        (SessionPlannerGuc::EnableSort, "on\n"),
+        (SessionPlannerGuc::EnableHashagg, "off\0"),
+        (SessionPlannerGuc::SeqPageCost, "0"),
+        (SessionPlannerGuc::SeqPageCost, "0.05"),
+        (SessionPlannerGuc::SeqPageCost, "100.1"),
+        (SessionPlannerGuc::SeqPageCost, "NaN"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

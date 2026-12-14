@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session index-only scan, sort, hash aggregate, and
+  sequential page cost controls (`set-enable-indexonlyscan`, `set-enable-sort`,
+  `set-enable-hashagg`, `set-seq-page-cost`) extending `SessionPlannerGuc` with
+  shared bounded cost parsing (`0.1..=100.0` via `parse_pg_cost_guc_input`),
+  parameterized `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW`
+  read-back under `user_sql_gate`, and conditional `Index-only scan`, `Sort`,
+  `Hash agg`, and `Seq page cost` rows inside **Connection details** (`109`).
 - New: Statement-level `DISTINCT` toggle, trailing `RETURNING *` toggle,
   `jsonb_agg(to_jsonb(sub))` wrap, and collision-safe PL/pgSQL `DO` block wrap
   (`toggle-statement-distinct`, `toggle-statement-returning`,

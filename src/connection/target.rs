@@ -834,6 +834,12 @@ pub const MIN_RANDOM_PAGE_COST: f64 = 0.1;
 /// Maximum allowed PostgreSQL `random_page_cost` for interactive tuning.
 pub const MAX_RANDOM_PAGE_COST: f64 = 100.0;
 
+/// Minimum allowed PostgreSQL `seq_page_cost` for interactive tuning.
+pub const MIN_SEQ_PAGE_COST: f64 = 0.1;
+
+/// Maximum allowed PostgreSQL `seq_page_cost` for interactive tuning.
+pub const MAX_SEQ_PAGE_COST: f64 = 100.0;
+
 /// Minimum allowed PostgreSQL `maintenance_work_mem` in kibibytes (`1MB`).
 pub const MIN_MAINTENANCE_WORK_MEM_KB: u64 = 1024;
 
@@ -855,8 +861,14 @@ pub enum SessionPlannerGuc {
     EnableSeqscan,
     /// Session `enable_indexscan` (`on`/`off`).
     EnableIndexscan,
+    /// Session `enable_indexonlyscan` (`on`/`off`).
+    EnableIndexonlyscan,
     /// Session `enable_bitmapscan` (`on`/`off`).
     EnableBitmapscan,
+    /// Session `enable_sort` (`on`/`off`).
+    EnableSort,
+    /// Session `enable_hashagg` (`on`/`off`).
+    EnableHashagg,
     /// Session `enable_hashjoin` (`on`/`off`).
     EnableHashjoin,
     /// Session `enable_nestloop` (`on`/`off`).
@@ -865,6 +877,8 @@ pub enum SessionPlannerGuc {
     EnableMergejoin,
     /// Session `max_parallel_workers_per_gather` (`0..=64`).
     ParallelWorkers,
+    /// Session `seq_page_cost` (`0.1..=100.0`).
+    SeqPageCost,
     /// Session `random_page_cost` (`0.1..=100.0`).
     RandomPageCost,
     /// Session `maintenance_work_mem` (`1MB..=64GB`).
@@ -881,11 +895,15 @@ impl SessionPlannerGuc {
             Self::Jit => "jit",
             Self::EnableSeqscan => "enable_seqscan",
             Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableIndexonlyscan => "enable_indexonlyscan",
             Self::EnableBitmapscan => "enable_bitmapscan",
+            Self::EnableSort => "enable_sort",
+            Self::EnableHashagg => "enable_hashagg",
             Self::EnableHashjoin => "enable_hashjoin",
             Self::EnableNestloop => "enable_nestloop",
             Self::EnableMergejoin => "enable_mergejoin",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
             Self::EffectiveCacheSize => "effective_cache_size",
@@ -899,11 +917,15 @@ impl SessionPlannerGuc {
             Self::Jit => "JIT",
             Self::EnableSeqscan => "enable_seqscan",
             Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableIndexonlyscan => "enable_indexonlyscan",
             Self::EnableBitmapscan => "enable_bitmapscan",
+            Self::EnableSort => "enable_sort",
+            Self::EnableHashagg => "enable_hashagg",
             Self::EnableHashjoin => "enable_hashjoin",
             Self::EnableNestloop => "enable_nestloop",
             Self::EnableMergejoin => "enable_mergejoin",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
             Self::EffectiveCacheSize => "effective_cache_size",
@@ -917,11 +939,15 @@ impl SessionPlannerGuc {
             Self::Jit => "JIT: ",
             Self::EnableSeqscan => "Seq scan: ",
             Self::EnableIndexscan => "Index scan: ",
+            Self::EnableIndexonlyscan => "Index-only scan: ",
             Self::EnableBitmapscan => "Bitmap scan: ",
+            Self::EnableSort => "Sort: ",
+            Self::EnableHashagg => "Hash agg: ",
             Self::EnableHashjoin => "Hash join: ",
             Self::EnableNestloop => "Nested loop: ",
             Self::EnableMergejoin => "Merge join: ",
             Self::ParallelWorkers => "Parallel workers: ",
+            Self::SeqPageCost => "Seq page cost: ",
             Self::RandomPageCost => "Random page cost: ",
             Self::MaintenanceWorkMem => "Maint work_mem: ",
             Self::EffectiveCacheSize => "Effective cache: ",
@@ -935,11 +961,15 @@ impl SessionPlannerGuc {
             Self::Jit => "Set session jit",
             Self::EnableSeqscan => "Set enable_seqscan",
             Self::EnableIndexscan => "Set enable_indexscan",
+            Self::EnableIndexonlyscan => "Set enable_indexonlyscan",
             Self::EnableBitmapscan => "Set enable_bitmapscan",
+            Self::EnableSort => "Set enable_sort",
+            Self::EnableHashagg => "Set enable_hashagg",
             Self::EnableHashjoin => "Set enable_hashjoin",
             Self::EnableNestloop => "Set enable_nestloop",
             Self::EnableMergejoin => "Set enable_mergejoin",
             Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
+            Self::SeqPageCost => "Set seq_page_cost",
             Self::RandomPageCost => "Set random_page_cost",
             Self::MaintenanceWorkMem => "Set maintenance_work_mem",
             Self::EffectiveCacheSize => "Set effective_cache_size",
@@ -952,11 +982,15 @@ impl SessionPlannerGuc {
             Self::Jit
             | Self::EnableSeqscan
             | Self::EnableIndexscan
+            | Self::EnableIndexonlyscan
             | Self::EnableBitmapscan
+            | Self::EnableSort
+            | Self::EnableHashagg
             | Self::EnableHashjoin
             | Self::EnableNestloop
             | Self::EnableMergejoin => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
+            Self::SeqPageCost => parse_seq_page_cost_input(raw),
             Self::RandomPageCost => parse_random_page_cost_input(raw),
             Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
             Self::EffectiveCacheSize => parse_effective_cache_size_input(raw),
@@ -1112,10 +1146,14 @@ pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String>
     Ok(Some(workers.to_string()))
 }
 
-/// Parses `random_page_cost` (`0.1..=100.0`, or empty/`default`/`reset` for `RESET`).
-pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String> {
+fn parse_pg_cost_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min: f64,
+    max: f64,
+) -> Result<Option<String>, String> {
     if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
-        return Err("random_page_cost must not contain control characters".to_owned());
+        return Err(format!("{guc_name} must not contain control characters"));
     }
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -1124,14 +1162,12 @@ pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String>
     {
         return Ok(None);
     }
-    let parsed: f64 = trimmed.parse().map_err(|_| {
-        format!(
-            "Invalid random_page_cost: use {MIN_RANDOM_PAGE_COST}..={MAX_RANDOM_PAGE_COST} or empty/default to RESET"
-        )
-    })?;
-    if !parsed.is_finite() || !(MIN_RANDOM_PAGE_COST..=MAX_RANDOM_PAGE_COST).contains(&parsed) {
+    let parsed: f64 = trimmed
+        .parse()
+        .map_err(|_| format!("Invalid {guc_name}: use {min}..={max} or empty/default to RESET"))?;
+    if !parsed.is_finite() || !(min..=max).contains(&parsed) {
         return Err(format!(
-            "Invalid random_page_cost: use {MIN_RANDOM_PAGE_COST}..={MAX_RANDOM_PAGE_COST} or empty/default to RESET"
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
         ));
     }
     let formatted = format!("{parsed:.4}");
@@ -1140,6 +1176,21 @@ pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String>
         .trim_end_matches('.')
         .to_owned();
     Ok(Some(normalized))
+}
+
+/// Parses `seq_page_cost` (`0.1..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_seq_page_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(raw, "seq_page_cost", MIN_SEQ_PAGE_COST, MAX_SEQ_PAGE_COST)
+}
+
+/// Parses `random_page_cost` (`0.1..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "random_page_cost",
+        MIN_RANDOM_PAGE_COST,
+        MAX_RANDOM_PAGE_COST,
+    )
 }
 
 impl ConnectionTarget {

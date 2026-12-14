@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 44), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 48), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2102,7 +2102,10 @@ pub(crate) fn render_connection_details(
             ("JIT", &model.session_jit),
             ("Seq scan", &model.session_enable_seqscan),
             ("Index scan", &model.session_enable_indexscan),
+            ("Index-only scan", &model.session_enable_indexonlyscan),
             ("Bitmap scan", &model.session_enable_bitmapscan),
+            ("Sort", &model.session_enable_sort),
+            ("Hash agg", &model.session_enable_hashagg),
             ("Hash join", &model.session_enable_hashjoin),
             ("Nested loop", &model.session_enable_nestloop),
             ("Merge join", &model.session_enable_mergejoin),
@@ -2138,6 +2141,18 @@ pub(crate) fn render_connection_details(
                 "Random page cost",
                 sanitize_for_display(cost),
                 theme.style(if cost == "4" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_seq_page_cost {
+            push_detail(
+                &mut lines,
+                "Seq page cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "1" {
                     Token::Text
                 } else {
                     Token::Warning
