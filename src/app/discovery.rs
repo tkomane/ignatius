@@ -573,6 +573,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectAnalyzeTemplate,
         Action::ObjectColumnDuplicates,
         Action::ObjectTableLocks,
+        Action::ObjectTableConstraints,
+        Action::ObjectTableTriggers,
+        Action::ObjectTablePolicies,
+        Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
         Action::ObjectInsertTemplate,
@@ -1040,13 +1044,30 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableStats
         | Action::ObjectIndexUsage
         | Action::ObjectAnalyzeTemplate
-        | Action::ObjectTableLocks => {
+        | Action::ObjectTableLocks
+        | Action::ObjectVacuumTemplate => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
                     .tree
                     .selected_object_with_columns()
                     .is_some_and(|(obj, _)| crate::query::object_sql::is_sized_relation(obj.kind))
+        }
+        Action::ObjectTableConstraints | Action::ObjectTablePolicies => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, _)| crate::query::object_sql::is_table_relation(obj.kind))
+        }
+        Action::ObjectTableTriggers => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, _)| crate::query::object_sql::is_trigger_relation(obj.kind))
         }
         Action::ObjectCreateIndexTemplate => {
             ctx.focus == Focus::Objects
@@ -1547,13 +1568,32 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableStats
         | Action::ObjectIndexUsage
         | Action::ObjectAnalyzeTemplate
-        | Action::ObjectTableLocks => {
+        | Action::ObjectTableLocks
+        | Action::ObjectVacuumTemplate => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or materialized view".to_owned()
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else {
                 "select a table or materialized view in Objects".to_owned()
+            }
+        }
+        Action::ObjectTableConstraints | Action::ObjectTablePolicies => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a table or partitioned table".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a table or partitioned table in Objects".to_owned()
+            }
+        }
+        Action::ObjectTableTriggers => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a table or view".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a table or view in Objects".to_owned()
             }
         }
         Action::ObjectCreateIndexTemplate => {
@@ -1981,6 +2021,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectAnalyzeTemplate
         | Action::ObjectColumnDuplicates
         | Action::ObjectTableLocks
+        | Action::ObjectTableConstraints
+        | Action::ObjectTableTriggers
+        | Action::ObjectTablePolicies
+        | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows
         | Action::ObjectInsertTemplate

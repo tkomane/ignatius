@@ -128,6 +128,24 @@ pub const fn is_sized_relation(kind: ObjectKind) -> bool {
     )
 }
 
+/// Returns `true` when `kind` is a concrete or partitioned PostgreSQL table.
+#[must_use]
+pub const fn is_table_relation(kind: ObjectKind) -> bool {
+    matches!(kind, ObjectKind::Table | ObjectKind::PartitionedTable)
+}
+
+/// Returns `true` when `kind` supports PostgreSQL `CREATE TRIGGER` metadata.
+#[must_use]
+pub const fn is_trigger_relation(kind: ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Table
+            | ObjectKind::View
+            | ObjectKind::PartitionedTable
+            | ObjectKind::ForeignTable
+    )
+}
+
 fn validate_identifier(name: &str, what: &'static str) -> Result<(), ObjectSqlError> {
     if name.is_empty() {
         return Err(ObjectSqlError::EmptyIdentifier { what });
@@ -479,14 +497,23 @@ fn escape_sql_string(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', "''"))
 }
 
+fn regclass_literal(schema: &str, name: &str, catalog_qualified: bool) -> String {
+    let cast = if catalog_qualified {
+        "pg_catalog.regclass"
+    } else {
+        "regclass"
+    };
+    format!(
+        "{}::{cast}",
+        escape_sql_string(&qualified_table(schema, name))
+    )
+}
+
 /// Builds a `pg_size_pretty(...)` storage-breakdown query using a single-quote-escaped
 /// `::regclass` literal for `"schema"."name"`.
 pub fn build_relation_size_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let regclass = format!(
-        "{}::regclass",
-        escape_sql_string(&qualified_table(schema, name))
-    );
+    let regclass = regclass_literal(schema, name, false);
     check_byte_cap(format!(
         "SELECT pg_size_pretty(pg_total_relation_size({regclass})) AS total_size,\n       pg_size_pretty(pg_relation_size({regclass})) AS table_size,\n       pg_size_pretty(pg_indexes_size({regclass})) AS indexes_size;"
     ))
@@ -561,12 +588,46 @@ pub fn build_column_duplicates_sql(
 /// filtered by `"schema"."name"::regclass`.
 pub fn build_table_locks_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let regclass = format!(
-        "{}::regclass",
-        escape_sql_string(&qualified_table(schema, name))
-    );
+    let regclass = regclass_literal(schema, name, false);
     check_byte_cap(format!(
         "SELECT a.pid, a.usename, a.state, l.mode, l.granted,\n       a.wait_event_type, a.wait_event, left(a.query, 120) AS query\nFROM pg_locks l\nJOIN pg_stat_activity a ON a.pid = l.pid\nWHERE l.relation = {regclass}\nORDER BY l.granted ASC, a.pid ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` inspection query for `"schema"."name"`.
+pub fn build_table_constraints_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\nORDER BY c.contype ASC, c.conname ASC;"
+    ))
+}
+
+/// Builds a non-internal `pg_catalog.pg_trigger` inspection query for `"schema"."name"`.
+pub fn build_table_triggers_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT t.tgname AS trigger_name,\n       CASE t.tgenabled\n           WHEN 'O' THEN 'enabled'\n           WHEN 'D' THEN 'disabled'\n           WHEN 'R' THEN 'replica'\n           WHEN 'A' THEN 'always'\n           ELSE t.tgenabled::text\n       END AS state,\n       pg_catalog.pg_get_triggerdef(t.oid, true) AS definition\nFROM pg_catalog.pg_trigger t\nWHERE t.tgrelid = {regclass}\n  AND NOT t.tgisinternal\nORDER BY t.tgname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_policies` RLS inspection query for `(schema, name)`.
+pub fn build_table_policies_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = escape_sql_string(schema);
+    let name_lit = escape_sql_string(name);
+    check_byte_cap(format!(
+        "SELECT p.policyname AS policy_name,\n       p.permissive,\n       p.roles,\n       p.cmd AS command,\n       p.qual AS using_expr,\n       p.with_check\nFROM pg_catalog.pg_policies p\nWHERE p.schemaname = {schema_lit}\n  AND p.tablename = {name_lit}\nORDER BY p.policyname ASC;"
+    ))
+}
+
+/// Builds a non-executing `VACUUM (VERBOSE, ANALYZE) "schema"."name";` template.
+pub fn build_vacuum_template_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    check_byte_cap(format!(
+        "VACUUM (VERBOSE, ANALYZE) {};",
+        qualified_table(schema, name)
     ))
 }
 

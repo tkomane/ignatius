@@ -415,6 +415,14 @@ pub enum Action {
     ObjectColumnDuplicates,
     /// Draft a `pg_locks` active locks query for the selected table or materialized view.
     ObjectTableLocks,
+    /// Draft a `pg_catalog.pg_constraint` definitions query for the selected table.
+    ObjectTableConstraints,
+    /// Draft a non-internal `pg_catalog.pg_trigger` definitions query for the selected table or view.
+    ObjectTableTriggers,
+    /// Draft a `pg_catalog.pg_policies` RLS policy inspection query for the selected table.
+    ObjectTablePolicies,
+    /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
+    ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
     ObjectCreateIndexTemplate,
     /// Insert a `SELECT count(*)` query for the selected Object Tree relation.
@@ -694,6 +702,10 @@ impl Action {
             Self::ClearObjectFilter,
             Self::ObjectColumnDuplicates,
             Self::ObjectTableLocks,
+            Self::ObjectTableConstraints,
+            Self::ObjectTableTriggers,
+            Self::ObjectTablePolicies,
+            Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,

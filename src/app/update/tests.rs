@@ -5864,7 +5864,7 @@ fn saved_query_picker_enter_keeps_the_pending_listing_and_filter() {
         model.editor.restore_modified(true);
         let draft = model.editor_submission(None);
 
-        let effects = update(&mut model, Message::Action(action));
+        let effects = update(&mut model, Message::Action(action.clone()));
         assert!(matches!(effects.as_slice(), [Effect::ListQueries(_)]));
         let request = model.saved_queries_request;
         for character in "rep".chars() {
@@ -15805,7 +15805,7 @@ fn run_statement_limits_a_batch_watch_to_its_last_statement() {
         let mut model = connected();
         model.editor.set_text(&draft);
 
-        let effects = update(&mut model, Message::Action(action));
+        let effects = update(&mut model, Message::Action(action.clone()));
         assert!(matches!(effects.as_slice(), [Effect::Execute { sql, .. }] if sql == expected));
         assert_eq!(model.watch.as_ref().unwrap().sql, expected);
     }
@@ -22873,4 +22873,76 @@ fn session_indexscan_join_and_cost_prompts_emit_effects_and_reset_cleanly() {
             value: None,
         }]
     );
+}
+
+#[test]
+fn object_constraints_triggers_policies_and_vacuum_draft_offline_as_single_undo() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Analytics".to_owned(),
+        name: "o'connor".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![table];
+    model.tree.selected = 0;
+
+    for (action, snippet) in [
+        (
+            Action::ObjectTableConstraints,
+            "FROM pg_catalog.pg_constraint c",
+        ),
+        (Action::ObjectTableTriggers, "FROM pg_catalog.pg_trigger t"),
+        (Action::ObjectTablePolicies, "FROM pg_catalog.pg_policies p"),
+        (
+            Action::ObjectVacuumTemplate,
+            "VACUUM (VERBOSE, ANALYZE) \"Analytics\".\"o'connor\";",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // Unsupported object kind refuses cleanly without mutating the editor.
+    let func = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Function,
+        schema: "public".to_owned(),
+        name: "calc".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![func];
+    model.tree.selected = 0;
+    for action in [
+        Action::ObjectTableConstraints,
+        Action::ObjectTableTriggers,
+        Action::ObjectTablePolicies,
+        Action::ObjectVacuumTemplate,
+    ] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), "-- intact");
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("not supported for function"))
+        );
+    }
 }

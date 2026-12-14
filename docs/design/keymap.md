@@ -888,7 +888,13 @@ single undoable edit without executing anything against PostgreSQL:
 - `object-column-duplicates` drafts a `GROUP BY "column" HAVING count(*) > 1`
   duplicates query when a column row is selected, `object-table-locks` drafts a
   `pg_locks` + `pg_stat_activity` active-lock inspection query filtered by
-  `::regclass`, and `object-create-index-template` drafts a
+  `::regclass`, `object-table-constraints` drafts a `pg_catalog.pg_constraint`
+  definitions query for a selected table, `object-table-triggers` drafts a
+  non-internal `pg_catalog.pg_trigger` query for a selected table or view,
+  `object-table-policies` drafts a `pg_catalog.pg_policies` RLS policy query
+  for a selected table, `object-vacuum-template` drafts `VACUUM (VERBOSE,
+  ANALYZE) "schema"."name";` for a selected table or materialized view, and
+  `object-create-index-template` drafts a
   63-byte-bounded `CREATE INDEX CONCURRENTLY` (or plain `CREATE INDEX` on
   partitioned parent tables) template when a column row under a table or
   materialized view is selected.
@@ -1098,7 +1104,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-column-distinct`, `object-table-size`, `object-table-stats`,
 `object-index-usage`, `object-column-null-check`, `object-analyze-template`,
 `object-collapse-all`, `clear-object-filter`, `object-column-duplicates`,
-`object-table-locks`, `object-create-index-template`,
+`object-table-locks`, `object-table-constraints`, `object-table-triggers`,
+`object-table-policies`, `object-vacuum-template`, `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 
 Inside the in-memory Find & Replace bar (`Ctrl+F` / `Ctrl+H`), typing and paste edit the active field, `Enter` or `F3` jumps to the next match, `Up` or `Shift+F3` jumps to the previous match, `Tab` switches between Find and Replace, `Alt+C` toggles case sensitivity (`[Aa]` vs `[aa]`), `Alt+R` replaces the active match, `Alt+A` replaces all matches as one atomic undo step, and `Esc` closes without modifying buffer SQL.

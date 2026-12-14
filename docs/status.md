@@ -4,6 +4,43 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object constraints, triggers, policies, and vacuum SQL (`101`, M55) - 14 December 2026
+
+Implemented `101-object-constraints-triggers-policies-and-vacuum-sql` (`M55`) on
+`feat/m55-object-constraints-triggers-policies-and-vacuum-sql`:
+
+- Added `is_table_relation`, `is_trigger_relation`,
+  `build_table_constraints_sql`, `build_table_triggers_sql`,
+  `build_table_policies_sql`, and `build_vacuum_template_sql` (sharing
+  `regclass_literal`) in `src/query/object_sql.rs` (+
+  `src/query/object_sql/tests.rs`).
+- Wired `Action::{ObjectTableConstraints, ObjectTableTriggers,
+  ObjectTablePolicies, ObjectVacuumTemplate}` (`object-table-constraints`,
+  `object-table-triggers`, `object-table-policies`, `object-vacuum-template`)
+  and `ObjectQuickSqlKind::{TableConstraints, TableTriggers, TablePolicies,
+  VacuumTemplate}` across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, with discovery and reducer
+  tests.
+- Added live PostgreSQL integration test
+  `object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `PRIMARY KEY`/`CHECK`
+  constraints, `pg_trigger` trigger discovery, `pg_policies` RLS policy
+  discovery, and `VACUUM (VERBOSE, ANALYZE)`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::object_sql::tests` (20), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `object_constraints_triggers_policies_and_vacuum_draft_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,102 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Query Plan scan, spill, and filter jumps plus node copy (`100`, M54) - 14 December 2026
 
 Implemented `100-plan-scan-spill-filter-jumps-and-node-copy` (`M54`) on

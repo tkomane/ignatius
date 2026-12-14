@@ -1217,12 +1217,16 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     model.tree.roots = vec![table.clone()];
     model.tree.selected = 0;
 
-    // Unexpanded table allows TableSize/TableStats/IndexUsage/AnalyzeTemplate, not column-dependent actions.
+    // Unexpanded table allows TableSize/TableStats/IndexUsage/AnalyzeTemplate/Constraints/Triggers/Policies/Vacuum, not column-dependent actions.
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
         Action::ObjectIndexUsage,
         Action::ObjectAnalyzeTemplate,
+        Action::ObjectTableConstraints,
+        Action::ObjectTableTriggers,
+        Action::ObjectTablePolicies,
+        Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Objects");
@@ -1266,6 +1270,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectColumnNullCheck));
     assert!(action_is_available(&model, &Action::ObjectColumnDuplicates));
     assert!(action_is_available(&model, &Action::ObjectTableLocks));
+    assert!(action_is_available(&model, &Action::ObjectTableConstraints));
+    assert!(action_is_available(&model, &Action::ObjectTableTriggers));
+    assert!(action_is_available(&model, &Action::ObjectTablePolicies));
+    assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
         &Action::ObjectCreateIndexTemplate
@@ -1276,7 +1284,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ClearObjectFilter));
     model.tree.filter.clear();
 
-    // Views support SelectLatest/Column* when expanded, never sized-relation actions.
+    // Views support Triggers (INSTEAD OF) but never sized-relation or table-only constraints/policies/vacuum actions.
     let view = Node::new(NodeKind::Object(ObjectSummary {
         kind: ObjectKind::View,
         schema: "public".to_owned(),
@@ -1286,11 +1294,53 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     }));
     model.tree.roots = vec![view];
     model.tree.selected = 0;
+    assert!(action_is_available(&model, &Action::ObjectTableTriggers));
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
         Action::ObjectIndexUsage,
         Action::ObjectAnalyzeTemplate,
+        Action::ObjectTableConstraints,
+        Action::ObjectTablePolicies,
+        Action::ObjectVacuumTemplate,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+    }
+
+    // Materialized views support VacuumTemplate, not constraints/triggers/policies.
+    let matview = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::MaterializedView,
+        schema: "public".to_owned(),
+        name: "mv_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![matview];
+    model.tree.selected = 0;
+    assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
+    for action in [
+        Action::ObjectTableConstraints,
+        Action::ObjectTableTriggers,
+        Action::ObjectTablePolicies,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+    }
+
+    // Functions support none of the four table/trigger/policy/vacuum builders.
+    let func = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Function,
+        schema: "public".to_owned(),
+        name: "calc_total".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![func];
+    model.tree.selected = 0;
+    for action in [
+        Action::ObjectTableConstraints,
+        Action::ObjectTableTriggers,
+        Action::ObjectTablePolicies,
+        Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
