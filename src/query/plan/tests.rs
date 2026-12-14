@@ -402,3 +402,77 @@ fn nested_loop_index_parallel_paths_and_render_markdown_cover_diagnostics_and_sa
         "{est_md}"
     );
 }
+
+#[test]
+fn sort_hash_buffer_read_paths_and_render_json_cover_all_metrics_and_sanitization() {
+    let json = concat!(
+        r#"[{"Planning Time":1.25,"Execution Time":14.5,"Plan":{"#,
+        r#""Node Type":"Sort","Total Cost":120.0,"Plan Rows":50,"Actual Total Time":12.0,"Actual Rows":50,"Actual Loops":1,"Temp Read Blocks":4,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Hash Join","Total Cost":95.0,"Plan Rows":50,"Actual Total Time":9.0,"Actual Rows":50,"Actual Loops":1,"Shared Read Blocks":12,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders\u001b[31m","Total Cost":40.0,"Plan Rows":50,"Actual Total Time":3.0,"Actual Rows":50,"Actual Loops":1,"Shared Read Blocks":0,"Local Read Blocks":0},"#,
+        r#"{"Node Type":"Hash","Total Cost":30.0,"Plan Rows":10,"Actual Total Time":2.0,"Actual Rows":10,"Actual Loops":1,"Hash Batches":2,"Plans":["#,
+        r#"{"Node Type":"HashAggregate","Relation Name":"dim_tbl","Total Cost":20.0,"Plan Rows":10,"Actual Total Time":1.0,"Actual Rows":10,"Actual Loops":1,"Local Read Blocks":3}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#
+    );
+    let doc = PlanDocument::parse(json, true).expect("valid sort/hash/buffer plan");
+    assert_eq!(doc.sort_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(
+        doc.hash_node_paths(),
+        vec![vec![0], vec![0, 1], vec![0, 1, 0]]
+    );
+    assert_eq!(
+        doc.buffer_read_paths(),
+        vec![Vec::<usize>::new(), vec![0], vec![0, 1, 0]]
+    );
+
+    let md = doc.render_markdown().expect("render markdown with counts");
+    assert!(md.contains("sorts=1, hashes=3, buffer_reads=3"), "{md}");
+
+    let rendered = doc.render_json().expect("render structured json");
+    assert!(!rendered.contains('\x1b'));
+    let parsed: serde_json::Value = serde_json::from_str(&rendered).expect("valid json output");
+    assert_eq!(parsed["mode"], "EXPLAIN ANALYZE");
+    assert_eq!(parsed["analyzed"], true);
+    assert_eq!(parsed["node_count"], 5);
+    assert_eq!(parsed["counts"]["sorts"], 1);
+    assert_eq!(parsed["counts"]["hashes"], 3);
+    assert_eq!(parsed["counts"]["buffer_reads"], 3);
+    assert_eq!(parsed["counts"]["disk_spills"], 2);
+
+    let nodes = parsed["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes.len(), 5);
+    assert_eq!(nodes[0]["node_type"], "Sort");
+    assert!(
+        nodes[0]["markers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "buffer_reads")
+    );
+    assert_eq!(nodes[2]["relation"], "orders\\x1B[31m");
+
+    let est = PlanDocument::parse(
+        r#"[{"Plan":{"Node Type":"Incremental Sort","Total Cost":10.0,"Plan Rows":2}}]"#,
+        false,
+    )
+    .expect("valid estimated plan");
+    assert_eq!(est.sort_node_paths(), vec![Vec::<usize>::new()]);
+    let est_json: serde_json::Value =
+        serde_json::from_str(&est.render_json().expect("render estimated json"))
+            .expect("valid estimated json");
+    assert_eq!(est_json["mode"], "EXPLAIN");
+    assert_eq!(est_json["analyzed"], false);
+    assert_eq!(est_json["counts"]["sorts"], 1);
+
+    // Real PostgreSQL JSON EXPLAIN encodes HashAggregate as Node Type "Aggregate" + Strategy "Hashed".
+    let pg_hashagg = PlanDocument::parse(
+        r#"[{"Plan":{"Node Type":"Aggregate","Strategy":"Hashed","HashAgg Batches":1,"Total Cost":90.0,"Plan Rows":200}}]"#,
+        false,
+    )
+    .expect("valid hashed aggregate plan");
+    assert_eq!(pg_hashagg.hash_node_paths(), vec![Vec::<usize>::new()]);
+}

@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan `Sort`, hash (`Hash`, `Hash Join`, `HashAggregate`), and
+  physical/local/temp buffer read node jumps plus structured JSON plan export
+  (`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`, `copy-plan-json`)
+  in `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Local Read Blocks` and `Shared Read Blocks`,
+  cycling depth-first across matching nodes with collapsed ancestor expansion,
+  and routing sanitized bounded JSON reports through opt-in OSC 52
+  confirmation review (`110`).
 - New: Live PostgreSQL session index-only scan, sort, hash aggregate, and
   sequential page cost controls (`set-enable-indexonlyscan`, `set-enable-sort`,
   `set-enable-hashagg`, `set-seq-page-cost`) extending `SessionPlannerGuc` with

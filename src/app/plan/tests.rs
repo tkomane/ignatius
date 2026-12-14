@@ -173,3 +173,44 @@ fn jump_nested_loop_index_scan_and_parallel_expand_ancestors_and_cycle() {
     assert_eq!(view.jump_to_next_index_scan(), None);
     assert_eq!(view.jump_to_next_parallel(), None);
 }
+
+#[test]
+fn jump_sort_hash_and_buffer_read_expand_ancestors_and_cycle() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Sort","Total Cost":80.0,"Plan Rows":10,"Actual Total Time":12.0,"Actual Rows":10,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Hash Join","Total Cost":60.0,"Plan Rows":10,"Actual Total Time":6.0,"Actual Rows":10,"Actual Loops":1,"Shared Read Blocks":5,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"a","Total Cost":10.0,"Plan Rows":5,"Actual Total Time":1.0,"Actual Rows":5,"Actual Loops":1},"#,
+        r#"{"Node Type":"Hash","Total Cost":20.0,"Plan Rows":5,"Actual Total Time":2.0,"Actual Rows":5,"Actual Loops":1,"Local Read Blocks":2}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    assert_eq!(view.jump_to_next_sort(), None);
+    assert_eq!(view.jump_to_next_hash(), None);
+    assert_eq!(view.jump_to_next_buffer_read(), None);
+
+    view.ready(PlanDocument::parse(json, true).expect("valid plan"));
+    assert_eq!(view.collapse_all(), 1);
+
+    assert_eq!(view.jump_to_next_buffer_read(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert_eq!(view.jump_to_next_buffer_read(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 1]);
+    assert!(view.collapsed.is_empty());
+    assert_eq!(view.jump_to_next_buffer_read(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_hash(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 1]);
+    assert_eq!(view.jump_to_next_hash(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_sort(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+
+    let plain_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"t","Total Cost":1.0}}]"#;
+    view.ready(PlanDocument::parse(plain_json, false).expect("valid plain plan"));
+    assert_eq!(view.jump_to_next_sort(), None);
+    assert_eq!(view.jump_to_next_hash(), None);
+    assert_eq!(view.jump_to_next_buffer_read(), None);
+}

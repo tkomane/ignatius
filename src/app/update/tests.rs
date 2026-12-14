@@ -22715,6 +22715,128 @@ fn plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_offline() {
 }
 
 #[test]
+fn plan_sort_hash_buffer_read_jumps_and_json_copy_work_offline() {
+    let mut model = connected();
+
+    // Without a ready plan, jump actions refuse cleanly with a clear notice.
+    for action in [
+        Action::PlanJumpSort,
+        Action::PlanJumpHash,
+        Action::PlanJumpBufferRead,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Open a ready query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    // Sequential plan with zero reads refuses empty match sets cleanly.
+    let seq_json =
+        r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"plain_tbl","Total Cost":5.0}}]"#;
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(seq_json, false).expect("seq plan"));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSort)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("No Sort nodes in this query plan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpHash)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("No hash nodes in this query plan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpBufferRead)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("No buffer read nodes in this query plan.")
+    );
+
+    let json = concat!(
+        r#"[{"Planning Time":0.4,"Execution Time":9.5,"Plan":{"#,
+        r#""Node Type":"Sort","Total Cost":60.0,"Plan Rows":20,"Actual Total Time":9.0,"Actual Rows":20,"Actual Loops":1,"Temp Read Blocks":3,"Plans":["#,
+        r#"{"Node Type":"Hash Join","Total Cost":40.0,"Plan Rows":20,"Actual Total Time":5.0,"Actual Rows":20,"Actual Loops":1,"Shared Read Blocks":7,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":15.0,"Plan Rows":20,"Actual Total Time":1.5,"Actual Rows":20,"Actual Loops":1},"#,
+        r#"{"Node Type":"Hash","Total Cost":12.0,"Plan Rows":5,"Actual Total Time":1.2,"Actual Rows":5,"Actual Loops":1}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, true).expect("sort/hash/buffer plan");
+    model.plan.ready(doc.clone());
+
+    model.plan.selected_path.clear();
+    assert!(update(&mut model, Message::Action(Action::PlanJumpHash)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(model.focus, Focus::Results);
+    assert_eq!(model.buffer_notice.as_deref(), Some("Hash 1/2: Hash Join."));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpHash)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 1]);
+    assert_eq!(model.buffer_notice.as_deref(), Some("Hash 2/2: Hash."));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpHash)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpBufferRead)).is_empty());
+    assert_eq!(model.plan.selected_path, Vec::<usize>::new());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Buffer read 1/2: Sort.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpBufferRead)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Buffer read 2/2: Hash Join.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSort)).is_empty());
+    assert_eq!(model.plan.selected_path, Vec::<usize>::new());
+    assert_eq!(model.buffer_notice.as_deref(), Some("Sort 1/1: Sort."));
+
+    // CopyPlanJson respects OSC 52 opt-in, confirms JSON report, and rejects stale connection changes.
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanJson)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanJson)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanJson
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let expected = doc.render_json().unwrap();
+            assert_eq!(payload.clone().into_inner(), expected);
+            let value: serde_json::Value =
+                serde_json::from_str(&expected).expect("valid plan json");
+            assert_eq!(value["counts"]["sorts"], 1);
+            assert_eq!(value["counts"]["hashes"], 2);
+            assert_eq!(value["counts"]["buffer_reads"], 2);
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // Re-open CopyPlanJson and bump connection_generation -> stale confirmation rejected.
+    assert!(update(&mut model, Message::Action(Action::CopyPlanJson)).is_empty());
+    assert!(model.pending_copy.is_some());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
