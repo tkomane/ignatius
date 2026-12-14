@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `LIMIT 100` toggle, rollback transaction wrapper, comment
+  stripper, and safe single-line minifier (`toggle-statement-limit`,
+  `wrap-statement-in-transaction`, `strip-statement-comments`,
+  `minify-statement`) in `src/query/statement_ops.rs` and `src/app/update.rs`,
+  isolating only the active statement as a single undoable edit without
+  executing SQL while preserving `'...'`, `E'...'`, `"..."`, and `$tag$...$tag$`
+  literals (`097`).
 - New: Results filter-to-SQL `WHERE` compiler, active sort `ORDER BY`,
   cell SQL literal paste, and column quick-stats OSC 52 summary copy
   (`insert-filter-where-clause`, `insert-result-order-by`,

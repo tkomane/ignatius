@@ -22059,6 +22059,88 @@ fn statement_count_wrap_case_and_duplicate_work_offline_as_single_undo() {
 }
 
 #[test]
+fn statement_limit_tx_wrap_strip_comments_and_minify_execute_safely() {
+    let mut model = Model::new(100);
+    model.focus = Focus::Editor;
+
+    // 1. ToggleStatementLimit adds and removes LIMIT 100 in single undo steps without SQL effects.
+    model
+        .editor
+        .set_text("SELECT 1;\nSELECT id FROM orders;\nSELECT 3;");
+    model.editor.set_cursor("SELECT 1;\n".len() + 2);
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementLimit)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM orders LIMIT 100;\nSELECT 3;"
+    );
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementLimit)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM orders;\nSELECT 3;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM orders LIMIT 100;\nSELECT 3;"
+    );
+
+    // 2. WrapStatementInTransaction wraps DML cleanly and refuses BEGIN; / VACUUM;.
+    model.editor.set_text("INSERT INTO orders (id) VALUES (1);");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInTransaction)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "BEGIN;\nINSERT INTO orders (id) VALUES (1);\nROLLBACK;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "INSERT INTO orders (id) VALUES (1);");
+
+    model.editor.set_text("VACUUM orders;");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInTransaction)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "VACUUM orders;");
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("BEGIN ... ROLLBACK"))
+    );
+
+    // 3. StripStatementComments + MinifyStatement preserve strings and refuse line comments before strip.
+    let commented = "SELECT /* c */ 1 AS a,\n'-- keep' AS b -- inline\nFROM t;";
+    model.editor.set_text(commented);
+    model.editor.set_cursor(0);
+    assert!(update(&mut model, Message::Action(Action::MinifyStatement)).is_empty());
+    assert_eq!(model.editor.text(), commented);
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("strip comments first"))
+    );
+
+    assert!(update(&mut model, Message::Action(Action::StripStatementComments)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT  1 AS a,\n'-- keep' AS b\nFROM t;"
+    );
+    assert!(update(&mut model, Message::Action(Action::MinifyStatement)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1 AS a, '-- keep' AS b FROM t;");
+}
+
+#[test]
 fn result_column_visibility_and_projection_sql_work_offline() {
     let mut model = connected();
     model.last_execution = Some(Execution {

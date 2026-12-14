@@ -174,6 +174,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("toggle-statement-comment", Action::ToggleStatementComment),
     ("wrap-statement-in-cte", Action::WrapStatementInCte),
     ("wrap-statement-in-count", Action::WrapStatementInCount),
+    ("toggle-statement-limit", Action::ToggleStatementLimit),
+    (
+        "wrap-statement-in-transaction",
+        Action::WrapStatementInTransaction,
+    ),
+    ("strip-statement-comments", Action::StripStatementComments),
+    ("minify-statement", Action::MinifyStatement),
     (
         "uppercase-statement-keywords",
         Action::UppercaseStatementKeywords,
@@ -1457,6 +1464,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::WrapStatementInCount) {
         return "Wrap the active SELECT, VALUES, or WITH query in SELECT count(*)";
     }
+    if matches!(action, Action::ToggleStatementLimit) {
+        return "Add or remove LIMIT 100 on the active SQL statement";
+    }
+    if matches!(action, Action::WrapStatementInTransaction) {
+        return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
+    }
+    if matches!(action, Action::StripStatementComments) {
+        return "Remove SQL comments from the active statement";
+    }
+    if matches!(action, Action::MinifyStatement) {
+        return "Collapse the active SQL statement onto one line";
+    }
     if matches!(action, Action::UppercaseStatementKeywords) {
         return "Uppercase SQL keywords in the active statement";
     }
@@ -1687,6 +1706,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ToggleStatementComment => "Comment stmt",
         Action::WrapStatementInCte => "Wrap CTE",
         Action::WrapStatementInCount => "Wrap count(*)",
+        Action::ToggleStatementLimit => "Toggle LIMIT",
+        Action::WrapStatementInTransaction => "Wrap in tx",
+        Action::StripStatementComments => "Strip comments",
+        Action::MinifyStatement => "Minify stmt",
         Action::UppercaseStatementKeywords => "UPPER keywords",
         Action::LowercaseStatementKeywords => "lower keywords",
         Action::DuplicateStatement => "Dup stmt",

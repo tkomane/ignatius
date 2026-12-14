@@ -194,3 +194,123 @@ fn duplicate_statement_handles_terminated_unterminated_crlf_and_limit() {
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn toggle_statement_limit_appends_removes_and_refuses_complex_or_non_query() {
+    let simple = "SELECT * FROM orders";
+    let added = toggle_statement_limit_at(simple, 0).expect("append LIMIT 100");
+    assert_eq!(added.replacement, "SELECT * FROM orders LIMIT 100");
+
+    let removed = toggle_statement_limit_at(&added.replacement, 0).expect("remove LIMIT 100");
+    assert_eq!(removed.replacement, "SELECT * FROM orders");
+
+    // Multi-line or comment-terminated queries put LIMIT 100 on its own line.
+    let multiline =
+        "WITH cte AS (\n  SELECT id FROM items LIMIT 5\n)\nSELECT * FROM cte -- comment";
+    let added_ml = toggle_statement_limit_at(multiline, 0).expect("append on new line");
+    assert_eq!(
+        added_ml.replacement,
+        "WITH cte AS (\n  SELECT id FROM items LIMIT 5\n)\nSELECT * FROM cte -- comment\nLIMIT 100"
+    );
+    let toggled_off = toggle_statement_limit_at(&added_ml.replacement, 0).expect("remove trailing");
+    assert_eq!(toggled_off.replacement, multiline);
+
+    // Refuses OFFSET, FETCH, FOR UPDATE, non-literal LIMIT, and non-SELECT statements.
+    for complex in [
+        "SELECT * FROM orders LIMIT 10 OFFSET 5",
+        "SELECT * FROM orders FETCH FIRST 10 ROWS ONLY",
+        "SELECT * FROM orders FOR UPDATE",
+        "SELECT * FROM orders LIMIT $1",
+        "SELECT * FROM orders LIMIT 100 ORDER BY id",
+    ] {
+        assert_eq!(
+            toggle_statement_limit_at(complex, 0),
+            Err(StatementOpError::ComplexLimitClause),
+            "{complex}"
+        );
+    }
+    assert_eq!(
+        toggle_statement_limit_at("DELETE FROM orders WHERE id = 1", 0),
+        Err(StatementOpError::NotLimitable)
+    );
+}
+
+#[test]
+fn wrap_statement_in_transaction_preserves_comments_consumes_semicolon_and_refuses_unsafe() {
+    let sql = "-- preview\r\nSELECT 1;\r\nINSERT INTO orders (id) VALUES (1);\r\nSELECT 2;";
+    let cursor = sql.find("INSERT").unwrap();
+    let edit = wrap_statement_in_transaction_at(sql, cursor).expect("wrap INSERT");
+    let mut out = sql.to_owned();
+    out.replace_range(edit.range, &edit.replacement);
+    assert_eq!(
+        out,
+        "-- preview\r\nSELECT 1;\r\nBEGIN;\r\nINSERT INTO orders (id) VALUES (1);\r\nROLLBACK;\r\nSELECT 2;"
+    );
+
+    let with_comment = "-- keep\nUPDATE users SET active = false;";
+    let c_edit = wrap_statement_in_transaction_at(with_comment, with_comment.len()).unwrap();
+    assert_eq!(
+        c_edit.replacement,
+        "-- keep\nBEGIN;\nUPDATE users SET active = false;\nROLLBACK;"
+    );
+
+    for blocked in [
+        "BEGIN;",
+        "COMMIT;",
+        "ROLLBACK;",
+        "VACUUM orders;",
+        "CREATE INDEX CONCURRENTLY idx_orders ON orders (id);",
+        "ALTER SYSTEM SET work_mem = '64MB';",
+    ] {
+        assert_eq!(
+            wrap_statement_in_transaction_at(blocked, 0),
+            Err(StatementOpError::NotWrappableInTransaction),
+            "{blocked}"
+        );
+    }
+}
+
+#[test]
+fn strip_comments_and_minify_preserve_literals_and_reject_unsafe_flattening() {
+    let commented = concat!(
+        "-- header comment\n",
+        "SELECT/*c*/1 AS one, '-- keep' AS s, $tag$/* also keep */$tag$ AS d -- inline\n",
+        "/* outer /* nested */ block */\n",
+        "FROM orders WHERE id = 1",
+    );
+    let stripped = strip_statement_comments_at(commented, 0).expect("strip comments");
+    assert!(stripped.changed);
+    assert_eq!(
+        stripped.replacement,
+        "SELECT 1 AS one, '-- keep' AS s, $tag$/* also keep */$tag$ AS d\nFROM orders WHERE id = 1"
+    );
+
+    let already_clean = strip_statement_comments_at("SELECT 1", 0).unwrap();
+    assert!(!already_clean.changed);
+
+    let minified = minify_statement_at(&stripped.replacement, 0).expect("minify clean SQL");
+    assert!(minified.changed);
+    assert_eq!(
+        minified.replacement,
+        "SELECT 1 AS one, '-- keep' AS s, $tag$/* also keep */$tag$ AS d FROM orders WHERE id = 1"
+    );
+    let idempotent = minify_statement_at(&minified.replacement, 0).unwrap();
+    assert!(!idempotent.changed);
+
+    assert_eq!(
+        minify_statement_at("SELECT 1 -- comment", 0),
+        Err(StatementOpError::CannotMinifyWithLineComment)
+    );
+    assert_eq!(
+        minify_statement_at("SELECT 'line1\nline2'", 0),
+        Err(StatementOpError::CannotMinifyMultilineToken)
+    );
+    assert_eq!(
+        minify_statement_at("SELECT $$a\nb$$", 0),
+        Err(StatementOpError::CannotMinifyMultilineToken)
+    );
+    assert_eq!(
+        minify_statement_at("SELECT /* a\nb */ 1", 0),
+        Err(StatementOpError::CannotMinifyMultilineToken)
+    );
+}

@@ -4,6 +4,44 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement LIMIT toggle, transaction wrap, comment strip, and minify (`097`, M51) - 14 December 2026
+
+Implemented `097-statement-limit-tx-wrap-strip-comments-and-minify` (`M51`) on
+`feat/m51-statement-limit-tx-wrap-strip-comments-and-minify`:
+
+- Added `DEFAULT_STATEMENT_LIMIT = 100`, five `StatementOpError` refusal
+  variants, `toggle_statement_limit_at`, `wrap_statement_in_transaction_at`,
+  `strip_statement_comments_at`, and `minify_statement_at` in
+  `src/query/statement_ops.rs` (+ sidecar `src/query/statement_ops/tests.rs`),
+  reusing `src/query/statements.rs` quoting/comment lexers to isolate only the
+  active statement under the cursor while preserving `'...'`, `E'...'`,
+  `"..."`, and `$tag$...$tag$` literals and LF/CRLF line endings.
+- Added live PostgreSQL integration test
+  `statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying `LIMIT 100` toggling, zero-row
+  `BEGIN; INSERT ...; ROLLBACK;`, comment stripping, and one-line minification.
+- Wired `Action::{ToggleStatementLimit, WrapStatementInTransaction,
+  StripStatementComments, MinifyStatement}` (`toggle-statement-limit`,
+  `wrap-statement-in-transaction`, `strip-statement-comments`,
+  `minify-statement`) and `StatementTransformKind` across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with
+  discovery and single-undo reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (10), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `statement_limit_tx_wrap_strip_comments_and_minify_execute_safely` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,089 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS
+  `statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
 ## Results filter SQL, ORDER BY, cell literal, and column stats copy (`096`, M50) - 14 December 2026
 
 Implemented `096-results-filter-sql-order-by-literal-and-stats-copy` (`M50`) on
