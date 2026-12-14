@@ -356,7 +356,7 @@ fn nested_loop_index_parallel_paths_and_render_markdown_cover_diagnostics_and_sa
 
     let md = doc.render_markdown().expect("markdown report");
     assert!(
-        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
+        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1, bitmap_scans=2\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
         "{md}"
     );
     assert!(md.contains("| 1 | Gather | - | 100.00 | 20 | 20 |"), "{md}");
@@ -475,4 +475,66 @@ fn sort_hash_buffer_read_paths_and_render_json_cover_all_metrics_and_sanitizatio
     )
     .expect("valid hashed aggregate plan");
     assert_eq!(pg_hashagg.hash_node_paths(), vec![Vec::<usize>::new()]);
+}
+
+#[test]
+fn cte_bitmap_aggregate_predicates_heap_facts_and_render_csv_work() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Aggregate","Strategy":"Plain","Total Cost":120.0,"Plan Rows":1,"Actual Total Time":5.0,"Actual Rows":1,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"CTE Scan","CTE Name":"base","Alias":"b, \"raw\"","Total Cost":80.0,"Plan Rows":10,"Actual Total Time":4.0,"Actual Rows":10,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"orders, \"2026\"\nraw","Total Cost":50.0,"Plan Rows":10,"Exact Heap Blocks":12,"Lossy Heap Blocks":1,"Actual Total Time":3.0,"Actual Rows":10,"Actual Loops":1,"Shared Read Blocks":4,"Plans":["#,
+        r#"{"Node Type":"Bitmap Index Scan","Index Name":"orders_status_idx","Total Cost":15.0,"Plan Rows":10,"Actual Total Time":1.0,"Actual Rows":10,"Actual Loops":1}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("valid cte/bitmap/aggregate plan");
+    assert_eq!(doc.cte_node_paths(), vec![vec![0]]);
+    assert_eq!(doc.bitmap_scan_paths(), vec![vec![0, 0], vec![0, 0, 0]]);
+    assert_eq!(doc.aggregate_node_paths(), vec![Vec::<usize>::new()]);
+    let bitmap_node = doc.root.at_path(&[0, 0]).expect("bitmap heap scan node");
+    assert!(
+        bitmap_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Exact Heap Blocks" && f.value == "12")
+    );
+    assert!(
+        bitmap_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Lossy Heap Blocks" && f.value == "1")
+    );
+
+    let md = doc.render_markdown().expect("render markdown with counts");
+    assert!(md.contains("ctes=1, bitmap_scans=2, aggregates=1"), "{md}");
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["ctes"], 1);
+    assert_eq!(json_val["counts"]["bitmap_scans"], 2);
+    assert_eq!(json_val["counts"]["aggregates"], 1);
+
+    let csv = doc.render_csv().expect("render csv");
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert_eq!(
+        lines[0],
+        "index,depth,node_type,relation,index_name,total_cost,self_cost,plan_rows,actual_rows,actual_loops,actual_total_time_ms,self_time_ms,share_pct,flags"
+    );
+    assert!(lines[1].starts_with("1,0,Aggregate,,,"), "{}", lines[1]);
+    assert!(lines[1].contains("aggregate"), "{}", lines[1]);
+    assert!(lines[2].contains(",cte"), "{}", lines[2]);
+    assert!(
+        lines[3].contains("\"orders, \"\"2026\"\"\\nraw\""),
+        "{}",
+        lines[3]
+    );
+    assert!(
+        lines[3].contains("index-scan;bitmap-scan;hotspot;buffer-read")
+            || lines[3].contains("bitmap-scan"),
+        "{}",
+        lines[3]
+    );
+    assert!(lines[4].contains(",orders_status_idx,"), "{}", lines[4]);
+    assert!(lines[4].contains("bitmap-scan"), "{}", lines[4]);
 }

@@ -243,6 +243,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpSort,
         Action::PlanJumpHash,
         Action::PlanJumpBufferRead,
+        Action::PlanJumpCte,
+        Action::PlanJumpBitmapScan,
+        Action::PlanJumpAggregate,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -251,6 +254,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanNode,
         Action::CopyPlanMarkdown,
         Action::CopyPlanJson,
+        Action::CopyPlanCsv,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -313,6 +317,21 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpHash));
     assert!(action_is_available(&model, &Action::PlanJumpBufferRead));
     assert!(action_is_available(&model, &Action::CopyPlanJson));
+
+    let cte_bitmap_agg_json = concat!(
+        r#"[{"Plan":{"Node Type":"Aggregate","Total Cost":100.0,"Plans":["#,
+        r#"{"Node Type":"CTE Scan","CTE Name":"base","Total Cost":80.0,"Plans":["#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"items","Total Cost":40.0}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(cte_bitmap_agg_json, false).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpCte));
+    assert!(action_is_available(&model, &Action::PlanJumpBitmapScan));
+    assert!(action_is_available(&model, &Action::PlanJumpAggregate));
+    assert!(action_is_available(&model, &Action::CopyPlanCsv));
 }
 
 #[test]

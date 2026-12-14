@@ -458,6 +458,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpSort,
         Action::PlanJumpHash,
         Action::PlanJumpBufferRead,
+        Action::PlanJumpCte,
+        Action::PlanJumpBitmapScan,
+        Action::PlanJumpAggregate,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -466,6 +469,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyPlanNode,
         Action::CopyPlanMarkdown,
         Action::CopyPlanJson,
+        Action::CopyPlanCsv,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -736,7 +740,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::PlanCollapseAll
         | Action::CopyPlanSummary
         | Action::CopyPlanMarkdown
-        | Action::CopyPlanJson => model.plan.document().is_some(),
+        | Action::CopyPlanJson
+        | Action::CopyPlanCsv => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -773,6 +778,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.buffer_read_paths().is_empty()),
+        Action::PlanJumpCte => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.cte_node_paths().is_empty()),
+        Action::PlanJumpBitmapScan => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.bitmap_scan_paths().is_empty()),
+        Action::PlanJumpAggregate => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.aggregate_node_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1419,7 +1436,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyPlanSummary
         | Action::CopyPlanNode
         | Action::CopyPlanMarkdown
-        | Action::CopyPlanJson => "a ready query plan".to_owned(),
+        | Action::CopyPlanJson
+        | Action::CopyPlanCsv => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -1481,6 +1499,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a query plan node with buffer reads".to_owned()
+            }
+        }
+        Action::PlanJumpCte => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a CTE or subplan query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpBitmapScan => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a bitmap scan query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpAggregate => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "an aggregate or window query plan node".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -2270,6 +2309,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpSort
         | Action::PlanJumpHash
         | Action::PlanJumpBufferRead
+        | Action::PlanJumpCte
+        | Action::PlanJumpBitmapScan
+        | Action::PlanJumpAggregate
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
@@ -2278,6 +2320,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyPlanNode
         | Action::CopyPlanMarkdown
         | Action::CopyPlanJson
+        | Action::CopyPlanCsv
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

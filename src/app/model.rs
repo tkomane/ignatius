@@ -3822,6 +3822,8 @@ pub enum CopyKind {
     PlanMarkdown,
     /// Deterministic sanitized structured JSON report for the active query plan.
     PlanJson,
+    /// Deterministic sanitized RFC 4180 CSV export for the active query plan.
+    PlanCsv,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

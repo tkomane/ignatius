@@ -257,6 +257,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next CTE, worktable, or subquery scan node.
+    pub fn jump_to_next_cte(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.cte_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next bitmap scan node.
+    pub fn jump_to_next_bitmap_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.bitmap_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next aggregate, group, window, or set-op node.
+    pub fn jump_to_next_aggregate(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.aggregate_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

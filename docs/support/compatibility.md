@@ -819,15 +819,17 @@ Plan selection, expansion, collapse, hotspot/mismatch/scan/join/parallel/sort/ha
 navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-nested-loop`, `plan-jump-index-scan`, `plan-jump-parallel`,
 `plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
+`plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
 history entry. `DISPLAY_FACTS` retains `Shared Read Blocks`, `Local Read Blocks`,
-and `Temp Read Blocks` alongside planner conditions. `copy-plan-summary`,
-`copy-plan-node`, `copy-plan-markdown`, and `copy-plan-json`
+`Temp Read Blocks`, `Exact Heap Blocks`, and `Lossy Heap Blocks` alongside
+planner conditions. `copy-plan-summary`, `copy-plan-node`,
+`copy-plan-markdown`, `copy-plan-json`, and `copy-plan-csv`
 format deterministic, control-char sanitized plain-text outlines, node details,
-GitHub-flavored Markdown plan tables, or structured JSON plan reports (bounded
-to `MAX_PLAN_JSON_BYTES = 1 MiB`)
+GitHub-flavored Markdown plan tables, structured JSON plan reports, or RFC 4180
+CSV tables (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`)
 and route strictly through the value-free opt-in `[clipboard] osc52 = true`
 confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.

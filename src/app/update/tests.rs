@@ -22912,6 +22912,83 @@ fn plan_sort_hash_buffer_read_jumps_and_json_copy_work_offline() {
 }
 
 #[test]
+fn plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_cleanly() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpCte,
+        Action::PlanJumpBitmapScan,
+        Action::PlanJumpAggregate,
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Open a ready query plan"))
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Aggregate","Total Cost":120.0,"Plan Rows":1,"Plans":["#,
+        r#"{"Node Type":"CTE Scan","CTE Name":"base","Total Cost":80.0,"Plan Rows":10,"Plans":["#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"items","Total Cost":40.0,"Plan Rows":10,"Plans":["#,
+        r#"{"Node Type":"Bitmap Index Scan","Index Name":"items_idx","Total Cost":12.0,"Plan Rows":10}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpBitmapScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Bitmap scan 1/2: Bitmap Heap Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpBitmapScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0, 0]);
+    assert!(update(&mut model, Message::Action(Action::PlanJumpCte)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(model.buffer_notice.as_deref(), Some("CTE 1/1: CTE Scan."));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpAggregate)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Aggregate 1/1: Aggregate.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanCsv)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanCsv)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanCsv
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), doc.render_csv().unwrap());
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanCsv)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn object_stats_index_usage_null_check_and_analyze_draft_sql_offline() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};

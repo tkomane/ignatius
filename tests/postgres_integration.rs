@@ -8377,3 +8377,79 @@ fn session_material_memoize_incremental_sort_and_join_collapse_controls_work_aga
         );
     }
 }
+
+#[test]
+fn plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m69_items (id int PRIMARY KEY, grp int NOT NULL);
+         CREATE INDEX m69_items_grp_idx ON m69_items (grp);
+         INSERT INTO m69_items SELECT g, g % 10 FROM generate_series(1, 500) g;
+         ANALYZE m69_items;",
+        10,
+        JobId(9990),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    for guc in [
+        SessionPlannerGuc::EnableSeqscan,
+        SessionPlannerGuc::EnableIndexscan,
+        SessionPlannerGuc::EnableIndexonlyscan,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, Some("off")))
+            .expect("force bitmap scan plan");
+    }
+
+    let exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+         WITH base AS MATERIALIZED (
+             SELECT id, grp FROM m69_items WHERE grp = 3
+         )
+         SELECT count(*) FROM base",
+        10,
+        JobId(9991),
+    ));
+
+    for guc in [
+        SessionPlannerGuc::EnableSeqscan,
+        SessionPlannerGuc::EnableIndexscan,
+        SessionPlannerGuc::EnableIndexonlyscan,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, None))
+            .expect("reset planner GUC");
+    }
+
+    assert_eq!(exec.status, ExecutionStatus::Succeeded, "{exec:?}");
+    let Cell::Text(plan_json) = &exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let doc = PlanDocument::parse(plan_json, true).expect("parse live plan");
+    assert!(!doc.cte_node_paths().is_empty(), "{plan_json}");
+    assert!(!doc.bitmap_scan_paths().is_empty(), "{plan_json}");
+    assert!(!doc.aggregate_node_paths().is_empty(), "{plan_json}");
+
+    let mut view = PlanView::default();
+    view.ready(doc.clone());
+    assert!(view.jump_to_next_cte().is_some());
+    assert!(view.selected_node().unwrap().is_cte_node());
+    assert!(view.jump_to_next_bitmap_scan().is_some());
+    assert!(view.selected_node().unwrap().is_bitmap_scan());
+    assert!(view.jump_to_next_aggregate().is_some());
+    assert!(view.selected_node().unwrap().is_aggregate_node());
+
+    let csv = doc.render_csv().expect("render live plan CSV");
+    assert!(
+        csv.starts_with(
+            "index,depth,node_type,relation,index_name,total_cost,self_cost,plan_rows,actual_rows,actual_loops,actual_total_time_ms,self_time_ms,share_pct,flags\n"
+        ),
+        "{csv}"
+    );
+    assert!(csv.contains("CTE Scan") && csv.contains("Bitmap"), "{csv}");
+    assert!(csv.contains("Aggregate"), "{csv}");
+}
