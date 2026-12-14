@@ -332,3 +332,46 @@ fn cell_sql_literal_and_order_by_clause_escape_safely_and_refuse_invalid() {
     assert!(build_order_by_clause("", true).is_err());
     assert!(build_order_by_clause("bad\0", false).is_err());
 }
+
+#[test]
+fn table_tsv_row_where_and_row_jsonb_literal_escape_safely() {
+    let cols = vec![
+        "id".to_owned(),
+        "user \"name\"".to_owned(),
+        "note".to_owned(),
+    ];
+    let r1 = [
+        Cell::Text("1".to_owned()),
+        Cell::Text("O'Reilly\tLine1\r\nLine2".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = [
+        Cell::Text("2".to_owned()),
+        Cell::Text("clean".to_owned()),
+        Cell::Text("".to_owned()),
+    ];
+
+    let (tsv, included, truncated) = build_table_tsv(&cols, &[&r1, &r2], 1).unwrap();
+    assert_eq!(included, 1);
+    assert!(truncated);
+    assert_eq!(tsv, "id\tuser \"name\"\tnote\n1\tO'Reilly Line1 Line2\t");
+    assert!(build_table_tsv(&[], &[&r1], 10).is_err());
+    assert!(build_table_tsv(&cols, &[&r1], 0).is_err());
+    assert!(build_table_tsv(&cols, &[&[Cell::Text("a\0b".to_owned())]], 10).is_err());
+
+    let row_where = build_row_where_clause(&cols, &r1).unwrap();
+    assert_eq!(
+        row_where,
+        "WHERE \"id\" = '1'\n  AND \"user \"\"name\"\"\" = 'O''Reilly\tLine1\r\nLine2'\n  AND \"note\" IS NULL"
+    );
+    assert!(build_row_where_clause(&[], &r1).is_err());
+    assert!(build_row_where_clause(&cols, &[Cell::Text("bad\0".to_owned())]).is_err());
+
+    let row_jsonb = build_row_jsonb_literal(&cols, &r1).unwrap();
+    assert!(row_jsonb.ends_with("::jsonb"), "{row_jsonb}");
+    assert!(row_jsonb.contains("''"));
+    assert!(row_jsonb.contains("\"note\":null"));
+    assert!(build_row_jsonb_literal(&[], &r1).is_err());
+    assert!(build_row_jsonb_literal(&["bad\0".to_owned()], &[Cell::Null]).is_err());
+    assert!(build_row_jsonb_literal(&cols, &[Cell::Text("bad\0".to_owned())]).is_err());
+}

@@ -22946,3 +22946,112 @@ fn object_constraints_triggers_policies_and_vacuum_draft_offline_as_single_undo(
         );
     }
 }
+
+#[test]
+fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(vec!["secret".into(), "id".into(), "note".into()], 100);
+    assert!(set.push(vec![
+        Cell::Text("hidden_val".into()),
+        Cell::Text("1".into()),
+        Cell::Null,
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("hidden_2".into()),
+        Cell::Text("2".into()),
+        Cell::Text("O'Reilly\trow2".into()),
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(41),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(2),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+
+    // Hide column 0 ("secret") so visible columns are ["id", "note"].
+    model.selected_column = 0;
+    assert!(model.result_grid.toggle_column(0, 3));
+    model.selected_column = 1;
+    model.selected_row = 0;
+
+    // 1. InsertRowWhereClause drafts composite WHERE over visible columns and reverses in one undo.
+    model.focus = Focus::Results;
+    model.editor.set_text("");
+    assert!(update(&mut model, Message::Action(Action::InsertRowWhereClause)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"id\" = '1'\n  AND \"note\" IS NULL"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 2. InsertRowJsonbLiteral drafts ::jsonb literal over visible columns.
+    model.focus = Focus::Results;
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::InsertRowJsonbLiteral)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert!(model.editor.text().ends_with("::jsonb"));
+    assert!(model.editor.text().contains("O''Reilly\\trow2"));
+    assert!(!model.editor.text().contains("hidden_2"));
+
+    // 3. CopyTableAsTsv respects OSC 52 opt-in and emits bounded TSV over visible columns.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsTsv)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsTsv)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableTsv
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(
+                payload.clone().into_inner(),
+                "id\tnote\n1\t\n2\tO'Reilly row2"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyColumnInList rejects stale column changes and emits IN (...) when confirmed.
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnInList)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ColumnInList
+    );
+    model.selected_column = 2;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnInList)).is_empty());
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), "\"id\" IN ('1', '2')");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}

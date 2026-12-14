@@ -7227,3 +7227,88 @@ fn object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgre
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_in_list, build_row_jsonb_literal,
+        build_row_where_clause, build_table_tsv,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let res = fx.block_on(fx.session.execute(
+        "SELECT 1 AS id, 'O''Reilly' AS author, NULL::text AS note \
+         UNION ALL SELECT 2, E'Line1\\nLine2', 'ok' \
+         UNION ALL SELECT 3, 'O''Reilly', 'dup' \
+         ORDER BY id;",
+        100,
+        JobId(9921),
+    ));
+    assert_eq!(res.status, ExecutionStatus::Succeeded, "{res:?}");
+    let set = res.statements[0]
+        .result_set
+        .as_ref()
+        .expect("result set from UNION ALL");
+
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (tsv, included, truncated) =
+        build_table_tsv(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("tsv");
+    assert_eq!(included, 3);
+    assert!(!truncated);
+    assert_eq!(tsv.lines().count(), 4);
+    assert!(tsv.contains("2\tLine1 Line2\tok"), "{tsv}");
+
+    let row_where = build_row_where_clause(&set.columns, &set.rows[0]).expect("row where");
+    let where_probe_sql = format!(
+        "WITH probe(id, author, note) AS (\
+             VALUES ('1', 'O''Reilly', NULL::text), ('2', 'other', 'ok')\
+         ) \
+         SELECT count(*)::text FROM probe {row_where};"
+    );
+    let where_res = fx.block_on(fx.session.execute(&where_probe_sql, 10, JobId(9922)));
+    assert_eq!(
+        where_res.status,
+        ExecutionStatus::Succeeded,
+        "{where_res:?}"
+    );
+    assert_eq!(
+        where_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("1".into())
+    );
+
+    let jsonb_lit = build_row_jsonb_literal(&set.columns, &set.rows[1]).expect("row jsonb literal");
+    let jsonb_res = fx.block_on(fx.session.execute(
+        &format!("SELECT {jsonb_lit} ->> 'author';"),
+        10,
+        JobId(9923),
+    ));
+    assert_eq!(
+        jsonb_res.status,
+        ExecutionStatus::Succeeded,
+        "{jsonb_res:?}"
+    );
+    assert_eq!(
+        jsonb_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("Line1\nLine2".into())
+    );
+
+    let author_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let (in_sql, distinct_count, in_trunc) =
+        build_in_list("author", &author_cells, DEFAULT_IN_LIST_MAX_VALUES).expect("in list");
+    assert_eq!(distinct_count, 2);
+    assert!(!in_trunc);
+    let in_probe_sql = format!(
+        "WITH probe(id, author) AS (\
+             VALUES (1, 'O''Reilly'), (2, E'Line1\\nLine2'), (3, 'O''Reilly')\
+         ) \
+         SELECT count(*)::text FROM probe WHERE {in_sql};"
+    );
+    let in_res = fx.block_on(fx.session.execute(&in_probe_sql, 10, JobId(9924)));
+    assert_eq!(in_res.status, ExecutionStatus::Succeeded, "{in_res:?}");
+    assert_eq!(
+        in_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+}

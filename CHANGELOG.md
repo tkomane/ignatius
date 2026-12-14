@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid bounded TSV copy, composite row `WHERE`, PostgreSQL
+  `jsonb` row literal, and column `IN (...)` OSC 52 copy (`copy-table-tsv`,
+  `insert-row-where-clause`, `insert-row-jsonb-literal`,
+  `copy-column-in-list`) in `src/query/copy_sql.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, sanitizing embedded tabs/CR/LF in TSV export, drafting
+  visible-column row predicates or `'{"col":...}'::jsonb` literals as one
+  undo step without executing SQL, and copying deduplicated `IN (...)` lists
+  via opt-in OSC 52 confirmation review (`102`).
 - New: Object Tree constraints, triggers, RLS policies, and `VACUUM
   (VERBOSE, ANALYZE)` SQL builders (`object-table-constraints`,
   `object-table-triggers`, `object-table-policies`, `object-vacuum-template`)

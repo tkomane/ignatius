@@ -554,9 +554,19 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "JSON through the terminal?",
         ),
         (
+            crate::app::model::CopyKind::TableTsv,
+            "Confirm copy table TSV",
+            "TSV through the terminal?",
+        ),
+        (
             crate::app::model::CopyKind::ColumnValues,
             "Confirm copy column values",
             "non-NULL values from one column",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnInList,
+            "Confirm copy column IN list",
+            "IN (...) list through the terminal?",
         ),
         (
             crate::app::model::CopyKind::ColumnStats,

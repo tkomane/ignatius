@@ -777,10 +777,16 @@ without executing SQL automatically:
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
 - `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`, `copy-table-csv`,
-  `copy-table-json`, and `copy-column-values` format the selected row, visible
-  retained table slice, or visible non-NULL column values (capped at
-  `MAX_TABLE_COPY_ROWS = 200` and `1 MiB`) through the same value-free opt-in
-  OSC 52 confirmation review.
+  `copy-table-json`, `copy-table-tsv`, `copy-column-values`, and
+  `copy-column-in-list` format the selected row, visible retained table slice,
+  visible non-NULL column values, or deduplicated `"col" IN (...)` predicate
+  (capped at `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200`
+  and `1 MiB`, flattening embedded tabs/CR/LF to spaces in TSV) through the
+  same value-free opt-in OSC 52 confirmation review.
+- `insert-row-where-clause` and `insert-row-jsonb-literal` draft a composite
+  `WHERE "col1" = ... AND "col2" IS NULL` clause or `'{"col":...}'::jsonb`
+  literal across visible columns of the selected row into the active SQL editor
+  as one undo step without executing SQL.
 - `insert-values-cte` drafts a standalone `WITH sample ("col1", ...) AS
   (VALUES ...) SELECT * FROM sample;` CTE from up to `200` visible retained
   rows into the active SQL editor as one undo step without running SQL.
@@ -1088,11 +1094,13 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
-`show-all-result-columns`, `insert-where-clause`, `insert-filter-where-clause`,
+`show-all-result-columns`, `insert-where-clause`, `insert-row-where-clause`,
+`insert-row-jsonb-literal`, `insert-filter-where-clause`,
 `insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,
-`insert-result-column-name`, `insert-visible-column-list`, `copy-row-json`,
-`insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
-`copy-table-csv`, `copy-table-json`, `copy-column-values`, `copy-column-stats`,
+`copy-column-in-list`, `insert-result-column-name`, `insert-visible-column-list`,
+`copy-row-json`, `insert-row-sql`, `copy-row-csv`, `copy-row-markdown`,
+`copy-table-markdown`, `copy-table-csv`, `copy-table-json`, `copy-table-tsv`,
+`copy-column-values`, `copy-column-stats`,
 `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-hashjoin`, `set-enable-nestloop`, `set-parallel-workers`,

@@ -466,6 +466,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTableAsMarkdown,
         Action::CopyTableAsCsv,
         Action::CopyTableAsJson,
+        Action::CopyTableAsTsv,
         Action::CopyColumnValues,
         Action::CopyColumnStats,
         Action::InsertValuesCte,
@@ -477,10 +478,13 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::FilterColumnNotNull,
         Action::ClearResultFilter,
         Action::InsertCellWhereClause,
+        Action::InsertRowWhereClause,
+        Action::InsertRowJsonbLiteral,
         Action::InsertFilterWhereClause,
         Action::InsertResultOrderBy,
         Action::InsertCellSqlLiteral,
         Action::InsertColumnInList,
+        Action::CopyColumnInList,
         Action::GenerateCellUpdate,
         Action::RefreshResult,
         Action::FormatBuffer,
@@ -752,7 +756,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.plan.is_visible()
                 && !model.result_filter.is_empty()
         }
-        Action::InsertColumnInList | Action::CopyColumnValues | Action::CopyColumnStats => {
+        Action::InsertColumnInList
+        | Action::CopyColumnInList
+        | Action::CopyColumnValues
+        | Action::CopyColumnStats => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -768,6 +775,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                     })
         }
         Action::InsertRowSql
+        | Action::InsertRowWhereClause
+        | Action::InsertRowJsonbLiteral
         | Action::CopyRowAsJson
         | Action::CopyRowAsCsv
         | Action::CopyRowAsMarkdown => {
@@ -783,6 +792,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::CopyTableAsMarkdown
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
+        | Action::CopyTableAsTsv
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -1443,7 +1453,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "an active Results column sort".to_owned()
             }
         }
-        Action::InsertColumnInList | Action::CopyColumnValues | Action::CopyColumnStats => {
+        Action::InsertColumnInList
+        | Action::CopyColumnInList
+        | Action::CopyColumnValues
+        | Action::CopyColumnStats => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained column".to_owned()
             } else if model.phase.is_busy() {
@@ -1455,6 +1468,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             }
         }
         Action::InsertRowSql
+        | Action::InsertRowWhereClause
+        | Action::InsertRowJsonbLiteral
         | Action::CopyRowAsJson
         | Action::CopyRowAsCsv
         | Action::CopyRowAsMarkdown => {
@@ -1471,6 +1486,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::CopyTableAsMarkdown
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
+        | Action::CopyTableAsTsv
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -1975,6 +1991,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTableAsMarkdown
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
+        | Action::CopyTableAsTsv
         | Action::CopyColumnValues
         | Action::CopyColumnStats
         | Action::InsertValuesCte
@@ -1986,10 +2003,13 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::FilterColumnNotNull
         | Action::ClearResultFilter
         | Action::InsertCellWhereClause
+        | Action::InsertRowWhereClause
+        | Action::InsertRowJsonbLiteral
         | Action::InsertFilterWhereClause
         | Action::InsertResultOrderBy
         | Action::InsertCellSqlLiteral
         | Action::InsertColumnInList
+        | Action::CopyColumnInList
         | Action::GenerateCellUpdate
         | Action::RefreshResult
         | Action::ToggleExpandedRow

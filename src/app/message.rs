@@ -303,6 +303,10 @@ pub enum Action {
     InsertVisibleColumnList,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
     InsertCellWhereClause,
+    /// Draft a composite `WHERE` clause over visible columns for the selected result row.
+    InsertRowWhereClause,
+    /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
+    InsertRowJsonbLiteral,
     /// Draft a query-ready `WHERE` clause from the active Results filter in the editor.
     InsertFilterWhereClause,
     /// Draft a query-ready `ORDER BY` clause from the active Results sort in the editor.
@@ -311,6 +315,8 @@ pub enum Action {
     InsertCellSqlLiteral,
     /// Insert a query-ready `IN (...)` predicate over visible distinct non-NULL values of the selected column.
     InsertColumnInList,
+    /// Copy visible distinct non-NULL `IN (...)` predicate for the selected column via OSC 52 review.
+    CopyColumnInList,
     /// Copy the selected result row as compact JSON via the opt-in OSC 52 confirmation review.
     CopyRowAsJson,
     /// Insert a query-ready `INSERT INTO ... VALUES (...)` statement for the selected row.
@@ -325,6 +331,8 @@ pub enum Action {
     CopyTableAsCsv,
     /// Copy visible retained result rows as a bounded JSON array via the opt-in OSC 52 confirmation review.
     CopyTableAsJson,
+    /// Copy visible retained result rows as bounded TSV via the opt-in OSC 52 confirmation review.
+    CopyTableAsTsv,
     /// Copy newline-separated visible non-NULL values from the selected column via the opt-in OSC 52 review.
     CopyColumnValues,
     /// Copy the selected Results column quick-stats summary via opt-in OSC 52 review.
@@ -646,10 +654,13 @@ impl Action {
             Self::InsertResultColumnName,
             Self::InsertVisibleColumnList,
             Self::InsertCellWhereClause,
+            Self::InsertRowWhereClause,
+            Self::InsertRowJsonbLiteral,
             Self::InsertFilterWhereClause,
             Self::InsertResultOrderBy,
             Self::InsertCellSqlLiteral,
             Self::InsertColumnInList,
+            Self::CopyColumnInList,
             Self::CopyRowAsJson,
             Self::InsertRowSql,
             Self::CopyRowAsCsv,
@@ -657,6 +668,7 @@ impl Action {
             Self::CopyTableAsMarkdown,
             Self::CopyTableAsCsv,
             Self::CopyTableAsJson,
+            Self::CopyTableAsTsv,
             Self::CopyColumnValues,
             Self::CopyColumnStats,
             Self::InsertValuesCte,

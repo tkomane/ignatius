@@ -1461,4 +1461,26 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
+
+    // M56: CopyTableAsTsv, InsertRowWhereClause, InsertRowJsonbLiteral, and CopyColumnInList track Results readiness.
+    model.plan.clear();
+    model.focus = Focus::Results;
+    for action in [
+        Action::CopyTableAsTsv,
+        Action::InsertRowWhereClause,
+        Action::InsertRowJsonbLiteral,
+        Action::CopyColumnInList,
+    ] {
+        assert!(action_is_available(&model, &action), "{action:?}");
+        assert_eq!(palette_group(&action), "Results");
+    }
+    model.focus = Focus::Editor;
+    for action in [
+        Action::CopyTableAsTsv,
+        Action::InsertRowWhereClause,
+        Action::InsertRowJsonbLiteral,
+        Action::CopyColumnInList,
+    ] {
+        assert!(!action_is_available(&model, &action), "{action:?}");
+    }
 }
