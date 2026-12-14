@@ -471,6 +471,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTableAsCsv,
         Action::CopyTableAsJson,
         Action::CopyTableAsTsv,
+        Action::CopyTableAsNdjson,
+        Action::CopyTableAsInsertSql,
         Action::CopyColumnValues,
         Action::CopyColumnStats,
         Action::InsertValuesCte,
@@ -484,10 +486,12 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::InsertCellWhereClause,
         Action::InsertRowWhereClause,
         Action::InsertRowJsonbLiteral,
+        Action::InsertRowUpdateSql,
         Action::InsertFilterWhereClause,
         Action::InsertResultOrderBy,
         Action::InsertCellSqlLiteral,
         Action::InsertColumnInList,
+        Action::InsertColumnArrayLiteral,
         Action::CopyColumnInList,
         Action::GenerateCellUpdate,
         Action::RefreshResult,
@@ -786,6 +790,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.result_filter.is_empty()
         }
         Action::InsertColumnInList
+        | Action::InsertColumnArrayLiteral
         | Action::CopyColumnInList
         | Action::CopyColumnValues
         | Action::CopyColumnStats => {
@@ -793,6 +798,21 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
                 && !model.displayed_rows().is_empty()
+                && model
+                    .visible_result()
+                    .filter(|set| set.is_available())
+                    .is_some_and(|set| {
+                        model
+                            .result_grid
+                            .visible_columns(set.columns.len())
+                            .contains(&model.selected_column)
+                    })
+        }
+        Action::InsertRowUpdateSql => {
+            model.focus == Focus::Results
+                && !model.phase.is_busy()
+                && !model.plan.is_visible()
+                && model.selected_source_row().is_some()
                 && model
                     .visible_result()
                     .filter(|set| set.is_available())
@@ -822,6 +842,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
         | Action::CopyTableAsTsv
+        | Action::CopyTableAsNdjson
+        | Action::CopyTableAsInsertSql
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -1526,6 +1548,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             }
         }
         Action::InsertColumnInList
+        | Action::InsertColumnArrayLiteral
         | Action::CopyColumnInList
         | Action::CopyColumnValues
         | Action::CopyColumnStats => {
@@ -1542,6 +1565,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::InsertRowSql
         | Action::InsertRowWhereClause
         | Action::InsertRowJsonbLiteral
+        | Action::InsertRowUpdateSql
         | Action::CopyRowAsJson
         | Action::CopyRowAsCsv
         | Action::CopyRowAsMarkdown => {
@@ -1559,6 +1583,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
         | Action::CopyTableAsTsv
+        | Action::CopyTableAsNdjson
+        | Action::CopyTableAsInsertSql
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -2088,6 +2114,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTableAsCsv
         | Action::CopyTableAsJson
         | Action::CopyTableAsTsv
+        | Action::CopyTableAsNdjson
+        | Action::CopyTableAsInsertSql
         | Action::CopyColumnValues
         | Action::CopyColumnStats
         | Action::InsertValuesCte
@@ -2101,10 +2129,12 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::InsertCellWhereClause
         | Action::InsertRowWhereClause
         | Action::InsertRowJsonbLiteral
+        | Action::InsertRowUpdateSql
         | Action::InsertFilterWhereClause
         | Action::InsertResultOrderBy
         | Action::InsertCellSqlLiteral
         | Action::InsertColumnInList
+        | Action::InsertColumnArrayLiteral
         | Action::CopyColumnInList
         | Action::GenerateCellUpdate
         | Action::RefreshResult

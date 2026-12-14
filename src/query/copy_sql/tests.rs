@@ -375,3 +375,80 @@ fn table_tsv_row_where_and_row_jsonb_literal_escape_safely() {
     assert!(build_row_jsonb_literal(&["bad\0".to_owned()], &[Cell::Null]).is_err());
     assert!(build_row_jsonb_literal(&cols, &[Cell::Text("bad\0".to_owned())]).is_err());
 }
+
+#[test]
+fn table_ndjson_insert_array_literal_and_row_update_escape_and_bound_cleanly() {
+    let cols = vec![
+        "id".to_owned(),
+        "tag \"name\"".to_owned(),
+        "note".to_owned(),
+    ];
+    let r1 = [
+        Cell::Text("1".to_owned()),
+        Cell::Text("O'Reilly".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = [
+        Cell::Text("2".to_owned()),
+        Cell::Text("alpha".to_owned()),
+        Cell::Text("line1\nline2".to_owned()),
+    ];
+
+    let (ndjson, included, truncated) = build_table_ndjson(&cols, &[&r1, &r2], 1).unwrap();
+    assert_eq!(included, 1);
+    assert!(truncated);
+    assert_eq!(
+        ndjson,
+        r#"{"id":"1","note":null,"tag \"name\"":"O'Reilly"}"#
+    );
+    assert!(build_table_ndjson(&[], &[&r1], 10).is_err());
+    assert!(build_table_ndjson(&cols, &[&r1], 0).is_err());
+    assert!(build_table_ndjson(&["bad\0".to_owned()], &[&r1], 10).is_err());
+
+    let (insert_sql, ins_rows, ins_trunc) = build_table_insert_sql(
+        Some((Some("Analytics"), "o'connor")),
+        &cols,
+        &[&r1, &r2],
+        10,
+    )
+    .unwrap();
+    assert_eq!(ins_rows, 2);
+    assert!(!ins_trunc);
+    assert_eq!(
+        insert_sql,
+        "INSERT INTO \"Analytics\".\"o'connor\" (\"id\", \"tag \"\"name\"\"\", \"note\")\n\
+         VALUES\n  ('1', 'O''Reilly', NULL),\n  ('2', 'alpha', 'line1\nline2');"
+    );
+    assert!(build_table_insert_sql(None, &cols, &[&r1], 0).is_err());
+    assert!(build_table_insert_sql(Some((Some("bad\0"), "t")), &cols, &[&r1], 10).is_err());
+
+    let cells = [
+        &Cell::Null,
+        &Cell::Text("O'Reilly".to_owned()),
+        &Cell::Text("O'Reilly".to_owned()),
+        &Cell::Text("alpha".to_owned()),
+        &Cell::Text("beta".to_owned()),
+    ];
+    let (array_sql, arr_count, arr_trunc) = build_column_array_literal(&cells, 2).unwrap();
+    assert_eq!(arr_count, 2);
+    assert!(arr_trunc);
+    assert_eq!(array_sql, "ARRAY['O''Reilly', 'alpha']");
+    assert!(build_column_array_literal(&cells, 0).is_err());
+    assert!(build_column_array_literal(&[&Cell::Null], 5).is_err());
+    assert!(build_column_array_literal(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
+
+    let update_sql =
+        build_row_update_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, 0).unwrap();
+    assert_eq!(
+        update_sql,
+        "UPDATE \"Analytics\".\"o'connor\"\nSET \"tag \"\"name\"\"\" = 'O''Reilly',\n    \"note\" = NULL\nWHERE \"id\" = '1';"
+    );
+    let single_update =
+        build_row_update_sql(None, &["only_col".to_owned()], &[Cell::Null], 0).unwrap();
+    assert_eq!(
+        single_update,
+        "UPDATE \"table_name\"\nSET \"only_col\" = NULL\nWHERE \"only_col\" IS NULL;"
+    );
+    assert!(build_row_update_sql(None, &cols, &r1, 9).is_err());
+    assert!(build_row_update_sql(None, &[], &r1, 0).is_err());
+}

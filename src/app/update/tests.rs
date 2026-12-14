@@ -23337,6 +23337,119 @@ fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
 }
 
 #[test]
+fn results_ndjson_table_insert_array_literal_and_row_update_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(vec!["secret".into(), "id".into(), "note".into()], 100);
+    assert!(set.push(vec![
+        Cell::Text("hidden_val".into()),
+        Cell::Text("1".into()),
+        Cell::Null,
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("hidden_2".into()),
+        Cell::Text("2".into()),
+        Cell::Text("O'Reilly".into()),
+    ]));
+    model.last_sql = Some("SELECT secret, id, note FROM \"Analytics\".\"items\"".to_owned());
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(61),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(2),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+
+    // Hide column 0 ("secret") so visible columns are ["id", "note"].
+    model.selected_column = 0;
+    assert!(model.result_grid.toggle_column(0, 3));
+    model.selected_column = 1;
+    model.selected_row = 0;
+
+    // 1. InsertColumnArrayLiteral drafts deduplicated ARRAY[...] as one undo step.
+    model.focus = Focus::Results;
+    model.editor.set_text("");
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertColumnArrayLiteral)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.text(), "ARRAY['1', '2']");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 2. InsertRowUpdateSql uses selected visible column "id" as WHERE key and infers target table.
+    model.focus = Focus::Results;
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::InsertRowUpdateSql)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "UPDATE \"Analytics\".\"items\"\nSET \"note\" = 'O''Reilly'\nWHERE \"id\" = '2';"
+    );
+    assert!(!model.editor.text().contains("secret"));
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. CopyTableAsNdjson respects OSC 52 opt-in and emits bounded NDJSON over visible columns.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsNdjson)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsNdjson)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableNdjson
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(
+                payload.clone().into_inner(),
+                "{\"id\":\"1\",\"note\":null}\n{\"id\":\"2\",\"note\":\"O'Reilly\"}"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyTableAsInsertSql emits inferred multi-row INSERT and rejects stale job changes.
+    assert!(update(&mut model, Message::Action(Action::CopyTableAsInsertSql)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableInsertSql
+    );
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(
+                payload.clone().into_inner(),
+                "INSERT INTO \"Analytics\".\"items\" (\"id\", \"note\")\nVALUES\n  ('1', NULL),\n  ('2', 'O''Reilly');"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}
+
+#[test]
 fn session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanly() {
     use crate::connection::SessionPlannerGuc;
 

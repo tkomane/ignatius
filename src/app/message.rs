@@ -323,6 +323,14 @@ pub enum Action {
     InsertRowWhereClause,
     /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
     InsertRowJsonbLiteral,
+    /// Copy visible retained result rows as NDJSON lines via OSC 52 confirmation review.
+    CopyTableAsNdjson,
+    /// Copy visible retained result rows as multi-row SQL VALUES via OSC 52 confirmation review.
+    CopyTableAsInsertSql,
+    /// Draft a PostgreSQL `ARRAY[...]` literal from distinct visible column values.
+    InsertColumnArrayLiteral,
+    /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
+    InsertRowUpdateSql,
     /// Draft a query-ready `WHERE` clause from the active Results filter in the editor.
     InsertFilterWhereClause,
     /// Draft a query-ready `ORDER BY` clause from the active Results sort in the editor.
@@ -696,6 +704,10 @@ impl Action {
             Self::InsertCellWhereClause,
             Self::InsertRowWhereClause,
             Self::InsertRowJsonbLiteral,
+            Self::CopyTableAsNdjson,
+            Self::CopyTableAsInsertSql,
+            Self::InsertColumnArrayLiteral,
+            Self::InsertRowUpdateSql,
             Self::InsertFilterWhereClause,
             Self::InsertResultOrderBy,
             Self::InsertCellSqlLiteral,

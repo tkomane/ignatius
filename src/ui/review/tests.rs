@@ -559,6 +559,16 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "TSV through the terminal?",
         ),
         (
+            crate::app::model::CopyKind::TableNdjson,
+            "Confirm copy result table as NDJSON",
+            "NDJSON lines through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableInsertSql,
+            "Confirm copy result table as INSERT SQL",
+            "multi-row INSERT statement",
+        ),
+        (
             crate::app::model::CopyKind::ColumnValues,
             "Confirm copy column values",
             "non-NULL values from one column",

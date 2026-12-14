@@ -7691,3 +7691,110 @@ fn interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_liv
         );
     }
 }
+
+#[test]
+fn results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_column_array_literal,
+        build_row_update_sql, build_table_insert_sql, build_table_ndjson,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m61_src (id int PRIMARY KEY, tag text, note text); \
+         CREATE TEMP TABLE m61_dst (id int PRIMARY KEY, tag text, note text); \
+         INSERT INTO m61_src VALUES \
+           (1, 'O''Reilly', 'first row'), \
+           (2, 'beta', NULL), \
+           (3, 'O''Reilly', 'dup tag');",
+        100,
+        JobId(9940),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let select_res = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m61_src ORDER BY id;",
+        100,
+        JobId(9941),
+    ));
+    assert_eq!(
+        select_res.status,
+        ExecutionStatus::Succeeded,
+        "{select_res:?}"
+    );
+    let set = select_res.statements[0].result_set.as_ref().unwrap();
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+
+    let (ndjson, ndjson_count, ndjson_trunc) =
+        build_table_ndjson(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("table ndjson");
+    assert_eq!(ndjson_count, 3);
+    assert!(!ndjson_trunc);
+    let parsed_lines: Vec<serde_json::Value> = ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid JSON line"))
+        .collect();
+    assert_eq!(parsed_lines.len(), 3);
+    assert_eq!(parsed_lines[0]["tag"], "O'Reilly");
+    assert_eq!(parsed_lines[1]["note"], serde_json::Value::Null);
+
+    let (insert_sql, insert_count, insert_trunc) = build_table_insert_sql(
+        Some((None, "m61_dst")),
+        &set.columns,
+        &row_refs,
+        MAX_TABLE_COPY_ROWS,
+    )
+    .expect("table insert sql");
+    assert_eq!(insert_count, 3);
+    assert!(!insert_trunc);
+    let ins_exec = fx.block_on(fx.session.execute(&insert_sql, 100, JobId(9942)));
+    assert_eq!(ins_exec.status, ExecutionStatus::Succeeded, "{ins_exec:?}");
+
+    let count_dst = fx.block_on(fx.session.execute(
+        "SELECT count(*)::text FROM m61_dst;",
+        10,
+        JobId(9943),
+    ));
+    assert_eq!(
+        count_dst.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+
+    let tag_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let (array_sql, distinct_tags, arr_trunc) =
+        build_column_array_literal(&tag_cells, DEFAULT_IN_LIST_MAX_VALUES).expect("array literal");
+    assert_eq!(distinct_tags, 2);
+    assert!(!arr_trunc);
+    let array_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*)::text FROM m61_dst WHERE tag = ANY ({array_sql});"),
+        10,
+        JobId(9944),
+    ));
+    assert_eq!(
+        array_exec.status,
+        ExecutionStatus::Succeeded,
+        "{array_exec:?}"
+    );
+    assert_eq!(
+        array_exec.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+
+    let mut updated_row = set.rows[0].clone();
+    updated_row[2] = Cell::Text("updated note".into());
+    let update_sql = build_row_update_sql(Some((None, "m61_dst")), &set.columns, &updated_row, 0)
+        .expect("row update sql");
+    let upd_exec = fx.block_on(fx.session.execute(&update_sql, 10, JobId(9945)));
+    assert_eq!(upd_exec.status, ExecutionStatus::Succeeded, "{upd_exec:?}");
+
+    let check_upd = fx.block_on(fx.session.execute(
+        "SELECT note FROM m61_dst WHERE id = 1;",
+        10,
+        JobId(9946),
+    ));
+    assert_eq!(
+        check_upd.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("updated note".into())
+    );
+}

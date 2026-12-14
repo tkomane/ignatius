@@ -161,6 +161,28 @@ pub fn build_row_json(columns: &[String], row: &[Cell]) -> Result<String, &'stat
 /// Uses `"table_name"` as a fallback placeholder target when `table` is `None`.
 /// Distinguishes SQL `NULL` (`NULL`) from empty strings (`''`) and refuses NUL
 /// bytes or payloads exceeding 1 MiB.
+fn format_sql_target(table: Option<(Option<&str>, &str)>) -> Result<String, &'static str> {
+    match table {
+        Some((schema, relation)) => {
+            if schema.is_some_and(|s| s.contains('\0')) || relation.contains('\0') {
+                return Err("table name contains a NUL byte");
+            }
+            if relation.is_empty() {
+                Ok(quote_identifier("table_name"))
+            } else if let Some(schema) = schema.filter(|s| !s.is_empty()) {
+                Ok(format!(
+                    "{}.{}",
+                    quote_identifier(schema),
+                    quote_identifier(relation)
+                ))
+            } else {
+                Ok(quote_identifier(relation))
+            }
+        }
+        None => Ok(quote_identifier("table_name")),
+    }
+}
+
 pub fn build_row_insert(
     table: Option<(Option<&str>, &str)>,
     columns: &[String],
@@ -169,25 +191,7 @@ pub fn build_row_insert(
     if columns.is_empty() {
         return Err("no columns are available for an INSERT statement");
     }
-    let target = match table {
-        Some((schema, relation)) => {
-            if schema.is_some_and(|s| s.contains('\0')) || relation.contains('\0') {
-                return Err("table name contains a NUL byte");
-            }
-            if relation.is_empty() {
-                quote_identifier("table_name")
-            } else if let Some(schema) = schema.filter(|s| !s.is_empty()) {
-                format!(
-                    "{}.{}",
-                    quote_identifier(schema),
-                    quote_identifier(relation)
-                )
-            } else {
-                quote_identifier(relation)
-            }
-        }
-        None => quote_identifier("table_name"),
-    };
+    let target = format_sql_target(table)?;
 
     let mut quoted_cols = Vec::with_capacity(columns.len());
     let mut values = Vec::with_capacity(columns.len());
@@ -730,6 +734,189 @@ pub fn build_row_jsonb_literal(columns: &[String], row: &[Cell]) -> Result<Strin
     let literal = escape_sql_literal(&json)?;
     let sql = format!("{literal}::jsonb");
     ensure_within_copy_limit(&sql, "generated row JSONB literal exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
+/// Builds a bounded newline-delimited JSON (`NDJSON`) stream over retained rows
+/// capped at `max_rows` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_ndjson(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for NDJSON export",
+        "NDJSON row limit must be at least 1",
+        "no retained rows are available for NDJSON export",
+    )?;
+    for column in columns {
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+    }
+
+    let mut lines = Vec::with_capacity(rows.len().min(max_rows));
+    let mut byte_count = 0usize;
+    let truncated = rows.len() > max_rows;
+    let mut included = 0usize;
+    for row in rows.iter().take(max_rows) {
+        let line = build_row_json(columns, row)?;
+        let sep = usize::from(!lines.is_empty());
+        byte_count = byte_count.saturating_add(sep + line.len());
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("table NDJSON exceeds the 1 MiB limit");
+        }
+        lines.push(line);
+        included += 1;
+    }
+
+    Ok((lines.join("\n"), included, truncated))
+}
+
+/// Builds a bounded multi-row PostgreSQL `INSERT INTO ... VALUES ...;` statement
+/// over retained rows capped at `max_rows` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_insert_sql(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for an INSERT statement",
+        "INSERT row limit must be at least 1",
+        "no retained rows are available for an INSERT statement",
+    )?;
+    let target = format_sql_target(table)?;
+    let mut quoted_cols = Vec::with_capacity(columns.len());
+    for column in columns {
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        quoted_cols.push(quote_identifier(column));
+    }
+
+    let mut out = format!("INSERT INTO {target} ({})\nVALUES", quoted_cols.join(", "));
+    let mut byte_count = out.len().saturating_add(1);
+    if byte_count > MAX_COPY_SQL_BYTES {
+        return Err("generated INSERT statement exceeds the 1 MiB limit");
+    }
+
+    let truncated = rows.len() > max_rows;
+    let mut included = 0usize;
+    for row in rows.iter().take(max_rows) {
+        let mut values = Vec::with_capacity(columns.len());
+        for index in 0..columns.len() {
+            let value = match row.get(index) {
+                Some(Cell::Text(raw)) => escape_sql_literal(raw)?,
+                Some(Cell::Null) | None => "NULL".to_owned(),
+            };
+            values.push(value);
+        }
+        let tuple = format!("  ({})", values.join(", "));
+        let prefix = if included == 0 { "\n" } else { ",\n" };
+        byte_count = byte_count.saturating_add(prefix.len() + tuple.len());
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("generated INSERT statement exceeds the 1 MiB limit");
+        }
+        out.push_str(prefix);
+        out.push_str(&tuple);
+        included += 1;
+    }
+    out.push(';');
+
+    Ok((out, included, truncated))
+}
+
+/// Builds a deduplicated PostgreSQL `ARRAY[...]` literal from visible non-NULL cell
+/// values capped at `max_values` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_array_literal(
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if max_values == 0 {
+        return Err("ARRAY value limit must be at least 1");
+    }
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut literals: Vec<String> = Vec::new();
+    let mut truncated = false;
+
+    for cell in cells {
+        let Some(raw) = cell.raw() else {
+            continue;
+        };
+        if raw.contains('\0') {
+            return Err("cell value contains a NUL byte");
+        }
+        if seen.contains(raw) {
+            continue;
+        }
+        if literals.len() >= max_values {
+            truncated = true;
+            continue;
+        }
+        seen.insert(raw);
+        literals.push(escape_sql_literal(raw)?);
+    }
+
+    if literals.is_empty() {
+        return Err("no non-NULL values are available for an ARRAY literal");
+    }
+
+    let sql = format!("ARRAY[{}]", literals.join(", "));
+    ensure_within_copy_limit(&sql, "generated ARRAY literal exceeds the 1 MiB limit")?;
+    Ok((sql, literals.len(), truncated))
+}
+
+/// Builds an `UPDATE ... SET ... WHERE ...;` statement for one retained row keyed by
+/// `columns[key_col_index]`.
+pub fn build_row_update_sql(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    row: &[Cell],
+    key_col_index: usize,
+) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for an UPDATE statement");
+    }
+    if key_col_index >= columns.len() {
+        return Err("selected key column is unavailable");
+    }
+    let target = format_sql_target(table)?;
+
+    let mut assignments = Vec::with_capacity(columns.len().max(1));
+    let mut predicate = None;
+    for (index, column) in columns.iter().enumerate() {
+        let quoted_col = build_quoted_column_name(column)?;
+        let literal = match row.get(index) {
+            Some(Cell::Text(raw)) => escape_sql_literal(raw)?,
+            Some(Cell::Null) | None => "NULL".to_owned(),
+        };
+        if index == key_col_index {
+            predicate = Some(match row.get(index) {
+                Some(Cell::Text(_)) => format!("{quoted_col} = {literal}"),
+                Some(Cell::Null) | None => format!("{quoted_col} IS NULL"),
+            });
+            if columns.len() == 1 {
+                assignments.push(format!("{quoted_col} = {literal}"));
+            }
+        } else {
+            assignments.push(format!("{quoted_col} = {literal}"));
+        }
+    }
+
+    let where_clause = predicate.ok_or("selected key column is unavailable")?;
+    let sql = format!(
+        "UPDATE {target}\nSET {}\nWHERE {where_clause};",
+        assignments.join(",\n    ")
+    );
+    ensure_within_copy_limit(&sql, "generated UPDATE statement exceeds the 1 MiB limit")?;
     Ok(sql)
 }
 

@@ -1522,7 +1522,7 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
 
-    // M56: CopyTableAsTsv, InsertRowWhereClause, InsertRowJsonbLiteral, and CopyColumnInList track Results readiness.
+    // M56 & M61: Results copy and SQL draft actions track Results readiness.
     model.plan.clear();
     model.focus = Focus::Results;
     for action in [
@@ -1530,6 +1530,10 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::InsertRowWhereClause,
         Action::InsertRowJsonbLiteral,
         Action::CopyColumnInList,
+        Action::CopyTableAsNdjson,
+        Action::CopyTableAsInsertSql,
+        Action::InsertColumnArrayLiteral,
+        Action::InsertRowUpdateSql,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -1540,6 +1544,10 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::InsertRowWhereClause,
         Action::InsertRowJsonbLiteral,
         Action::CopyColumnInList,
+        Action::CopyTableAsNdjson,
+        Action::CopyTableAsInsertSql,
+        Action::InsertColumnArrayLiteral,
+        Action::InsertRowUpdateSql,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
