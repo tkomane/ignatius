@@ -1437,4 +1437,56 @@ fn planner_guc_validators_normalize_aliases_and_enforce_bounds() {
             .parse_input("2\nworkers")
             .is_err()
     );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexscan.parse_input("OFF"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableHashjoin.parse_input("0"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableNestloop.parse_input("yes"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EnableHashjoin
+            .parse_input("sometimes")
+            .is_err()
+    );
+
+    assert_eq!(SessionPlannerGuc::RandomPageCost.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::RandomPageCost.parse_input(" reset "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::RandomPageCost.parse_input("1.100"),
+        Ok(Some("1.1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::RandomPageCost.parse_input("4.0"),
+        Ok(Some("4".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("0.05")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("100.1")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("nan")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("1\n")
+            .is_err()
+    );
 }

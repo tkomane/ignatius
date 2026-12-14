@@ -220,7 +220,11 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-work-mem", Action::SetWorkMem),
     ("set-session-jit", Action::SetSessionJit),
     ("set-enable-seqscan", Action::SetEnableSeqscan),
+    ("set-enable-indexscan", Action::SetEnableIndexscan),
+    ("set-enable-hashjoin", Action::SetEnableHashjoin),
+    ("set-enable-nestloop", Action::SetEnableNestloop),
     ("set-parallel-workers", Action::SetParallelWorkers),
+    ("set-random-page-cost", Action::SetRandomPageCost),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -1433,8 +1437,20 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetEnableSeqscan) {
         return "Set PostgreSQL session enable_seqscan (on/off) live";
     }
+    if matches!(action, Action::SetEnableIndexscan) {
+        return "Toggle or reset PostgreSQL session enable_indexscan live";
+    }
+    if matches!(action, Action::SetEnableHashjoin) {
+        return "Toggle or reset PostgreSQL session enable_hashjoin live";
+    }
+    if matches!(action, Action::SetEnableNestloop) {
+        return "Toggle or reset PostgreSQL session enable_nestloop live";
+    }
     if matches!(action, Action::SetParallelWorkers) {
         return "Set PostgreSQL session max_parallel_workers_per_gather live";
+    }
+    if matches!(action, Action::SetRandomPageCost) {
+        return "Set or reset PostgreSQL session random_page_cost live";
     }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
@@ -1772,7 +1788,11 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetWorkMem => "work_mem",
         Action::SetSessionJit => "Session JIT",
         Action::SetEnableSeqscan => "Seq scan",
+        Action::SetEnableIndexscan => "Index scan",
+        Action::SetEnableHashjoin => "Hash join",
+        Action::SetEnableNestloop => "Nested loop",
         Action::SetParallelWorkers => "Parallel workers",
+        Action::SetRandomPageCost => "Random page cost",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

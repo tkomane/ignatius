@@ -3411,13 +3411,22 @@ impl NamePrompt {
     ) -> Self {
         let note = match kind {
             crate::connection::SessionPlannerGuc::Jit
-            | crate::connection::SessionPlannerGuc::EnableSeqscan => format!(
+            | crate::connection::SessionPlannerGuc::EnableSeqscan
+            | crate::connection::SessionPlannerGuc::EnableIndexscan
+            | crate::connection::SessionPlannerGuc::EnableHashjoin
+            | crate::connection::SessionPlannerGuc::EnableNestloop => format!(
                 "Enter on or off for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
             crate::connection::SessionPlannerGuc::ParallelWorkers => format!(
                 "Enter integer 0..={} for {} (or empty/default to RESET).",
                 crate::connection::MAX_PARALLEL_WORKERS_PER_GATHER,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::RandomPageCost => format!(
+                "Enter {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_RANDOM_PAGE_COST,
+                crate::connection::MAX_RANDOM_PAGE_COST,
                 kind.guc_name()
             ),
         };
@@ -4684,8 +4693,16 @@ pub struct Model {
     pub session_jit: Option<String>,
     /// Server-confirmed session `enable_seqscan` when updated via session controls.
     pub session_enable_seqscan: Option<String>,
+    /// Server-confirmed session `enable_indexscan` when updated via session controls.
+    pub session_enable_indexscan: Option<String>,
+    /// Server-confirmed session `enable_hashjoin` when updated via session controls.
+    pub session_enable_hashjoin: Option<String>,
+    /// Server-confirmed session `enable_nestloop` when updated via session controls.
+    pub session_enable_nestloop: Option<String>,
     /// Server-confirmed session `max_parallel_workers_per_gather` when updated via session controls.
     pub session_parallel_workers: Option<String>,
+    /// Server-confirmed session `random_page_cost` when updated via session controls.
+    pub session_random_page_cost: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

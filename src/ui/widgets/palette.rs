@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 32), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 40), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2092,29 +2092,25 @@ pub(crate) fn render_connection_details(
                 theme.style(Token::Text),
             );
         }
-        if let Some(jit) = &model.session_jit {
-            push_detail(
-                &mut lines,
-                "JIT",
-                sanitize_for_display(jit),
-                theme.style(if jit == "off" {
-                    Token::Warning
-                } else {
-                    Token::Text
-                }),
-            );
-        }
-        if let Some(seqscan) = &model.session_enable_seqscan {
-            push_detail(
-                &mut lines,
-                "Seq scan",
-                sanitize_for_display(seqscan),
-                theme.style(if seqscan == "off" {
-                    Token::Warning
-                } else {
-                    Token::Text
-                }),
-            );
+        for (label, value_opt) in [
+            ("JIT", &model.session_jit),
+            ("Seq scan", &model.session_enable_seqscan),
+            ("Index scan", &model.session_enable_indexscan),
+            ("Hash join", &model.session_enable_hashjoin),
+            ("Nested loop", &model.session_enable_nestloop),
+        ] {
+            if let Some(value) = value_opt {
+                push_detail(
+                    &mut lines,
+                    label,
+                    sanitize_for_display(value),
+                    theme.style(if value == "off" {
+                        Token::Warning
+                    } else {
+                        Token::Text
+                    }),
+                );
+            }
         }
         if let Some(workers) = &model.session_parallel_workers {
             push_detail(
@@ -2125,6 +2121,18 @@ pub(crate) fn render_connection_details(
                     Token::Warning
                 } else {
                     Token::Text
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_random_page_cost {
+            push_detail(
+                &mut lines,
+                "Random page cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "4" {
+                    Token::Text
+                } else {
+                    Token::Warning
                 }),
             );
         }

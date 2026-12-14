@@ -7010,3 +7010,62 @@ fn object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_pos
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn interactive_session_indexscan_join_and_cost_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        ignatius::connection::SessionPlannerGuc::EnableIndexscan,
+        ignatius::connection::SessionPlannerGuc::EnableHashjoin,
+        ignatius::connection::SessionPlannerGuc::EnableNestloop,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let cost_ssd = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            Some("1.1"),
+        ))
+        .expect("set random_page_cost 1.1");
+    assert_eq!(cost_ssd, "1.1");
+
+    let cost_reset = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            None,
+        ))
+        .expect("reset random_page_cost");
+    assert!(!cost_reset.is_empty());
+
+    for (kind, bad) in [
+        (
+            ignatius::connection::SessionPlannerGuc::EnableIndexscan,
+            "maybe",
+        ),
+        (ignatius::connection::SessionPlannerGuc::RandomPageCost, "0"),
+        (
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            "101",
+        ),
+        (
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            "nan",
+        ),
+    ] {
+        assert!(
+            fx.block_on(fx.session.set_planner_guc(kind, Some(bad)))
+                .is_err(),
+            "{kind:?} should refuse {bad}"
+        );
+    }
+}

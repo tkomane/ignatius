@@ -519,7 +519,11 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetWorkMem,
         Action::SetSessionJit,
         Action::SetEnableSeqscan,
+        Action::SetEnableIndexscan,
+        Action::SetEnableHashjoin,
+        Action::SetEnableNestloop,
         Action::SetParallelWorkers,
+        Action::SetRandomPageCost,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1119,7 +1123,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetWorkMem
         | Action::SetSessionJit
         | Action::SetEnableSeqscan
-        | Action::SetParallelWorkers => {
+        | Action::SetEnableIndexscan
+        | Action::SetEnableHashjoin
+        | Action::SetEnableNestloop
+        | Action::SetParallelWorkers
+        | Action::SetRandomPageCost => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -1689,7 +1697,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetWorkMem
         | Action::SetSessionJit
         | Action::SetEnableSeqscan
-        | Action::SetParallelWorkers => {
+        | Action::SetEnableIndexscan
+        | Action::SetEnableHashjoin
+        | Action::SetEnableNestloop
+        | Action::SetParallelWorkers
+        | Action::SetRandomPageCost => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -2003,7 +2015,11 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetWorkMem
         | Action::SetSessionJit
         | Action::SetEnableSeqscan
+        | Action::SetEnableIndexscan
+        | Action::SetEnableHashjoin
+        | Action::SetEnableNestloop
         | Action::SetParallelWorkers
+        | Action::SetRandomPageCost
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

@@ -4,6 +4,45 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live session index scan, join, and random page cost controls (`099`, M53) - 14 December 2026
+
+Implemented `099-live-session-indexscan-join-and-cost-controls` (`M53`) on
+`feat/m53-live-session-indexscan-join-and-cost-controls`:
+
+- Added `MIN_RANDOM_PAGE_COST = 0.1`, `MAX_RANDOM_PAGE_COST = 100.0`,
+  `parse_random_page_cost_input`, and `SessionPlannerGuc::{EnableIndexscan,
+  EnableHashjoin, EnableNestloop, RandomPageCost}` in `src/connection/target.rs`
+  (+ re-exports in `src/connection/mod.rs` and sidecar
+  `src/connection/target/tests.rs`).
+- Added live PostgreSQL integration test
+  `interactive_session_indexscan_join_and_cost_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying `pg_catalog.set_config`/`RESET`
+  and `SHOW` read-back under `user_sql_gate` plus out-of-range refusals.
+- Wired `Action::{SetEnableIndexscan, SetEnableHashjoin, SetEnableNestloop,
+  SetRandomPageCost}` (`set-enable-indexscan`, `set-enable-hashjoin`,
+  `set-enable-nestloop`, `set-random-page-cost`), `Model` fields, and
+  warning-highlighted `Index scan`, `Hash join`, `Nested loop`, and
+  `Random page cost` rows inside **Connection details** (`render_connection_details`
+  with preferred overlay height `40` in `src/ui/widgets/palette.rs`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, with discovery, layout, and
+  reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `session_indexscan_join_and_cost_prompts_emit_effects_and_reset_cleanly`
+  (1), and `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`
+  (1) passed; full `cargo --locked xtask verify` passed **3,095 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS
+  `interactive_session_indexscan_join_and_cost_controls_work_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
 ## Object Tree controls, duplicate values, active locks, and CREATE INDEX SQL (`098`, M52) - 14 December 2026
 
 Implemented `098-object-tree-controls-duplicates-locks-and-index-sql` (`M52`) on

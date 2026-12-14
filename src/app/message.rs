@@ -343,8 +343,16 @@ pub enum Action {
     SetSessionJit,
     /// Open a prompt to update or reset PostgreSQL session `enable_seqscan` (`on`/`off`) live.
     SetEnableSeqscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_indexscan` (`on`/`off`) live.
+    SetEnableIndexscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_hashjoin` (`on`/`off`) live.
+    SetEnableHashjoin,
+    /// Open a prompt to update or reset PostgreSQL session `enable_nestloop` (`on`/`off`) live.
+    SetEnableNestloop,
     /// Open a prompt to update or reset PostgreSQL session `max_parallel_workers_per_gather` live.
     SetParallelWorkers,
+    /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
+    SetRandomPageCost,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -642,7 +650,11 @@ impl Action {
             Self::SetWorkMem,
             Self::SetSessionJit,
             Self::SetEnableSeqscan,
+            Self::SetEnableIndexscan,
+            Self::SetEnableHashjoin,
+            Self::SetEnableNestloop,
             Self::SetParallelWorkers,
+            Self::SetRandomPageCost,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

@@ -22709,3 +22709,100 @@ fn object_collapse_clear_filter_duplicates_locks_and_create_index_work_offline()
             .is_some_and(|n| n.contains("not supported for view"))
     );
 }
+
+#[test]
+fn session_indexscan_join_and_cost_prompts_emit_effects_and_reset_cleanly() {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 7;
+
+    for (action, kind) in [
+        (
+            Action::SetEnableIndexscan,
+            SessionPlannerGuc::EnableIndexscan,
+        ),
+        (Action::SetEnableHashjoin, SessionPlannerGuc::EnableHashjoin),
+        (Action::SetEnableNestloop, SessionPlannerGuc::EnableNestloop),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        for ch in "off".chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 7,
+                kind,
+                value: Some("off".to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 7,
+                kind,
+                result: Box::new(Ok("off".to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_enable_indexscan.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_hashjoin.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_nestloop.as_deref(), Some("off"));
+
+    // SetRandomPageCost accepts 1.1, rejects invalid 0.05, and supports RESET via empty submit.
+    assert!(update(&mut model, Message::Action(Action::SetRandomPageCost)).is_empty());
+    for ch in "1.1".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 7,
+            kind: SessionPlannerGuc::RandomPageCost,
+            value: Some("1.1".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 7,
+            kind: SessionPlannerGuc::RandomPageCost,
+            result: Box::new(Ok("1.1".to_owned())),
+        },
+    );
+    assert_eq!(model.session_random_page_cost.as_deref(), Some("1.1"));
+
+    // Invalid random_page_cost refuses without emitting effect.
+    assert!(update(&mut model, Message::Action(Action::SetRandomPageCost)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed = "0.05".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Invalid random_page_cost"))
+    );
+
+    // Stale generation update is ignored; empty submit triggers RESET.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 99,
+            kind: SessionPlannerGuc::RandomPageCost,
+            result: Box::new(Ok("4".to_owned())),
+        },
+    );
+    assert_eq!(model.session_random_page_cost.as_deref(), Some("1.1"));
+
+    assert!(update(&mut model, Message::Action(Action::SetRandomPageCost)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 7,
+            kind: SessionPlannerGuc::RandomPageCost,
+            value: None,
+        }]
+    );
+}

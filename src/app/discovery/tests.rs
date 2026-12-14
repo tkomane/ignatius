@@ -784,7 +784,11 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetWorkMem,
         Action::SetSessionJit,
         Action::SetEnableSeqscan,
+        Action::SetEnableIndexscan,
+        Action::SetEnableHashjoin,
+        Action::SetEnableNestloop,
         Action::SetParallelWorkers,
+        Action::SetRandomPageCost,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

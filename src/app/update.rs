@@ -79,7 +79,11 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_work_mem = None;
     model.session_jit = None;
     model.session_enable_seqscan = None;
+    model.session_enable_indexscan = None;
+    model.session_enable_hashjoin = None;
+    model.session_enable_nestloop = None;
     model.session_parallel_workers = None;
+    model.session_random_page_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1887,8 +1891,20 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         crate::connection::SessionPlannerGuc::EnableSeqscan => {
                             model.session_enable_seqscan = Some(confirmed);
                         }
+                        crate::connection::SessionPlannerGuc::EnableIndexscan => {
+                            model.session_enable_indexscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableHashjoin => {
+                            model.session_enable_hashjoin = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableNestloop => {
+                            model.session_enable_nestloop = Some(confirmed);
+                        }
                         crate::connection::SessionPlannerGuc::ParallelWorkers => {
                             model.session_parallel_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::RandomPageCost => {
+                            model.session_random_page_cost = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -3377,8 +3393,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetEnableSeqscan => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableSeqscan)
         }
+        Action::SetEnableIndexscan => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableIndexscan)
+        }
+        Action::SetEnableHashjoin => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableHashjoin)
+        }
+        Action::SetEnableNestloop => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableNestloop)
+        }
         Action::SetParallelWorkers => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
+        }
+        Action::SetRandomPageCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RandomPageCost)
         }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
@@ -12729,7 +12757,11 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_work_mem = None;
     model.session_jit = None;
     model.session_enable_seqscan = None;
+    model.session_enable_indexscan = None;
+    model.session_enable_hashjoin = None;
+    model.session_enable_nestloop = None;
     model.session_parallel_workers = None;
+    model.session_random_page_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -13166,8 +13198,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Set or reset live PostgreSQL session enable_seqscan (on/off)",
         ),
         (
+            Action::SetEnableIndexscan,
+            "Toggle or reset PostgreSQL session enable_indexscan live",
+        ),
+        (
+            Action::SetEnableHashjoin,
+            "Toggle or reset PostgreSQL session enable_hashjoin live",
+        ),
+        (
+            Action::SetEnableNestloop,
+            "Toggle or reset PostgreSQL session enable_nestloop live",
+        ),
+        (
             Action::SetParallelWorkers,
             "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
+        ),
+        (
+            Action::SetRandomPageCost,
+            "Set or reset PostgreSQL session random_page_cost live",
         ),
         (
             Action::ToggleReadOnly,
@@ -14420,8 +14468,20 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::EnableSeqscan => {
             model.session_enable_seqscan.as_deref()
         }
+        crate::connection::SessionPlannerGuc::EnableIndexscan => {
+            model.session_enable_indexscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableHashjoin => {
+            model.session_enable_hashjoin.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableNestloop => {
+            model.session_enable_nestloop.as_deref()
+        }
         crate::connection::SessionPlannerGuc::ParallelWorkers => {
             model.session_parallel_workers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::RandomPageCost => {
+            model.session_random_page_cost.as_deref()
         }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
