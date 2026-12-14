@@ -4,6 +4,47 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement DISTINCT/RETURNING toggles, jsonb_agg wrap, and DO block wrap (`108`, M62) - 14 December 2026
+
+Implemented `108-statement-distinct-returning-json-agg-and-do-block` (`M62`) on
+`feat/m62-statement-distinct-returning-json-agg-and-do-block`:
+
+- Extended `StatementOpError` and `WrapKind` and implemented
+  `toggle_statement_distinct_at`, `toggle_statement_returning_at`,
+  `wrap_statement_in_json_agg_at`, and `wrap_statement_in_do_block_at` in
+  `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`), handling
+  `SELECT ALL` replacement, `DISTINCT ON` refusal, custom `RETURNING` refusal,
+  collision-safe dollar-quote tags (`$$`, `$do$`, `$do_1$`, ...), and trailing
+  `--` comments before inner `;`.
+- Wired `Action::{ToggleStatementDistinct, ToggleStatementReturning,
+  WrapStatementInJsonAgg, WrapStatementInDoBlock}`
+  (`toggle-statement-distinct`, `toggle-statement-returning`,
+  `wrap-statement-in-json-agg`, `wrap-statement-in-do-block`) and
+  `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with
+  discovery and reducer tests (`src/app/discovery/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `statement_distinct_returning_json_agg_and_do_block_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `SELECT
+  DISTINCT`, `INSERT ... RETURNING *`, `COALESCE(jsonb_agg(to_jsonb(sub)),
+  '[]'::jsonb)`, and `DO $$ BEGIN ... END $$`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (12), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `statement_distinct_returning_json_agg_and_do_block_work_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `statement_distinct_returning_json_agg_and_do_block_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,123 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Results NDJSON, multi-row INSERT, ARRAY literal, and row UPDATE SQL (`107`, M61) - 14 December 2026
 
 Implemented

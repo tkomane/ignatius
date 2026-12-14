@@ -277,10 +277,18 @@ pub enum Action {
     ToggleStatementLimit,
     /// Toggle `EXPLAIN (ANALYZE, BUFFERS)` on or strip `EXPLAIN` prefixes from the active statement.
     ToggleStatementExplain,
+    /// Toggle `DISTINCT` on the active `SELECT` statement.
+    ToggleStatementDistinct,
+    /// Toggle trailing `RETURNING *` on the active `INSERT`/`UPDATE`/`DELETE`/`MERGE` statement.
+    ToggleStatementReturning,
     /// Wrap the active query in `SELECT * FROM (...) AS sub`.
     WrapStatementInSubquery,
     /// Wrap the active query in `CREATE TEMP TABLE tmp_result AS ...`.
     WrapStatementInTempTable,
+    /// Wrap the active query in `COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)`.
+    WrapStatementInJsonAgg,
+    /// Wrap the active statement in a PL/pgSQL `DO` block.
+    WrapStatementInDoBlock,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -681,8 +689,12 @@ impl Action {
             Self::WrapStatementInCount,
             Self::ToggleStatementLimit,
             Self::ToggleStatementExplain,
+            Self::ToggleStatementDistinct,
+            Self::ToggleStatementReturning,
             Self::WrapStatementInSubquery,
             Self::WrapStatementInTempTable,
+            Self::WrapStatementInJsonAgg,
+            Self::WrapStatementInDoBlock,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

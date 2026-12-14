@@ -2228,8 +2228,12 @@ enum StatementTransformKind {
     WrapInCount,
     ToggleLimit,
     ToggleExplain,
+    ToggleDistinct,
+    ToggleReturning,
     WrapInSubquery,
     WrapInTempTable,
+    WrapInJsonAgg,
+    WrapInDoBlock,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2261,11 +2265,23 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleExplain => {
             crate::query::statement_ops::toggle_statement_explain_at(source, cursor)
         }
+        StatementTransformKind::ToggleDistinct => {
+            crate::query::statement_ops::toggle_statement_distinct_at(source, cursor)
+        }
+        StatementTransformKind::ToggleReturning => {
+            crate::query::statement_ops::toggle_statement_returning_at(source, cursor)
+        }
         StatementTransformKind::WrapInSubquery => {
             crate::query::statement_ops::wrap_statement_in_subquery_at(source, cursor)
         }
         StatementTransformKind::WrapInTempTable => {
             crate::query::statement_ops::wrap_statement_in_temp_table_at(source, cursor)
+        }
+        StatementTransformKind::WrapInJsonAgg => {
+            crate::query::statement_ops::wrap_statement_in_json_agg_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDoBlock => {
+            crate::query::statement_ops::wrap_statement_in_do_block_at(source, cursor)
         }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
@@ -2351,11 +2367,35 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Removed EXPLAIN prefix from active SQL statement (not executed).".to_owned()
             }
         }
+        StatementTransformKind::ToggleDistinct => {
+            if replacement
+                .split_whitespace()
+                .nth(1)
+                .is_some_and(|kw| kw.eq_ignore_ascii_case("DISTINCT"))
+            {
+                "Added DISTINCT to active SELECT statement (not executed).".to_owned()
+            } else {
+                "Removed DISTINCT from active SELECT statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleReturning => {
+            if replacement.trim_end().ends_with("RETURNING *") {
+                "Added RETURNING * to active DML statement (not executed).".to_owned()
+            } else {
+                "Removed trailing RETURNING * clause (not executed).".to_owned()
+            }
+        }
         StatementTransformKind::WrapInSubquery => {
             "Wrapped active SQL query in SELECT * FROM (...) AS sub (not executed).".to_owned()
         }
         StatementTransformKind::WrapInTempTable => {
             "Wrapped active SQL query in CREATE TEMP TABLE tmp_result (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInJsonAgg => {
+            "Wrapped active SQL query in jsonb_agg(to_jsonb(sub)) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInDoBlock => {
+            "Wrapped active SQL statement in PL/pgSQL DO block (not executed).".to_owned()
         }
         StatementTransformKind::WrapInTransaction => {
             "Wrapped active SQL statement in BEGIN ... ROLLBACK (not executed).".to_owned()
@@ -3346,11 +3386,23 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ToggleStatementExplain => {
             apply_statement_transform(model, StatementTransformKind::ToggleExplain)
         }
+        Action::ToggleStatementDistinct => {
+            apply_statement_transform(model, StatementTransformKind::ToggleDistinct)
+        }
+        Action::ToggleStatementReturning => {
+            apply_statement_transform(model, StatementTransformKind::ToggleReturning)
+        }
         Action::WrapStatementInSubquery => {
             apply_statement_transform(model, StatementTransformKind::WrapInSubquery)
         }
         Action::WrapStatementInTempTable => {
             apply_statement_transform(model, StatementTransformKind::WrapInTempTable)
+        }
+        Action::WrapStatementInJsonAgg => {
+            apply_statement_transform(model, StatementTransformKind::WrapInJsonAgg)
+        }
+        Action::WrapStatementInDoBlock => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDoBlock)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -14267,12 +14319,28 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle EXPLAIN (ANALYZE, BUFFERS) on the active SQL statement",
         ),
         (
+            Action::ToggleStatementDistinct,
+            "Toggle DISTINCT on the active SELECT statement",
+        ),
+        (
+            Action::ToggleStatementReturning,
+            "Toggle RETURNING * on the active DML statement",
+        ),
+        (
             Action::WrapStatementInSubquery,
             "Wrap the active query in SELECT * FROM (...) AS sub",
         ),
         (
             Action::WrapStatementInTempTable,
             "Wrap the active query in CREATE TEMP TABLE tmp_result AS",
+        ),
+        (
+            Action::WrapStatementInJsonAgg,
+            "Wrap the active query in jsonb_agg(to_jsonb(sub))",
+        ),
+        (
+            Action::WrapStatementInDoBlock,
+            "Wrap the active statement in a PL/pgSQL DO block",
         ),
         (
             Action::WrapStatementInTransaction,

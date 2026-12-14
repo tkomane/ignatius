@@ -7798,3 +7798,110 @@ fn results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_liv
         Cell::Text("updated note".into())
     );
 }
+
+#[test]
+fn statement_distinct_returning_json_agg_and_do_block_work_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        StatementEdit, toggle_statement_distinct_at, toggle_statement_returning_at,
+        wrap_statement_in_do_block_at, wrap_statement_in_json_agg_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let apply = |sql: &str, edit: StatementEdit| -> String {
+        let mut out = sql.to_owned();
+        out.replace_range(edit.range, &edit.replacement);
+        out
+    };
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m62_probe (id int, grp text); \
+         INSERT INTO m62_probe VALUES (1, 'a'), (2, 'a'), (3, 'b');",
+        100,
+        JobId(9950),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let base_select = "SELECT grp FROM m62_probe ORDER BY grp;";
+    let distinct_sql = apply(
+        base_select,
+        toggle_statement_distinct_at(base_select, 0).expect("add DISTINCT"),
+    );
+    let dist_res = fx.block_on(fx.session.execute(&distinct_sql, 100, JobId(9951)));
+    assert_eq!(dist_res.status, ExecutionStatus::Succeeded, "{dist_res:?}");
+    assert_eq!(
+        dist_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let plain_sql = apply(
+        &distinct_sql,
+        toggle_statement_distinct_at(&distinct_sql, 0).expect("remove DISTINCT"),
+    );
+    assert_eq!(plain_sql, base_select);
+    let plain_res = fx.block_on(fx.session.execute(&plain_sql, 100, JobId(9952)));
+    assert_eq!(
+        plain_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let base_insert = "INSERT INTO m62_probe VALUES (4, 'c');";
+    let ret_sql = apply(
+        base_insert,
+        toggle_statement_returning_at(base_insert, 0).expect("add RETURNING *"),
+    );
+    let ret_res = fx.block_on(fx.session.execute(&ret_sql, 100, JobId(9953)));
+    assert_eq!(ret_res.status, ExecutionStatus::Succeeded, "{ret_res:?}");
+    let ret_rows = &ret_res.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(ret_rows.len(), 1);
+    assert_eq!(ret_rows[0][0], Cell::Text("4".into()));
+    assert_eq!(ret_rows[0][1], Cell::Text("c".into()));
+    let stripped_insert = apply(
+        &ret_sql,
+        toggle_statement_returning_at(&ret_sql, 0).expect("remove RETURNING *"),
+    );
+    assert_eq!(stripped_insert, base_insert);
+
+    let agg_src = "SELECT id, grp FROM m62_probe WHERE id <= 2 ORDER BY id;";
+    let agg_sql = apply(
+        agg_src,
+        wrap_statement_in_json_agg_at(agg_src, 0).expect("wrap jsonb_agg"),
+    );
+    let agg_res = fx.block_on(fx.session.execute(&agg_sql, 100, JobId(9954)));
+    assert_eq!(agg_res.status, ExecutionStatus::Succeeded, "{agg_res:?}");
+    let Cell::Text(json_str) = &agg_res.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text jsonb cell");
+    };
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(json_str).expect("valid jsonb array");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0]["id"], 1);
+    assert_eq!(parsed[1]["grp"], "a");
+
+    let upd_src = "UPDATE m62_probe SET grp = 'z' WHERE id = 4;";
+    let do_sql = apply(
+        upd_src,
+        wrap_statement_in_do_block_at(upd_src, 0).expect("wrap DO block"),
+    );
+    let do_res = fx.block_on(fx.session.execute(&do_sql, 100, JobId(9955)));
+    assert_eq!(do_res.status, ExecutionStatus::Succeeded, "{do_res:?}");
+
+    let check_upd = fx.block_on(fx.session.execute(
+        "SELECT grp FROM m62_probe WHERE id = 4;",
+        10,
+        JobId(9956),
+    ));
+    assert_eq!(
+        check_upd.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("z".into())
+    );
+}

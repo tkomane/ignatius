@@ -176,6 +176,11 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("wrap-statement-in-count", Action::WrapStatementInCount),
     ("toggle-statement-limit", Action::ToggleStatementLimit),
     ("toggle-statement-explain", Action::ToggleStatementExplain),
+    ("toggle-statement-distinct", Action::ToggleStatementDistinct),
+    (
+        "toggle-statement-returning",
+        Action::ToggleStatementReturning,
+    ),
     (
         "wrap-statement-in-subquery",
         Action::WrapStatementInSubquery,
@@ -184,6 +189,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "wrap-statement-in-temp-table",
         Action::WrapStatementInTempTable,
     ),
+    ("wrap-statement-in-json-agg", Action::WrapStatementInJsonAgg),
+    ("wrap-statement-in-do-block", Action::WrapStatementInDoBlock),
     (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
@@ -1595,11 +1602,23 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementExplain) {
         return "Toggle EXPLAIN (ANALYZE, BUFFERS) on the active SQL statement";
     }
+    if matches!(action, Action::ToggleStatementDistinct) {
+        return "Toggle DISTINCT on the active SELECT statement";
+    }
+    if matches!(action, Action::ToggleStatementReturning) {
+        return "Toggle RETURNING * on the active DML statement";
+    }
     if matches!(action, Action::WrapStatementInSubquery) {
         return "Wrap the active query in SELECT * FROM (...) AS sub";
     }
     if matches!(action, Action::WrapStatementInTempTable) {
         return "Wrap the active query in CREATE TEMP TABLE tmp_result AS";
+    }
+    if matches!(action, Action::WrapStatementInJsonAgg) {
+        return "Wrap the active query in jsonb_agg(to_jsonb(sub))";
+    }
+    if matches!(action, Action::WrapStatementInDoBlock) {
+        return "Wrap the active statement in a PL/pgSQL DO block";
     }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
@@ -1892,8 +1911,12 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInCount => "Wrap count(*)",
         Action::ToggleStatementLimit => "Toggle LIMIT",
         Action::ToggleStatementExplain => "Toggle EXPLAIN",
+        Action::ToggleStatementDistinct => "Toggle DISTINCT",
+        Action::ToggleStatementReturning => "Toggle RETURNING",
         Action::WrapStatementInSubquery => "Wrap subquery",
         Action::WrapStatementInTempTable => "Wrap temp tbl",
+        Action::WrapStatementInJsonAgg => "Wrap JSONB agg",
+        Action::WrapStatementInDoBlock => "Wrap DO block",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

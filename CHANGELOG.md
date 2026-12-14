@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `DISTINCT` toggle, trailing `RETURNING *` toggle,
+  `jsonb_agg(to_jsonb(sub))` wrap, and collision-safe PL/pgSQL `DO` block wrap
+  (`toggle-statement-distinct`, `toggle-statement-returning`,
+  `wrap-statement-in-json-agg`, `wrap-statement-in-do-block`) in
+  `src/query/statement_ops.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  operating offline on only the active statement under the cursor as a single
+  undoable edit (`108`).
 - New: Results Grid bounded NDJSON copy, multi-row `INSERT INTO ... VALUES ...`
   copy, column `ARRAY[...]` literal drafting, and selected-row `UPDATE` SQL
   drafting (`copy-table-ndjson`, `copy-table-insert-sql`,

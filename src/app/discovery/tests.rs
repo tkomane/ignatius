@@ -865,8 +865,12 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInCount,
         Action::ToggleStatementLimit,
         Action::ToggleStatementExplain,
+        Action::ToggleStatementDistinct,
+        Action::ToggleStatementReturning,
         Action::WrapStatementInSubquery,
         Action::WrapStatementInTempTable,
+        Action::WrapStatementInJsonAgg,
+        Action::WrapStatementInDoBlock,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -893,11 +897,27 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     ));
     assert!(!action_is_available(
         &model,
+        &Action::ToggleStatementDistinct
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementReturning
+    ));
+    assert!(!action_is_available(
+        &model,
         &Action::WrapStatementInSubquery
     ));
     assert!(!action_is_available(
         &model,
         &Action::WrapStatementInTempTable
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInJsonAgg
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInDoBlock
     ));
     assert!(!action_is_available(
         &model,

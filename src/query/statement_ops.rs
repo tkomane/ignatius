@@ -72,6 +72,18 @@ pub enum StatementOpError {
     CannotMinifyWithLineComment,
     /// Statement contains a multi-line string literal, identifier, or block comment.
     CannotMinifyMultilineToken,
+    /// Only `SELECT` statements support toggling `DISTINCT`.
+    NotDistinctToggleable,
+    /// Query uses `DISTINCT ON (...)`, which cannot be removed by simple toggle.
+    ComplexDistinctClause,
+    /// Only `INSERT`, `UPDATE`, `DELETE`, or `MERGE` statements support toggling `RETURNING *`.
+    NotReturningToggleable,
+    /// Statement already uses a custom `RETURNING` projection.
+    ComplexReturningClause,
+    /// Query head cannot be wrapped in `jsonb_agg(to_jsonb(sub))`.
+    NotWrappableInJsonAgg,
+    /// Statement cannot be wrapped inside a PL/pgSQL `DO` block.
+    NotWrappableInDoBlock,
 }
 
 impl StatementOpError {
@@ -118,6 +130,25 @@ impl StatementOpError {
             Self::CannotMinifyMultilineToken => {
                 "Cannot minify a statement containing multi-line comments or string literals."
                     .to_owned()
+            }
+            Self::NotDistinctToggleable => {
+                "Toggle DISTINCT supports SELECT statements.".to_owned()
+            }
+            Self::ComplexDistinctClause => {
+                "Statement uses DISTINCT ON (...); edit it directly.".to_owned()
+            }
+            Self::NotReturningToggleable => {
+                "Toggle RETURNING * supports INSERT, UPDATE, DELETE, or MERGE statements."
+                    .to_owned()
+            }
+            Self::ComplexReturningClause => {
+                "Statement already has a custom RETURNING clause; edit it directly.".to_owned()
+            }
+            Self::NotWrappableInJsonAgg => {
+                "Wrap in jsonb_agg supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+            }
+            Self::NotWrappableInDoBlock => {
+                "Active statement cannot be wrapped in a PL/pgSQL DO block.".to_owned()
             }
         }
     }
@@ -345,6 +376,7 @@ enum WrapKind {
     Count,
     Subquery,
     TempTable,
+    JsonAgg,
 }
 
 fn ensure_post_edit_within_limit(
@@ -386,6 +418,7 @@ fn wrap_query_statement_at(
             WrapKind::Count => StatementOpError::NotWrappableInCount,
             WrapKind::Subquery => StatementOpError::NotWrappableInSubquery,
             WrapKind::TempTable => StatementOpError::NotWrappableInTempTable,
+            WrapKind::JsonAgg => StatementOpError::NotWrappableInJsonAgg,
         });
     };
     let is_select_or_values =
@@ -404,6 +437,9 @@ fn wrap_query_statement_at(
         }
         WrapKind::TempTable if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInTempTable);
+        }
+        WrapKind::JsonAgg if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInJsonAgg);
         }
         _ => {}
     }
@@ -442,6 +478,12 @@ fn wrap_query_statement_at(
         WrapKind::TempTable => (
             format!("{leading_comments}CREATE TEMP TABLE tmp_result AS{eol}{trimmed_body}"),
             leading_comments.len() + "CREATE TEMP TABLE ".len(),
+        ),
+        WrapKind::JsonAgg => (
+            format!(
+                "{leading_comments}SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -485,6 +527,15 @@ pub fn wrap_statement_in_temp_table_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::TempTable)
+}
+
+/// Wraps a `SELECT`, `VALUES`, `WITH`, or `TABLE` statement under `cursor` in
+/// `SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json FROM (...) AS sub`.
+pub fn wrap_statement_in_json_agg_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::JsonAgg)
 }
 
 fn transform_statement_keywords_at(
@@ -1461,6 +1512,229 @@ pub fn delete_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, St
         replacement: String::new(),
         cursor: start,
         changed: true,
+    })
+}
+
+/// Toggles `DISTINCT` right after the top-level `SELECT` keyword on the active statement.
+pub fn toggle_statement_distinct_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let top_tokens = scan_top_level_tokens(slice);
+    let select_tok = top_tokens
+        .first()
+        .filter(|tok| tok.text.eq_ignore_ascii_case("SELECT"))
+        .ok_or(StatementOpError::NotDistinctToggleable)?;
+
+    let replacement = match top_tokens.get(1) {
+        Some(tok) if tok.text.eq_ignore_ascii_case("DISTINCT") => {
+            if top_tokens
+                .get(2)
+                .is_some_and(|next| next.text.eq_ignore_ascii_case("ON"))
+            {
+                return Err(StatementOpError::ComplexDistinctClause);
+            }
+            let bytes = slice.as_bytes();
+            let mut cut_start = tok.start;
+            let mut cut_end = tok.end;
+            let mut after = cut_end;
+            while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+                after += 1;
+            }
+            if after < bytes.len() && !matches!(bytes[after], b'\r' | b'\n') {
+                cut_end = after;
+            } else {
+                while cut_start > 0 && matches!(bytes[cut_start - 1], b' ' | b'\t') {
+                    cut_start -= 1;
+                }
+            }
+            format!("{}{}", &slice[..cut_start], &slice[cut_end..])
+        }
+        Some(tok) if tok.text.eq_ignore_ascii_case("ALL") => {
+            format!("{}DISTINCT{}", &slice[..tok.start], &slice[tok.end..])
+        }
+        _ => format!(
+            "{} DISTINCT{}",
+            &slice[..select_tok.end],
+            &slice[select_tok.end..]
+        ),
+    };
+
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + rel_cursor,
+        changed,
+    })
+}
+
+/// Toggles a trailing `RETURNING *` clause on an active `INSERT`, `UPDATE`, `DELETE`, or `MERGE` statement.
+pub fn toggle_statement_returning_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let top_tokens = scan_top_level_tokens(slice);
+    let head = top_tokens
+        .first()
+        .map(|tok| tok.text)
+        .ok_or(StatementOpError::NotReturningToggleable)?;
+    if !["INSERT", "UPDATE", "DELETE", "MERGE"]
+        .iter()
+        .any(|kw| head.eq_ignore_ascii_case(kw))
+    {
+        return Err(StatementOpError::NotReturningToggleable);
+    }
+
+    let returning_indices: Vec<usize> = top_tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, tok)| tok.text.eq_ignore_ascii_case("RETURNING"))
+        .map(|(idx, _)| idx)
+        .collect();
+    if returning_indices.len() > 1 {
+        return Err(StatementOpError::ComplexReturningClause);
+    }
+
+    let replacement = if let Some(&ret_idx) = returning_indices.first() {
+        let star_tok = top_tokens
+            .get(ret_idx + 1)
+            .ok_or(StatementOpError::ComplexReturningClause)?;
+        if top_tokens.len() != ret_idx + 2 || star_tok.text != "*" {
+            return Err(StatementOpError::ComplexReturningClause);
+        }
+        let bytes = slice.as_bytes();
+        let mut cut_start = top_tokens[ret_idx].start;
+        while cut_start > 0 && matches!(bytes[cut_start - 1], b' ' | b'\t') {
+            cut_start -= 1;
+        }
+        if cut_start > 0 && bytes[cut_start - 1] == b'\n' {
+            cut_start -= 1;
+            if cut_start > 0 && bytes[cut_start - 1] == b'\r' {
+                cut_start -= 1;
+            }
+        }
+        format!("{}{}", &slice[..cut_start], &slice[star_tok.end..])
+    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+        format!("{slice}{eol}RETURNING *")
+    } else {
+        format!("{slice} RETURNING *")
+    };
+
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + rel_cursor,
+        changed,
+    })
+}
+
+/// Wraps the active statement under `cursor` in a collision-safe PL/pgSQL `DO` block.
+pub fn wrap_statement_in_do_block_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let (leading_comments, body) = split_leading_line_comments(slice);
+    let keyword = first_sql_keyword(body).ok_or(StatementOpError::NotWrappableInDoBlock)?;
+    if [
+        "DO",
+        "BEGIN",
+        "START",
+        "COMMIT",
+        "END",
+        "ROLLBACK",
+        "ABORT",
+        "SAVEPOINT",
+        "RELEASE",
+        "VACUUM",
+        "CLUSTER",
+        "REINDEX",
+    ]
+    .iter()
+    .any(|blocked| keyword.eq_ignore_ascii_case(blocked))
+    {
+        return Err(StatementOpError::NotWrappableInDoBlock);
+    }
+
+    let trimmed_body = body.trim();
+    if trimmed_body.is_empty() {
+        return Err(StatementOpError::NotWrappableInDoBlock);
+    }
+
+    let tag = if !trimmed_body.contains("$$") {
+        "$$".to_owned()
+    } else if !trimmed_body.contains("$do$") {
+        "$do$".to_owned()
+    } else {
+        let mut n = 1usize;
+        loop {
+            let candidate = format!("$do_{n}$");
+            if !trimmed_body.contains(&candidate) {
+                break candidate;
+            }
+            n += 1;
+        }
+    };
+
+    let mut indented_body = trimmed_body
+        .lines()
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            if line.trim().is_empty() {
+                String::new()
+            } else {
+                format!("  {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(eol);
+    if ends_with_line_comment(trimmed_body) {
+        indented_body.push_str(eol);
+        indented_body.push_str("  ;");
+    } else {
+        indented_body.push(';');
+    }
+
+    let replacement =
+        format!("{leading_comments}DO {tag}{eol}BEGIN{eol}{indented_body}{eol}END{eol}{tag}");
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + leading_comments.len() + format!("DO {tag}{eol}BEGIN{eol}  ").len(),
+        changed,
     })
 }
 
