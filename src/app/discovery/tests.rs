@@ -950,6 +950,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInRowNumber,
         Action::WrapStatementInPrepare,
         Action::ToggleStatementOnConflictDoNothing,
+        Action::WrapStatementInNotExists,
+        Action::WrapStatementInJsonPretty,
+        Action::WrapStatementInExplainJson,
+        Action::ToggleStatementFetchFirst,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1026,6 +1030,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::ToggleStatementOnConflictDoNothing
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInNotExists
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInJsonPretty
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainJson
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementFetchFirst
     ));
     assert!(!action_is_available(
         &model,

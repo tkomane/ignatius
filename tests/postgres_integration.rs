@@ -9107,3 +9107,127 @@ fn results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_a
         "- id: \"1\"\n  label: alpha\n  flag: \"true\"\n- id: \"2\"\n  label: \"O'Reilly\"\n  flag: \"a: b\"\n- id: \"3\"\n  label: alpha\n  flag: plain_ok\n- id: \"4\"\n  label: null\n  flag: done"
     );
 }
+
+#[test]
+fn statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_live_postgresql() {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_fetch_first_at, wrap_statement_in_explain_json_at,
+        wrap_statement_in_json_pretty_at, wrap_statement_in_not_exists_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live NOT EXISTS wrapper returns true when empty and false when rows exist.
+    let empty_sql = wrap_statement_in_not_exists_at("SELECT 1 WHERE false", 0)
+        .expect("not exists empty")
+        .replacement;
+    let empty_res = fx.block_on(fx.session.execute(&empty_sql, 100, JobId(10024)));
+    assert_eq!(
+        empty_res.status,
+        ExecutionStatus::Succeeded,
+        "{empty_res:?}"
+    );
+    assert_eq!(
+        empty_res.statements[0].result_set.as_ref().unwrap().rows,
+        vec![vec![Cell::Text("t".to_owned())]]
+    );
+
+    let non_empty_sql = wrap_statement_in_not_exists_at("SELECT 1", 0)
+        .expect("not exists non-empty")
+        .replacement;
+    let non_empty_res = fx.block_on(fx.session.execute(&non_empty_sql, 100, JobId(10025)));
+    assert_eq!(
+        non_empty_res.status,
+        ExecutionStatus::Succeeded,
+        "{non_empty_res:?}"
+    );
+    assert_eq!(
+        non_empty_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![vec![Cell::Text("f".to_owned())]]
+    );
+
+    // 2. Live jsonb_pretty wrapper returns formatted JSON array text.
+    let pretty_sql = wrap_statement_in_json_pretty_at(
+        "SELECT n, 'row_' || n AS label FROM generate_series(1, 2) AS n",
+        0,
+    )
+    .expect("json pretty")
+    .replacement;
+    let pretty_res = fx.block_on(fx.session.execute(&pretty_sql, 100, JobId(10026)));
+    assert_eq!(
+        pretty_res.status,
+        ExecutionStatus::Succeeded,
+        "{pretty_res:?}"
+    );
+    let Cell::Text(pretty_json) = &pretty_res.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text cell from jsonb_pretty");
+    };
+    assert!(pretty_json.contains('\n'), "{pretty_json}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(pretty_json).expect("valid pretty JSON array");
+    assert_eq!(parsed.as_array().map(Vec::len), Some(2));
+
+    // 3. Live EXPLAIN (FORMAT JSON) parses cleanly through PlanDocument.
+    let explain_sql = wrap_statement_in_explain_json_at("SELECT 1 AS ok", 0)
+        .expect("explain json")
+        .replacement;
+    let explain_res = fx.block_on(fx.session.execute(&explain_sql, 100, JobId(10027)));
+    assert_eq!(
+        explain_res.status,
+        ExecutionStatus::Succeeded,
+        "{explain_res:?}"
+    );
+    let Cell::Text(plan_json) = &explain_res.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    assert!(PlanDocument::parse(plan_json, false).is_ok());
+
+    // 4. Live FETCH FIRST 100 ROWS ONLY bounds 150 rows to 100 and restores 150 when toggled off.
+    let base_fetch_sql = "SELECT generate_series(1, 150) AS n";
+    let fetch_edit = toggle_statement_fetch_first_at(base_fetch_sql, 0).expect("add fetch");
+    let mut bounded_sql = base_fetch_sql.to_owned();
+    bounded_sql.replace_range(fetch_edit.range, &fetch_edit.replacement);
+    let bounded_res = fx.block_on(fx.session.execute(&bounded_sql, 500, JobId(10028)));
+    assert_eq!(
+        bounded_res.status,
+        ExecutionStatus::Succeeded,
+        "{bounded_res:?}"
+    );
+    assert_eq!(
+        bounded_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        100
+    );
+
+    let unfetch_edit = toggle_statement_fetch_first_at(&bounded_sql, 0).expect("remove fetch");
+    let mut unbounded_sql = bounded_sql.clone();
+    unbounded_sql.replace_range(unfetch_edit.range, &unfetch_edit.replacement);
+    assert_eq!(unbounded_sql, base_fetch_sql);
+    let unbounded_res = fx.block_on(fx.session.execute(&unbounded_sql, 500, JobId(10029)));
+    assert_eq!(
+        unbounded_res.status,
+        ExecutionStatus::Succeeded,
+        "{unbounded_res:?}"
+    );
+    assert_eq!(
+        unbounded_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        150
+    );
+}

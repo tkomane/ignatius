@@ -488,7 +488,17 @@ literal search/replace with zero disk I/O and zero database calls:
   statements in `PREPARE ignatius_stmt AS ...`),
   `toggle-statement-on-conflict-do-nothing` (toggling untargeted
   `ON CONFLICT DO NOTHING` on `INSERT` statements before any `RETURNING` clause
-  while refusing targeted or `DO UPDATE` conflict clauses), `toggle-statement-limit` (appending or
+  while refusing targeted or `DO UPDATE` conflict clauses),
+  `wrap-statement-in-not-exists` (wrapping queries in
+  `SELECT NOT EXISTS (...) AS is_empty`), `wrap-statement-in-json-pretty`
+  (wrapping queries in
+  `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`),
+  `wrap-statement-in-explain-json` (wrapping explainable non-`EXPLAIN`
+  statements in `EXPLAIN (FORMAT JSON)`), `toggle-statement-fetch-first`
+  (toggling trailing `FETCH FIRST 100 ROWS ONLY` on queries and stripping
+  simple `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses while refusing
+  `LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, or `WITH TIES`),
+  `toggle-statement-limit` (appending or
   removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
   `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
   `EXPLAIN (ANALYZE, BUFFERS)` or stripping modern `EXPLAIN (...)` and legacy

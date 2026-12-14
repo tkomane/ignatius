@@ -748,3 +748,109 @@ fn toggle_on_conflict_do_nothing_adds_strips_handles_returning_and_refuses_inval
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn not_exists_json_pretty_explain_json_and_fetch_first_wrap_toggle_and_refuse_safely() {
+    let multi = "SELECT 1;\n-- active query\nSELECT id, name\nFROM items\nORDER BY id;";
+    let cursor = multi.find("FROM items").unwrap();
+
+    // 1. wrap_statement_in_not_exists_at preserves sibling and leading comments.
+    let not_exists = wrap_statement_in_not_exists_at(multi, cursor).expect("not exists wrap");
+    let mut buf1 = multi.to_owned();
+    buf1.replace_range(not_exists.range, &not_exists.replacement);
+    assert_eq!(
+        buf1,
+        "SELECT 1;\n-- active query\nSELECT NOT EXISTS (\n  SELECT id, name\n  FROM items\n  ORDER BY id\n) AS is_empty;"
+    );
+
+    // 2. wrap_statement_in_json_pretty_at wraps indented body.
+    let json_pretty = wrap_statement_in_json_pretty_at(multi, cursor).expect("json pretty wrap");
+    let mut buf2 = multi.to_owned();
+    buf2.replace_range(json_pretty.range, &json_pretty.replacement);
+    assert_eq!(
+        buf2,
+        "SELECT 1;\n-- active query\nSELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json\nFROM (\n  SELECT id, name\n  FROM items\n  ORDER BY id\n) AS sub;"
+    );
+
+    // 3. wrap_statement_in_explain_json_at wraps query/DML and refuses existing EXPLAIN or DDL.
+    let dml = "UPDATE items SET name = 'ok';";
+    let explain_json = wrap_statement_in_explain_json_at(dml, 0).expect("explain json dml");
+    let mut buf3 = dml.to_owned();
+    buf3.replace_range(explain_json.range, &explain_json.replacement);
+    assert_eq!(buf3, "EXPLAIN (FORMAT JSON)\nUPDATE items SET name = 'ok';");
+    assert_eq!(
+        wrap_statement_in_explain_json_at("EXPLAIN SELECT 1;", 0),
+        Err(StatementOpError::NotWrappableInExplainJson)
+    );
+    assert_eq!(
+        wrap_statement_in_explain_json_at("CREATE TABLE foo (id int);", 0),
+        Err(StatementOpError::NotWrappableInExplainJson)
+    );
+
+    // Refusals on DML for NOT EXISTS / jsonb_pretty.
+    assert_eq!(
+        wrap_statement_in_not_exists_at(dml, 0),
+        Err(StatementOpError::NotWrappableInNotExists)
+    );
+    assert_eq!(
+        wrap_statement_in_json_pretty_at(dml, 0),
+        Err(StatementOpError::NotWrappableInJsonPretty)
+    );
+
+    // 4. toggle_statement_fetch_first_at adds and removes simple trailing FETCH clauses.
+    let single = "SELECT id FROM items ORDER BY id;";
+    let added = toggle_statement_fetch_first_at(single, 0).expect("add fetch first");
+    let mut fbuf = single.to_owned();
+    fbuf.replace_range(added.range, &added.replacement);
+    assert_eq!(
+        fbuf,
+        "SELECT id FROM items ORDER BY id FETCH FIRST 100 ROWS ONLY;"
+    );
+    let removed = toggle_statement_fetch_first_at(&fbuf, 0).expect("remove fetch first");
+    fbuf.replace_range(removed.range, &removed.replacement);
+    assert_eq!(fbuf, single);
+
+    let crlf_multi = "SELECT id\r\nFROM items\r\nORDER BY id;";
+    let added_crlf = toggle_statement_fetch_first_at(crlf_multi, 0).expect("add crlf fetch");
+    let mut crlf_buf = crlf_multi.to_owned();
+    crlf_buf.replace_range(added_crlf.range, &added_crlf.replacement);
+    assert_eq!(
+        crlf_buf,
+        "SELECT id\r\nFROM items\r\nORDER BY id\r\nFETCH FIRST 100 ROWS ONLY;"
+    );
+    let rem_crlf = toggle_statement_fetch_first_at(&crlf_buf, 0).expect("rem crlf fetch");
+    crlf_buf.replace_range(rem_crlf.range, &rem_crlf.replacement);
+    assert_eq!(crlf_buf, crlf_multi);
+
+    // Variants without count or using NEXT / ROW.
+    for variant in [
+        "SELECT id FROM items FETCH NEXT 25 ROWS ONLY;",
+        "SELECT id FROM items FETCH FIRST ROW ONLY;",
+        "SELECT id FROM items FETCH NEXT ROW ONLY;",
+    ] {
+        let rem = toggle_statement_fetch_first_at(variant, 0).expect("strip fetch variant");
+        let mut out = variant.to_owned();
+        out.replace_range(rem.range, &rem.replacement);
+        assert_eq!(out, "SELECT id FROM items;");
+    }
+
+    for non_query in ["INSERT INTO t VALUES (1);", "CREATE TABLE t (id int);"] {
+        assert_eq!(
+            toggle_statement_fetch_first_at(non_query, 0),
+            Err(StatementOpError::NotFetchFirstToggleable)
+        );
+    }
+
+    for complex in [
+        "SELECT id FROM items LIMIT 10;",
+        "SELECT id FROM items OFFSET 5;",
+        "SELECT id FROM items FOR UPDATE;",
+        "SELECT id FROM items FETCH FIRST 10 ROWS WITH TIES;",
+        "SELECT id FROM items FETCH FIRST 10 ROWS ONLY OFFSET 5;",
+    ] {
+        assert_eq!(
+            toggle_statement_fetch_first_at(complex, 0),
+            Err(StatementOpError::ComplexFetchClause)
+        );
+    }
+}

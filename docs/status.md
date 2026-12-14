@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement NOT EXISTS, jsonb_pretty, EXPLAIN JSON & FETCH FIRST Ops (`123`, M77) - 14 December 2026
+
+Implemented `123-statement-not-exists-json-pretty-explain-json-and-fetch-first-ops`
+(`M77`) on
+`feat/m77-statement-not-exists-json-pretty-explain-json-and-fetch-first-ops`:
+
+- Extended `StatementOpError` and `WrapKind` and implemented
+  `wrap_statement_in_not_exists_at`, `wrap_statement_in_json_pretty_at`,
+  `wrap_statement_in_explain_json_at`, and `toggle_statement_fetch_first_at`
+  in `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`),
+  isolating only the statement under the cursor, preserving neighboring
+  statements, leading comments, and CRLF/LF endings, toggling simple trailing
+  `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses safely, and enforcing
+  `MAX_STATEMENT_OP_BYTES`.
+- Wired `Action::{WrapStatementInNotExists, WrapStatementInJsonPretty,
+  WrapStatementInExplainJson, ToggleStatementFetchFirst}`
+  (`wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`,
+  `wrap-statement-in-explain-json`, `toggle-statement-fetch-first`) and
+  `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`) as single undoable
+  offline editor transforms with zero SQL execution.
+- Added live PostgreSQL integration test
+  `statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution against
+  disposable PostgreSQL 18.7 (`SELECT NOT EXISTS`, `jsonb_pretty`,
+  `EXPLAIN (FORMAT JSON)` parsed via `PlanDocument`, and `FETCH FIRST 100 ROWS
+  ONLY` 100-row bounding and 150-row removal restore).
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::statement_ops::tests` (17),
+  `app::discovery::tests` (39), `ui::keymap::tests` (40),
+  `statement_not_exists_json_pretty_explain_json_and_fetch_first_work_offline`
+  (1), live PostgreSQL 18.7
+  `statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,171 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Results Column <> ALL, Negated WHERE, Table YAML & Column JSON Array (`122`, M76) - 14 December 2026
 
 Implemented `122-results-column-not-any-cell-not-equal-table-yaml-and-column-json-array`

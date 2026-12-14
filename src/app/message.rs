@@ -329,6 +329,14 @@ pub enum Action {
     WrapStatementInPrepare,
     /// Toggle `ON CONFLICT DO NOTHING` on the active `INSERT` statement.
     ToggleStatementOnConflictDoNothing,
+    /// Wrap the active query in `SELECT NOT EXISTS (...) AS is_empty`.
+    WrapStatementInNotExists,
+    /// Wrap the active query in `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb))`.
+    WrapStatementInJsonPretty,
+    /// Wrap the active SQL statement in `EXPLAIN (FORMAT JSON)`.
+    WrapStatementInExplainJson,
+    /// Toggle `FETCH FIRST 100 ROWS ONLY` on the active SQL query.
+    ToggleStatementFetchFirst,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -827,6 +835,10 @@ impl Action {
             Self::WrapStatementInRowNumber,
             Self::WrapStatementInPrepare,
             Self::ToggleStatementOnConflictDoNothing,
+            Self::WrapStatementInNotExists,
+            Self::WrapStatementInJsonPretty,
+            Self::WrapStatementInExplainJson,
+            Self::ToggleStatementFetchFirst,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

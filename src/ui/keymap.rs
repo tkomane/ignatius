@@ -218,6 +218,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementOnConflictDoNothing,
     ),
     (
+        "wrap-statement-in-not-exists",
+        Action::WrapStatementInNotExists,
+    ),
+    (
+        "wrap-statement-in-json-pretty",
+        Action::WrapStatementInJsonPretty,
+    ),
+    (
+        "wrap-statement-in-explain-json",
+        Action::WrapStatementInExplainJson,
+    ),
+    (
+        "toggle-statement-fetch-first",
+        Action::ToggleStatementFetchFirst,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -1843,6 +1859,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementOnConflictDoNothing) {
         return "Toggle ON CONFLICT DO NOTHING on the active INSERT";
     }
+    if matches!(action, Action::WrapStatementInNotExists) {
+        return "Wrap active SQL query in SELECT NOT EXISTS (...) AS is_empty";
+    }
+    if matches!(action, Action::WrapStatementInJsonPretty) {
+        return "Wrap active SQL query in jsonb_pretty(jsonb_agg(...))";
+    }
+    if matches!(action, Action::WrapStatementInExplainJson) {
+        return "Wrap active SQL statement in EXPLAIN (FORMAT JSON)";
+    }
+    if matches!(action, Action::ToggleStatementFetchFirst) {
+        return "Toggle FETCH FIRST 100 ROWS ONLY on active SQL query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2196,6 +2224,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInRowNumber => "Wrap row_number",
         Action::WrapStatementInPrepare => "Wrap PREPARE",
         Action::ToggleStatementOnConflictDoNothing => "Toggle conflict",
+        Action::WrapStatementInNotExists => "Wrap NOT EXISTS",
+        Action::WrapStatementInJsonPretty => "Wrap pretty JSON",
+        Action::WrapStatementInExplainJson => "Wrap EXPLAIN JSON",
+        Action::ToggleStatementFetchFirst => "Toggle FETCH",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",
