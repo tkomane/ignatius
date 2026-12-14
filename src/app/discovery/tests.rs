@@ -1404,6 +1404,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableIndexes,
         Action::ObjectTableVacuumStatus,
         Action::ObjectTableColumns,
+        Action::ObjectTableRules,
+        Action::ObjectTableSequences,
+        Action::ObjectTableDependencies,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1471,6 +1474,17 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &Action::ObjectColumnLengthStats
     ));
     assert_eq!(palette_group(&Action::ObjectColumnLengthStats), "Objects");
+    assert!(action_is_available(&model, &Action::ObjectTableRules));
+    assert!(action_is_available(&model, &Action::ObjectTableSequences));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableDependencies
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnPercentiles
+    ));
+    assert_eq!(palette_group(&Action::ObjectColumnPercentiles), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1495,6 +1509,11 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectTableTriggers));
     assert!(action_is_available(&model, &Action::ObjectTableGrants));
     assert!(action_is_available(&model, &Action::ObjectTableColumns));
+    assert!(action_is_available(&model, &Action::ObjectTableRules));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableDependencies
+    ));
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
@@ -1510,6 +1529,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableToast,
         Action::ObjectTableIndexes,
         Action::ObjectTableVacuumStatus,
+        Action::ObjectTableSequences,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1532,6 +1552,11 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert!(action_is_available(&model, &Action::ObjectTableToast));
     assert!(action_is_available(&model, &Action::ObjectTableIndexes));
     assert!(action_is_available(&model, &Action::ObjectTableColumns));
+    assert!(action_is_available(&model, &Action::ObjectTableRules));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableDependencies
+    ));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
@@ -1539,6 +1564,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTablePartitions,
         Action::ObjectTableForeignKeys,
         Action::ObjectTableVacuumStatus,
+        Action::ObjectTableSequences,
         Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1570,6 +1596,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableVacuumStatus,
         Action::ObjectTableColumns,
         Action::ObjectColumnLengthStats,
+        Action::ObjectTableRules,
+        Action::ObjectTableSequences,
+        Action::ObjectTableDependencies,
+        Action::ObjectColumnPercentiles,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

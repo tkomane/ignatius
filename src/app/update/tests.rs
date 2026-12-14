@@ -23875,6 +23875,137 @@ fn object_indexes_vacuum_columns_and_length_stats_draft_sql_offline() {
 }
 
 #[test]
+fn object_rules_sequences_dependencies_and_percentiles_draft_sql_offline() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "Analytics".to_owned(),
+        name: "o'connor".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "unit score".to_owned(),
+        data_type: "integer".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (Action::ObjectTableRules, "FROM pg_catalog.pg_rewrite r"),
+        (
+            Action::ObjectTableSequences,
+            "JOIN pg_catalog.pg_sequence s",
+        ),
+        (
+            Action::ObjectTableDependencies,
+            "LEFT JOIN pg_catalog.pg_rewrite rw",
+        ),
+        (
+            Action::ObjectColumnPercentiles,
+            "percentile_disc(0.05) WITHIN GROUP (ORDER BY \"unit score\") AS p05",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // View supports rules/dependencies/percentiles, while sequences refuses cleanly.
+    let mut view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    view.expanded = true;
+    view.loaded = true;
+    view.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "latency".to_owned(),
+        data_type: "integer".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![view];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (Action::ObjectTableRules, "FROM pg_catalog.pg_rewrite r"),
+        (
+            Action::ObjectTableDependencies,
+            "LEFT JOIN pg_catalog.pg_rewrite rw",
+        ),
+        (
+            Action::ObjectColumnPercentiles,
+            "percentile_disc(0.99) WITHIN GROUP (ORDER BY \"latency\") AS p99",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(model.editor.text().contains(snippet));
+    }
+
+    model.tree.selected = 0;
+    model.editor.set_text("-- intact");
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectTableSequences)).is_empty());
+    assert_eq!(model.editor.text(), "-- intact");
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("not supported for view")),
+        "{:?}",
+        model.buffer_notice
+    );
+
+    // Function refuses queryable builders cleanly without touching the editor.
+    let func = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Function,
+        schema: "public".to_owned(),
+        name: "calc".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    model.tree.roots = vec![func];
+    model.tree.selected = 0;
+    for action in [
+        Action::ObjectTableRules,
+        Action::ObjectTableSequences,
+        Action::ObjectTableDependencies,
+        Action::ObjectColumnPercentiles,
+    ] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "-- intact");
+    }
+}
+
+#[test]
 fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
     use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
     use crate::query::value::Cell;

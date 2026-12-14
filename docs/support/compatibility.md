@@ -1155,7 +1155,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-column-stats`, `object-table-foreign-keys`, `object-table-options`,
   `object-table-toast`, `object-column-minmax`, `object-table-indexes`,
   `object-table-vacuum-status`, `object-table-columns`,
-  `object-column-length-stats`, `object-vacuum-template`,
+  `object-column-length-stats`, `object-table-rules`,
+  `object-table-sequences`, `object-table-dependencies`,
+  `object-column-percentiles`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
@@ -1163,9 +1165,10 @@ ASCII separators when colour or Unicode styling is unavailable.
   and `1 MiB` `MAX_OBJECT_SQL_BYTES`, rejecting empty identifiers and embedded
   NUL bytes). `object-select-latest`, `object-column-distribution`,
   `object-column-distinct`, `object-column-null-check`,
-  `object-column-duplicates`, `object-column-minmax`, and
-  `object-column-length-stats` operate on a selected column row (using its
-  parent object), `object-table-size`, `object-table-stats`,
+  `object-column-duplicates`, `object-column-minmax`,
+  `object-column-length-stats`, and `object-column-percentiles` operate on a
+  selected column row (using its parent object), `object-table-size`,
+  `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
   `object-table-io-stats`, `object-table-options`, `object-table-toast`,
   `object-table-indexes`, `object-column-stats` (column row),
@@ -1173,12 +1176,14 @@ ASCII separators when colour or Unicode styling is unavailable.
   PostgreSQL index name cap, omitting `CONCURRENTLY` on partitioned parent
   tables) operate on tables, partitioned tables, and materialized views (or
   their column rows), `object-table-constraints`, `object-table-policies`,
-  `object-table-partitions`, `object-table-foreign-keys`, and
-  `object-table-vacuum-status` operate on tables and partitioned tables, and
-  `object-table-triggers`, `object-table-grants`, and `object-table-columns`
-  operate on tables, partitioned tables, foreign tables, and views (plus
-  materialized views for `object-table-grants` and `object-table-columns`) with
-  single-quote string/regclass escaping. `object-collapse-all` and
+  `object-table-partitions`, `object-table-foreign-keys`,
+  `object-table-vacuum-status`, and `object-table-sequences` operate on tables
+  and partitioned tables, and `object-table-triggers`, `object-table-grants`,
+  `object-table-columns`, `object-table-rules`, and
+  `object-table-dependencies` operate on tables, partitioned tables, foreign
+  tables, and views (plus materialized views for `object-table-grants`,
+  `object-table-columns`, `object-table-rules`, and
+  `object-table-dependencies`) with single-quote string/regclass escaping. `object-collapse-all` and
   `clear-object-filter` manage Objects tree expansion and filtering offline
   without contacting PostgreSQL. `object-update-template`
   and `object-delete-template` always emit primary-key `WHERE` predicates or

@@ -3511,6 +3511,16 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectColumnLengthStats => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnLengthStats)
         }
+        Action::ObjectTableRules => insert_object_quick_sql(model, ObjectQuickSqlKind::TableRules),
+        Action::ObjectTableSequences => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableSequences)
+        }
+        Action::ObjectTableDependencies => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableDependencies)
+        }
+        Action::ObjectColumnPercentiles => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPercentiles)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -10678,6 +10688,10 @@ enum ObjectQuickSqlKind {
     TableVacuumStatus,
     TableColumns,
     ColumnLengthStats,
+    TableRules,
+    TableSequences,
+    TableDependencies,
+    ColumnPercentiles,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -10717,6 +10731,10 @@ impl ObjectQuickSqlKind {
             Self::TableVacuumStatus => "table vacuum status query",
             Self::TableColumns => "table columns metadata query",
             Self::ColumnLengthStats => "column length stats query",
+            Self::TableRules => "table rules query",
+            Self::TableSequences => "table sequences query",
+            Self::TableDependencies => "table dependencies query",
+            Self::ColumnPercentiles => "column percentiles query",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -10736,17 +10754,18 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
         build_column_distinct_sql, build_column_distribution_sql, build_column_duplicates_sql,
         build_column_length_stats_sql, build_column_list_sql, build_column_minmax_sql,
-        build_column_null_check_sql, build_column_stats_sql, build_count_sql,
-        build_create_index_template_sql, build_delete_template_sql, build_index_usage_sql,
-        build_insert_template_sql, build_qualified_name_sql, build_relation_size_sql,
-        build_select_latest_sql, build_select_preview_sql, build_table_columns_sql,
-        build_table_constraints_sql, build_table_foreign_keys_sql, build_table_grants_sql,
-        build_table_indexes_sql, build_table_io_stats_sql, build_table_locks_sql,
-        build_table_options_sql, build_table_partitions_sql, build_table_policies_sql,
-        build_table_stats_sql, build_table_toast_sql, build_table_triggers_sql,
-        build_table_vacuum_status_sql, build_update_template_sql, build_vacuum_template_sql,
-        is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
-        is_trigger_relation,
+        build_column_null_check_sql, build_column_percentiles_sql, build_column_stats_sql,
+        build_count_sql, build_create_index_template_sql, build_delete_template_sql,
+        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
+        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
+        build_table_columns_sql, build_table_constraints_sql, build_table_dependencies_sql,
+        build_table_foreign_keys_sql, build_table_grants_sql, build_table_indexes_sql,
+        build_table_io_stats_sql, build_table_locks_sql, build_table_options_sql,
+        build_table_partitions_sql, build_table_policies_sql, build_table_rules_sql,
+        build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
+        build_table_triggers_sql, build_table_vacuum_status_sql, build_update_template_sql,
+        build_vacuum_template_sql, is_insertable_relation, is_queryable_relation,
+        is_sized_relation, is_table_relation, is_trigger_relation,
     };
 
     let label = kind.label();
@@ -11026,6 +11045,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else if let Some(col_name) = selected_col.as_deref() {
                 build_column_length_stats_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableRules => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_rules_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableSequences => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_sequences_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableDependencies => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_dependencies_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnPercentiles => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_percentiles_sql(&object.schema, &object.name, col_name)
             } else {
                 Err(ObjectSqlError::NoColumns)
             }
@@ -15158,6 +15215,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnLengthStats,
             "Draft text length and empty-string query for the selected column",
+        ),
+        (
+            Action::ObjectTableRules,
+            "Draft rewrite rules query for the selected relation",
+        ),
+        (
+            Action::ObjectTableSequences,
+            "Draft owned and identity sequences query for the selected table",
+        ),
+        (
+            Action::ObjectTableDependencies,
+            "Draft dependent objects query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnPercentiles,
+            "Draft discrete percentile distribution query for the selected column",
         ),
         (
             Action::ObjectVacuumTemplate,

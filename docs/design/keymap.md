@@ -971,7 +971,13 @@ single undoable edit without executing anything against PostgreSQL:
   `pg_stat_user_tables` live/dead tuple and XID age SQL, `object-table-columns`
   drafts `pg_attribute` ordered column metadata, defaults, and comment SQL,
   `object-column-length-stats` drafts text character length, byte size, and
-  empty-string stats SQL for a selected column, `object-vacuum-template` drafts `VACUUM (VERBOSE,
+  empty-string stats SQL for a selected column, `object-table-rules` drafts
+  `pg_rewrite` rewrite rule SQL, `object-table-sequences` drafts `pg_depend`
+  plus `pg_sequence` owned/identity sequence SQL for a selected table,
+  `object-table-dependencies` drafts dependent views/relations SQL referencing
+  a selected relation, `object-column-percentiles` drafts `percentile_disc`
+  (`p05`..`p99`) distribution SQL for a selected column,
+  `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
   63-byte-bounded `CREATE INDEX CONCURRENTLY` (or plain `CREATE INDEX` on
@@ -1235,7 +1241,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-partitions`, `object-column-stats`,
 `object-table-foreign-keys`, `object-table-options`, `object-table-toast`,
 `object-column-minmax`, `object-table-indexes`, `object-table-vacuum-status`,
-`object-table-columns`, `object-column-length-stats`, `object-vacuum-template`,
+`object-table-columns`, `object-column-length-stats`, `object-table-rules`,
+`object-table-sequences`, `object-table-dependencies`,
+`object-column-percentiles`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

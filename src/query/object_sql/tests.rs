@@ -736,3 +736,47 @@ fn indexes_vacuum_columns_and_length_stats_builders_quote_escape_and_validate() 
         Err(ObjectSqlError::EmbeddedNul { what: "column" })
     );
 }
+
+#[test]
+fn table_rules_sequences_dependencies_and_column_percentiles_sql_quote_and_validate() {
+    let rules = build_table_rules_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(rules.contains("FROM pg_catalog.pg_rewrite r"));
+    assert!(rules.contains("pg_catalog.pg_get_ruledef(r.oid, true) AS definition"));
+    assert!(rules.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+
+    let seqs = build_table_sequences_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(seqs.contains("FROM pg_catalog.pg_depend d"));
+    assert!(seqs.contains("JOIN pg_catalog.pg_sequence s ON s.seqrelid = sc.oid"));
+    assert!(seqs.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+
+    let deps = build_table_dependencies_sql("Analytics", "o'connor\"1").unwrap();
+    assert!(deps.contains("LEFT JOIN pg_catalog.pg_rewrite rw"));
+    assert!(deps.contains("<> 'pg_toast'"));
+    assert!(deps.contains("'\"Analytics\".\"o''connor\"\"1\"'::pg_catalog.regclass"));
+
+    let pct = build_column_percentiles_sql("Analytics", "o'connor\"1", "unit\"score").unwrap();
+    assert!(pct.contains("percentile_disc(0.05) WITHIN GROUP (ORDER BY \"unit\"\"score\") AS p05"));
+    assert!(pct.contains("percentile_disc(0.99) WITHIN GROUP (ORDER BY \"unit\"\"score\") AS p99"));
+    assert!(pct.contains("FROM \"Analytics\".\"o'connor\"\"1\";"));
+
+    assert_eq!(
+        build_table_rules_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_sequences_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_dependencies_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_column_percentiles_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_percentiles_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}

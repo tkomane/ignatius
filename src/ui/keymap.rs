@@ -399,6 +399,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "object-column-length-stats",
         Action::ObjectColumnLengthStats,
     ),
+    ("object-table-rules", Action::ObjectTableRules),
+    ("object-table-sequences", Action::ObjectTableSequences),
+    ("object-table-dependencies", Action::ObjectTableDependencies),
+    ("object-column-percentiles", Action::ObjectColumnPercentiles),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -1940,6 +1944,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnLengthStats) {
         return "Draft text length and empty-string query for the selected column";
     }
+    if matches!(action, Action::ObjectTableRules) {
+        return "Draft rewrite rules query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableSequences) {
+        return "Draft owned and identity sequences query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableDependencies) {
+        return "Draft dependent objects query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnPercentiles) {
+        return "Draft discrete percentile distribution query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2280,6 +2296,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableVacuumStatus => "Vacuum status",
         Action::ObjectTableColumns => "Table columns",
         Action::ObjectColumnLengthStats => "Col lengths",
+        Action::ObjectTableRules => "Table rules",
+        Action::ObjectTableSequences => "Table seqs",
+        Action::ObjectTableDependencies => "Table deps",
+        Action::ObjectColumnPercentiles => "Col percentiles",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",
