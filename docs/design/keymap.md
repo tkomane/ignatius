@@ -748,7 +748,14 @@ on `SELECT` queries (replacing `SELECT ALL` and refusing `DISTINCT ON (...)`),
 `toggle-statement-returning` toggles trailing `RETURNING *` on `INSERT`, `UPDATE`,
 `DELETE`, or `MERGE` statements (refusing custom `RETURNING` lists),
 `wrap-statement-in-do-block` wraps eligible statements in a collision-safe
-PL/pgSQL `DO` block, `wrap-statement-in-transaction` wraps eligible
+PL/pgSQL `DO` block, `wrap-statement-in-exists` wraps eligible queries in
+`SELECT EXISTS (...) AS has_rows`, `wrap-statement-in-temp-view` wraps eligible
+queries in `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`,
+`wrap-statement-in-materialized-cte` wraps eligible queries in
+`WITH base AS MATERIALIZED (...) SELECT * FROM base`, `toggle-statement-for-update`
+toggles a trailing `FOR UPDATE SKIP LOCKED` clause on eligible queries (stripping
+simple `FOR UPDATE` / `NOWAIT` / `SKIP LOCKED` clauses while refusing `FOR SHARE`
+or `OF ...` targets), `wrap-statement-in-transaction` wraps eligible
 transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
 `--` and nested `/* ... */` comments outside literals/identifiers,
 `minify-statement` flattens clean SQL without line comments or multi-line tokens
@@ -1135,7 +1142,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`,
 `wrap-statement-in-count`, `wrap-statement-in-subquery`,
 `wrap-statement-in-temp-table`, `wrap-statement-in-json-agg`,
-`wrap-statement-in-do-block`, `toggle-statement-limit`,
+`wrap-statement-in-do-block`, `wrap-statement-in-exists`,
+`wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
+`toggle-statement-for-update`, `toggle-statement-limit`,
 `toggle-statement-explain`, `toggle-statement-distinct`,
 `toggle-statement-returning`, `wrap-statement-in-transaction`,
 `strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,

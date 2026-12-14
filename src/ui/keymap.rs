@@ -191,6 +191,19 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ),
     ("wrap-statement-in-json-agg", Action::WrapStatementInJsonAgg),
     ("wrap-statement-in-do-block", Action::WrapStatementInDoBlock),
+    ("wrap-statement-in-exists", Action::WrapStatementInExists),
+    (
+        "wrap-statement-in-temp-view",
+        Action::WrapStatementInTempView,
+    ),
+    (
+        "wrap-statement-in-materialized-cte",
+        Action::WrapStatementInMaterializedCte,
+    ),
+    (
+        "toggle-statement-for-update",
+        Action::ToggleStatementForUpdate,
+    ),
     (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
@@ -1671,6 +1684,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::WrapStatementInDoBlock) {
         return "Wrap the active statement in a PL/pgSQL DO block";
     }
+    if matches!(action, Action::WrapStatementInExists) {
+        return "Wrap the active query in SELECT EXISTS (...)";
+    }
+    if matches!(action, Action::WrapStatementInTempView) {
+        return "Wrap the active query in a temporary view";
+    }
+    if matches!(action, Action::WrapStatementInMaterializedCte) {
+        return "Wrap the active query in a materialized CTE";
+    }
+    if matches!(action, Action::ToggleStatementForUpdate) {
+        return "Toggle FOR UPDATE SKIP LOCKED on the active query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -1984,6 +2009,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInTempTable => "Wrap temp tbl",
         Action::WrapStatementInJsonAgg => "Wrap JSONB agg",
         Action::WrapStatementInDoBlock => "Wrap DO block",
+        Action::WrapStatementInExists => "Wrap EXISTS",
+        Action::WrapStatementInTempView => "Wrap temp view",
+        Action::WrapStatementInMaterializedCte => "Wrap mat CTE",
+        Action::ToggleStatementForUpdate => "Toggle lock",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

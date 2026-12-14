@@ -84,6 +84,16 @@ pub enum StatementOpError {
     NotWrappableInJsonAgg,
     /// Statement cannot be wrapped inside a PL/pgSQL `DO` block.
     NotWrappableInDoBlock,
+    /// Query head cannot be wrapped in `SELECT EXISTS (...) AS has_rows`.
+    NotWrappableInExists,
+    /// Query head cannot be wrapped in `CREATE OR REPLACE TEMP VIEW`.
+    NotWrappableInTempView,
+    /// Query head cannot be wrapped in `WITH base AS MATERIALIZED (...)`.
+    NotWrappableInMaterializedCte,
+    /// Statement does not support toggling a trailing `FOR UPDATE SKIP LOCKED` clause.
+    NotForUpdateToggleable,
+    /// Statement uses a non-simple or targeted row-locking clause (`FOR SHARE`, `OF ...`, etc.).
+    ComplexLockClause,
 }
 
 impl StatementOpError {
@@ -149,6 +159,24 @@ impl StatementOpError {
             }
             Self::NotWrappableInDoBlock => {
                 "Active statement cannot be wrapped in a PL/pgSQL DO block.".to_owned()
+            }
+            Self::NotWrappableInExists => {
+                "Wrap in EXISTS supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+            }
+            Self::NotWrappableInTempView => {
+                "Wrap in TEMP VIEW supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+            }
+            Self::NotWrappableInMaterializedCte => {
+                "Wrap in MATERIALIZED CTE supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotForUpdateToggleable => {
+                "Toggle FOR UPDATE SKIP LOCKED supports SELECT, TABLE, or WITH SELECT queries."
+                    .to_owned()
+            }
+            Self::ComplexLockClause => {
+                "Statement uses a complex or targeted row-locking clause; edit the FOR clause directly."
+                    .to_owned()
             }
         }
     }
@@ -377,6 +405,9 @@ enum WrapKind {
     Subquery,
     TempTable,
     JsonAgg,
+    Exists,
+    TempView,
+    MaterializedCte,
 }
 
 fn ensure_post_edit_within_limit(
@@ -419,6 +450,9 @@ fn wrap_query_statement_at(
             WrapKind::Subquery => StatementOpError::NotWrappableInSubquery,
             WrapKind::TempTable => StatementOpError::NotWrappableInTempTable,
             WrapKind::JsonAgg => StatementOpError::NotWrappableInJsonAgg,
+            WrapKind::Exists => StatementOpError::NotWrappableInExists,
+            WrapKind::TempView => StatementOpError::NotWrappableInTempView,
+            WrapKind::MaterializedCte => StatementOpError::NotWrappableInMaterializedCte,
         });
     };
     let is_select_or_values =
@@ -440,6 +474,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::JsonAgg if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInJsonAgg);
+        }
+        WrapKind::Exists if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInExists);
+        }
+        WrapKind::TempView if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInTempView);
+        }
+        WrapKind::MaterializedCte if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInMaterializedCte);
         }
         _ => {}
     }
@@ -484,6 +527,22 @@ fn wrap_query_statement_at(
                 "{leading_comments}SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::Exists => (
+            format!("{leading_comments}SELECT EXISTS ({eol}{indented_body}{eol}) AS has_rows"),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::TempView => (
+            format!(
+                "{leading_comments}CREATE OR REPLACE TEMP VIEW tmp_view AS{eol}{indented_body}"
+            ),
+            leading_comments.len() + "CREATE OR REPLACE TEMP VIEW ".len(),
+        ),
+        WrapKind::MaterializedCte => (
+            format!(
+                "{leading_comments}WITH base AS MATERIALIZED ({eol}{indented_body}{eol}){eol}SELECT * FROM base"
+            ),
+            leading_comments.len() + "WITH ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -536,6 +595,45 @@ pub fn wrap_statement_in_json_agg_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::JsonAgg)
+}
+
+/// Wrap the active query statement in `SELECT EXISTS (...) AS has_rows`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExists`].
+pub fn wrap_statement_in_exists_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::Exists)
+}
+
+/// Wrap the active query statement in `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInTempView`].
+pub fn wrap_statement_in_temp_view_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::TempView)
+}
+
+/// Wrap the active query statement in `WITH base AS MATERIALIZED (...) SELECT * FROM base`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInMaterializedCte`].
+pub fn wrap_statement_in_materialized_cte_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::MaterializedCte)
 }
 
 fn transform_statement_keywords_at(
@@ -1735,6 +1833,225 @@ pub fn wrap_statement_in_do_block_at(
         replacement,
         cursor: stmt.start + leading_comments.len() + format!("DO {tag}{eol}BEGIN{eol}  ").len(),
         changed,
+    })
+}
+
+struct DepthZeroToken {
+    start: usize,
+    end: usize,
+    word: Option<String>,
+}
+
+fn scan_depth_zero_tokens(statement: &str) -> Vec<DepthZeroToken> {
+    let bytes = statement.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b if b.is_ascii_whitespace() => {
+                i += 1;
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                i = skip_line_comment(statement, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = skip_block_comment(statement, i);
+            }
+            b'\'' => {
+                let end = skip_single_quoted(statement, i);
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end,
+                        word: None,
+                    });
+                }
+                i = end;
+            }
+            b'"' => {
+                let end = skip_double_quoted(statement, i);
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end,
+                        word: None,
+                    });
+                }
+                i = end;
+            }
+            b'$' => {
+                let after = skip_dollar_quoted(statement, i);
+                let end = if after == i { i + 1 } else { after };
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end,
+                        word: None,
+                    });
+                }
+                i = end;
+            }
+            b'(' => {
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end: i + 1,
+                        word: None,
+                    });
+                }
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end: i + 1,
+                        word: None,
+                    });
+                }
+                i += 1;
+            }
+            b if (b == b'e' || b == b'E') && bytes.get(i + 1) == Some(&b'\'') => {
+                let end = skip_single_quoted(statement, i + 1);
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end,
+                        word: None,
+                    });
+                }
+                i = end;
+            }
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let end = unquoted_identifier_end(bytes, i);
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end,
+                        word: Some(statement[i..end].to_ascii_uppercase()),
+                    });
+                }
+                i = end;
+            }
+            _ => {
+                let ch_len = statement[i..].chars().next().map_or(1, char::len_utf8);
+                let end = i + ch_len;
+                if depth == 0 {
+                    out.push(DepthZeroToken {
+                        start: i,
+                        end,
+                        word: None,
+                    });
+                }
+                i = end;
+            }
+        }
+    }
+
+    out
+}
+
+/// Toggle a trailing `FOR UPDATE SKIP LOCKED` clause on the active query statement.
+///
+/// Removes `FOR UPDATE`, `FOR UPDATE NOWAIT`, or `FOR UPDATE SKIP LOCKED` when present,
+/// appends `FOR UPDATE SKIP LOCKED` otherwise, and refuses non-query statements or targeted /
+/// non-exclusive locking clauses such as `FOR SHARE` or `FOR UPDATE OF table`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotForUpdateToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_for_update_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    if stmt.text.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    if stmt.is_effectively_empty() {
+        return Err(StatementOpError::NoStatement);
+    }
+
+    let top_tokens = scan_depth_zero_tokens(&stmt.text);
+    let first_word = top_tokens.first().and_then(|t| t.word.as_deref());
+    let has_dml_head = top_tokens.iter().any(|t| {
+        matches!(
+            t.word.as_deref(),
+            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
+        )
+    });
+    let is_supported_query = match first_word {
+        Some("SELECT" | "TABLE") => true,
+        Some("WITH") => !has_dml_head,
+        _ => false,
+    };
+    if !is_supported_query {
+        return Err(StatementOpError::NotForUpdateToggleable);
+    }
+
+    let eol = if sql.contains("\r\n") { "\r\n" } else { "\n" };
+
+    if let Some(for_idx) = top_tokens
+        .iter()
+        .position(|t| t.word.as_deref() == Some("FOR"))
+    {
+        let tail_words: Vec<Option<&str>> = top_tokens[for_idx..]
+            .iter()
+            .map(|t| t.word.as_deref())
+            .collect();
+        let is_simple_for_update = matches!(
+            tail_words.as_slice(),
+            [Some("FOR"), Some("UPDATE")]
+                | [Some("FOR"), Some("UPDATE"), Some("NOWAIT")]
+                | [Some("FOR"), Some("UPDATE"), Some("SKIP"), Some("LOCKED")]
+        );
+        if !is_simple_for_update {
+            return Err(StatementOpError::ComplexLockClause);
+        }
+
+        let prev_end = top_tokens
+            .get(for_idx.saturating_sub(1))
+            .map_or(0, |t| t.end);
+        let for_start = top_tokens[for_idx].start;
+        let between_trimmed_len = stmt.text[prev_end..for_start]
+            .trim_end_matches(|c: char| c.is_ascii_whitespace())
+            .len();
+        let cut_start = stmt.start + prev_end + between_trimmed_len;
+        let cut_end = stmt.start + top_tokens.last().map_or(for_start, |t| t.end);
+
+        return Ok(StatementEdit {
+            range: cut_start..cut_end,
+            replacement: String::new(),
+            cursor: cut_start,
+            changed: true,
+        });
+    }
+
+    let Some(last_tok) = top_tokens.last() else {
+        return Err(StatementOpError::NoStatement);
+    };
+    let insert_at = stmt.start + last_tok.end;
+    let is_multiline = stmt.text[..last_tok.end].contains('\n');
+    let addition = if is_multiline {
+        format!("{eol}FOR UPDATE SKIP LOCKED")
+    } else {
+        " FOR UPDATE SKIP LOCKED".to_owned()
+    };
+    let new_cursor = insert_at + addition.len();
+
+    Ok(StatementEdit {
+        range: insert_at..insert_at,
+        replacement: addition,
+        cursor: new_cursor,
+        changed: true,
     })
 }
 

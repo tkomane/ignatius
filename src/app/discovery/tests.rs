@@ -896,6 +896,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInTempTable,
         Action::WrapStatementInJsonAgg,
         Action::WrapStatementInDoBlock,
+        Action::WrapStatementInExists,
+        Action::WrapStatementInTempView,
+        Action::WrapStatementInMaterializedCte,
+        Action::ToggleStatementForUpdate,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -943,6 +947,19 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::WrapStatementInDoBlock
+    ));
+    assert!(!action_is_available(&model, &Action::WrapStatementInExists));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInTempView
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInMaterializedCte
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementForUpdate
     ));
     assert!(!action_is_available(
         &model,

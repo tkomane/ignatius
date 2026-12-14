@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXISTS, Temp View, Materialized CTE & FOR UPDATE Toggle (`113`, M67) - 14 December 2026
+
+Implemented `113-statement-exists-temp-view-materialized-cte-and-for-update` (`M67`) on
+`feat/m67-statement-exists-temp-view-materialized-cte-and-for-update`:
+
+- Extended `StatementOpError` (`NotWrappableInExists`, `NotWrappableInTempView`,
+  `NotWrappableInMaterializedCte`, `NotForUpdateToggleable`, `ComplexLockClause`)
+  and `WrapKind` (`Exists`, `TempView`, `MaterializedCte`), and implemented
+  `wrap_statement_in_exists_at`, `wrap_statement_in_temp_view_at`,
+  `wrap_statement_in_materialized_cte_at`, and `toggle_statement_for_update_at`
+  in `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`)
+  preserving comments, CRLF line endings, and sibling statements, stripping
+  simple `FOR UPDATE` / `NOWAIT` / `SKIP LOCKED` clauses, and refusing
+  non-query statements or targeted / shared lock clauses (`FOR SHARE`,
+  `FOR UPDATE OF ...`).
+- Wired `Action::{WrapStatementInExists, WrapStatementInTempView,
+  WrapStatementInMaterializedCte, ToggleStatementForUpdate}`
+  (`wrap-statement-in-exists`, `wrap-statement-in-temp-view`,
+  `wrap-statement-in-materialized-cte`, `toggle-statement-for-update`) and
+  matching `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs` and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `EXISTS`,
+  `CREATE OR REPLACE TEMP VIEW tmp_view`, `WITH base AS MATERIALIZED`, and
+  `FOR UPDATE SKIP LOCKED` against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::statement_ops::tests`
+  (14), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `statement_exists_temp_view_materialized_cte_and_for_update_work_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,138 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
 ## Results Row DELETE/UPSERT, Distinct Column & Row TSV Copy (`112`, M66) - 14 December 2026
 
 Implemented `112-results-row-delete-upsert-tsv-and-distinct-column-copy` (`M66`) on

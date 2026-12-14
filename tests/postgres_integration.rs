@@ -8248,3 +8248,74 @@ fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_post
     let tsv = build_row_tsv(&set.columns, &set.rows[2]).expect("row tsv");
     assert_eq!(tsv, "id\ttag\tnote\n3\tbeta\tline1 line2");
 }
+
+#[test]
+fn statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_update_at, wrap_statement_in_exists_at,
+        wrap_statement_in_materialized_cte_at, wrap_statement_in_temp_view_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m67_probe (id integer PRIMARY KEY, state text NOT NULL);
+         INSERT INTO m67_probe VALUES (1, 'ready'), (2, 'done');",
+        100,
+        JobId(9985),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let base_ready = "SELECT id, state FROM m67_probe WHERE state = 'ready' ORDER BY id;";
+
+    // 1. EXISTS wrap executes cleanly and produces has_rows = true.
+    let exists_edit = wrap_statement_in_exists_at(base_ready, 0).expect("exists wrap");
+    let mut exists_sql = base_ready.to_owned();
+    exists_sql.replace_range(exists_edit.range, &exists_edit.replacement);
+    let exists_res = fx.block_on(fx.session.execute(&exists_sql, 100, JobId(9986)));
+    assert_eq!(
+        exists_res.status,
+        ExecutionStatus::Succeeded,
+        "{exists_res:?}"
+    );
+    let exists_set = exists_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(exists_set.columns[0], "has_rows");
+    assert_eq!(exists_set.rows.len(), 1);
+
+    // 2. TEMP VIEW wrap creates tmp_view and queries live rows.
+    let view_edit = wrap_statement_in_temp_view_at(base_ready, 0).expect("temp view wrap");
+    let mut view_sql = base_ready.to_owned();
+    view_sql.replace_range(view_edit.range, &view_edit.replacement);
+    let view_res = fx.block_on(fx.session.execute(
+        &format!("{view_sql}\nSELECT id FROM tmp_view;\nDROP VIEW tmp_view;"),
+        100,
+        JobId(9987),
+    ));
+    assert_eq!(view_res.status, ExecutionStatus::Succeeded, "{view_res:?}");
+    let view_set = view_res.statements[1].result_set.as_ref().unwrap();
+    assert_eq!(view_set.rows.len(), 1);
+    assert_eq!(view_set.rows[0][0], Cell::Text("1".into()));
+
+    // 3. MATERIALIZED CTE wrap executes cleanly as an optimization fence.
+    let ordered = "SELECT id FROM m67_probe ORDER BY id;";
+    let cte_edit = wrap_statement_in_materialized_cte_at(ordered, 0).expect("materialized cte");
+    let mut cte_sql = ordered.to_owned();
+    cte_sql.replace_range(cte_edit.range, &cte_edit.replacement);
+    let cte_res = fx.block_on(fx.session.execute(&cte_sql, 100, JobId(9988)));
+    assert_eq!(cte_res.status, ExecutionStatus::Succeeded, "{cte_res:?}");
+    let cte_set = cte_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(cte_set.rows.len(), 2);
+    assert_eq!(cte_set.rows[0][0], Cell::Text("1".into()));
+    assert_eq!(cte_set.rows[1][0], Cell::Text("2".into()));
+
+    // 4. FOR UPDATE SKIP LOCKED toggle executes cleanly against live PostgreSQL.
+    let lock_edit = toggle_statement_for_update_at(base_ready, 0).expect("add skip locked");
+    let mut locked_sql = base_ready.to_owned();
+    locked_sql.replace_range(lock_edit.range, &lock_edit.replacement);
+    let lock_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(9989)));
+    assert_eq!(lock_res.status, ExecutionStatus::Succeeded, "{lock_res:?}");
+    let lock_set = lock_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(lock_set.rows.len(), 1);
+    assert_eq!(lock_set.rows[0][0], Cell::Text("1".into()));
+}

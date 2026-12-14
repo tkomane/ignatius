@@ -297,6 +297,14 @@ pub enum Action {
     WrapStatementInJsonAgg,
     /// Wrap the active statement in a PL/pgSQL `DO` block.
     WrapStatementInDoBlock,
+    /// Wrap the active query in `SELECT EXISTS (...) AS has_rows`.
+    WrapStatementInExists,
+    /// Wrap the active query in `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`.
+    WrapStatementInTempView,
+    /// Wrap the active query in `WITH base AS MATERIALIZED (...) SELECT * FROM base`.
+    WrapStatementInMaterializedCte,
+    /// Toggle a trailing `FOR UPDATE SKIP LOCKED` clause on the active query.
+    ToggleStatementForUpdate,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -731,6 +739,10 @@ impl Action {
             Self::WrapStatementInTempTable,
             Self::WrapStatementInJsonAgg,
             Self::WrapStatementInDoBlock,
+            Self::WrapStatementInExists,
+            Self::WrapStatementInTempView,
+            Self::WrapStatementInMaterializedCte,
+            Self::ToggleStatementForUpdate,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,
