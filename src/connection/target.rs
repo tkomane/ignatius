@@ -828,6 +828,12 @@ pub fn parse_work_mem_input(raw: &str) -> Result<Option<String>, &'static str> {
 /// Interactive cap for PostgreSQL `max_parallel_workers_per_gather`.
 pub const MAX_PARALLEL_WORKERS_PER_GATHER: u32 = 64;
 
+/// Minimum allowed PostgreSQL `random_page_cost` for interactive tuning.
+pub const MIN_RANDOM_PAGE_COST: f64 = 0.1;
+
+/// Maximum allowed PostgreSQL `random_page_cost` for interactive tuning.
+pub const MAX_RANDOM_PAGE_COST: f64 = 100.0;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -835,8 +841,16 @@ pub enum SessionPlannerGuc {
     Jit,
     /// Session `enable_seqscan` (`on`/`off`).
     EnableSeqscan,
+    /// Session `enable_indexscan` (`on`/`off`).
+    EnableIndexscan,
+    /// Session `enable_hashjoin` (`on`/`off`).
+    EnableHashjoin,
+    /// Session `enable_nestloop` (`on`/`off`).
+    EnableNestloop,
     /// Session `max_parallel_workers_per_gather` (`0..=64`).
     ParallelWorkers,
+    /// Session `random_page_cost` (`0.1..=100.0`).
+    RandomPageCost,
 }
 
 impl SessionPlannerGuc {
@@ -846,7 +860,11 @@ impl SessionPlannerGuc {
         match self {
             Self::Jit => "jit",
             Self::EnableSeqscan => "enable_seqscan",
+            Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableHashjoin => "enable_hashjoin",
+            Self::EnableNestloop => "enable_nestloop",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::RandomPageCost => "random_page_cost",
         }
     }
 
@@ -856,7 +874,11 @@ impl SessionPlannerGuc {
         match self {
             Self::Jit => "JIT",
             Self::EnableSeqscan => "enable_seqscan",
+            Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableHashjoin => "enable_hashjoin",
+            Self::EnableNestloop => "enable_nestloop",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::RandomPageCost => "random_page_cost",
         }
     }
 
@@ -866,7 +888,11 @@ impl SessionPlannerGuc {
         match self {
             Self::Jit => "JIT: ",
             Self::EnableSeqscan => "Seq scan: ",
+            Self::EnableIndexscan => "Index scan: ",
+            Self::EnableHashjoin => "Hash join: ",
+            Self::EnableNestloop => "Nested loop: ",
             Self::ParallelWorkers => "Parallel workers: ",
+            Self::RandomPageCost => "Random page cost: ",
         }
     }
 
@@ -876,15 +902,24 @@ impl SessionPlannerGuc {
         match self {
             Self::Jit => "Set session jit",
             Self::EnableSeqscan => "Set enable_seqscan",
+            Self::EnableIndexscan => "Set enable_indexscan",
+            Self::EnableHashjoin => "Set enable_hashjoin",
+            Self::EnableNestloop => "Set enable_nestloop",
             Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
+            Self::RandomPageCost => "Set random_page_cost",
         }
     }
 
     /// Parses and validates an interactive user input for this GUC (`Ok(None)` means `RESET`).
     pub fn parse_input(self, raw: &str) -> Result<Option<String>, String> {
         match self {
-            Self::Jit | Self::EnableSeqscan => parse_pg_bool_guc_input(raw, self.guc_name()),
+            Self::Jit
+            | Self::EnableSeqscan
+            | Self::EnableIndexscan
+            | Self::EnableHashjoin
+            | Self::EnableNestloop => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
+            Self::RandomPageCost => parse_random_page_cost_input(raw),
         }
     }
 }
@@ -950,6 +985,36 @@ pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String>
         ));
     }
     Ok(Some(workers.to_string()))
+}
+
+/// Parses `random_page_cost` (`0.1..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err("random_page_cost must not contain control characters".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let parsed: f64 = trimmed.parse().map_err(|_| {
+        format!(
+            "Invalid random_page_cost: use {MIN_RANDOM_PAGE_COST}..={MAX_RANDOM_PAGE_COST} or empty/default to RESET"
+        )
+    })?;
+    if !parsed.is_finite() || !(MIN_RANDOM_PAGE_COST..=MAX_RANDOM_PAGE_COST).contains(&parsed) {
+        return Err(format!(
+            "Invalid random_page_cost: use {MIN_RANDOM_PAGE_COST}..={MAX_RANDOM_PAGE_COST} or empty/default to RESET"
+        ));
+    }
+    let formatted = format!("{parsed:.4}");
+    let normalized = formatted
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned();
+    Ok(Some(normalized))
 }
 
 impl ConnectionTarget {

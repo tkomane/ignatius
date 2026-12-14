@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session index scan, join, and random page cost
+  controls (`set-enable-indexscan`, `set-enable-hashjoin`,
+  `set-enable-nestloop`, `set-random-page-cost`) extending `SessionPlannerGuc`
+  with finite `0.1..=100.0` `random_page_cost` parsing, parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Index scan`, `Hash join`, `Nested loop`, and
+  `Random page cost` rows inside **Connection details** (`099`).
 - New: Object Tree navigation controls and duplicate, locks, and concurrent
   index SQL builders (`object-collapse-all`, `clear-object-filter`,
   `object-column-duplicates`, `object-table-locks`,

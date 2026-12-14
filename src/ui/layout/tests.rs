@@ -5614,9 +5614,13 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_work_mem = Some("64MB".to_owned());
     model.session_jit = Some("off".to_owned());
     model.session_enable_seqscan = Some("off".to_owned());
+    model.session_enable_indexscan = Some("off".to_owned());
+    model.session_enable_hashjoin = Some("off".to_owned());
+    model.session_enable_nestloop = Some("off".to_owned());
     model.session_parallel_workers = Some("0".to_owned());
+    model.session_random_page_cost = Some("1.1".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 38);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 50);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5630,7 +5634,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "64MB",
         "JIT",
         "Seq scan",
+        "Index scan",
+        "Hash join",
+        "Nested loop",
         "Parallel workers",
+        "Random page cost",
+        "1.1",
         "off",
         "0",
         "Transaction",
