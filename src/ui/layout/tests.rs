@@ -5612,11 +5612,15 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_application_name = Some("ignatius-ops".to_owned());
     model.session_role = Some("readonly_analyst".to_owned());
     model.session_work_mem = Some("64MB".to_owned());
+    model.session_maintenance_work_mem = Some("256MB".to_owned());
+    model.session_effective_cache_size = Some("4GB".to_owned());
     model.session_jit = Some("off".to_owned());
     model.session_enable_seqscan = Some("off".to_owned());
     model.session_enable_indexscan = Some("off".to_owned());
+    model.session_enable_bitmapscan = Some("off".to_owned());
     model.session_enable_hashjoin = Some("off".to_owned());
     model.session_enable_nestloop = Some("off".to_owned());
+    model.session_enable_mergejoin = Some("off".to_owned());
     model.session_parallel_workers = Some("0".to_owned());
     model.session_random_page_cost = Some("1.1".to_owned());
     model.connection_details = true;
@@ -5632,11 +5636,17 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "readonly_analyst",
         "work_mem",
         "64MB",
+        "Maint work_mem",
+        "256MB",
+        "Effective cache",
+        "4GB",
         "JIT",
         "Seq scan",
         "Index scan",
+        "Bitmap scan",
         "Hash join",
         "Nested loop",
+        "Merge join",
         "Parallel workers",
         "Random page cost",
         "1.1",

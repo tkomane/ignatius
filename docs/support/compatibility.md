@@ -239,15 +239,19 @@ across `kB`/`MB`/`GB` or empty/`default`/`reset` to `RESET work_mem` with
 `SHOW work_mem` read-back) operate under the same `user_sql_gate` guard and
 surface conditional `Effective role` and `work_mem` rows in **Connection details**.
 `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
-`set-enable-hashjoin`, `set-enable-nestloop`, `set-parallel-workers`, and
-`set-random-page-cost` validate boolean aliases (`on`/`off`/`true`/`false`/
-`yes`/`no`/`1`/`0`), integer worker counts (`0..=64` via
-`MAX_PARALLEL_WORKERS_PER_GATHER`), or finite `random_page_cost` values
-(`0.1..=100.0`, plus empty/`default`/`reset` to `RESET`), execute parameterized
-`pg_catalog.set_config` with `SHOW` read-back under `user_sql_gate`, and surface
-`JIT`, `Seq scan`, `Index scan`, `Hash join`, `Nested loop`, `Parallel workers`,
-and `Random page cost` rows in **Connection details** (highlighted with
-`Token::Warning` when `off`, `0`, or non-`4`).
+`set-enable-hashjoin`, `set-enable-nestloop`, `set-enable-bitmapscan`,
+`set-enable-mergejoin`, `set-parallel-workers`, `set-maintenance-work-mem`,
+`set-effective-cache-size`, and `set-random-page-cost` validate boolean
+aliases (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), integer worker counts
+(`0..=64` via `MAX_PARALLEL_WORKERS_PER_GATHER`), PostgreSQL memory sizes
+(`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
+`effective_cache_size`, normalized across `kB`/`MB`/`GB`), or finite
+`random_page_cost` values (`0.1..=100.0`, plus empty/`default`/`reset` to
+`RESET`), execute parameterized `pg_catalog.set_config` with `SHOW` read-back
+under `user_sql_gate`, and surface `JIT`, `Seq scan`, `Index scan`, `Hash join`,
+`Nested loop`, `Bitmap scan`, `Merge join`, `Parallel workers`,
+`Maint work_mem`, `Effective cache`, and `Random page cost` rows in **Connection
+details** (highlighted with `Token::Warning` when `off`, `0`, or non-`4`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

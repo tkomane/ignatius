@@ -8,6 +8,15 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live PostgreSQL session bitmap scan, merge join, `maintenance_work_mem`,
+  and `effective_cache_size` controls (`set-enable-bitmapscan`,
+  `set-enable-mergejoin`, `set-maintenance-work-mem`,
+  `set-effective-cache-size`) extending `SessionPlannerGuc` with bounded
+  PostgreSQL memory parsing (`1MB..=64GB` and `1MB..=1024GB` across
+  `kB`/`MB`/`GB`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Maint work_mem`, `Effective cache`,
+  `Bitmap scan`, and `Merge join` rows inside **Connection details** (`104`).
 - New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` toggle, subquery wrap,
   `CREATE TEMP TABLE tmp_result AS` wrap, and isolated statement delete
   (`toggle-statement-explain`, `wrap-statement-in-subquery`,

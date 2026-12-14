@@ -84,6 +84,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_enable_nestloop = None;
     model.session_parallel_workers = None;
     model.session_random_page_cost = None;
+    model.session_enable_bitmapscan = None;
+    model.session_enable_mergejoin = None;
+    model.session_maintenance_work_mem = None;
+    model.session_effective_cache_size = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1894,17 +1898,29 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         crate::connection::SessionPlannerGuc::EnableIndexscan => {
                             model.session_enable_indexscan = Some(confirmed);
                         }
+                        crate::connection::SessionPlannerGuc::EnableBitmapscan => {
+                            model.session_enable_bitmapscan = Some(confirmed);
+                        }
                         crate::connection::SessionPlannerGuc::EnableHashjoin => {
                             model.session_enable_hashjoin = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::EnableNestloop => {
                             model.session_enable_nestloop = Some(confirmed);
                         }
+                        crate::connection::SessionPlannerGuc::EnableMergejoin => {
+                            model.session_enable_mergejoin = Some(confirmed);
+                        }
                         crate::connection::SessionPlannerGuc::ParallelWorkers => {
                             model.session_parallel_workers = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::RandomPageCost => {
                             model.session_random_page_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::MaintenanceWorkMem => {
+                            model.session_maintenance_work_mem = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EffectiveCacheSize => {
+                            model.session_effective_cache_size = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -3463,11 +3479,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetEnableIndexscan => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableIndexscan)
         }
+        Action::SetEnableBitmapscan => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableBitmapscan,
+        ),
         Action::SetEnableHashjoin => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableHashjoin)
         }
         Action::SetEnableNestloop => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableNestloop)
+        }
+        Action::SetEnableMergejoin => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMergejoin)
         }
         Action::SetParallelWorkers => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
@@ -3475,6 +3498,14 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetRandomPageCost => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RandomPageCost)
         }
+        Action::SetMaintenanceWorkMem => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::MaintenanceWorkMem,
+        ),
+        Action::SetEffectiveCacheSize => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EffectiveCacheSize,
+        ),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -13113,6 +13144,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_enable_nestloop = None;
     model.session_parallel_workers = None;
     model.session_random_page_cost = None;
+    model.session_enable_bitmapscan = None;
+    model.session_enable_mergejoin = None;
+    model.session_maintenance_work_mem = None;
+    model.session_effective_cache_size = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -13585,6 +13620,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle or reset PostgreSQL session enable_indexscan live",
         ),
         (
+            Action::SetEnableBitmapscan,
+            "Toggle or reset PostgreSQL session enable_bitmapscan live",
+        ),
+        (
             Action::SetEnableHashjoin,
             "Toggle or reset PostgreSQL session enable_hashjoin live",
         ),
@@ -13593,12 +13632,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Toggle or reset PostgreSQL session enable_nestloop live",
         ),
         (
+            Action::SetEnableMergejoin,
+            "Toggle or reset PostgreSQL session enable_mergejoin live",
+        ),
+        (
             Action::SetParallelWorkers,
             "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
         ),
         (
             Action::SetRandomPageCost,
             "Set or reset PostgreSQL session random_page_cost live",
+        ),
+        (
+            Action::SetMaintenanceWorkMem,
+            "Set or reset PostgreSQL session maintenance_work_mem live",
+        ),
+        (
+            Action::SetEffectiveCacheSize,
+            "Set or reset PostgreSQL session effective_cache_size live",
         ),
         (
             Action::ToggleReadOnly,
@@ -14886,17 +14937,29 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::EnableIndexscan => {
             model.session_enable_indexscan.as_deref()
         }
+        crate::connection::SessionPlannerGuc::EnableBitmapscan => {
+            model.session_enable_bitmapscan.as_deref()
+        }
         crate::connection::SessionPlannerGuc::EnableHashjoin => {
             model.session_enable_hashjoin.as_deref()
         }
         crate::connection::SessionPlannerGuc::EnableNestloop => {
             model.session_enable_nestloop.as_deref()
         }
+        crate::connection::SessionPlannerGuc::EnableMergejoin => {
+            model.session_enable_mergejoin.as_deref()
+        }
         crate::connection::SessionPlannerGuc::ParallelWorkers => {
             model.session_parallel_workers.as_deref()
         }
         crate::connection::SessionPlannerGuc::RandomPageCost => {
             model.session_random_page_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::MaintenanceWorkMem => {
+            model.session_maintenance_work_mem.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EffectiveCacheSize => {
+            model.session_effective_cache_size.as_deref()
         }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(

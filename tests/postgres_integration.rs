@@ -7387,3 +7387,68 @@ fn statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql
     ));
     assert_eq!(drop_res.status, ExecutionStatus::Succeeded);
 }
+
+#[test]
+fn interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableMergejoin,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let maint = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MaintenanceWorkMem, Some("128MB")),
+        )
+        .expect("set maintenance_work_mem 128MB");
+    assert_eq!(maint, "128MB");
+    let maint_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MaintenanceWorkMem, None),
+        )
+        .expect("reset maintenance_work_mem");
+    assert!(!maint_reset.is_empty());
+
+    let cache = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EffectiveCacheSize, Some("2GB")),
+        )
+        .expect("set effective_cache_size 2GB");
+    assert_eq!(cache, "2GB");
+    let cache_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EffectiveCacheSize, None),
+        )
+        .expect("reset effective_cache_size");
+    assert!(!cache_reset.is_empty());
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableBitmapscan, "maybe"),
+        (SessionPlannerGuc::MaintenanceWorkMem, "512kB"),
+        (SessionPlannerGuc::MaintenanceWorkMem, "65GB"),
+        (SessionPlannerGuc::EffectiveCacheSize, "1025GB"),
+    ] {
+        assert!(
+            fx.block_on(fx.session.set_planner_guc(kind, Some(bad)))
+                .is_err(),
+            "{kind:?} should refuse {bad}"
+        );
+    }
+}

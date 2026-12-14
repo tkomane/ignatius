@@ -23125,3 +23125,90 @@ fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
         other => panic!("expected Effect::CopyValue, got {other:?}"),
     }
 }
+
+#[test]
+fn session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanly() {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 9;
+
+    for (action, kind, val) in [
+        (
+            Action::SetEnableBitmapscan,
+            SessionPlannerGuc::EnableBitmapscan,
+            "off",
+        ),
+        (
+            Action::SetEnableMergejoin,
+            SessionPlannerGuc::EnableMergejoin,
+            "off",
+        ),
+        (
+            Action::SetMaintenanceWorkMem,
+            SessionPlannerGuc::MaintenanceWorkMem,
+            "256MB",
+        ),
+        (
+            Action::SetEffectiveCacheSize,
+            SessionPlannerGuc::EffectiveCacheSize,
+            "4GB",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 9,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 9,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_enable_bitmapscan.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_mergejoin.as_deref(), Some("off"));
+    assert_eq!(model.session_maintenance_work_mem.as_deref(), Some("256MB"));
+    assert_eq!(model.session_effective_cache_size.as_deref(), Some("4GB"));
+
+    // Invalid inputs refuse cleanly without emitting SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetMaintenanceWorkMem)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed = "512kB".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("maintenance_work_mem"))
+    );
+
+    // Stale generation update is ignored; empty submit triggers RESET.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 77,
+            kind: SessionPlannerGuc::EffectiveCacheSize,
+            result: Box::new(Ok("8GB".to_owned())),
+        },
+    );
+    assert_eq!(model.session_effective_cache_size.as_deref(), Some("4GB"));
+
+    assert!(update(&mut model, Message::Action(Action::SetEffectiveCacheSize)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 9,
+            kind: SessionPlannerGuc::EffectiveCacheSize,
+            value: None,
+        }]
+    );
+}

@@ -834,6 +834,18 @@ pub const MIN_RANDOM_PAGE_COST: f64 = 0.1;
 /// Maximum allowed PostgreSQL `random_page_cost` for interactive tuning.
 pub const MAX_RANDOM_PAGE_COST: f64 = 100.0;
 
+/// Minimum allowed PostgreSQL `maintenance_work_mem` in kibibytes (`1MB`).
+pub const MIN_MAINTENANCE_WORK_MEM_KB: u64 = 1024;
+
+/// Maximum allowed PostgreSQL `maintenance_work_mem` in kibibytes (`64GB`).
+pub const MAX_MAINTENANCE_WORK_MEM_KB: u64 = 64 * 1024 * 1024;
+
+/// Minimum allowed PostgreSQL `effective_cache_size` in kibibytes (`1MB`).
+pub const MIN_EFFECTIVE_CACHE_SIZE_KB: u64 = 1024;
+
+/// Maximum allowed PostgreSQL `effective_cache_size` in kibibytes (`1024GB`).
+pub const MAX_EFFECTIVE_CACHE_SIZE_KB: u64 = 1024 * 1024 * 1024;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -843,14 +855,22 @@ pub enum SessionPlannerGuc {
     EnableSeqscan,
     /// Session `enable_indexscan` (`on`/`off`).
     EnableIndexscan,
+    /// Session `enable_bitmapscan` (`on`/`off`).
+    EnableBitmapscan,
     /// Session `enable_hashjoin` (`on`/`off`).
     EnableHashjoin,
     /// Session `enable_nestloop` (`on`/`off`).
     EnableNestloop,
+    /// Session `enable_mergejoin` (`on`/`off`).
+    EnableMergejoin,
     /// Session `max_parallel_workers_per_gather` (`0..=64`).
     ParallelWorkers,
     /// Session `random_page_cost` (`0.1..=100.0`).
     RandomPageCost,
+    /// Session `maintenance_work_mem` (`1MB..=64GB`).
+    MaintenanceWorkMem,
+    /// Session `effective_cache_size` (`1MB..=1024GB`).
+    EffectiveCacheSize,
 }
 
 impl SessionPlannerGuc {
@@ -861,10 +881,14 @@ impl SessionPlannerGuc {
             Self::Jit => "jit",
             Self::EnableSeqscan => "enable_seqscan",
             Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableBitmapscan => "enable_bitmapscan",
             Self::EnableHashjoin => "enable_hashjoin",
             Self::EnableNestloop => "enable_nestloop",
+            Self::EnableMergejoin => "enable_mergejoin",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
             Self::RandomPageCost => "random_page_cost",
+            Self::MaintenanceWorkMem => "maintenance_work_mem",
+            Self::EffectiveCacheSize => "effective_cache_size",
         }
     }
 
@@ -875,10 +899,14 @@ impl SessionPlannerGuc {
             Self::Jit => "JIT",
             Self::EnableSeqscan => "enable_seqscan",
             Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableBitmapscan => "enable_bitmapscan",
             Self::EnableHashjoin => "enable_hashjoin",
             Self::EnableNestloop => "enable_nestloop",
+            Self::EnableMergejoin => "enable_mergejoin",
             Self::ParallelWorkers => "max_parallel_workers_per_gather",
             Self::RandomPageCost => "random_page_cost",
+            Self::MaintenanceWorkMem => "maintenance_work_mem",
+            Self::EffectiveCacheSize => "effective_cache_size",
         }
     }
 
@@ -889,10 +917,14 @@ impl SessionPlannerGuc {
             Self::Jit => "JIT: ",
             Self::EnableSeqscan => "Seq scan: ",
             Self::EnableIndexscan => "Index scan: ",
+            Self::EnableBitmapscan => "Bitmap scan: ",
             Self::EnableHashjoin => "Hash join: ",
             Self::EnableNestloop => "Nested loop: ",
+            Self::EnableMergejoin => "Merge join: ",
             Self::ParallelWorkers => "Parallel workers: ",
             Self::RandomPageCost => "Random page cost: ",
+            Self::MaintenanceWorkMem => "Maint work_mem: ",
+            Self::EffectiveCacheSize => "Effective cache: ",
         }
     }
 
@@ -903,10 +935,14 @@ impl SessionPlannerGuc {
             Self::Jit => "Set session jit",
             Self::EnableSeqscan => "Set enable_seqscan",
             Self::EnableIndexscan => "Set enable_indexscan",
+            Self::EnableBitmapscan => "Set enable_bitmapscan",
             Self::EnableHashjoin => "Set enable_hashjoin",
             Self::EnableNestloop => "Set enable_nestloop",
+            Self::EnableMergejoin => "Set enable_mergejoin",
             Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
             Self::RandomPageCost => "Set random_page_cost",
+            Self::MaintenanceWorkMem => "Set maintenance_work_mem",
+            Self::EffectiveCacheSize => "Set effective_cache_size",
         }
     }
 
@@ -916,12 +952,101 @@ impl SessionPlannerGuc {
             Self::Jit
             | Self::EnableSeqscan
             | Self::EnableIndexscan
+            | Self::EnableBitmapscan
             | Self::EnableHashjoin
-            | Self::EnableNestloop => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::EnableNestloop
+            | Self::EnableMergejoin => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::RandomPageCost => parse_random_page_cost_input(raw),
+            Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
+            Self::EffectiveCacheSize => parse_effective_cache_size_input(raw),
         }
     }
+}
+
+fn parse_pg_memory_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min_kb: u64,
+    max_kb: u64,
+    min_label: &str,
+    max_label: &str,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!(
+            "{guc_name} cannot contain NUL or control characters"
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let digit_end = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    let digits = &trimmed[..digit_end];
+    if digits.is_empty() {
+        return Err(format!(
+            "{guc_name} must start with a positive integer (e.g. 64MB, 256MB, 4GB)"
+        ));
+    }
+    let unit = trimmed[digit_end..].trim();
+    let multiplier = if unit.is_empty() || unit.eq_ignore_ascii_case("kb") {
+        1u64
+    } else if unit.eq_ignore_ascii_case("mb") {
+        1024u64
+    } else if unit.eq_ignore_ascii_case("gb") {
+        1024u64 * 1024u64
+    } else {
+        return Err(format!(
+            "{guc_name} must use kB, MB, or GB units (e.g. 64MB, 256MB, 4GB)"
+        ));
+    };
+    let value = digits
+        .parse::<u64>()
+        .map_err(|_| format!("{guc_name} exceeds interactive {max_label} cap"))?;
+    let kb = value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("{guc_name} exceeds interactive {max_label} cap"))?;
+    if kb < min_kb {
+        return Err(format!("{guc_name} must be at least {min_label}"));
+    }
+    if kb > max_kb {
+        return Err(format!("{guc_name} exceeds interactive {max_label} cap"));
+    }
+    let normalized = if kb.is_multiple_of(1024 * 1024) {
+        format!("{}GB", kb / (1024 * 1024))
+    } else if kb.is_multiple_of(1024) {
+        format!("{}MB", kb / 1024)
+    } else {
+        format!("{kb}kB")
+    };
+    Ok(Some(normalized))
+}
+
+/// Parses and validates `maintenance_work_mem` (`1MB..=64GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_maintenance_work_mem_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_memory_guc_input(
+        raw,
+        "maintenance_work_mem",
+        MIN_MAINTENANCE_WORK_MEM_KB,
+        MAX_MAINTENANCE_WORK_MEM_KB,
+        "1MB",
+        "64GB",
+    )
+}
+
+/// Parses and validates `effective_cache_size` (`1MB..=1024GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_effective_cache_size_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_memory_guc_input(
+        raw,
+        "effective_cache_size",
+        MIN_EFFECTIVE_CACHE_SIZE_KB,
+        MAX_EFFECTIVE_CACHE_SIZE_KB,
+        "1MB",
+        "1024GB",
+    )
 }
 
 /// Parses a boolean PostgreSQL GUC input (`on`/`off` aliases, or empty/`default`/`reset` for `RESET`).
