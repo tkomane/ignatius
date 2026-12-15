@@ -25590,3 +25590,117 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_off
         assert!(model.buffer_notice.is_some());
     }
 }
+
+#[test]
+fn session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 19;
+
+    for (action, kind, val) in [
+        (
+            Action::SetEnableTidscan,
+            SessionPlannerGuc::EnableTidscan,
+            "off",
+        ),
+        (
+            Action::SetEnableAsyncAppend,
+            SessionPlannerGuc::EnableAsyncAppend,
+            "off",
+        ),
+        (Action::SetGeqo, SessionPlannerGuc::Geqo, "off"),
+        (
+            Action::SetDefaultStatisticsTarget,
+            SessionPlannerGuc::DefaultStatisticsTarget,
+            "250",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 19,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 19,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_enable_tidscan.as_deref(), Some("off"));
+    assert_eq!(model.session_enable_async_append.as_deref(), Some("off"));
+    assert_eq!(model.session_geqo.as_deref(), Some("off"));
+    assert_eq!(
+        model.session_default_statistics_target.as_deref(),
+        Some("250")
+    );
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 18,
+            kind: SessionPlannerGuc::DefaultStatisticsTarget,
+            result: Box::new(Ok("999".to_owned())),
+        },
+    );
+    assert_eq!(
+        model.session_default_statistics_target.as_deref(),
+        Some("250")
+    );
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::SetDefaultStatisticsTarget)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "250");
+    model.name_prompt.as_mut().unwrap().typed = "10001".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("default_statistics_target"))
+    );
+    assert_eq!(
+        model.session_default_statistics_target.as_deref(),
+        Some("250")
+    );
+
+    // Empty submit resets default_statistics_target; ConnectionLost clears cached overrides.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::SetDefaultStatisticsTarget)
+        )
+        .is_empty()
+    );
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 19,
+            kind: SessionPlannerGuc::DefaultStatisticsTarget,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_enable_tidscan, None);
+    assert_eq!(model.session_enable_async_append, None);
+    assert_eq!(model.session_geqo, None);
+    assert_eq!(model.session_default_statistics_target, None);
+}

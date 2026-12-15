@@ -870,6 +870,12 @@ pub const MIN_GEQO_THRESHOLD: u32 = 2;
 /// Maximum allowed PostgreSQL `geqo_threshold` for interactive tuning.
 pub const MAX_GEQO_THRESHOLD: u32 = 1000;
 
+/// Minimum allowed PostgreSQL `default_statistics_target` for interactive tuning.
+pub const MIN_DEFAULT_STATISTICS_TARGET: u32 = 1;
+
+/// Maximum allowed PostgreSQL `default_statistics_target` for interactive tuning.
+pub const MAX_DEFAULT_STATISTICS_TARGET: u32 = 10_000;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -919,6 +925,14 @@ pub enum SessionPlannerGuc {
     FromCollapseLimit,
     /// Session `geqo_threshold` (`2..=1000`).
     GeqoThreshold,
+    /// Session `enable_tidscan` (`on`/`off`).
+    EnableTidscan,
+    /// Session `enable_async_append` (`on`/`off`).
+    EnableAsyncAppend,
+    /// Session `geqo` (`on`/`off`).
+    Geqo,
+    /// Session `default_statistics_target` (`1..=10000`).
+    DefaultStatisticsTarget,
     /// Session `seq_page_cost` (`0.1..=100.0`).
     SeqPageCost,
     /// Session `random_page_cost` (`0.1..=100.0`).
@@ -957,6 +971,10 @@ impl SessionPlannerGuc {
             Self::JoinCollapseLimit => "join_collapse_limit",
             Self::FromCollapseLimit => "from_collapse_limit",
             Self::GeqoThreshold => "geqo_threshold",
+            Self::EnableTidscan => "enable_tidscan",
+            Self::EnableAsyncAppend => "enable_async_append",
+            Self::Geqo => "geqo",
+            Self::DefaultStatisticsTarget => "default_statistics_target",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -991,6 +1009,10 @@ impl SessionPlannerGuc {
             Self::JoinCollapseLimit => "join_collapse_limit",
             Self::FromCollapseLimit => "from_collapse_limit",
             Self::GeqoThreshold => "geqo_threshold",
+            Self::EnableTidscan => "enable_tidscan",
+            Self::EnableAsyncAppend => "enable_async_append",
+            Self::Geqo => "geqo",
+            Self::DefaultStatisticsTarget => "default_statistics_target",
             Self::SeqPageCost => "seq_page_cost",
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
@@ -1025,6 +1047,10 @@ impl SessionPlannerGuc {
             Self::JoinCollapseLimit => "Join collapse: ",
             Self::FromCollapseLimit => "From collapse: ",
             Self::GeqoThreshold => "GEQO threshold: ",
+            Self::EnableTidscan => "TID scan: ",
+            Self::EnableAsyncAppend => "Async append: ",
+            Self::Geqo => "GEQO: ",
+            Self::DefaultStatisticsTarget => "Stats target: ",
             Self::SeqPageCost => "Seq page cost: ",
             Self::RandomPageCost => "Random page cost: ",
             Self::MaintenanceWorkMem => "Maint work_mem: ",
@@ -1059,6 +1085,10 @@ impl SessionPlannerGuc {
             Self::JoinCollapseLimit => "Set join_collapse_limit",
             Self::FromCollapseLimit => "Set from_collapse_limit",
             Self::GeqoThreshold => "Set geqo_threshold",
+            Self::EnableTidscan => "Set enable_tidscan",
+            Self::EnableAsyncAppend => "Set enable_async_append",
+            Self::Geqo => "Set geqo",
+            Self::DefaultStatisticsTarget => "Set default_statistics_target",
             Self::SeqPageCost => "Set seq_page_cost",
             Self::RandomPageCost => "Set random_page_cost",
             Self::MaintenanceWorkMem => "Set maintenance_work_mem",
@@ -1087,11 +1117,15 @@ impl SessionPlannerGuc {
             | Self::EnablePartitionPruning
             | Self::EnableParallelAppend
             | Self::EnablePartitionwiseJoin
-            | Self::EnablePartitionwiseAggregate => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::EnablePartitionwiseAggregate
+            | Self::EnableTidscan
+            | Self::EnableAsyncAppend
+            | Self::Geqo => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
             Self::GeqoThreshold => parse_geqo_threshold_input(raw),
+            Self::DefaultStatisticsTarget => parse_default_statistics_target_input(raw),
             Self::SeqPageCost => parse_seq_page_cost_input(raw),
             Self::RandomPageCost => parse_random_page_cost_input(raw),
             Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
@@ -1285,6 +1319,16 @@ pub fn parse_geqo_threshold_input(raw: &str) -> Result<Option<String>, String> {
         "geqo_threshold",
         MIN_GEQO_THRESHOLD,
         MAX_GEQO_THRESHOLD,
+    )
+}
+
+/// Parses `default_statistics_target` (`1..=10000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_default_statistics_target_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "default_statistics_target",
+        MIN_DEFAULT_STATISTICS_TARGET,
+        MAX_DEFAULT_STATISTICS_TARGET,
     )
 }
 

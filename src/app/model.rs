@@ -3428,7 +3428,10 @@ impl NamePrompt {
             | crate::connection::SessionPlannerGuc::EnablePartitionPruning
             | crate::connection::SessionPlannerGuc::EnableParallelAppend
             | crate::connection::SessionPlannerGuc::EnablePartitionwiseJoin
-            | crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate => format!(
+            | crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate
+            | crate::connection::SessionPlannerGuc::EnableTidscan
+            | crate::connection::SessionPlannerGuc::EnableAsyncAppend
+            | crate::connection::SessionPlannerGuc::Geqo => format!(
                 "Enter on or off for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
@@ -3453,6 +3456,12 @@ impl NamePrompt {
                 "Enter integer {}..={} for {} (or empty/default to RESET).",
                 crate::connection::MIN_GEQO_THRESHOLD,
                 crate::connection::MAX_GEQO_THRESHOLD,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::DefaultStatisticsTarget => format!(
+                "Enter integer {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_DEFAULT_STATISTICS_TARGET,
+                crate::connection::MAX_DEFAULT_STATISTICS_TARGET,
                 kind.guc_name()
             ),
             crate::connection::SessionPlannerGuc::SeqPageCost => format!(
@@ -4825,6 +4834,14 @@ pub struct Model {
     pub session_enable_partitionwise_aggregate: Option<String>,
     /// Server-confirmed session `geqo_threshold` when updated via session controls.
     pub session_geqo_threshold: Option<String>,
+    /// Server-confirmed session `enable_tidscan` when updated via session controls.
+    pub session_enable_tidscan: Option<String>,
+    /// Server-confirmed session `enable_async_append` when updated via session controls.
+    pub session_enable_async_append: Option<String>,
+    /// Server-confirmed session `geqo` when updated via session controls.
+    pub session_geqo: Option<String>,
+    /// Server-confirmed session `default_statistics_target` when updated via session controls.
+    pub session_default_statistics_target: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

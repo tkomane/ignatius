@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Live session `enable_tidscan`, `enable_async_append`, `geqo`, and
+  `default_statistics_target` (`1..=10000`) planner controls
+  (`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+  `set-default-statistics-target`) in `src/connection/target.rs`, `src/app/`,
+  and `src/ui/`, applying parameterized `pg_catalog.set_config(...)` or
+  `RESET` with `SHOW` read-back under `user_sql_gate` and conditional `TID scan`,
+  `Async append`, `GEQO`, and `Stats target` rows in **Connection details**
+  (`129`).
 - New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` wrap, `to_jsonb(sub) AS
   row_json` wrap, `count(DISTINCT sub)` + `count(*)` wrap, and composable
   `OFFSET 100` toggle (`wrap-statement-in-explain-analyze-buffers`,

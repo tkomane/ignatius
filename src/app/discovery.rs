@@ -612,6 +612,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetEnablePartitionwiseJoin,
         Action::SetEnablePartitionwiseAggregate,
         Action::SetGeqoThreshold,
+        Action::SetEnableTidscan,
+        Action::SetEnableAsyncAppend,
+        Action::SetGeqo,
+        Action::SetDefaultStatisticsTarget,
         Action::SetMaintenanceWorkMem,
         Action::SetEffectiveCacheSize,
         Action::SetSeqPageCost,
@@ -1446,6 +1450,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetEnablePartitionwiseJoin
         | Action::SetEnablePartitionwiseAggregate
         | Action::SetGeqoThreshold
+        | Action::SetEnableTidscan
+        | Action::SetEnableAsyncAppend
+        | Action::SetGeqo
+        | Action::SetDefaultStatisticsTarget
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
@@ -2269,6 +2277,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetEnablePartitionwiseJoin
         | Action::SetEnablePartitionwiseAggregate
         | Action::SetGeqoThreshold
+        | Action::SetEnableTidscan
+        | Action::SetEnableAsyncAppend
+        | Action::SetGeqo
+        | Action::SetDefaultStatisticsTarget
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
@@ -2703,6 +2715,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetEnablePartitionwiseJoin
         | Action::SetEnablePartitionwiseAggregate
         | Action::SetGeqoThreshold
+        | Action::SetEnableTidscan
+        | Action::SetEnableAsyncAppend
+        | Action::SetGeqo
+        | Action::SetDefaultStatisticsTarget
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
