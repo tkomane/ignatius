@@ -772,6 +772,14 @@ DML statements in `EXPLAIN (FORMAT JSON)`, `toggle-statement-fetch-first`
 toggles trailing `FETCH FIRST 100 ROWS ONLY` on eligible queries (stripping
 simple trailing `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses while refusing
 `LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, or `WITH TIES`),
+`wrap-statement-in-explain-analyze-buffers` wraps explainable non-`EXPLAIN`
+statements in `EXPLAIN (ANALYZE, BUFFERS)`, `wrap-statement-in-row-json` wraps
+eligible queries in `SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`,
+`wrap-statement-in-distinct-count` wraps eligible queries in
+`SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`,
+`toggle-statement-offset` toggles trailing `OFFSET 100` on eligible queries
+(composing cleanly after `LIMIT`, stripping simple `OFFSET <n> [ROW|ROWS]`,
+and refusing `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
 `wrap-statement-in-transaction` wraps eligible
 transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
 `--` and nested `/* ... */` comments outside literals/identifiers,
@@ -1224,7 +1232,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `wrap-statement-in-row-number`, `wrap-statement-in-prepare`,
 `toggle-statement-on-conflict-do-nothing`, `wrap-statement-in-not-exists`,
 `wrap-statement-in-json-pretty`, `wrap-statement-in-explain-json`,
-`toggle-statement-fetch-first`, `toggle-statement-limit`,
+`toggle-statement-fetch-first`, `wrap-statement-in-explain-analyze-buffers`,
+`wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
+`toggle-statement-offset`, `toggle-statement-limit`,
 `toggle-statement-explain`, `toggle-statement-distinct`,
 `toggle-statement-returning`, `wrap-statement-in-transaction`,
 `strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,

@@ -503,6 +503,15 @@ literal search/replace with zero disk I/O and zero database calls:
   (toggling trailing `FETCH FIRST 100 ROWS ONLY` on queries and stripping
   simple `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses while refusing
   `LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, or `WITH TIES`),
+  `wrap-statement-in-explain-analyze-buffers` (wrapping explainable
+  non-`EXPLAIN` statements in `EXPLAIN (ANALYZE, BUFFERS)`),
+  `wrap-statement-in-row-json` (wrapping queries in
+  `SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`),
+  `wrap-statement-in-distinct-count` (wrapping queries in
+  `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`),
+  `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
+  `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
+  `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
   `toggle-statement-limit` (appending or
   removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
   `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
