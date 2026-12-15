@@ -5639,8 +5639,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_enable_partitionwise_join = Some("on".to_owned());
     model.session_enable_partitionwise_aggregate = Some("on".to_owned());
     model.session_geqo_threshold = Some("6".to_owned());
+    model.session_enable_tidscan = Some("off".to_owned());
+    model.session_enable_async_append = Some("off".to_owned());
+    model.session_geqo = Some("off".to_owned());
+    model.session_default_statistics_target = Some("250".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 64);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 68);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5678,6 +5682,9 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "Parallel hash",
         "Partition pruning",
         "Parallel append",
+        "TID scan",
+        "Async append",
+        "GEQO",
         "Partitionwise join",
         "Partitionwise agg",
         "Join collapse",
@@ -5686,6 +5693,8 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "2",
         "GEQO threshold",
         "6",
+        "Stats target",
+        "250",
         "off",
         "on",
         "0",

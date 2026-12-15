@@ -1971,3 +1971,108 @@ fn parallel_append_partitionwise_and_geqo_threshold_gucs_validate_inputs() {
         );
     }
 }
+
+#[test]
+fn tidscan_async_append_geqo_and_statistics_target_planner_guc_validate_and_label() {
+    assert_eq!(
+        SessionPlannerGuc::EnableTidscan.guc_name(),
+        "enable_tidscan"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.guc_name(),
+        "enable_async_append"
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.guc_name(), "geqo");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.guc_name(),
+        "default_statistics_target"
+    );
+
+    assert_eq!(SessionPlannerGuc::EnableTidscan.label(), "enable_tidscan");
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.label(),
+        "enable_async_append"
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.label(), "geqo");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.label(),
+        "default_statistics_target"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableTidscan.prompt_label(),
+        "TID scan: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.prompt_label(),
+        "Async append: "
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.prompt_label(), "GEQO: ");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.prompt_label(),
+        "Stats target: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableTidscan.prompt_title(),
+        "Set enable_tidscan"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.prompt_title(),
+        "Set enable_async_append"
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.prompt_title(), "Set geqo");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.prompt_title(),
+        "Set default_statistics_target"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableTidscan,
+        SessionPlannerGuc::EnableAsyncAppend,
+        SessionPlannerGuc::Geqo,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input("1"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("10000"),
+        Ok(Some("10000".to_owned()))
+    );
+    for bad in ["0", "10001", "-1", "100.5", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::DefaultStatisticsTarget
+                .parse_input(bad)
+                .is_err(),
+            "default_statistics_target should reject {bad:?}"
+        );
+    }
+}

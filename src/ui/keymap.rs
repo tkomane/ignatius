@@ -357,6 +357,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::SetEnablePartitionwiseAggregate,
     ),
     ("set-geqo-threshold", Action::SetGeqoThreshold),
+    ("set-enable-tidscan", Action::SetEnableTidscan),
+    ("set-enable-async-append", Action::SetEnableAsyncAppend),
+    ("set-geqo", Action::SetGeqo),
+    (
+        "set-default-statistics-target",
+        Action::SetDefaultStatisticsTarget,
+    ),
     ("set-seq-page-cost", Action::SetSeqPageCost),
     ("set-random-page-cost", Action::SetRandomPageCost),
     ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
@@ -1840,6 +1847,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetGeqoThreshold) {
         return "Set or reset PostgreSQL session geqo_threshold (2..=1000)";
     }
+    if matches!(action, Action::SetEnableTidscan) {
+        return "Set or reset PostgreSQL session enable_tidscan (on/off)";
+    }
+    if matches!(action, Action::SetEnableAsyncAppend) {
+        return "Set or reset PostgreSQL session enable_async_append (on/off)";
+    }
+    if matches!(action, Action::SetGeqo) {
+        return "Set or reset PostgreSQL session geqo (on/off)";
+    }
+    if matches!(action, Action::SetDefaultStatisticsTarget) {
+        return "Set or reset PostgreSQL session default_statistics_target (1..=10000)";
+    }
     if matches!(action, Action::SetSeqPageCost) {
         return "Set or reset PostgreSQL session seq_page_cost live";
     }
@@ -2425,6 +2444,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetEnablePartitionwiseJoin => "Partwise join",
         Action::SetEnablePartitionwiseAggregate => "Partwise agg",
         Action::SetGeqoThreshold => "GEQO threshold",
+        Action::SetEnableTidscan => "TID scan",
+        Action::SetEnableAsyncAppend => "Async append",
+        Action::SetGeqo => "Session GEQO",
+        Action::SetDefaultStatisticsTarget => "Stats target",
         Action::SetSeqPageCost => "Seq page cost",
         Action::SetRandomPageCost => "Random page cost",
         Action::SetMaintenanceWorkMem => "Maint work_mem",

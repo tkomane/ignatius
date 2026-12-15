@@ -4,6 +4,52 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session TID Scan, Async Append, GEQO & Statistics Target Controls (`129`, M83) - 15 December 2026
+
+Implemented `129-live-session-tidscan-async-append-geqo-and-statistics-target-controls`
+(`M83`) on
+`feat/m83-live-session-tidscan-async-append-geqo-and-statistics-target-controls`:
+
+- Extended `SessionPlannerGuc` with `EnableTidscan`, `EnableAsyncAppend`, `Geqo`,
+  and `DefaultStatisticsTarget` and added
+  `MIN_DEFAULT_STATISTICS_TARGET` (`1`), `MAX_DEFAULT_STATISTICS_TARGET`
+  (`10_000`), and `parse_default_statistics_target_input` in
+  `src/connection/target.rs` and `src/connection/mod.rs` (+
+  `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableTidscan, SetEnableAsyncAppend, SetGeqo,
+  SetDefaultStatisticsTarget}` (`set-enable-tidscan`, `set-enable-async-append`,
+  `set-geqo`, `set-default-statistics-target`), `Model` fields,
+  `NamePrompt::for_planner_guc`, **Connection details** conditional rows (`TID
+  scan`, `Async append`, `GEQO`, `Stats target` with `Token::Warning` when
+  default-on booleans are `off` or `Stats target` != `100`), and disconnect/reconnect
+  cleanup across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying parameterized
+  `pg_catalog.set_config` and `RESET` with `SHOW` read-back against disposable
+  PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `connection::target::tests` (43),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `header_shows_elevated_isolation_badge_and_connection_details_surface_backend_and_isolation`
+  (1),
+  `session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_and_clear_on_disconnect`
+  (1), live PostgreSQL 18.7
+  `live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,190 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Statement EXPLAIN (ANALYZE, BUFFERS), Row JSON, Distinct Count & OFFSET Ops (`128`, M82) - 15 December 2026
 
 Implemented `128-statement-explain-analyze-buffers-row-json-distinct-count-and-offset-ops`

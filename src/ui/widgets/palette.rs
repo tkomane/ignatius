@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 62), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 66), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2116,6 +2116,9 @@ pub(crate) fn render_connection_details(
             ("Parallel hash", &model.session_enable_parallel_hash),
             ("Partition pruning", &model.session_enable_partition_pruning),
             ("Parallel append", &model.session_enable_parallel_append),
+            ("TID scan", &model.session_enable_tidscan),
+            ("Async append", &model.session_enable_async_append),
+            ("GEQO", &model.session_geqo),
         ] {
             if let Some(value) = value_opt {
                 push_detail(
@@ -2219,6 +2222,18 @@ pub(crate) fn render_connection_details(
                 "GEQO threshold",
                 sanitize_for_display(limit),
                 theme.style(if limit == "12" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(target) = &model.session_default_statistics_target {
+            push_detail(
+                &mut lines,
+                "Stats target",
+                sanitize_for_display(target),
+                theme.style(if target == "100" {
                     Token::Text
                 } else {
                     Token::Warning

@@ -104,6 +104,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_enable_partitionwise_join = None;
     model.session_enable_partitionwise_aggregate = None;
     model.session_geqo_threshold = None;
+    model.session_enable_tidscan = None;
+    model.session_enable_async_append = None;
+    model.session_geqo = None;
+    model.session_default_statistics_target = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -1973,6 +1977,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::GeqoThreshold => {
                             model.session_geqo_threshold = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableTidscan => {
+                            model.session_enable_tidscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableAsyncAppend => {
+                            model.session_enable_async_append = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::Geqo => {
+                            model.session_geqo = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::DefaultStatisticsTarget => {
+                            model.session_default_statistics_target = Some(confirmed);
                         }
                         crate::connection::SessionPlannerGuc::SeqPageCost => {
                             model.session_seq_page_cost = Some(confirmed);
@@ -3984,6 +4000,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetGeqoThreshold => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoThreshold)
         }
+        Action::SetEnableTidscan => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableTidscan)
+        }
+        Action::SetEnableAsyncAppend => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableAsyncAppend,
+        ),
+        Action::SetGeqo => begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::Geqo),
+        Action::SetDefaultStatisticsTarget => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::DefaultStatisticsTarget,
+        ),
         Action::SetSeqPageCost => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::SeqPageCost)
         }
@@ -14728,6 +14756,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_enable_partitionwise_join = None;
     model.session_enable_partitionwise_aggregate = None;
     model.session_geqo_threshold = None;
+    model.session_enable_tidscan = None;
+    model.session_enable_async_append = None;
+    model.session_geqo = None;
+    model.session_default_statistics_target = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -15438,6 +15470,19 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetGeqoThreshold,
             "Set or reset PostgreSQL session geqo_threshold (2..=1000)",
+        ),
+        (
+            Action::SetEnableTidscan,
+            "Set or reset PostgreSQL session enable_tidscan live",
+        ),
+        (
+            Action::SetEnableAsyncAppend,
+            "Set or reset PostgreSQL session enable_async_append live",
+        ),
+        (Action::SetGeqo, "Set or reset PostgreSQL session geqo live"),
+        (
+            Action::SetDefaultStatisticsTarget,
+            "Set or reset PostgreSQL session default_statistics_target (1..=10000)",
         ),
         (
             Action::SetSeqPageCost,
@@ -16958,6 +17003,16 @@ fn begin_set_planner_guc(
         }
         crate::connection::SessionPlannerGuc::GeqoThreshold => {
             model.session_geqo_threshold.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableTidscan => {
+            model.session_enable_tidscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableAsyncAppend => {
+            model.session_enable_async_append.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::Geqo => model.session_geqo.as_deref(),
+        crate::connection::SessionPlannerGuc::DefaultStatisticsTarget => {
+            model.session_default_statistics_target.as_deref()
         }
         crate::connection::SessionPlannerGuc::SeqPageCost => model.session_seq_page_cost.as_deref(),
         crate::connection::SessionPlannerGuc::RandomPageCost => {

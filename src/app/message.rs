@@ -529,6 +529,14 @@ pub enum Action {
     SetEnablePartitionwiseAggregate,
     /// Open a prompt to update or reset PostgreSQL session `geqo_threshold` (`2..=1000`) live.
     SetGeqoThreshold,
+    /// Open a prompt to update or reset PostgreSQL session `enable_tidscan` (`on`/`off`) live.
+    SetEnableTidscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_async_append` (`on`/`off`) live.
+    SetEnableAsyncAppend,
+    /// Open a prompt to update or reset PostgreSQL session `geqo` (`on`/`off`) live.
+    SetGeqo,
+    /// Open a prompt to update or reset PostgreSQL session `default_statistics_target` (`1..=10000`) live.
+    SetDefaultStatisticsTarget,
     /// Open a prompt to update or reset PostgreSQL session `seq_page_cost` live.
     SetSeqPageCost,
     /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
@@ -975,6 +983,10 @@ impl Action {
             Self::SetEnablePartitionwiseJoin,
             Self::SetEnablePartitionwiseAggregate,
             Self::SetGeqoThreshold,
+            Self::SetEnableTidscan,
+            Self::SetEnableAsyncAppend,
+            Self::SetGeqo,
+            Self::SetDefaultStatisticsTarget,
             Self::SetSeqPageCost,
             Self::SetRandomPageCost,
             Self::SetMaintenanceWorkMem,

@@ -247,13 +247,16 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-enable-parallel-append`, `set-enable-partitionwise-join`,
 `set-enable-partitionwise-aggregate`, `set-parallel-workers`,
 `set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+`set-default-statistics-target`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` validate boolean aliases
 (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), integer bounds (`0..=64` via
 `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
 `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and
-`MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, and `2..=1000` via
-`MIN_GEQO_THRESHOLD..=MAX_GEQO_THRESHOLD`), PostgreSQL memory sizes
+`MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, `2..=1000` via
+`MIN_GEQO_THRESHOLD..=MAX_GEQO_THRESHOLD`, and `1..=10000` via
+`MIN_DEFAULT_STATISTICS_TARGET..=MAX_DEFAULT_STATISTICS_TARGET`), PostgreSQL memory sizes
 (`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
 `effective_cache_size`, normalized across `kB`/`MB`/`GB`), or finite
 `seq_page_cost` / `random_page_cost` values (`0.1..=100.0`, plus
@@ -263,12 +266,14 @@ empty/`default`/`reset` to `RESET`), execute parameterized
 `Hash join`, `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`,
 `Memoize`, `Incremental sort`, `Gather merge`, `Parallel hash`,
 `Partition pruning`, `Parallel append`, `Partitionwise join`,
-`Partitionwise agg`, `Parallel workers`, `Join collapse`, `From collapse`,
+`Partitionwise agg`, `TID scan`, `Async append`, `GEQO`, `Stats target`,
+`Parallel workers`, `Join collapse`, `From collapse`,
 `GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
 `Seq page cost` rows in **Connection details** (highlighted with
-`Token::Warning` when default-on booleans are `off`, partitionwise defaults are
+`Token::Warning` when default-on booleans including `enable_tidscan`,
+`enable_async_append`, and `geqo` are `off`, partitionwise defaults are
 `on`, workers are `0`, join/FROM collapse limit is non-`8`, GEQO threshold is
-non-`12`, random page cost is non-`4`, or seq page cost is non-`1`).
+non-`12`, default statistics target is non-`100`, random page cost is non-`4`, or seq page cost is non-`1`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

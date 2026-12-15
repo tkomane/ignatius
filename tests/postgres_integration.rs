@@ -9646,3 +9646,61 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_aga
     let rem_offset = toggle_statement_offset_at(&add_offset.replacement, 0).expect("remove offset");
     assert_eq!(rem_offset.replacement, orig);
 }
+
+#[test]
+fn live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableTidscan,
+        SessionPlannerGuc::EnableAsyncAppend,
+        SessionPlannerGuc::Geqo,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable bool planner GUC");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset bool planner GUC");
+        assert_eq!(reset, "on");
+    }
+
+    let stats_target = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::DefaultStatisticsTarget, Some("250")),
+        )
+        .expect("set default_statistics_target 250");
+    assert_eq!(stats_target, "250");
+    let stats_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::DefaultStatisticsTarget, None),
+        )
+        .expect("reset default_statistics_target");
+    assert_eq!(stats_reset, "100");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableTidscan, "maybe"),
+        (SessionPlannerGuc::EnableAsyncAppend, "on\n"),
+        (SessionPlannerGuc::Geqo, "off\0"),
+        (SessionPlannerGuc::DefaultStatisticsTarget, "0"),
+        (SessionPlannerGuc::DefaultStatisticsTarget, "10001"),
+        (SessionPlannerGuc::DefaultStatisticsTarget, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

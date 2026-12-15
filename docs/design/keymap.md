@@ -910,6 +910,8 @@ and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-parallel-append`, `set-enable-partitionwise-join`,
 `set-enable-partitionwise-aggregate`, `set-parallel-workers`,
 `set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+`set-default-statistics-target`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 (`on`/`off`), `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
@@ -921,7 +923,9 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `enable_gathermerge` (`on`/`off`), `enable_parallel_hash` (`on`/`off`),
 `enable_partition_pruning` (`on`/`off`), `enable_parallel_append` (`on`/`off`),
 `enable_partitionwise_join` (`on`/`off`), `enable_partitionwise_aggregate`
-(`on`/`off`), `max_parallel_workers_per_gather` (`0..=64`),
+(`on`/`off`), `enable_tidscan` (`on`/`off`), `enable_async_append`
+(`on`/`off`), `geqo` (`on`/`off`), `default_statistics_target` (`1..=10000`),
+`max_parallel_workers_per_gather` (`0..=64`),
 `join_collapse_limit` (`1..=1000`), `from_collapse_limit` (`1..=1000`),
 `geqo_threshold` (`2..=1000`), `maintenance_work_mem` (`1MB..=64GB`),
 `effective_cache_size` (`1MB..=1024GB`), `seq_page_cost` (`0.1..=100.0`), and
@@ -930,7 +934,8 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`, `Hash join`,
 `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`, `Memoize`,
 `Incremental sort`, `Gather merge`, `Parallel hash`, `Partition pruning`,
-`Parallel append`, `Partitionwise join`, `Partitionwise agg`,
+`Parallel append`, `Partitionwise join`, `Partitionwise agg`, `TID scan`,
+`Async append`, `GEQO`, `Stats target`,
 `Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
 `Seq page cost`, and `Random page cost` rows in **Connection details**.
 
@@ -1278,6 +1283,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `set-enable-parallel-append`, `set-enable-partitionwise-join`,
 `set-enable-partitionwise-aggregate`, `set-parallel-workers`,
 `set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+`set-default-statistics-target`,
 `set-maintenance-work-mem`,
 `set-effective-cache-size`, `set-seq-page-cost`, `set-random-page-cost`,
 `toggle-read-only`,
