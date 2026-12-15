@@ -9457,3 +9457,118 @@ fn object_publications_extended_stats_index_io_and_column_whitespace_sql_work_ag
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
 }
+
+#[test]
+fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        build_cell_ilike_clause, build_column_sql_literals, build_column_unnest_cte,
+        build_table_columnar_json,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let source_sql = "SELECT id, note FROM (VALUES \
+                      (1, 'prefix 100%_A\\B''s suffix'), \
+                      (2, '100X_A\\B''s'), \
+                      (3, NULL), \
+                      (4, '100X_A\\B''s')) AS t(id, note) \
+                      ORDER BY id";
+    let seed = fx.block_on(fx.session.execute(source_sql, 100, JobId(10038)));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let seed_set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(seed_set.rows.len(), 4);
+
+    let row_refs: Vec<&[Cell]> = seed_set.rows.iter().map(Vec::as_slice).collect();
+    let note_cells: Vec<&Cell> = seed_set.rows.iter().map(|row| &row[1]).collect();
+
+    // 1. Escaped ILIKE clause matches literal %, _, \, and ' without wildcard expansion.
+    let ilike_where = build_cell_ilike_clause("note", &Cell::Text("100%_a\\b's".into()))
+        .expect("build cell ilike clause");
+    let ilike_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT id FROM (VALUES \
+             (1, 'prefix 100%_A\\B''s suffix'), \
+             (2, '100X_A\\B''s'), \
+             (3, NULL)) AS t(id, note) {ilike_where}"
+        ),
+        100,
+        JobId(10039),
+    ));
+    assert_eq!(
+        ilike_exec.status,
+        ExecutionStatus::Succeeded,
+        "{ilike_exec:?}"
+    );
+    let ilike_set = ilike_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(ilike_set.rows.len(), 1);
+    assert_eq!(ilike_set.rows[0][0], Cell::Text("1".into()));
+
+    // 2. Column unnest CTE returns deduplicated non-NULL column values on live PG.
+    let (unnest_cte, unnest_count, _) =
+        build_column_unnest_cte("note", &note_cells, 100).expect("build unnest cte");
+    assert_eq!(unnest_count, 2);
+    let unnest_exec = fx.block_on(fx.session.execute(&unnest_cte, 100, JobId(10040)));
+    assert_eq!(
+        unnest_exec.status,
+        ExecutionStatus::Succeeded,
+        "{unnest_exec:?}"
+    );
+    let unnest_set = unnest_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(unnest_set.rows.len(), 2);
+    assert_eq!(
+        unnest_set.rows[0][0],
+        Cell::Text("prefix 100%_A\\B's suffix".into())
+    );
+    assert_eq!(unnest_set.rows[1][0], Cell::Text("100X_A\\B's".into()));
+
+    // 3. Columnar JSON parses cleanly in PostgreSQL jsonb and preserves NULL array slots.
+    let (col_json, included_rows, _) =
+        build_table_columnar_json(&seed_set.columns, &row_refs, 100).expect("columnar JSON");
+    assert_eq!(included_rows, 4);
+    let escaped_json = format!("'{}'", col_json.replace('\'', "''"));
+    let jsonb_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT key, jsonb_array_length(value) AS len \
+             FROM jsonb_each({escaped_json}::jsonb) \
+             ORDER BY key"
+        ),
+        100,
+        JobId(10041),
+    ));
+    assert_eq!(
+        jsonb_exec.status,
+        ExecutionStatus::Succeeded,
+        "{jsonb_exec:?}"
+    );
+    let jsonb_set = jsonb_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(jsonb_set.rows.len(), 2);
+    assert_eq!(
+        jsonb_set.rows[0],
+        vec![Cell::Text("id".into()), Cell::Text("4".into())]
+    );
+    assert_eq!(
+        jsonb_set.rows[1],
+        vec![Cell::Text("note".into()), Cell::Text("4".into())]
+    );
+
+    // 4. Column SQL literals feed cleanly into IN (...) on live PostgreSQL.
+    let (literals, lit_count, _) =
+        build_column_sql_literals(&note_cells, 100).expect("sql literals");
+    assert_eq!(lit_count, 2);
+    let lit_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT count(*) FROM (VALUES \
+             ('prefix 100%_A\\B''s suffix'), \
+             ('100X_A\\B''s'), \
+             ('other')) AS v(note) \
+             WHERE note IN ({literals})"
+        ),
+        100,
+        JobId(10042),
+    ));
+    assert_eq!(lit_exec.status, ExecutionStatus::Succeeded, "{lit_exec:?}");
+    let lit_set = lit_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(lit_set.rows[0][0], Cell::Text("2".into()));
+}

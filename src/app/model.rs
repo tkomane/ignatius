@@ -3826,6 +3826,8 @@ pub enum CopyKind {
     TableValuesCte,
     /// Visible retained result rows serialized as a bounded YAML 1.2 sequence of mappings.
     TableYaml,
+    /// Visible retained result rows serialized as a bounded columnar JSON object.
+    TableColumnarJson,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
@@ -3834,6 +3836,8 @@ pub enum CopyKind {
     ColumnInList,
     /// Visible values of the selected result column serialized as a compact JSON array preserving NULL.
     ColumnJsonArray,
+    /// Distinct escaped non-NULL values of the selected column joined as comma-separated SQL literals.
+    ColumnSqlLiterals,
     /// Plain-text quick-stats summary of the selected result column.
     ColumnStats,
     /// Active SQL statement extracted from the editor buffer.

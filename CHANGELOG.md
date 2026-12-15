@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid case-insensitive `ILIKE` cell predicates, deduplicated
+  column `unnest(ARRAY[...])` CTE queries, bounded columnar JSON object export,
+  and deduplicated column SQL literals copy (`insert-cell-ilike-clause`,
+  `insert-column-unnest-cte`, `copy-table-columnar-json`,
+  `copy-column-sql-literals`) in `src/query/copy_sql.rs`, `src/app/`,
+  `src/ui/keymap.rs`, and `src/ui/review.rs`, escaping LIKE wildcards safely,
+  preserving JSON `null` slots, enforcing 1 MiB bounds, and drafting SQL into
+  the active editor as one undoable edit (`127`).
 - New: Object Tree logical replication publications, extended planner
   statistics, per-index buffer I/O hit ratios, and column leading/trailing
   whitespace and non-ASCII check SQL builders

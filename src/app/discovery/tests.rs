@@ -1819,11 +1819,15 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyRowAsTsv,
         Action::InsertColumnAnyClause,
         Action::InsertColumnNotAnyClause,
+        Action::InsertColumnUnnestCte,
         Action::InsertColumnNotInList,
         Action::InsertCellNotEqualClause,
+        Action::InsertCellIlikeClause,
         Action::CopyTableValuesCte,
         Action::CopyTableAsYaml,
+        Action::CopyTableColumnarJson,
         Action::CopyColumnJsonArray,
+        Action::CopyColumnSqlLiterals,
         Action::CopyRowAsYaml,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1845,11 +1849,15 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyRowAsTsv,
         Action::InsertColumnAnyClause,
         Action::InsertColumnNotAnyClause,
+        Action::InsertColumnUnnestCte,
         Action::InsertColumnNotInList,
         Action::InsertCellNotEqualClause,
+        Action::InsertCellIlikeClause,
         Action::CopyTableValuesCte,
         Action::CopyTableAsYaml,
+        Action::CopyTableColumnarJson,
         Action::CopyColumnJsonArray,
+        Action::CopyColumnSqlLiterals,
         Action::CopyRowAsYaml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Cell ILIKE, Column unnest CTE, Columnar JSON & SQL Literals (`127`, M81) - 15 December 2026
+
+Implemented `127-results-cell-ilike-column-unnest-cte-columnar-json-and-sql-literals`
+(`M81`) on
+`feat/m81-results-cell-ilike-column-unnest-cte-columnar-json-and-sql-literals`:
+
+- Implemented `build_cell_ilike_clause`, `build_column_unnest_cte`,
+  `build_table_columnar_json`, and `build_column_sql_literals` in
+  `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), escaping `%`,
+  `_`, `\`, and `'` in `ILIKE ... ESCAPE '\'`, deduplicating `unnest(ARRAY[...])`
+  and SQL literals cleanly, preserving `null` slots in columnar JSON arrays,
+  and enforcing empty/NUL/1 MiB bounds.
+- Wired `Action::{InsertCellIlikeClause, InsertColumnUnnestCte,
+  CopyTableColumnarJson, CopyColumnSqlLiterals}` and
+  `CopyKind::{TableColumnarJson, ColumnSqlLiterals}` with `CellWherePredicate`,
+  `ColumnCollectionSqlKind::UnnestCte`, value-free OSC 52 confirmation review,
+  and selection/generation staleness guards across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (+ `src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` executing escaped `ILIKE ... ESCAPE '\'`,
+  `unnest(ARRAY[...])` CTE, `jsonb_each(<columnar_json>::jsonb)`, and
+  `WHERE note IN (<sql_literals>)` against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::copy_sql::tests` (19),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,184 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Object Tree Publications, Extended Stats, Index I/O & Column Whitespace SQL (`126`, M80) - 15 December 2026
 
 Implemented `126-object-publications-extended-stats-index-io-and-column-whitespace-sql`
