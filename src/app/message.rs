@@ -653,6 +653,14 @@ pub enum Action {
     ObjectTableIndexIo,
     /// Draft a leading/trailing whitespace, control character, and non-ASCII check query for the selected column.
     ObjectColumnWhitespaceCheck,
+    /// Draft a `pg_inherits` hierarchy query listing parent and child tables for the selected table.
+    ObjectTableInheritance,
+    /// Draft a `pg_description` query listing relation and column comments for the selected relation.
+    ObjectTableComments,
+    /// Draft a `pg_depend` / `pg_rewrite` query listing views and materialized views referencing the selected relation.
+    ObjectTableReferencingViews,
+    /// Draft a case-only string collision audit query (`lower(col::text)`) for the selected column.
+    ObjectColumnCaseConflicts,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1053,6 +1061,10 @@ impl Action {
             Self::ObjectTableExtendedStats,
             Self::ObjectTableIndexIo,
             Self::ObjectColumnWhitespaceCheck,
+            Self::ObjectTableInheritance,
+            Self::ObjectTableComments,
+            Self::ObjectTableReferencingViews,
+            Self::ObjectColumnCaseConflicts,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

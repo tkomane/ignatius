@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree `pg_inherits` table inheritance hierarchy, `pg_description`
+  relation/column comments, `pg_depend`/`pg_rewrite` referencing views and
+  materialized views, and column case-only string collision audit SQL builders
+  (`object-table-inheritance`, `object-table-comments`,
+  `object-table-referencing-views`, `object-column-case-conflicts`) in
+  `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped non-executing PostgreSQL catalog and data quality
+  queries into the active editor as one undoable edit (`131`).
 - New: Query Plan `Tid Scan` / `Tid Range Scan`, `WindowAgg`, and multi-loop
   (`Actual Loops > 1`) depth-first node jumps (`plan-jump-tid-scan`,
   `plan-jump-window`, `plan-jump-multi-loop`) plus opt-in OSC 52 bounded NDJSON

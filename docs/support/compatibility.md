@@ -1205,7 +1205,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-sequences`, `object-table-dependencies`,
   `object-column-percentiles`, `object-table-publications`,
   `object-table-extended-stats`, `object-table-index-io`,
-  `object-column-whitespace-check`, `object-vacuum-template`,
+  `object-column-whitespace-check`, `object-table-inheritance`,
+  `object-table-comments`, `object-table-referencing-views`,
+  `object-column-case-conflicts`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
@@ -1214,8 +1216,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   NUL bytes). `object-select-latest`, `object-column-distribution`,
   `object-column-distinct`, `object-column-null-check`,
   `object-column-duplicates`, `object-column-minmax`,
-  `object-column-length-stats`, `object-column-percentiles`, and
-  `object-column-whitespace-check` operate on a
+  `object-column-length-stats`, `object-column-percentiles`,
+  `object-column-whitespace-check`, and `object-column-case-conflicts` operate on a
   selected column row (using its parent object), `object-table-size`,
   `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
@@ -1227,14 +1229,15 @@ ASCII separators when colour or Unicode styling is unavailable.
   tables) operate on tables, partitioned tables, and materialized views (or
   their column rows), `object-table-constraints`, `object-table-policies`,
   `object-table-partitions`, `object-table-foreign-keys`,
-  `object-table-vacuum-status`, `object-table-sequences`, and
-  `object-table-publications` operate on tables
+  `object-table-vacuum-status`, `object-table-sequences`,
+  `object-table-publications`, and `object-table-inheritance` operate on tables
   and partitioned tables, and `object-table-triggers`, `object-table-grants`,
-  `object-table-columns`, `object-table-rules`, and
-  `object-table-dependencies` operate on tables, partitioned tables, foreign
-  tables, and views (plus materialized views for `object-table-grants`,
-  `object-table-columns`, `object-table-rules`, and
-  `object-table-dependencies`) with single-quote string/regclass escaping. `object-collapse-all` and
+  `object-table-columns`, `object-table-rules`, `object-table-dependencies`,
+  `object-table-comments`, and `object-table-referencing-views` operate on
+  tables, partitioned tables, foreign tables, and views (plus materialized views
+  for `object-table-grants`, `object-table-columns`, `object-table-rules`,
+  `object-table-dependencies`, `object-table-comments`, and
+  `object-table-referencing-views`) with single-quote string/regclass escaping. `object-collapse-all` and
   `clear-object-filter` manage Objects tree expansion and filtering offline
   without contacting PostgreSQL. `object-update-template`
   and `object-delete-template` always emit primary-key `WHERE` predicates or
