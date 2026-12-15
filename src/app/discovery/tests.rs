@@ -977,6 +977,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInJsonPretty,
         Action::WrapStatementInExplainJson,
         Action::ToggleStatementFetchFirst,
+        Action::WrapStatementInExplainAnalyzeBuffers,
+        Action::WrapStatementInRowJson,
+        Action::WrapStatementInDistinctCount,
+        Action::ToggleStatementOffset,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1070,6 +1074,19 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         &model,
         &Action::ToggleStatementFetchFirst
     ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainAnalyzeBuffers
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInRowJson
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInDistinctCount
+    ));
+    assert!(!action_is_available(&model, &Action::ToggleStatementOffset));
     assert!(!action_is_available(
         &model,
         &Action::WrapStatementInTransaction

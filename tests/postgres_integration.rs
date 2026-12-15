@@ -9572,3 +9572,77 @@ fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_agai
     let lit_set = lit_exec.statements[0].result_set.as_ref().unwrap();
     assert_eq!(lit_set.rows[0][0], Cell::Text("2".into()));
 }
+
+#[test]
+fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_against_live_postgresql()
+ {
+    use ignatius::query::statement_ops::{
+        toggle_statement_offset_at, wrap_statement_in_distinct_count_at,
+        wrap_statement_in_explain_analyze_buffers_at, wrap_statement_in_row_json_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. EXPLAIN (ANALYZE, BUFFERS) executes cleanly on live PostgreSQL.
+    let exp_edit = wrap_statement_in_explain_analyze_buffers_at(
+        "SELECT order_id FROM orders ORDER BY order_id",
+        0,
+    )
+    .expect("wrap explain analyze buffers");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10043)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let exp_set = exp_exec.statements[0].result_set.as_ref().unwrap();
+    let exp_lines: String = exp_set
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(line)) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(exp_lines.contains("Execution Time"), "{exp_lines}");
+
+    // 2. to_jsonb(sub) AS row_json returns valid JSON objects per row.
+    let row_edit = wrap_statement_in_row_json_at(
+        "SELECT order_id, total FROM orders ORDER BY order_id LIMIT 2",
+        0,
+    )
+    .expect("wrap row json");
+    let row_exec = fx.block_on(fx.session.execute(&row_edit.replacement, 100, JobId(10044)));
+    assert_eq!(row_exec.status, ExecutionStatus::Succeeded, "{row_exec:?}");
+    let row_set = row_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(row_set.rows.len(), 2);
+    for row in &row_set.rows {
+        let Cell::Text(json_str) = &row[0] else {
+            panic!("expected row_json text cell");
+        };
+        let parsed: serde_json::Value = serde_json::from_str(json_str).expect("valid row_json");
+        assert!(parsed.get("order_id").is_some(), "{parsed}");
+    }
+
+    // 3. count(DISTINCT sub) and count(*) accurately distinguish duplicate rows vs total rows.
+    let cnt_edit = wrap_statement_in_distinct_count_at("VALUES (1, 'a'), (1, 'a'), (2, NULL)", 0)
+        .expect("wrap distinct count");
+    let cnt_exec = fx.block_on(fx.session.execute(&cnt_edit.replacement, 100, JobId(10045)));
+    assert_eq!(cnt_exec.status, ExecutionStatus::Succeeded, "{cnt_exec:?}");
+    let cnt_set = cnt_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(cnt_set.rows.len(), 1);
+    assert_eq!(cnt_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(cnt_set.rows[0][1], Cell::Text("3".into()));
+
+    // 4. toggle_statement_offset_at adds OFFSET 100 cleanly and toggles back off.
+    let orig = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let add_offset = toggle_statement_offset_at(orig, 0).expect("add offset");
+    let off_exec = fx.block_on(
+        fx.session
+            .execute(&add_offset.replacement, 100, JobId(10046)),
+    );
+    assert_eq!(off_exec.status, ExecutionStatus::Succeeded, "{off_exec:?}");
+    let off_set = off_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(off_set.rows.is_empty(), "{off_set:?}");
+
+    let rem_offset = toggle_statement_offset_at(&add_offset.replacement, 0).expect("remove offset");
+    assert_eq!(rem_offset.replacement, orig);
+}

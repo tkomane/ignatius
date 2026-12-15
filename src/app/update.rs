@@ -2310,6 +2310,10 @@ enum StatementTransformKind {
     WrapInJsonPretty,
     WrapInExplainJson,
     ToggleFetchFirst,
+    WrapInExplainAnalyzeBuffers,
+    WrapInRowJson,
+    WrapInDistinctCount,
+    ToggleOffset,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2395,6 +2399,20 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleFetchFirst => {
             crate::query::statement_ops::toggle_statement_fetch_first_at(source, cursor)
         }
+        StatementTransformKind::WrapInExplainAnalyzeBuffers => {
+            crate::query::statement_ops::wrap_statement_in_explain_analyze_buffers_at(
+                source, cursor,
+            )
+        }
+        StatementTransformKind::WrapInRowJson => {
+            crate::query::statement_ops::wrap_statement_in_row_json_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDistinctCount => {
+            crate::query::statement_ops::wrap_statement_in_distinct_count_at(source, cursor)
+        }
+        StatementTransformKind::ToggleOffset => {
+            crate::query::statement_ops::toggle_statement_offset_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2449,6 +2467,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         .replacement
         .trim_end()
         .ends_with("FETCH FIRST 100 ROWS ONLY");
+    let added_offset = edit.replacement.trim_end().ends_with("OFFSET 100");
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2564,6 +2583,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added FETCH FIRST 100 ROWS ONLY to active SQL query (not executed).".to_owned()
             } else {
                 "Removed trailing FETCH clause from active SQL query (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainAnalyzeBuffers => {
+            "Wrapped active SQL statement in EXPLAIN (ANALYZE, BUFFERS) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInRowJson => {
+            "Wrapped active SQL query in SELECT to_jsonb(sub) AS row_json (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInDistinctCount => {
+            "Wrapped active SQL query in count(DISTINCT sub) and count(*) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::ToggleOffset => {
+            if added_offset {
+                "Added OFFSET 100 to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing OFFSET clause from active SQL query (not executed).".to_owned()
             }
         }
         StatementTransformKind::WrapInTransaction => {
@@ -3712,6 +3749,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementFetchFirst => {
             apply_statement_transform(model, StatementTransformKind::ToggleFetchFirst)
+        }
+        Action::WrapStatementInExplainAnalyzeBuffers => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainAnalyzeBuffers)
+        }
+        Action::WrapStatementInRowJson => {
+            apply_statement_transform(model, StatementTransformKind::WrapInRowJson)
+        }
+        Action::WrapStatementInDistinctCount => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDistinctCount)
+        }
+        Action::ToggleStatementOffset => {
+            apply_statement_transform(model, StatementTransformKind::ToggleOffset)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -15738,6 +15787,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementFetchFirst,
             "Toggle FETCH FIRST 100 ROWS ONLY on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainAnalyzeBuffers,
+            "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS)",
+        ),
+        (
+            Action::WrapStatementInRowJson,
+            "Wrap active SQL query in SELECT to_jsonb(sub) AS row_json",
+        ),
+        (
+            Action::WrapStatementInDistinctCount,
+            "Wrap active SQL query in count(DISTINCT sub) and total row count",
+        ),
+        (
+            Action::ToggleStatementOffset,
+            "Toggle OFFSET 100 on active SQL query",
         ),
         (
             Action::WrapStatementInTransaction,

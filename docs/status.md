@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN (ANALYZE, BUFFERS), Row JSON, Distinct Count & OFFSET Ops (`128`, M82) - 15 December 2026
+
+Implemented `128-statement-explain-analyze-buffers-row-json-distinct-count-and-offset-ops`
+(`M82`) on
+`feat/m82-statement-explain-analyze-buffers-row-json-distinct-count-and-offset-ops`:
+
+- Extended `StatementOpError` and `WrapKind` and implemented
+  `wrap_statement_in_explain_analyze_buffers_at`, `wrap_statement_in_row_json_at`,
+  `wrap_statement_in_distinct_count_at`, and `toggle_statement_offset_at` in
+  `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`),
+  isolating only the active statement under the cursor, composing cleanly with
+  preceding `LIMIT` clauses, stripping simple `OFFSET <n> [ROW|ROWS]`, and
+  refusing `FETCH`/`FOR UPDATE`/`OFFSET` non-trailing or duplicate shapes.
+- Wired `Action::{WrapStatementInExplainAnalyzeBuffers, WrapStatementInRowJson,
+  WrapStatementInDistinctCount, ToggleStatementOffset}` and
+  `StatementTransformKind` variants (`wrap-statement-in-explain-analyze-buffers`,
+  `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
+  `toggle-statement-offset`) across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of
+  `EXPLAIN (ANALYZE, BUFFERS)`, `to_jsonb(sub) AS row_json`,
+  `count(DISTINCT sub)` vs `count(*)`, and composable `OFFSET 100` toggling
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::statement_ops::tests` (18),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_offline`
+  (1), live PostgreSQL 18.7
+  `statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,187 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Results Cell ILIKE, Column unnest CTE, Columnar JSON & SQL Literals (`127`, M81) - 15 December 2026
 
 Implemented `127-results-cell-ilike-column-unnest-cte-columnar-json-and-sql-literals`

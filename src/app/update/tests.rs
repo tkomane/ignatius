@@ -25517,3 +25517,76 @@ fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_clea
     model.selected_column = 0;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_offline() {
+    let mut model = connected();
+    let base = "SELECT 1;\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainAnalyzeBuffers)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInRowJson)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT to_jsonb(sub) AS row_json\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInDistinctCount)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementOffset)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs LIMIT 50 OFFSET 100;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementOffset)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        (
+            "EXPLAIN SELECT 1;",
+            Action::WrapStatementInExplainAnalyzeBuffers,
+        ),
+        ("DELETE FROM jobs;", Action::WrapStatementInRowJson),
+        ("DELETE FROM jobs;", Action::WrapStatementInDistinctCount),
+        (
+            "SELECT 1 FETCH FIRST 5 ROWS ONLY;",
+            Action::ToggleStatementOffset,
+        ),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+        assert!(model.buffer_notice.is_some());
+    }
+}

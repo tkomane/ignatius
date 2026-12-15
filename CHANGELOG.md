@@ -8,6 +8,13 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` wrap, `to_jsonb(sub) AS
+  row_json` wrap, `count(DISTINCT sub)` + `count(*)` wrap, and composable
+  `OFFSET 100` toggle (`wrap-statement-in-explain-analyze-buffers`,
+  `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
+  `toggle-statement-offset`) in `src/query/statement_ops.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, operating offline on only
+  the active statement under the cursor as one undoable edit (`128`).
 - New: Results Grid case-insensitive `ILIKE` cell predicates, deduplicated
   column `unnest(ARRAY[...])` CTE queries, bounded columnar JSON object export,
   and deduplicated column SQL literals copy (`insert-cell-ilike-clause`,

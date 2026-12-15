@@ -345,6 +345,14 @@ pub enum Action {
     WrapStatementInExplainJson,
     /// Toggle `FETCH FIRST 100 ROWS ONLY` on the active SQL query.
     ToggleStatementFetchFirst,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS)`.
+    WrapStatementInExplainAnalyzeBuffers,
+    /// Wrap the active SQL query in `SELECT to_jsonb(sub) AS row_json`.
+    WrapStatementInRowJson,
+    /// Wrap the active SQL query in `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows`.
+    WrapStatementInDistinctCount,
+    /// Toggle `OFFSET 100` on the active SQL query.
+    ToggleStatementOffset,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -875,6 +883,10 @@ impl Action {
             Self::WrapStatementInJsonPretty,
             Self::WrapStatementInExplainJson,
             Self::ToggleStatementFetchFirst,
+            Self::WrapStatementInExplainAnalyzeBuffers,
+            Self::WrapStatementInRowJson,
+            Self::WrapStatementInDistinctCount,
+            Self::ToggleStatementOffset,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

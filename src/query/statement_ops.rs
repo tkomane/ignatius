@@ -114,6 +114,16 @@ pub enum StatementOpError {
     NotFetchFirstToggleable,
     /// Statement has a `LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, `WITH TIES`, or non-simple `FETCH` clause.
     ComplexFetchClause,
+    /// Statement head cannot be wrapped in `EXPLAIN (ANALYZE, BUFFERS)`.
+    NotWrappableInExplainAnalyzeBuffers,
+    /// Query head cannot be wrapped in `SELECT to_jsonb(sub) AS row_json`.
+    NotWrappableInRowJson,
+    /// Query head cannot be wrapped in `count(DISTINCT sub)`.
+    NotWrappableInDistinctCount,
+    /// Statement head does not support toggling `OFFSET 100`.
+    NotOffsetToggleable,
+    /// Statement has a `FETCH`, `FOR UPDATE/SHARE`, or non-trailing/complex `OFFSET` clause.
+    ComplexOffsetClause,
 }
 
 impl StatementOpError {
@@ -231,6 +241,25 @@ impl StatementOpError {
             }
             Self::ComplexFetchClause => {
                 "Statement has a LIMIT, OFFSET, FOR UPDATE/SHARE, WITH TIES, or non-simple FETCH clause; edit it directly."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainAnalyzeBuffers => {
+                "Only SELECT, VALUES, WITH, TABLE, INSERT, UPDATE, or DELETE statements can be wrapped in EXPLAIN (ANALYZE, BUFFERS)."
+                    .to_owned()
+            }
+            Self::NotWrappableInRowJson => {
+                "Only SELECT, VALUES, WITH, or TABLE queries can be wrapped in to_jsonb(sub)."
+                    .to_owned()
+            }
+            Self::NotWrappableInDistinctCount => {
+                "Only SELECT, VALUES, WITH, or TABLE queries can be wrapped in count(DISTINCT sub)."
+                    .to_owned()
+            }
+            Self::NotOffsetToggleable => {
+                "Only SELECT, VALUES, WITH, or TABLE queries support toggling OFFSET.".to_owned()
+            }
+            Self::ComplexOffsetClause => {
+                "Cannot toggle OFFSET on a query with FETCH, row-locking FOR, or a non-trailing/complex OFFSET clause."
                     .to_owned()
             }
         }
@@ -469,6 +498,9 @@ enum WrapKind {
     NotExists,
     JsonPretty,
     ExplainJson,
+    ExplainAnalyzeBuffers,
+    RowJson,
+    DistinctCount,
 }
 
 fn ensure_post_edit_within_limit(
@@ -520,6 +552,11 @@ fn wrap_query_statement_at(
             WrapKind::NotExists => StatementOpError::NotWrappableInNotExists,
             WrapKind::JsonPretty => StatementOpError::NotWrappableInJsonPretty,
             WrapKind::ExplainJson => StatementOpError::NotWrappableInExplainJson,
+            WrapKind::ExplainAnalyzeBuffers => {
+                StatementOpError::NotWrappableInExplainAnalyzeBuffers
+            }
+            WrapKind::RowJson => StatementOpError::NotWrappableInRowJson,
+            WrapKind::DistinctCount => StatementOpError::NotWrappableInDistinctCount,
         });
     };
     let is_select_or_values =
@@ -578,6 +615,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::ExplainJson if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainJson);
+        }
+        WrapKind::ExplainAnalyzeBuffers if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainAnalyzeBuffers);
+        }
+        WrapKind::RowJson if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInRowJson);
+        }
+        WrapKind::DistinctCount if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInDistinctCount);
         }
         _ => {}
     }
@@ -668,6 +714,22 @@ fn wrap_query_statement_at(
         WrapKind::ExplainJson => (
             format!("{leading_comments}EXPLAIN (FORMAT JSON){eol}{trimmed_body}"),
             leading_comments.len() + "EXPLAIN (FORMAT JSON)".len(),
+        ),
+        WrapKind::ExplainAnalyzeBuffers => (
+            format!("{leading_comments}EXPLAIN (ANALYZE, BUFFERS){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (ANALYZE, BUFFERS)".len(),
+        ),
+        WrapKind::RowJson => (
+            format!(
+                "{leading_comments}SELECT to_jsonb(sub) AS row_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::DistinctCount => (
+            format!(
+                "{leading_comments}SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -837,6 +899,45 @@ pub fn wrap_statement_in_explain_json_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::ExplainJson)
+}
+
+/// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS)`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainAnalyzeBuffers`].
+pub fn wrap_statement_in_explain_analyze_buffers_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainAnalyzeBuffers)
+}
+
+/// Wrap the active query statement in `SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInRowJson`].
+pub fn wrap_statement_in_row_json_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::RowJson)
+}
+
+/// Wrap the active query statement in `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInDistinctCount`].
+pub fn wrap_statement_in_distinct_count_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::DistinctCount)
 }
 
 fn transform_statement_keywords_at(
@@ -2504,6 +2605,122 @@ pub fn toggle_statement_fetch_first_at(
         format!("{slice}{eol}FETCH FIRST {DEFAULT_STATEMENT_LIMIT} ROWS ONLY")
     } else {
         format!("{slice} FETCH FIRST {DEFAULT_STATEMENT_LIMIT} ROWS ONLY")
+    };
+
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + rel_cursor,
+        changed,
+    })
+}
+
+/// Toggle `OFFSET 100` on the active SQL query under `cursor` while preserving
+/// compatible preceding `LIMIT` clauses and trailing comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotOffsetToggleable`], or
+/// [`StatementOpError::ComplexOffsetClause`].
+pub fn toggle_statement_offset_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    let (_, body) = split_leading_line_comments(slice);
+    let Some(keyword) = first_sql_keyword(body) else {
+        return Err(StatementOpError::NotOffsetToggleable);
+    };
+    if !(keyword.eq_ignore_ascii_case("SELECT")
+        || keyword.eq_ignore_ascii_case("VALUES")
+        || keyword.eq_ignore_ascii_case("WITH")
+        || keyword.eq_ignore_ascii_case("TABLE"))
+    {
+        return Err(StatementOpError::NotOffsetToggleable);
+    }
+
+    let top_tokens = scan_top_level_tokens(slice);
+    for (idx, tok) in top_tokens.iter().enumerate() {
+        if tok.text.eq_ignore_ascii_case("FETCH") {
+            return Err(StatementOpError::ComplexOffsetClause);
+        }
+        if tok.text.eq_ignore_ascii_case("FOR")
+            && top_tokens.get(idx + 1).is_some_and(|next| {
+                next.text.eq_ignore_ascii_case("UPDATE")
+                    || next.text.eq_ignore_ascii_case("SHARE")
+                    || next.text.eq_ignore_ascii_case("NO")
+                    || next.text.eq_ignore_ascii_case("KEY")
+            })
+        {
+            return Err(StatementOpError::ComplexOffsetClause);
+        }
+    }
+
+    let offset_indices: Vec<usize> = top_tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, tok)| tok.text.eq_ignore_ascii_case("OFFSET"))
+        .map(|(idx, _)| idx)
+        .collect();
+    if offset_indices.len() > 1 {
+        return Err(StatementOpError::ComplexOffsetClause);
+    }
+
+    let replacement = if let Some(&offset_idx) = offset_indices.first() {
+        let rem = top_tokens.len() - offset_idx;
+        let is_valid_count = |tok: &TopToken<'_>| {
+            !tok.text.is_empty() && tok.text.bytes().all(|b| b.is_ascii_digit())
+        };
+        let is_row_or_rows = |tok: &TopToken<'_>| {
+            tok.text.eq_ignore_ascii_case("ROW") || tok.text.eq_ignore_ascii_case("ROWS")
+        };
+        let simple_len_matches = match rem {
+            2 => is_valid_count(&top_tokens[offset_idx + 1]),
+            3 => {
+                is_valid_count(&top_tokens[offset_idx + 1])
+                    && is_row_or_rows(&top_tokens[offset_idx + 2])
+            }
+            _ => false,
+        };
+        if !simple_len_matches {
+            return Err(StatementOpError::ComplexOffsetClause);
+        }
+
+        let offset_end = top_tokens[top_tokens.len() - 1].end;
+        let offset_start = top_tokens[offset_idx].start;
+        let bytes = slice.as_bytes();
+        let mut cut_start = offset_start;
+        while cut_start > 0 && matches!(bytes[cut_start - 1], b' ' | b'\t') {
+            cut_start -= 1;
+        }
+        if cut_start > 0 && bytes[cut_start - 1] == b'\n' {
+            cut_start -= 1;
+            if cut_start > 0 && bytes[cut_start - 1] == b'\r' {
+                cut_start -= 1;
+            }
+        }
+        let mut rebuilt = String::with_capacity(slice.len());
+        rebuilt.push_str(&slice[..cut_start]);
+        rebuilt.push_str(&slice[offset_end..]);
+        rebuilt
+    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+        format!("{slice}{eol}OFFSET {DEFAULT_STATEMENT_LIMIT}")
+    } else {
+        format!("{slice} OFFSET {DEFAULT_STATEMENT_LIMIT}")
     };
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;

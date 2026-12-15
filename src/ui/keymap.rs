@@ -234,6 +234,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementFetchFirst,
     ),
     (
+        "wrap-statement-in-explain-analyze-buffers",
+        Action::WrapStatementInExplainAnalyzeBuffers,
+    ),
+    ("wrap-statement-in-row-json", Action::WrapStatementInRowJson),
+    (
+        "wrap-statement-in-distinct-count",
+        Action::WrapStatementInDistinctCount,
+    ),
+    ("toggle-statement-offset", Action::ToggleStatementOffset),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -1938,6 +1948,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementFetchFirst) {
         return "Toggle FETCH FIRST 100 ROWS ONLY on active SQL query";
     }
+    if matches!(action, Action::WrapStatementInExplainAnalyzeBuffers) {
+        return "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS)";
+    }
+    if matches!(action, Action::WrapStatementInRowJson) {
+        return "Wrap active SQL query in SELECT to_jsonb(sub) AS row_json";
+    }
+    if matches!(action, Action::WrapStatementInDistinctCount) {
+        return "Wrap active SQL query in count(DISTINCT sub) and total row count";
+    }
+    if matches!(action, Action::ToggleStatementOffset) {
+        return "Toggle OFFSET 100 on active SQL query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2311,6 +2333,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInJsonPretty => "Wrap pretty JSON",
         Action::WrapStatementInExplainJson => "Wrap EXPLAIN JSON",
         Action::ToggleStatementFetchFirst => "Toggle FETCH",
+        Action::WrapStatementInExplainAnalyzeBuffers => "EXPLAIN ANALYZE",
+        Action::WrapStatementInRowJson => "Wrap row JSON",
+        Action::WrapStatementInDistinctCount => "Distinct count",
+        Action::ToggleStatementOffset => "Toggle OFFSET",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

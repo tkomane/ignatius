@@ -854,3 +854,108 @@ fn not_exists_json_pretty_explain_json_and_fetch_first_wrap_toggle_and_refuse_sa
         );
     }
 }
+
+#[test]
+fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_and_validate() {
+    let script = "SELECT 1;\n-- probe query\nSELECT id, name FROM orders WHERE active;\nSELECT 2;";
+    let cursor = script.find("FROM orders").expect("middle query");
+
+    // 1. EXPLAIN (ANALYZE, BUFFERS) wrap preserves sibling statements and leading comments.
+    let exp_edit =
+        wrap_statement_in_explain_analyze_buffers_at(script, cursor).expect("explain analyze");
+    let mut exp_buf = script.to_owned();
+    exp_buf.replace_range(exp_edit.range, &exp_edit.replacement);
+    assert_eq!(
+        exp_buf,
+        "SELECT 1;\n-- probe query\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id, name FROM orders WHERE active;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_explain_analyze_buffers_at("EXPLAIN SELECT 1;", 0),
+        Err(StatementOpError::NotWrappableInExplainAnalyzeBuffers)
+    );
+    assert_eq!(
+        wrap_statement_in_explain_analyze_buffers_at("CREATE TABLE x (id int);", 0),
+        Err(StatementOpError::NotWrappableInExplainAnalyzeBuffers)
+    );
+
+    // 2. to_jsonb(sub) AS row_json wrap preserves comments and rejects DML/DDL.
+    let row_edit = wrap_statement_in_row_json_at(script, cursor).expect("row json");
+    let mut row_buf = script.to_owned();
+    row_buf.replace_range(row_edit.range, &row_edit.replacement);
+    assert_eq!(
+        row_buf,
+        "SELECT 1;\n-- probe query\nSELECT to_jsonb(sub) AS row_json\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_row_json_at("INSERT INTO t VALUES (1);", 0),
+        Err(StatementOpError::NotWrappableInRowJson)
+    );
+
+    // 3. count(DISTINCT sub) + count(*) wrap preserves comments and rejects DML/DDL.
+    let cnt_edit = wrap_statement_in_distinct_count_at(script, cursor).expect("distinct count");
+    let mut cnt_buf = script.to_owned();
+    cnt_buf.replace_range(cnt_edit.range, &cnt_edit.replacement);
+    assert_eq!(
+        cnt_buf,
+        "SELECT 1;\n-- probe query\nSELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_distinct_count_at("UPDATE t SET a = 1;", 0),
+        Err(StatementOpError::NotWrappableInDistinctCount)
+    );
+
+    // 4. toggle_statement_offset_at composes with LIMIT, removes ROW/ROWS, and refuses complex shapes.
+    let with_limit = "SELECT id FROM items ORDER BY id LIMIT 50;";
+    let added = toggle_statement_offset_at(with_limit, 0).expect("add offset");
+    let mut off_buf = with_limit.to_owned();
+    off_buf.replace_range(added.range, &added.replacement);
+    assert_eq!(
+        off_buf,
+        "SELECT id FROM items ORDER BY id LIMIT 50 OFFSET 100;"
+    );
+    let removed = toggle_statement_offset_at(&off_buf, 0).expect("remove offset");
+    off_buf.replace_range(removed.range, &removed.replacement);
+    assert_eq!(off_buf, with_limit);
+
+    for variant in [
+        "SELECT id FROM items OFFSET 25 ROW;",
+        "SELECT id FROM items OFFSET 25 ROWS;",
+    ] {
+        let strip = toggle_statement_offset_at(variant, 0).expect("strip offset variant");
+        let mut out = variant.to_owned();
+        out.replace_range(strip.range, &strip.replacement);
+        assert_eq!(out, "SELECT id FROM items;");
+    }
+
+    let crlf_multi = "SELECT id\r\nFROM items\r\nORDER BY id;";
+    let added_crlf = toggle_statement_offset_at(crlf_multi, 0).expect("add crlf offset");
+    let mut crlf_buf = crlf_multi.to_owned();
+    crlf_buf.replace_range(added_crlf.range, &added_crlf.replacement);
+    assert_eq!(
+        crlf_buf,
+        "SELECT id\r\nFROM items\r\nORDER BY id\r\nOFFSET 100;"
+    );
+    let rem_crlf = toggle_statement_offset_at(&crlf_buf, 0).expect("rem crlf offset");
+    crlf_buf.replace_range(rem_crlf.range, &rem_crlf.replacement);
+    assert_eq!(crlf_buf, crlf_multi);
+
+    for non_query in ["INSERT INTO t VALUES (1);", "DROP TABLE t;"] {
+        assert_eq!(
+            toggle_statement_offset_at(non_query, 0),
+            Err(StatementOpError::NotOffsetToggleable)
+        );
+    }
+
+    for complex in [
+        "SELECT id FROM items FETCH FIRST 10 ROWS ONLY;",
+        "SELECT id FROM items FOR UPDATE;",
+        "SELECT id FROM items OFFSET 10 LIMIT 5;",
+        "SELECT id FROM items OFFSET $1;",
+        "SELECT id FROM (SELECT 1 OFFSET 1) s OFFSET 5 OFFSET 2;",
+    ] {
+        assert_eq!(
+            toggle_statement_offset_at(complex, 0),
+            Err(StatementOpError::ComplexOffsetClause)
+        );
+    }
+}
