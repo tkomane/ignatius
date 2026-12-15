@@ -446,6 +446,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("object-table-sequences", Action::ObjectTableSequences),
     ("object-table-dependencies", Action::ObjectTableDependencies),
     ("object-column-percentiles", Action::ObjectColumnPercentiles),
+    ("object-table-publications", Action::ObjectTablePublications),
+    (
+        "object-table-extended-stats",
+        Action::ObjectTableExtendedStats,
+    ),
+    ("object-table-index-io", Action::ObjectTableIndexIo),
+    (
+        "object-column-whitespace-check",
+        Action::ObjectColumnWhitespaceCheck,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2047,6 +2057,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnPercentiles) {
         return "Draft discrete percentile distribution query for the selected column";
     }
+    if matches!(action, Action::ObjectTablePublications) {
+        return "Draft logical replication publications query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableExtendedStats) {
+        return "Draft extended planner statistics query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableIndexIo) {
+        return "Draft per-index buffer I/O hit ratio query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnWhitespaceCheck) {
+        return "Draft leading/trailing whitespace and non-ASCII check for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2407,6 +2429,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableSequences => "Table seqs",
         Action::ObjectTableDependencies => "Table deps",
         Action::ObjectColumnPercentiles => "Col percentiles",
+        Action::ObjectTablePublications => "Table pubs",
+        Action::ObjectTableExtendedStats => "Ext stats",
+        Action::ObjectTableIndexIo => "Index I/O",
+        Action::ObjectColumnWhitespaceCheck => "Col whitespace",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

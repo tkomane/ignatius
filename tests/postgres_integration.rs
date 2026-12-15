@@ -9376,3 +9376,84 @@ fn plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_p
     let modify_yaml = modify_doc.render_yaml().expect("render modify YAML");
     assert!(modify_yaml.contains("modify-table"), "{modify_yaml}");
 }
+
+#[test]
+fn object_publications_extended_stats_index_io_and_column_whitespace_sql_work_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_whitespace_check_sql, build_table_extended_stats_sql,
+        build_table_index_io_sql, build_table_publications_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m80_probe_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE; \
+         CREATE TABLE \"public\".\"{table}\" (id integer PRIMARY KEY, grp integer NOT NULL, note text); \
+         INSERT INTO \"public\".\"{table}\" (id, grp, note) VALUES \
+           (1, 1, ' lead'), \
+           (2, 1, 'trail '), \
+           (3, 1, '   '), \
+           (4, 2, E'a\\tb'), \
+           (5, 2, E'a\\nb'), \
+           (6, 2, 'caf\u{00e9}'), \
+           (7, 3, 'clean'), \
+           (8, 3, NULL); \
+         CREATE STATISTICS \"{table}_stats\" (dependencies, ndistinct) ON grp, note FROM \"public\".\"{table}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(10032)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    // 1. Publications query executes cleanly across PG 14-18 with all 8 columns.
+    let pubs_sql = build_table_publications_sql("public", &table).expect("publications sql");
+    let pubs_res = fx.block_on(fx.session.execute(&pubs_sql, 100, JobId(10033)));
+    assert_eq!(pubs_res.status, ExecutionStatus::Succeeded, "{pubs_res:?}");
+    let pubs_set = pubs_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(pubs_set.columns.len(), 8, "{:?}", pubs_set.columns);
+
+    // 2. Extended statistics query returns the probe statistics object.
+    let ext_sql = build_table_extended_stats_sql("public", &table).expect("extended stats sql");
+    let ext_res = fx.block_on(fx.session.execute(&ext_sql, 100, JobId(10034)));
+    assert_eq!(ext_res.status, ExecutionStatus::Succeeded, "{ext_res:?}");
+    let ext_set = ext_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(ext_set.rows.len(), 1, "{ext_set:?}");
+    assert_eq!(ext_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(ext_set.rows[0][1], Cell::Text(format!("{table}_stats")));
+    let Cell::Text(def) = &ext_set.rows[0][4] else {
+        panic!("expected CREATE STATISTICS definition text");
+    };
+    assert!(def.contains("CREATE STATISTICS"), "{def}");
+
+    // 3. Per-index I/O query returns the primary key index for the table.
+    let io_sql = build_table_index_io_sql("public", &table).expect("index io sql");
+    let io_res = fx.block_on(fx.session.execute(&io_sql, 100, JobId(10035)));
+    assert_eq!(io_res.status, ExecutionStatus::Succeeded, "{io_res:?}");
+    let io_set = io_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(io_set.rows.len(), 1, "{io_set:?}");
+    assert_eq!(io_set.rows[0][0], Cell::Text(format!("{table}_pkey")));
+
+    // 4. Whitespace and non-ASCII column audit returns exact expected counts.
+    let ws_sql =
+        build_column_whitespace_check_sql("public", &table, "note").expect("whitespace check sql");
+    let ws_res = fx.block_on(fx.session.execute(&ws_sql, 100, JobId(10036)));
+    assert_eq!(ws_res.status, ExecutionStatus::Succeeded, "{ws_res:?}");
+    let ws_set = ws_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(ws_set.rows.len(), 1, "{ws_set:?}");
+    assert_eq!(ws_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(ws_set.rows[0][1], Cell::Text("2".into()));
+    assert_eq!(ws_set.rows[0][2], Cell::Text("1".into()));
+    assert_eq!(ws_set.rows[0][3], Cell::Text("2".into()));
+    assert_eq!(ws_set.rows[0][4], Cell::Text("1".into()));
+    assert_eq!(ws_set.rows[0][5], Cell::Text("1".into()));
+    assert_eq!(ws_set.rows[0][6], Cell::Text("8".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE;"),
+        100,
+        JobId(10037),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
+}

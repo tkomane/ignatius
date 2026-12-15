@@ -613,6 +613,14 @@ pub enum Action {
     ObjectTableDependencies,
     /// Draft a discrete percentile distribution query for the selected column.
     ObjectColumnPercentiles,
+    /// Draft a `pg_publication_tables` query listing logical replication publications for the selected table.
+    ObjectTablePublications,
+    /// Draft a `pg_statistic_ext` query listing extended planner statistics for the selected relation.
+    ObjectTableExtendedStats,
+    /// Draft a `pg_statio_user_indexes` query listing per-index buffer I/O hit ratios for the selected relation.
+    ObjectTableIndexIo,
+    /// Draft a leading/trailing whitespace, control character, and non-ASCII check query for the selected column.
+    ObjectColumnWhitespaceCheck,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -993,6 +1001,10 @@ impl Action {
             Self::ObjectTableSequences,
             Self::ObjectTableDependencies,
             Self::ObjectColumnPercentiles,
+            Self::ObjectTablePublications,
+            Self::ObjectTableExtendedStats,
+            Self::ObjectTableIndexIo,
+            Self::ObjectColumnWhitespaceCheck,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

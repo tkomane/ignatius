@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree Publications, Extended Stats, Index I/O & Column Whitespace SQL (`126`, M80) - 15 December 2026
+
+Implemented `126-object-publications-extended-stats-index-io-and-column-whitespace-sql`
+(`M80`) on
+`feat/m80-object-publications-extended-stats-index-io-and-column-whitespace-sql`:
+
+- Implemented `build_table_publications_sql`, `build_table_extended_stats_sql`,
+  `build_table_index_io_sql`, and `build_column_whitespace_check_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  identifier/NUL validation, single-quote and regclass escaping,
+  PostgreSQL 14-18 catalog compatibility, and `MAX_OBJECT_SQL_BYTES` caps.
+- Wired `Action::{ObjectTablePublications, ObjectTableExtendedStats,
+  ObjectTableIndexIo, ObjectColumnWhitespaceCheck}`
+  (`object-table-publications`, `object-table-extended-stats`,
+  `object-table-index-io`, `object-column-whitespace-check`) and
+  `ObjectQuickSqlKind::{TablePublications, TableExtendedStats, TableIndexIo,
+  ColumnWhitespaceCheck}` with `is_table_relation`, `is_sized_relation`, and
+  `is_queryable_relation` column gating across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `object_publications_extended_stats_index_io_and_column_whitespace_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of all four
+  queries (publications schema shape, `CREATE STATISTICS` catalog metadata,
+  `pg_statio_user_indexes` primary key I/O row, and exact whitespace / control /
+  non-ASCII / NULL counts) against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::object_sql::tests` (25),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `object_publications_extended_stats_index_io_and_column_whitespace_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `object_publications_extended_stats_index_io_and_column_whitespace_sql_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,181 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Query Plan Limit, ModifyTable & Function Scan Jumps + YAML Copy (`125`, M79) - 15 December 2026
 
 Implemented `125-plan-limit-modify-table-function-scan-jumps-and-yaml-copy`

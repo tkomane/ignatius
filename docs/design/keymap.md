@@ -993,6 +993,14 @@ single undoable edit without executing anything against PostgreSQL:
   `object-table-dependencies` drafts dependent views/relations SQL referencing
   a selected relation, `object-column-percentiles` drafts `percentile_disc`
   (`p05`..`p99`) distribution SQL for a selected column,
+  `object-table-publications` drafts `pg_publication_tables` logical
+  replication publication SQL for a selected table,
+  `object-table-extended-stats` drafts `pg_statistic_ext` extended planner
+  statistics SQL for a selected table or materialized view,
+  `object-table-index-io` drafts `pg_statio_user_indexes` per-index buffer I/O
+  hit ratio SQL for a selected table or materialized view,
+  `object-column-whitespace-check` drafts leading/trailing whitespace,
+  control-character, and non-ASCII row count SQL for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1272,7 +1280,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-column-minmax`, `object-table-indexes`, `object-table-vacuum-status`,
 `object-table-columns`, `object-column-length-stats`, `object-table-rules`,
 `object-table-sequences`, `object-table-dependencies`,
-`object-column-percentiles`, `object-vacuum-template`,
+`object-column-percentiles`, `object-table-publications`,
+`object-table-extended-stats`, `object-table-index-io`,
+`object-column-whitespace-check`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

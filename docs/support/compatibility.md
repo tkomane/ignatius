@@ -1179,7 +1179,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-vacuum-status`, `object-table-columns`,
   `object-column-length-stats`, `object-table-rules`,
   `object-table-sequences`, `object-table-dependencies`,
-  `object-column-percentiles`, `object-vacuum-template`,
+  `object-column-percentiles`, `object-table-publications`,
+  `object-table-extended-stats`, `object-table-index-io`,
+  `object-column-whitespace-check`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
@@ -1188,18 +1190,21 @@ ASCII separators when colour or Unicode styling is unavailable.
   NUL bytes). `object-select-latest`, `object-column-distribution`,
   `object-column-distinct`, `object-column-null-check`,
   `object-column-duplicates`, `object-column-minmax`,
-  `object-column-length-stats`, and `object-column-percentiles` operate on a
+  `object-column-length-stats`, `object-column-percentiles`, and
+  `object-column-whitespace-check` operate on a
   selected column row (using its parent object), `object-table-size`,
   `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
   `object-table-io-stats`, `object-table-options`, `object-table-toast`,
-  `object-table-indexes`, `object-column-stats` (column row),
+  `object-table-indexes`, `object-table-extended-stats`,
+  `object-table-index-io`, `object-column-stats` (column row),
   `object-vacuum-template`, and `object-create-index-template` (63-byte
   PostgreSQL index name cap, omitting `CONCURRENTLY` on partitioned parent
   tables) operate on tables, partitioned tables, and materialized views (or
   their column rows), `object-table-constraints`, `object-table-policies`,
   `object-table-partitions`, `object-table-foreign-keys`,
-  `object-table-vacuum-status`, and `object-table-sequences` operate on tables
+  `object-table-vacuum-status`, `object-table-sequences`, and
+  `object-table-publications` operate on tables
   and partitioned tables, and `object-table-triggers`, `object-table-grants`,
   `object-table-columns`, `object-table-rules`, and
   `object-table-dependencies` operate on tables, partitioned tables, foreign
