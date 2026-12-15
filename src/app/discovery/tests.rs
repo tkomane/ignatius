@@ -252,6 +252,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpLimit,
         Action::PlanJumpModifyTable,
         Action::PlanJumpFunctionScan,
+        Action::PlanJumpTidScan,
+        Action::PlanJumpWindow,
+        Action::PlanJumpMultiLoop,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -263,6 +266,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanCsv,
         Action::CopyPlanTsv,
         Action::CopyPlanYaml,
+        Action::CopyPlanNdjson,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -370,6 +374,19 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpModifyTable));
     assert!(action_is_available(&model, &Action::PlanJumpFunctionScan));
     assert!(action_is_available(&model, &Action::CopyPlanYaml));
+
+    let tid_window_loop_json = concat!(
+        r#"[{"Plan":{"Node Type":"WindowAgg","Total Cost":55.0,"Plan Rows":5,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Tid Scan","Relation Name":"orders","Total Cost":12.0,"Plan Rows":2,"Actual Rows":2,"Actual Loops":3}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(tid_window_loop_json, true).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpTidScan));
+    assert!(action_is_available(&model, &Action::PlanJumpWindow));
+    assert!(action_is_available(&model, &Action::PlanJumpMultiLoop));
+    assert!(action_is_available(&model, &Action::CopyPlanNdjson));
 }
 
 #[test]

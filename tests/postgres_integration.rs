@@ -9704,3 +9704,91 @@ fn live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_t
         );
     }
 }
+
+#[test]
+fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Tid Scan plan + NDJSON export.
+    let tid_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT ctid FROM pg_class WHERE ctid = '(0,1)'",
+        10,
+        JobId(10047),
+    ));
+    assert_eq!(tid_exec.status, ExecutionStatus::Succeeded, "{tid_exec:?}");
+    let Cell::Text(tid_json) = &tid_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let tid_doc = PlanDocument::parse(tid_json, false).expect("parse tid plan");
+    assert!(!tid_doc.tid_scan_paths().is_empty(), "{tid_json}");
+    let mut tid_view = PlanView::default();
+    tid_view.ready(tid_doc.clone());
+    assert!(tid_view.jump_to_next_tid_scan().is_some());
+    let tid_node = tid_view.selected_node().unwrap();
+    assert!(tid_node.is_tid_scan());
+    assert!(
+        tid_node.facts.iter().any(|f| f.label == "TID Cond"),
+        "{:?}",
+        tid_node.facts
+    );
+    let tid_ndjson = tid_doc.render_ndjson().expect("render tid NDJSON");
+    let tid_lines: Vec<serde_json::Value> = tid_ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid tid ndjson line"))
+        .collect();
+    assert!(
+        tid_lines.iter().any(|node| node["node_type"] == "Tid Scan"),
+        "{tid_ndjson}"
+    );
+
+    // 2. Live EXPLAIN (ANALYZE, FORMAT JSON) WindowAgg + multi-loop (Actual Loops > 1) + NDJSON.
+    let win_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT a.id, row_number() OVER (ORDER BY a.id), b.cnt \
+         FROM generate_series(1, 3) AS a(id) \
+         CROSS JOIN LATERAL (SELECT count(*) AS cnt FROM generate_series(1, a.id) AS g) AS b",
+        10,
+        JobId(10048),
+    ));
+    assert_eq!(win_exec.status, ExecutionStatus::Succeeded, "{win_exec:?}");
+    let Cell::Text(win_json) = &win_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN ANALYZE JSON text cell");
+    };
+    let win_doc = PlanDocument::parse(win_json, true).expect("parse window/multi-loop plan");
+    assert!(!win_doc.window_node_paths().is_empty(), "{win_json}");
+    assert!(!win_doc.multi_loop_paths().is_empty(), "{win_json}");
+
+    let mut win_view = PlanView::default();
+    win_view.ready(win_doc.clone());
+    assert!(win_view.jump_to_next_window().is_some());
+    assert!(win_view.selected_node().unwrap().is_window_node());
+    assert!(win_view.jump_to_next_multi_loop().is_some());
+    let looped_node = win_view.selected_node().unwrap();
+    assert!(looped_node.has_multi_loop());
+    assert!(looped_node.actual_loops.is_some_and(|l| l >= 3.0));
+
+    let win_ndjson = win_doc.render_ndjson().expect("render window NDJSON");
+    let win_lines: Vec<serde_json::Value> = win_ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid win ndjson line"))
+        .collect();
+    assert!(
+        win_lines
+            .iter()
+            .any(|node| node["node_type"] == "WindowAgg"),
+        "{win_ndjson}"
+    );
+    assert!(
+        win_lines.iter().any(|node| {
+            node["markers"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|tag| tag == "multi_loop"))
+        }),
+        "{win_ndjson}"
+    );
+}

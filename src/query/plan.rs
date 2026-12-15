@@ -53,6 +53,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Relation Name",
     "Rows Removed by Filter",
     "Rows Removed by Index Recheck",
+    "Run Condition",
     "Schema",
     "Shared Read Blocks",
     "Sort Key",
@@ -62,6 +63,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Strategy",
     "Subplan Name",
     "Subplans Removed",
+    "TID Cond",
     "Temp Read Blocks",
     "Temp Written Blocks",
     "Workers Launched",
@@ -330,6 +332,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_function_scan)
     }
 
+    /// Depth-first paths of every retained `Tid Scan` or `Tid Range Scan` node.
+    #[must_use]
+    pub fn tid_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_tid_scan)
+    }
+
+    /// Depth-first paths of every retained `WindowAgg` node.
+    #[must_use]
+    pub fn window_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_window_node)
+    }
+
+    /// Depth-first paths of every retained node executed across multiple loops (`Actual Loops > 1`).
+    #[must_use]
+    pub fn multi_loop_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_multi_loop)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -509,6 +529,9 @@ impl PlanDocument {
             ("limits", self.limit_node_paths().len()),
             ("modify_tables", self.modify_table_paths().len()),
             ("function_scans", self.function_scan_paths().len()),
+            ("tid_scans", self.tid_scan_paths().len()),
+            ("windows", self.window_node_paths().len()),
+            ("multi_loops", self.multi_loop_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -562,6 +585,9 @@ impl PlanDocument {
                 "limits": self.limit_node_paths().len(),
                 "modify_tables": self.modify_table_paths().len(),
                 "function_scans": self.function_scan_paths().len(),
+                "tid_scans": self.tid_scan_paths().len(),
+                "windows": self.window_node_paths().len(),
+                "multi_loops": self.multi_loop_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -638,6 +664,26 @@ impl PlanDocument {
         }
         let mut row_num = 0usize;
         append_node_yaml(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        Ok(out)
+    }
+
+    /// Renders deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) newline-delimited JSON
+    /// objects across all retained nodes in depth-first preorder.
+    pub fn render_ndjson(&self) -> Result<String, &'static str> {
+        let mut nodes = Vec::new();
+        append_node_json(self, &self.root, &mut Vec::new(), &mut nodes);
+        let mut out = String::new();
+        for node in nodes {
+            let line =
+                serde_json::to_string(&node).map_err(|_| "failed to serialize plan NDJSON")?;
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&line);
+            if out.len() > MAX_PLAN_JSON_BYTES {
+                return Err("plan NDJSON exceeds the 1 MiB limit");
+            }
+        }
         Ok(out)
     }
 }
@@ -800,6 +846,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     if node.is_function_scan() {
         flags.push("function-scan");
     }
+    if node.is_tid_scan() {
+        flags.push("tid-scan");
+    }
+    if node.is_window_node() {
+        flags.push("window");
+    }
+    if node.has_multi_loop() {
+        flags.push("multi-loop");
+    }
     if node.is_parallel_node() {
         flags.push("parallel");
     }
@@ -915,6 +970,9 @@ fn append_node_json(
     }
     if node.has_buffer_reads() {
         markers.push("buffer_reads");
+    }
+    if node.has_multi_loop() {
+        markers.push("multi_loop");
     }
     let facts: Vec<Value> = node
         .facts
@@ -1387,6 +1445,29 @@ impl PlanNode {
             .facts
             .iter()
             .any(|fact| matches!(fact.label.as_str(), "Function Name" | "Function Call"))
+    }
+
+    /// Whether this node is a PostgreSQL `Tid Scan` or `Tid Range Scan` node (or reports `TID Cond`).
+    #[must_use]
+    pub fn is_tid_scan(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "tid scan" | "tid range scan"
+        ) || self.facts.iter().any(|fact| fact.label == "TID Cond")
+    }
+
+    /// Whether this node is a PostgreSQL `WindowAgg` node (or reports `Run Condition`).
+    #[must_use]
+    pub fn is_window_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("WindowAgg")
+            || self.facts.iter().any(|fact| fact.label == "Run Condition")
+    }
+
+    /// Whether PostgreSQL executed this node across multiple iterations (`Actual Loops > 1`).
+    #[must_use]
+    pub fn has_multi_loop(&self) -> bool {
+        self.actual_loops
+            .is_some_and(|loops| loops.is_finite() && loops > 1.0)
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

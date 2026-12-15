@@ -316,3 +316,39 @@ fn jump_to_next_limit_modify_table_and_function_scan_cycle_and_expand() {
     assert_eq!(view.jump_to_next_limit(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn plan_view_jumps_cycle_across_tid_scan_window_and_multi_loop_nodes() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"WindowAgg","Total Cost":55.0,"Plan Rows":5,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Nested Loop","Total Cost":50.0,"Plan Rows":5,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Tid Scan","Relation Name":"a","Total Cost":4.0,"Plan Rows":1,"Actual Rows":1,"Actual Loops":2},"#,
+        r#"{"Node Type":"Tid Range Scan","Relation Name":"b","Total Cost":12.0,"Plan Rows":4,"Actual Rows":4,"Actual Loops":4}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    assert_eq!(view.jump_to_next_tid_scan(), None);
+    assert_eq!(view.jump_to_next_window(), None);
+    assert_eq!(view.jump_to_next_multi_loop(), None);
+
+    view.ready(PlanDocument::parse(json, true).expect("valid analyzed plan"));
+    assert_eq!(view.collapse_all(), 1);
+
+    assert_eq!(view.jump_to_next_tid_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert_eq!(view.jump_to_next_tid_scan(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 1]);
+    assert!(view.collapsed.is_empty());
+    assert_eq!(view.jump_to_next_tid_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.jump_to_next_multi_loop(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 1]);
+    assert_eq!(view.jump_to_next_multi_loop(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.jump_to_next_window(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

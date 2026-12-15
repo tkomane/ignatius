@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan `Tid Scan` / `Tid Range Scan`, `WindowAgg`, and multi-loop
+  (`Actual Loops > 1`) depth-first node jumps (`plan-jump-tid-scan`,
+  `plan-jump-window`, `plan-jump-multi-loop`) plus opt-in OSC 52 bounded NDJSON
+  export (`copy-plan-ndjson`) and `Run Condition` / `TID Cond` fact retention
+  in `src/query/plan.rs`, `src/app/plan.rs`, `src/app/`, `src/ui/review.rs`,
+  and `src/ui/keymap.rs` (`130`).
 - New: Live session `enable_tidscan`, `enable_async_append`, `geqo`, and
   `default_statistics_target` (`1..=10000`) planner controls
   (`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,

@@ -639,6 +639,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "active query plan YAML document",
         ),
         (
+            crate::app::model::CopyKind::PlanNdjson,
+            "Confirm copy query plan as NDJSON",
+            "active query plan as NDJSON",
+        ),
+        (
             crate::app::model::CopyKind::TableYaml,
             "Confirm copy table as YAML",
             "YAML sequence through the terminal?",

@@ -61,6 +61,12 @@ pub enum Action {
     PlanJumpModifyTable,
     /// Cycle depth-first to the next `Function Scan`, `Values Scan`, `Table Function Scan`, or `ProjectSet` node.
     PlanJumpFunctionScan,
+    /// Cycle depth-first to the next `Tid Scan` or `Tid Range Scan` node in the active query plan.
+    PlanJumpTidScan,
+    /// Cycle depth-first to the next `WindowAgg` node in the active query plan.
+    PlanJumpWindow,
+    /// Cycle depth-first to the next multi-loop node (`Actual Loops > 1`) in the active query plan.
+    PlanJumpMultiLoop,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -83,6 +89,8 @@ pub enum Action {
     CopyPlanTsv,
     /// Copy the sanitized active query plan as a YAML 1.2 document via opt-in OSC 52 review.
     CopyPlanYaml,
+    /// Copy the sanitized active query plan as NDJSON via opt-in OSC 52 review.
+    CopyPlanNdjson,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -744,6 +752,9 @@ impl Action {
             Self::PlanJumpLimit,
             Self::PlanJumpModifyTable,
             Self::PlanJumpFunctionScan,
+            Self::PlanJumpTidScan,
+            Self::PlanJumpWindow,
+            Self::PlanJumpMultiLoop,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -755,6 +766,7 @@ impl Action {
             Self::CopyPlanCsv,
             Self::CopyPlanTsv,
             Self::CopyPlanYaml,
+            Self::CopyPlanNdjson,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

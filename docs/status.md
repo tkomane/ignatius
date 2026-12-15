@@ -4,6 +4,49 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan TID Scan, Window & Multi-Loop Jumps + NDJSON Copy (`130`, M84) - 15 December 2026
+
+Implemented `130-plan-tid-scan-window-multi-loop-jumps-and-ndjson-copy`
+(`M84`) on
+`feat/m84-plan-tid-scan-window-multi-loop-jumps-and-ndjson-copy`:
+
+- Retained `"Run Condition"` and `"TID Cond"` in `DISPLAY_FACTS`, added
+  `PlanNode::{is_tid_scan, is_window_node, has_multi_loop}`,
+  `PlanDocument::{tid_scan_paths, window_node_paths, multi_loop_paths,
+  render_ndjson}`, `"multi_loop"` markers and `"tid-scan"`/`"window"`/
+  `"multi-loop"` flags, and `PlanView::jump_to_next_{tid_scan,window,multi_loop}`
+  in `src/query/plan.rs` and `src/app/plan.rs` (+ `src/query/plan/tests.rs` and
+  `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpTidScan, PlanJumpWindow, PlanJumpMultiLoop,
+  CopyPlanNdjson}` (`plan-jump-tid-scan`, `plan-jump-window`,
+  `plan-jump-multi-loop`, `copy-plan-ndjson`) and `CopyKind::PlanNdjson`
+  across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `Tid Scan`, `WindowAgg`,
+  multi-loop (`Actual Loops >= 3`) jumps, and line-by-line `render_ndjson()`
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::plan::tests` (16),
+  `app::plan::tests` (12), `app::discovery::tests` (36), `ui::keymap::tests`
+  (38), `ui::review::tests` (12),
+  `plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end` (1),
+  live PostgreSQL 18.7
+  `plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,194 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Live Session TID Scan, Async Append, GEQO & Statistics Target Controls (`129`, M83) - 15 December 2026
 
 Implemented `129-live-session-tidscan-async-append-geqo-and-statistics-target-controls`
