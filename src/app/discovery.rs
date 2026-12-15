@@ -467,6 +467,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpLimit,
         Action::PlanJumpModifyTable,
         Action::PlanJumpFunctionScan,
+        Action::PlanJumpTidScan,
+        Action::PlanJumpWindow,
+        Action::PlanJumpMultiLoop,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -478,6 +481,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyPlanCsv,
         Action::CopyPlanTsv,
         Action::CopyPlanYaml,
+        Action::CopyPlanNdjson,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -799,7 +803,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyPlanJson
         | Action::CopyPlanCsv
         | Action::CopyPlanTsv
-        | Action::CopyPlanYaml => model.plan.document().is_some(),
+        | Action::CopyPlanYaml
+        | Action::CopyPlanNdjson => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -872,6 +877,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.function_scan_paths().is_empty()),
+        Action::PlanJumpTidScan => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.tid_scan_paths().is_empty()),
+        Action::PlanJumpWindow => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.window_node_paths().is_empty()),
+        Action::PlanJumpMultiLoop => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.multi_loop_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1569,7 +1586,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyPlanJson
         | Action::CopyPlanCsv
         | Action::CopyPlanTsv
-        | Action::CopyPlanYaml => "a ready query plan".to_owned(),
+        | Action::CopyPlanYaml
+        | Action::CopyPlanNdjson => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -1694,6 +1712,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a Function Scan, Values Scan, or ProjectSet query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpTidScan => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Tid Scan or Tid Range Scan query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpWindow => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a WindowAgg query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpMultiLoop => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a query plan node with Actual Loops > 1".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -2564,6 +2603,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpLimit
         | Action::PlanJumpModifyTable
         | Action::PlanJumpFunctionScan
+        | Action::PlanJumpTidScan
+        | Action::PlanJumpWindow
+        | Action::PlanJumpMultiLoop
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
@@ -2575,6 +2617,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyPlanCsv
         | Action::CopyPlanTsv
         | Action::CopyPlanYaml
+        | Action::CopyPlanNdjson
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

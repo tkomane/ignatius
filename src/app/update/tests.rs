@@ -25704,3 +25704,108 @@ fn session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_a
     assert_eq!(model.session_geqo, None);
     assert_eq!(model.session_default_statistics_target, None);
 }
+
+#[test]
+fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpTidScan,
+        Action::PlanJumpWindow,
+        Action::PlanJumpMultiLoop,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNdjson)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1,"Actual Rows":1,"Actual Loops":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, true).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpTidScan, "No Tid Scan"),
+        (Action::PlanJumpWindow, "No WindowAgg"),
+        (Action::PlanJumpMultiLoop, "Actual Loops > 1"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"WindowAgg","Total Cost":55.0,"Plan Rows":5,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Nested Loop","Total Cost":50.0,"Plan Rows":5,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Tid Scan","Relation Name":"events","TID Cond":"(ctid = '(0,1)'::tid)","Total Cost":4.0,"Plan Rows":1,"Actual Rows":1,"Actual Loops":1},"#,
+        r#"{"Node Type":"Tid Range Scan","Relation Name":"archive","TID Cond":"(ctid >= '(1,0)'::tid)","Total Cost":12.0,"Plan Rows":4,"Actual Rows":4,"Actual Loops":3}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, true).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpTidScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("TID scan 1/2: Tid Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpMultiLoop)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 1]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Multi-loop 1/1: Tid Range Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpWindow)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Window 1/1: WindowAgg.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNdjson)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNdjson)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanNdjson
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), doc.render_ndjson().unwrap());
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanNdjson)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

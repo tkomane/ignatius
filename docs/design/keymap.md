@@ -1062,17 +1062,20 @@ and `CTE Name` / `Subplan Name` nodes, `plan-jump-bitmap-scan` cycles across
 nodes, `plan-jump-limit` cycles across `Limit` nodes, `plan-jump-modify-table`
 cycles across `ModifyTable` / `LockRows` nodes, `plan-jump-function-scan`
 cycles across `Function Scan` / `Values Scan` / `Table Function Scan` /
-`ProjectSet` nodes,
+`ProjectSet` nodes, `plan-jump-tid-scan` cycles across `Tid Scan` /
+`Tid Range Scan` nodes, `plan-jump-window` cycles across `WindowAgg` nodes,
+`plan-jump-multi-loop` cycles across multi-loop (`Actual Loops > 1`) nodes,
 `plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
 `plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
 `copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` / `copy-plan-csv` /
-`copy-plan-tsv` / `copy-plan-yaml` stage the sanitized plain-text outline,
+`copy-plan-tsv` / `copy-plan-yaml` / `copy-plan-ndjson` stage the sanitized
+plain-text outline,
 selected node detail block, GitHub-flavored Markdown plan table, structured
-JSON plan report, RFC 4180 CSV table, sanitized TSV table, or YAML 1.2 plan
-document through the opt-in OSC 52 confirmation review (`[clipboard] osc52 =
-true`). The plan
+JSON plan report, RFC 4180 CSV table, sanitized TSV table, YAML 1.2 plan
+document, or NDJSON node stream through the opt-in OSC 52 confirmation review
+(`[clipboard] osc52 = true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
 everywhere else.
 
@@ -1253,10 +1256,11 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
 `plan-jump-merge-join`, `plan-jump-materialize`, `plan-jump-append`,
 `plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
+`plan-jump-tid-scan`, `plan-jump-window`, `plan-jump-multi-loop`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
 `copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`, `copy-plan-tsv`,
-`copy-plan-yaml`,
+`copy-plan-yaml`, `copy-plan-ndjson`,
 `show-all-result-columns`, `insert-where-clause`,
 `insert-cell-not-equal-clause`, `insert-cell-ilike-clause`,
 `insert-row-where-clause`, `insert-row-jsonb-literal`, `insert-row-update-sql`,

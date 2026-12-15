@@ -356,7 +356,7 @@ fn nested_loop_index_parallel_paths_and_render_markdown_cover_diagnostics_and_sa
 
     let md = doc.render_markdown().expect("markdown report");
     assert!(
-        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1, bitmap_scans=2\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
+        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1, bitmap_scans=2, multi_loops=2\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
         "{md}"
     );
     assert!(md.contains("| 1 | Gather | - | 100.00 | 20 | 20 |"), "{md}");
@@ -667,4 +667,82 @@ fn limit_modify_table_function_scan_predicates_and_yaml_export_sanitize_and_boun
     );
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_yaml().is_err());
+}
+
+#[test]
+fn tid_scan_window_multi_loop_paths_and_render_ndjson_work_and_enforce_bounds() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"WindowAgg","#,
+        r#""Run Condition":"(row_number() OVER (?) <= 10)","#,
+        r#""Total Cost":55.0,"Plan Rows":5,"Actual Total Time":4.2,"Actual Rows":5,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Nested Loop","Total Cost":50.0,"Plan Rows":5,"Actual Total Time":4.0,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Tid Scan","Relation Name":"events\u001b[31m","TID Cond":"(ctid = '(0,1)'::tid)","Total Cost":4.0,"Plan Rows":1,"Actual Total Time":0.5,"Actual Rows":1,"Actual Loops":1},"#,
+        r#"{"Node Type":"Tid Range Scan","Relation Name":"archive","TID Cond":"(ctid >= '(1,0)'::tid)","Total Cost":12.0,"Plan Rows":4,"Actual Total Time":1.1,"Actual Rows":4,"Actual Loops":3}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse analyzed plan");
+    assert_eq!(doc.window_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.tid_scan_paths(), vec![vec![0, 0], vec![0, 1]]);
+    assert_eq!(doc.multi_loop_paths(), vec![vec![0, 1]]);
+    assert!(doc.root.is_window_node());
+    assert!(
+        doc.root
+            .facts
+            .iter()
+            .any(|f| f.label == "Run Condition" && f.value.contains("row_number"))
+    );
+    assert!(doc.root.children[0].children[0].is_tid_scan());
+    assert!(doc.root.children[0].children[1].is_tid_scan());
+    assert!(doc.root.children[0].children[1].has_multi_loop());
+    assert!(!doc.root.children[0].children[0].has_multi_loop());
+
+    let detail = doc.render_node_detail(&[0, 0]).expect("tid detail");
+    assert!(detail.contains("TID Cond"), "{detail}");
+    assert!(!detail.contains('\x1b'), "{detail}");
+
+    let md = doc.render_markdown().expect("render markdown");
+    assert!(md.contains("tid_scans=2"), "{md}");
+    assert!(md.contains("windows=1"), "{md}");
+    assert!(md.contains("multi_loops=1"), "{md}");
+    let yaml = doc.render_yaml().expect("render yaml");
+    assert!(yaml.contains("tid-scan"), "{yaml}");
+    assert!(yaml.contains("window"), "{yaml}");
+    assert!(yaml.contains("multi-loop"), "{yaml}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["tid_scans"], 2);
+    assert_eq!(json_val["counts"]["windows"], 1);
+    assert_eq!(json_val["counts"]["multi_loops"], 1);
+
+    let ndjson = doc.render_ndjson().expect("render ndjson");
+    let lines: Vec<serde_json::Value> = ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+        .collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0]["node_type"], "WindowAgg");
+    assert_eq!(lines[2]["node_type"], "Tid Scan");
+    assert_eq!(lines[2]["relation"], "events\\x1B[31m");
+    assert_eq!(lines[3]["node_type"], "Tid Range Scan");
+    assert!(
+        lines[3]["markers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|marker| marker == "multi_loop"),
+        "{}",
+        lines[3]
+    );
+
+    // Huge node relation causes NDJSON output to enforce the 1 MiB limit cleanly.
+    let huge_rel = "x".repeat(MAX_PLAN_JSON_BYTES - 128);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_ndjson().is_err());
 }

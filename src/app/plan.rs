@@ -312,6 +312,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Tid Scan` or `Tid Range Scan` node.
+    pub fn jump_to_next_tid_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.tid_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `WindowAgg` node.
+    pub fn jump_to_next_window(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.window_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next multi-loop node (`Actual Loops > 1`).
+    pub fn jump_to_next_multi_loop(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.multi_loop_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {
