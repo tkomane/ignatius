@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Query Plan `Limit`, `ModifyTable` / `LockRows`, and `Function Scan` /
+  `Values Scan` / `ProjectSet` node jumps plus opt-in OSC 52 bounded YAML 1.2
+  plan export (`plan-jump-limit`, `plan-jump-modify-table`,
+  `plan-jump-function-scan`, `copy-plan-yaml`) in `src/query/plan.rs`,
+  `src/app/plan.rs`, `src/ui/review.rs`, and `src/app/update.rs`, retaining
+  `Operation` and `Conflict Resolution` facts in `DISPLAY_FACTS`, sharing
+  `begin_copy_plan_document` across delimited/YAML exports, and routing
+  sanitized YAML export through confirmation review (`125`).
 - New: Live PostgreSQL session parallel append, partitionwise join,
   partitionwise aggregate, and `geqo_threshold` controls
   (`set-enable-parallel-append`, `set-enable-partitionwise-join`,

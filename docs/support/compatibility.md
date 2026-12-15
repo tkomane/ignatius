@@ -849,18 +849,20 @@ navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
 `plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
 `plan-jump-merge-join`, `plan-jump-materialize`, `plan-jump-append`,
+`plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
 history entry. `DISPLAY_FACTS` retains `Shared Read Blocks`, `Local Read Blocks`,
 `Temp Read Blocks`, `Exact Heap Blocks`, `Lossy Heap Blocks`, `Cache Key`,
-`Cache Mode`, `Cache Hits`, `Cache Misses`, `Cache Evictions`, and
-`Subplans Removed` alongside planner conditions. `copy-plan-summary`,
-`copy-plan-node`, `copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`,
-and `copy-plan-tsv` format deterministic, control-char sanitized plain-text
-outlines, node details, GitHub-flavored Markdown plan tables, structured JSON
-plan reports, RFC 4180 CSV tables, or tab-escaped TSV tables (bounded to
-`MAX_PLAN_JSON_BYTES = 1 MiB`)
+`Cache Mode`, `Cache Hits`, `Cache Misses`, `Cache Evictions`, `Subplans Removed`,
+`Operation`, and `Conflict Resolution` alongside planner conditions.
+`copy-plan-summary`, `copy-plan-node`, `copy-plan-markdown`, `copy-plan-json`,
+`copy-plan-csv`, `copy-plan-tsv`, and `copy-plan-yaml` format deterministic,
+control-char sanitized plain-text outlines, node details, GitHub-flavored
+Markdown plan tables, structured JSON plan reports, RFC 4180 CSV tables,
+tab-escaped TSV tables, or YAML 1.2 documents (bounded to `MAX_PLAN_JSON_BYTES
+= 1 MiB`)
 and route strictly through the value-free opt-in `[clipboard] osc52 = true`
 confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.

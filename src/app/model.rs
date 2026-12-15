@@ -3852,6 +3852,8 @@ pub enum CopyKind {
     PlanCsv,
     /// Deterministic sanitized TSV export for the active query plan.
     PlanTsv,
+    /// Deterministic sanitized YAML 1.2 export for the active query plan.
+    PlanYaml,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

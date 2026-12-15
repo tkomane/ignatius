@@ -384,6 +384,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-merge-join", Action::PlanJumpMergeJoin),
     ("plan-jump-materialize", Action::PlanJumpMaterialize),
     ("plan-jump-append", Action::PlanJumpAppend),
+    ("plan-jump-limit", Action::PlanJumpLimit),
+    ("plan-jump-modify-table", Action::PlanJumpModifyTable),
+    ("plan-jump-function-scan", Action::PlanJumpFunctionScan),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -394,6 +397,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-plan-json", Action::CopyPlanJson),
     ("copy-plan-csv", Action::CopyPlanCsv),
     ("copy-plan-tsv", Action::CopyPlanTsv),
+    ("copy-plan-yaml", Action::CopyPlanYaml),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1524,6 +1528,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpAppend) {
         return "Jump to the next append or recursive union node in the active query plan";
     }
+    if matches!(action, Action::PlanJumpLimit) {
+        return "Jump to the next Limit node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpModifyTable) {
+        return "Jump to the next ModifyTable or LockRows node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpFunctionScan) {
+        return "Jump to the next Function/Values/ProjectSet scan in the query plan";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -1553,6 +1566,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanTsv) {
         return "Copy the active query plan as TSV (requires OSC 52 opt-in)";
+    }
+    if matches!(action, Action::CopyPlanYaml) {
+        return "Copy the active query plan as a YAML document via OSC 52";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -2126,6 +2142,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpMergeJoin => "Next merge",
         Action::PlanJumpMaterialize => "Next mat",
         Action::PlanJumpAppend => "Next append",
+        Action::PlanJumpLimit => "Next limit",
+        Action::PlanJumpModifyTable => "Next DML node",
+        Action::PlanJumpFunctionScan => "Next func scan",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
@@ -2136,6 +2155,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyPlanJson => "Copy plan JSON",
         Action::CopyPlanCsv => "Copy plan CSV",
         Action::CopyPlanTsv => "Copy plan TSV",
+        Action::CopyPlanYaml => "Copy plan YAML",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

@@ -249,6 +249,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpMergeJoin,
         Action::PlanJumpMaterialize,
         Action::PlanJumpAppend,
+        Action::PlanJumpLimit,
+        Action::PlanJumpModifyTable,
+        Action::PlanJumpFunctionScan,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -259,6 +262,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanJson,
         Action::CopyPlanCsv,
         Action::CopyPlanTsv,
+        Action::CopyPlanYaml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -351,6 +355,21 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpMaterialize));
     assert!(action_is_available(&model, &Action::PlanJumpAppend));
     assert!(action_is_available(&model, &Action::CopyPlanTsv));
+
+    let limit_modify_func_json = concat!(
+        r#"[{"Plan":{"Node Type":"Limit","Total Cost":100.0,"Plans":["#,
+        r#"{"Node Type":"ModifyTable","Operation":"Delete","Total Cost":80.0,"Plans":["#,
+        r#"{"Node Type":"Function Scan","Total Cost":25.0}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(limit_modify_func_json, false).expect("plan"),
+    );
+    assert!(action_is_available(&model, &Action::PlanJumpLimit));
+    assert!(action_is_available(&model, &Action::PlanJumpModifyTable));
+    assert!(action_is_available(&model, &Action::PlanJumpFunctionScan));
+    assert!(action_is_available(&model, &Action::CopyPlanYaml));
 }
 
 #[test]

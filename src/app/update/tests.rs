@@ -25208,3 +25208,78 @@ fn session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_
     assert_eq!(model.session_enable_partitionwise_aggregate, None);
     assert_eq!(model.session_geqo_threshold, None);
 }
+
+#[test]
+fn plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_cleanly() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpLimit,
+        Action::PlanJumpModifyTable,
+        Action::PlanJumpFunctionScan,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Limit","Total Cost":100.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"ModifyTable","Operation":"Update","Total Cost":80.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"Function Scan","Function Name":"generate_series","Total Cost":40.0,"Plan Rows":5}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpModifyTable)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("ModifyTable 1/1: ModifyTable.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpFunctionScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Function scan 1/1: Function Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpLimit)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(model.buffer_notice.as_deref(), Some("Limit 1/1: Limit."));
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanYaml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanYaml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanYaml
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), doc.render_yaml().unwrap());
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanYaml)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

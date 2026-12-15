@@ -293,6 +293,25 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Limit` node.
+    pub fn jump_to_next_limit(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.limit_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `ModifyTable` or `LockRows` node.
+    pub fn jump_to_next_modify_table(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.modify_table_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Function Scan`, `Values Scan`,
+    /// `Table Function Scan`, or `ProjectSet` node.
+    pub fn jump_to_next_function_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.function_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

@@ -282,3 +282,37 @@ fn jump_to_next_merge_join_materialize_and_append_cycle_and_expand_collapsed_anc
     assert_eq!(view.jump_to_next_merge_join(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn jump_to_next_limit_modify_table_and_function_scan_cycle_and_expand() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Limit","Total Cost":100.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"ModifyTable","Operation":"Delete","Total Cost":80.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"Function Scan","Total Cost":40.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"Values Scan","Total Cost":10.0,"Plan Rows":5}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let mut view = PlanView::default();
+    assert_eq!(view.jump_to_next_limit(), None);
+    assert_eq!(view.jump_to_next_modify_table(), None);
+    assert_eq!(view.jump_to_next_function_scan(), None);
+
+    view.ready(PlanDocument::parse(json, false).expect("valid plan"));
+    assert_eq!(view.collapse_all(), 2);
+
+    assert_eq!(view.jump_to_next_function_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert_eq!(view.jump_to_next_function_scan(), Some((2, 2)));
+    assert_eq!(view.selected_path, vec![0, 0, 0]);
+    assert!(view.collapsed.is_empty());
+    assert_eq!(view.jump_to_next_function_scan(), Some((1, 2)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.jump_to_next_modify_table(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_limit(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

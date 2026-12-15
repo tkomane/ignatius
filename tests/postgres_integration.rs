@@ -9303,3 +9303,76 @@ fn live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_
         );
     }
 }
+
+#[test]
+fn plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Limit + Function Scan plan + YAML export.
+    let limit_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT n FROM generate_series(1, 20) AS n LIMIT 5",
+        10,
+        JobId(10030),
+    ));
+    assert_eq!(
+        limit_exec.status,
+        ExecutionStatus::Succeeded,
+        "{limit_exec:?}"
+    );
+    let Cell::Text(limit_json) = &limit_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let limit_doc = PlanDocument::parse(limit_json, true).expect("parse limit plan");
+    assert!(!limit_doc.limit_node_paths().is_empty(), "{limit_json}");
+    assert!(!limit_doc.function_scan_paths().is_empty(), "{limit_json}");
+    let mut view = PlanView::default();
+    view.ready(limit_doc.clone());
+    assert!(view.jump_to_next_limit().is_some());
+    assert!(view.selected_node().unwrap().is_limit_node());
+    assert!(view.jump_to_next_function_scan().is_some());
+    assert!(view.selected_node().unwrap().is_function_scan());
+    let limit_yaml = limit_doc.render_yaml().expect("render limit YAML");
+    assert!(limit_yaml.contains("node_type: Limit"), "{limit_yaml}");
+    assert!(
+        limit_yaml.contains("node_type: Function Scan"),
+        "{limit_yaml}"
+    );
+    assert!(limit_yaml.contains("limit"), "{limit_yaml}");
+    assert!(limit_yaml.contains("function-scan"), "{limit_yaml}");
+
+    // 2. Non-executing EXPLAIN ModifyTable node on orders with false predicate.
+    let modify_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) DELETE FROM orders WHERE false",
+        10,
+        JobId(10031),
+    ));
+    assert_eq!(
+        modify_exec.status,
+        ExecutionStatus::Succeeded,
+        "{modify_exec:?}"
+    );
+    let Cell::Text(modify_json) =
+        &modify_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let modify_doc = PlanDocument::parse(modify_json, false).expect("parse modify plan");
+    assert!(!modify_doc.modify_table_paths().is_empty(), "{modify_json}");
+    let mut modify_view = PlanView::default();
+    modify_view.ready(modify_doc.clone());
+    assert!(modify_view.jump_to_next_modify_table().is_some());
+    let selected = modify_view.selected_node().unwrap();
+    assert!(selected.is_modify_table());
+    assert!(
+        selected.facts.iter().any(|f| f.label == "Operation"),
+        "{:?}",
+        selected.facts
+    );
+    let modify_yaml = modify_doc.render_yaml().expect("render modify YAML");
+    assert!(modify_yaml.contains("modify-table"), "{modify_yaml}");
+}
