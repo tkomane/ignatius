@@ -1033,16 +1033,20 @@ and `CTE Name` / `Subplan Name` nodes, `plan-jump-bitmap-scan` cycles across
 `plan-jump-merge-join` cycles across `Merge Join` nodes,
 `plan-jump-materialize` cycles across `Materialize` / `Memoize` cache nodes,
 `plan-jump-append` cycles across `Append` / `Merge Append` / `Recursive Union`
-nodes,
+nodes, `plan-jump-limit` cycles across `Limit` nodes, `plan-jump-modify-table`
+cycles across `ModifyTable` / `LockRows` nodes, `plan-jump-function-scan`
+cycles across `Function Scan` / `Values Scan` / `Table Function Scan` /
+`ProjectSet` nodes,
 `plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
 `plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
 `copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` / `copy-plan-csv` /
-`copy-plan-tsv` stage the sanitized plain-text outline, selected node detail
-block, GitHub-flavored Markdown plan table, structured JSON plan report,
-RFC 4180 CSV table, or sanitized TSV table through the opt-in OSC 52
-confirmation review (`[clipboard] osc52 = true`). The plan
+`copy-plan-tsv` / `copy-plan-yaml` stage the sanitized plain-text outline,
+selected node detail block, GitHub-flavored Markdown plan table, structured
+JSON plan report, RFC 4180 CSV table, sanitized TSV table, or YAML 1.2 plan
+document through the opt-in OSC 52 confirmation review (`[clipboard] osc52 =
+true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
 everywhere else.
 
@@ -1220,9 +1224,11 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
 `plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
 `plan-jump-merge-join`, `plan-jump-materialize`, `plan-jump-append`,
+`plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
 `copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`, `copy-plan-tsv`,
+`copy-plan-yaml`,
 `show-all-result-columns`, `insert-where-clause`,
 `insert-cell-not-equal-clause`, `insert-row-where-clause`,
 `insert-row-jsonb-literal`, `insert-row-update-sql`, `insert-row-delete-sql`,

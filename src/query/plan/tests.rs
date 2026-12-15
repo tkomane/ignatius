@@ -598,3 +598,73 @@ fn merge_join_materialize_append_detection_facts_and_tsv_export_work_cleanly() {
         assert_eq!(line.split('\t').count(), 14, "{line}");
     }
 }
+
+#[test]
+fn limit_modify_table_function_scan_predicates_and_yaml_export_sanitize_and_bound() {
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Limit","Total Cost":12.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"ModifyTable","Operation":"Update","Conflict Resolution":"Ignore","Relation Name":"jobs:v1","Total Cost":11.0,"Plan Rows":5,"Plans":["#,
+        r#"{"Node Type":"Function Scan","Function Name":"gen\tfunc\u001b[31m","Total Cost":5.0,"Plan Rows":10,"Plans":["#,
+        r#"{"Node Type":"ProjectSet","Total Cost":2.0,"Plan Rows":10}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("valid plan");
+
+    assert_eq!(doc.limit_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.modify_table_paths(), vec![vec![0]]);
+    assert_eq!(doc.function_scan_paths(), vec![vec![0, 0], vec![0, 0, 0]]);
+    assert!(doc.root.is_limit_node());
+    assert!(doc.root.children[0].is_modify_table());
+    assert!(
+        doc.root.children[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Operation" && f.value == "Update")
+    );
+    assert!(
+        doc.root.children[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Conflict Resolution" && f.value == "Ignore")
+    );
+    assert!(doc.root.children[0].children[0].is_function_scan());
+    assert!(doc.root.children[0].children[0].children[0].is_function_scan());
+
+    let detail = doc.render_node_detail(&[0, 0]).expect("func scan detail");
+    assert!(detail.contains("Function Name"), "{detail}");
+    assert!(!detail.contains('\x1b'), "{detail}");
+
+    let md = doc.render_markdown().expect("render markdown");
+    assert!(md.contains("limits=1"), "{md}");
+    assert!(md.contains("modify_tables=1"), "{md}");
+    assert!(md.contains("function_scans=2"), "{md}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["limits"], 1);
+    assert_eq!(json_val["counts"]["modify_tables"], 1);
+    assert_eq!(json_val["counts"]["function_scans"], 2);
+
+    let yaml = doc.render_yaml().expect("render yaml");
+    assert!(
+        yaml.starts_with("mode: EXPLAIN\nanalyzed: false\ntruncated: false\nnode_count: 4"),
+        "{yaml}"
+    );
+    assert!(yaml.contains("node_type: Limit"), "{yaml}");
+    assert!(yaml.contains("flags: [limit]"), "{yaml}");
+    assert!(yaml.contains("relation: \"jobs:v1\""), "{yaml}");
+    assert!(yaml.contains("flags: [hotspot, modify-table]"), "{yaml}");
+    assert!(yaml.contains("node_type: Function Scan"), "{yaml}");
+    assert!(yaml.contains("flags: [function-scan]"), "{yaml}");
+    assert!(yaml.contains("index_name: null"), "{yaml}");
+
+    // Huge node relation causes YAML output to enforce the 1 MiB limit cleanly.
+    let huge_rel = "x".repeat(MAX_PLAN_JSON_BYTES - 128);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_yaml().is_err());
+}

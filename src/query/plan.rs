@@ -32,6 +32,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Cache Key",
     "Cache Misses",
     "Cache Mode",
+    "Conflict Resolution",
     "Exact Heap Blocks",
     "Filter",
     "Function Call",
@@ -45,6 +46,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Local Read Blocks",
     "Lossy Heap Blocks",
     "Merge Cond",
+    "Operation",
     "Output",
     "Parallel Aware",
     "Recheck Cond",
@@ -309,6 +311,25 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_append_node)
     }
 
+    /// Depth-first paths of every retained `Limit` node.
+    #[must_use]
+    pub fn limit_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_limit_node)
+    }
+
+    /// Depth-first paths of every retained `ModifyTable` or `LockRows` node.
+    #[must_use]
+    pub fn modify_table_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_modify_table)
+    }
+
+    /// Depth-first paths of every retained `Function Scan`, `Values Scan`,
+    /// `Table Function Scan`, or `ProjectSet` node.
+    #[must_use]
+    pub fn function_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_function_scan)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -485,6 +506,9 @@ impl PlanDocument {
             ("merge_joins", self.merge_join_paths().len()),
             ("materializations", self.materialize_node_paths().len()),
             ("appends", self.append_node_paths().len()),
+            ("limits", self.limit_node_paths().len()),
+            ("modify_tables", self.modify_table_paths().len()),
+            ("function_scans", self.function_scan_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -535,6 +559,9 @@ impl PlanDocument {
                 "merge_joins": self.merge_join_paths().len(),
                 "materializations": self.materialize_node_paths().len(),
                 "appends": self.append_node_paths().len(),
+                "limits": self.limit_node_paths().len(),
+                "modify_tables": self.modify_table_paths().len(),
+                "function_scans": self.function_scan_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -588,6 +615,134 @@ impl PlanDocument {
         )?;
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) YAML 1.2
+    /// document of all retained nodes in depth-first preorder.
+    pub fn render_yaml(&self) -> Result<String, &'static str> {
+        let mode = if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        };
+        let planning = format_optional_yaml_float(self.planning_time_ms, 2);
+        let execution = format_optional_yaml_float(self.execution_time_ms, 2);
+        let mut out = format!(
+            "mode: {}\nanalyzed: {}\ntruncated: {}\nnode_count: {}\nplanning_time_ms: {planning}\nexecution_time_ms: {execution}\nnodes:",
+            format_plan_yaml_str(mode)?,
+            self.analyzed,
+            self.truncated,
+            self.node_count,
+        );
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan YAML exceeds the 1 MiB limit");
+        }
+        let mut row_num = 0usize;
+        append_node_yaml(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        Ok(out)
+    }
+}
+
+fn format_plan_yaml_str(raw: &str) -> Result<String, &'static str> {
+    let cleaned = crate::query::value::sanitize_for_display(raw);
+    let trimmed = cleaned.trim();
+    let is_keyword = matches!(
+        cleaned.to_ascii_lowercase().as_str(),
+        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off"
+    );
+    let needs_quotes = cleaned.is_empty()
+        || trimmed.len() != cleaned.len()
+        || is_keyword
+        || cleaned.parse::<i64>().is_ok()
+        || cleaned.parse::<f64>().is_ok()
+        || cleaned.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    ':' | '#'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | ','
+                        | '&'
+                        | '*'
+                        | '!'
+                        | '|'
+                        | '>'
+                        | '\''
+                        | '"'
+                        | '%'
+                        | '@'
+                        | '`'
+                        | '?'
+                        | '-'
+                        | '\\'
+                )
+        });
+    if needs_quotes {
+        serde_json::to_string(&cleaned).map_err(|_| "failed to format plan YAML string")
+    } else {
+        Ok(cleaned)
+    }
+}
+
+fn format_optional_yaml_str(raw: Option<&str>) -> Result<String, &'static str> {
+    match raw {
+        Some(value) => format_plan_yaml_str(value),
+        None => Ok("null".to_owned()),
+    }
+}
+
+fn format_optional_yaml_float(value: Option<f64>, decimals: usize) -> String {
+    match value.filter(|v| v.is_finite()) {
+        Some(v) => format!("{v:.decimals$}"),
+        None => "null".to_owned(),
+    }
+}
+
+fn append_node_yaml(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *row_num += 1;
+    let node_type = format_plan_yaml_str(&node.node_type)?;
+    let relation = format_optional_yaml_str(node.relation.as_deref())?;
+    let index_name = format_optional_yaml_str(node.index.as_deref())?;
+    let total_cost = format_optional_yaml_float(node.total_cost, 2);
+    let self_cost = format_optional_yaml_float(node.exclusive_cost(), 2);
+    let plan_rows = format_optional_yaml_float(node.plan_rows, 0);
+    let actual_rows = format_optional_yaml_float(node.actual_rows, 0);
+    let actual_loops = format_optional_yaml_float(node.actual_loops, 0);
+    let actual_total_time_ms = format_optional_yaml_float(node.actual_total_time, 3);
+    let self_time_ms = format_optional_yaml_float(node.exclusive_time_ms(), 3);
+    let share_pct = format_optional_yaml_float(
+        node.share_of_root(&doc.root, doc.analyzed)
+            .map(|s| s * 100.0),
+        1,
+    );
+    let flags = node_flags(doc, node, path);
+    let flags_yaml = if flags.is_empty() {
+        "[]".to_owned()
+    } else {
+        format!("[{}]", flags.join(", "))
+    };
+    out.push_str(&format!(
+        "\n  - index: {}\n    depth: {}\n    node_type: {node_type}\n    relation: {relation}\n    index_name: {index_name}\n    total_cost: {total_cost}\n    self_cost: {self_cost}\n    plan_rows: {plan_rows}\n    actual_rows: {actual_rows}\n    actual_loops: {actual_loops}\n    actual_total_time_ms: {actual_total_time_ms}\n    self_time_ms: {self_time_ms}\n    share_pct: {share_pct}\n    flags: {flags_yaml}",
+        *row_num,
+        path.len(),
+    ));
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan YAML exceeds the 1 MiB limit");
+    }
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        append_node_yaml(doc, child, path, row_num, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn escape_csv_cell(raw: &str) -> String {
@@ -635,6 +790,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_append_node() {
         flags.push("append");
+    }
+    if node.is_limit_node() {
+        flags.push("limit");
+    }
+    if node.is_modify_table() {
+        flags.push("modify-table");
+    }
+    if node.is_function_scan() {
+        flags.push("function-scan");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -1195,6 +1359,34 @@ impl PlanNode {
             .facts
             .iter()
             .any(|fact| fact.label == "Subplans Removed")
+    }
+
+    /// Whether this node is a PostgreSQL `Limit` node.
+    #[must_use]
+    pub fn is_limit_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Limit")
+    }
+
+    /// Whether this node is a PostgreSQL `ModifyTable` or `LockRows` node (or reports `Operation`).
+    #[must_use]
+    pub fn is_modify_table(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "modifytable" | "lockrows"
+        ) || self.facts.iter().any(|fact| fact.label == "Operation")
+    }
+
+    /// Whether this node is a PostgreSQL `Function Scan`, `Values Scan`, `Table Function Scan`,
+    /// or `ProjectSet` node (or reports `Function Name` / `Function Call`).
+    #[must_use]
+    pub fn is_function_scan(&self) -> bool {
+        matches!(
+            self.node_type.to_ascii_lowercase().as_str(),
+            "function scan" | "values scan" | "table function scan" | "projectset"
+        ) || self
+            .facts
+            .iter()
+            .any(|fact| matches!(fact.label.as_str(), "Function Name" | "Function Call"))
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

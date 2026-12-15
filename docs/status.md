@@ -1,8 +1,56 @@
 # Status
 
-**Updated: 2026-12-14.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-15.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Query Plan Limit, ModifyTable & Function Scan Jumps + YAML Copy (`125`, M79) - 15 December 2026
+
+Implemented `125-plan-limit-modify-table-function-scan-jumps-and-yaml-copy`
+(`M79`) on
+`feat/m79-plan-limit-modify-table-function-scan-jumps-and-yaml-copy`:
+
+- Extended `DISPLAY_FACTS` (`"Conflict Resolution"`, `"Operation"`),
+  `PlanNode::{is_limit_node, is_modify_table, is_function_scan}`,
+  `PlanDocument::{limit_node_paths, modify_table_paths, function_scan_paths,
+  render_yaml}`, `node_flags` (`limit`, `modify_table`, `function_scan`),
+  `render_markdown`, and `render_json` in `src/query/plan.rs` (+
+  `src/query/plan/tests.rs`), and added `PlanView::jump_to_next_limit`,
+  `jump_to_next_modify_table`, and `jump_to_next_function_scan` in
+  `src/app/plan.rs` (+ `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpLimit, PlanJumpModifyTable, PlanJumpFunctionScan,
+  CopyPlanYaml}` (`plan-jump-limit`, `plan-jump-modify-table`,
+  `plan-jump-function-scan`, `copy-plan-yaml`) and `CopyKind::PlanYaml` with
+  shared `begin_copy_plan_document` helper and OSC 52 confirmation review /
+  generation staleness handling across `src/app/message.rs`, `src/app/model.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs` (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN (ANALYZE, BUFFERS,
+  FORMAT JSON)` on `generate_series(1, 20) LIMIT 5` plus non-executing
+  `EXPLAIN (FORMAT JSON) DELETE FROM orders WHERE false` (`Limit`,
+  `Function Scan`, `ModifyTable` jumps and YAML copy output) against
+  disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::plan::tests` (15),
+  `app::plan::tests` (11), `app::discovery::tests` (39), `ui::keymap::tests`
+  (40), `ui::review::tests` (122),
+  `plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_cleanly` (1),
+  live PostgreSQL 18.7
+  `plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_postgresql`
+  (1), `cli_contract` (96), `documentation_matches_the_build` (26), and
+  `workflow_contract` (24) passed; full `cargo --locked xtask verify` passed
+  **3,178 tests across 55 executed test suites plus 0-test doc-tests** (0
+  failed, 0 ignored) including disposable PostgreSQL 18.7 plain and TLS
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`). Remaining unverified offline/live
+  surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver, NVDA, and
+  NFS locking.
 
 ## Live Session Parallel Append, Partitionwise & GEQO Threshold Controls (`124`, M78) - 14 December 2026
 

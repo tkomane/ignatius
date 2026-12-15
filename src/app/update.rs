@@ -3419,6 +3419,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpMergeJoin => plan_jump_merge_join(model),
         Action::PlanJumpMaterialize => plan_jump_materialize(model),
         Action::PlanJumpAppend => plan_jump_append(model),
+        Action::PlanJumpLimit => plan_jump_limit(model),
+        Action::PlanJumpModifyTable => plan_jump_modify_table(model),
+        Action::PlanJumpFunctionScan => plan_jump_function_scan(model),
         Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
@@ -3429,6 +3432,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanJson => begin_copy_plan_json(model),
         Action::CopyPlanCsv => begin_copy_plan_csv(model),
         Action::CopyPlanTsv => begin_copy_plan_tsv(model),
+        Action::CopyPlanYaml => begin_copy_plan_yaml(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -9761,7 +9765,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::PlanMarkdown
         | crate::app::model::CopyKind::PlanJson
         | crate::app::model::CopyKind::PlanCsv
-        | crate::app::model::CopyKind::PlanTsv => {
+        | crate::app::model::CopyKind::PlanTsv
+        | crate::app::model::CopyKind::PlanYaml => {
             unreachable!("handled before row serializer")
         }
     };
@@ -11698,6 +11703,39 @@ fn plan_jump_append(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn plan_jump_limit(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Limit nodes.",
+        "No Limit nodes in this query plan.",
+        "Limit",
+        "Limit",
+        crate::app::plan::PlanView::jump_to_next_limit,
+    )
+}
+
+fn plan_jump_modify_table(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to ModifyTable nodes.",
+        "No ModifyTable or LockRows nodes in this query plan.",
+        "ModifyTable",
+        "ModifyTable",
+        crate::app::plan::PlanView::jump_to_next_modify_table,
+    )
+}
+
+fn plan_jump_function_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to function scan nodes.",
+        "No Function Scan, Values Scan, or ProjectSet nodes in this query plan.",
+        "Function scan",
+        "Function scan",
+        crate::app::plan::PlanView::jump_to_next_function_scan,
+    )
+}
+
 fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
     if model.plan.document().is_none() {
         model.buffer_notice =
@@ -11919,7 +11957,11 @@ fn begin_copy_plan_json(model: &mut Model) -> Vec<Effect> {
     )
 }
 
-fn begin_copy_plan_csv(model: &mut Model) -> Vec<Effect> {
+fn begin_copy_plan_document(
+    model: &mut Model,
+    kind: crate::app::model::CopyKind,
+    render: fn(&crate::query::plan::PlanDocument) -> Result<String, &'static str>,
+) -> Vec<Effect> {
     if model.phase.is_busy() {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
         return Vec::new();
@@ -11930,44 +11972,36 @@ fn begin_copy_plan_csv(model: &mut Model) -> Vec<Effect> {
     };
     let node_count = doc.node_count;
     let analyzed = usize::from(doc.analyzed);
-    let Ok(csv) = doc.render_csv() else {
+    let Ok(payload) = render(doc) else {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
             bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
         });
         return Vec::new();
     };
-    queue_plan_copy_review(
+    queue_plan_copy_review(model, kind, payload, node_count, analyzed)
+}
+
+fn begin_copy_plan_csv(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
         model,
         crate::app::model::CopyKind::PlanCsv,
-        csv,
-        node_count,
-        analyzed,
+        crate::query::plan::PlanDocument::render_csv,
     )
 }
 
 fn begin_copy_plan_tsv(model: &mut Model) -> Vec<Effect> {
-    if model.phase.is_busy() {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
-        return Vec::new();
-    }
-    let Some(doc) = model.plan.document() else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
-        return Vec::new();
-    };
-    let node_count = doc.node_count;
-    let analyzed = usize::from(doc.analyzed);
-    let Ok(tsv) = doc.render_tsv() else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
-        return Vec::new();
-    };
-    queue_plan_copy_review(
+    begin_copy_plan_document(
         model,
         crate::app::model::CopyKind::PlanTsv,
-        tsv,
-        node_count,
-        analyzed,
+        crate::query::plan::PlanDocument::render_tsv,
+    )
+}
+
+fn begin_copy_plan_yaml(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanYaml,
+        crate::query::plan::PlanDocument::render_yaml,
     )
 }
 
@@ -12072,6 +12106,18 @@ fn copy_payload_for_candidate(
             }
             doc.render_tsv().ok()?
         }
+        crate::app::model::CopyKind::PlanYaml => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_yaml().ok()?
+        }
         other => {
             if model.focus != Focus::Results
                 || model.phase.is_busy()
@@ -12148,7 +12194,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::PlanMarkdown
                 | crate::app::model::CopyKind::PlanJson
                 | crate::app::model::CopyKind::PlanCsv
-                | crate::app::model::CopyKind::PlanTsv => return None,
+                | crate::app::model::CopyKind::PlanTsv
+                | crate::app::model::CopyKind::PlanYaml => return None,
             }
         }
     };
@@ -14854,6 +14901,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Jump to the next append or recursive union node in the active query plan",
         ),
         (
+            Action::PlanJumpLimit,
+            "Jump to the next Limit node in the active query plan",
+        ),
+        (
+            Action::PlanJumpModifyTable,
+            "Jump to the next ModifyTable or LockRows node in the active query plan",
+        ),
+        (
+            Action::PlanJumpFunctionScan,
+            "Jump to the next Function/Values/ProjectSet scan in the active query plan",
+        ),
+        (
             Action::PlanJumpDiskSpill,
             "Jump to the next disk-spilling sort, hash, or temp-block node in the active query plan",
         ),
@@ -14892,6 +14951,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyPlanTsv,
             "Copy the active query plan as TSV (requires OSC 52 opt-in)",
+        ),
+        (
+            Action::CopyPlanYaml,
+            "Copy the active query plan as a YAML document via OSC 52",
         ),
         (
             Action::ToggleColumnStats,
