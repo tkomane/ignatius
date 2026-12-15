@@ -9992,3 +9992,87 @@ fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_
     assert_eq!(md_count, 2);
     assert_eq!(md_list, "- prefix 100%_A\\B's suffix\n- 100X_A\\B's");
 }
+
+#[test]
+fn statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_against_live_postgresql()
+ {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_share_at, wrap_statement_in_declare_cursor_at,
+        wrap_statement_in_explain_analyze_json_at, wrap_statement_in_result_checksum_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. wrap_statement_in_explain_analyze_json_at executes and parses as an analyzed PlanDocument.
+    let base = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let exp_edit = wrap_statement_in_explain_analyze_json_at(base, 0).expect("wrap explain json+");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10059)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let Cell::Text(exp_json) = &exp_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN ANALYZE JSON output");
+    };
+    let plan_doc = PlanDocument::parse(exp_json, true).expect("parse analyzed EXPLAIN JSON");
+    assert!(plan_doc.analyzed);
+    assert!(plan_doc.node_count >= 1);
+
+    // 2. wrap_statement_in_result_checksum_at yields order-independent identical MD5 checksums.
+    let cksum_a =
+        wrap_statement_in_result_checksum_at("VALUES (1, 'a'), (2, NULL)", 0).expect("checksum a");
+    let cksum_b =
+        wrap_statement_in_result_checksum_at("VALUES (2, NULL), (1, 'a')", 0).expect("checksum b");
+    let exec_a = fx.block_on(fx.session.execute(&cksum_a.replacement, 100, JobId(10060)));
+    let exec_b = fx.block_on(fx.session.execute(&cksum_b.replacement, 100, JobId(10061)));
+    assert_eq!(exec_a.status, ExecutionStatus::Succeeded, "{exec_a:?}");
+    assert_eq!(exec_b.status, ExecutionStatus::Succeeded, "{exec_b:?}");
+    let set_a = exec_a.statements[0].result_set.as_ref().unwrap();
+    let set_b = exec_b.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set_a.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(set_a.rows[0][1], set_b.rows[0][1]);
+    let Cell::Text(hash_hex) = &set_a.rows[0][1] else {
+        panic!("expected md5 hex string");
+    };
+    assert_eq!(hash_hex.len(), 32);
+
+    // 3. wrap_statement_in_declare_cursor_at works inside a transaction with FETCH ALL + CLOSE.
+    let cur_edit = wrap_statement_in_declare_cursor_at(base, 0).expect("wrap cursor");
+    let cur_sql = format!(
+        "BEGIN; {}; FETCH ALL FROM ignatius_cur; CLOSE ignatius_cur; ROLLBACK;",
+        cur_edit.replacement
+    );
+    let cur_exec = fx.block_on(fx.session.execute(&cur_sql, 100, JobId(10062)));
+    assert_eq!(cur_exec.status, ExecutionStatus::Succeeded, "{cur_exec:?}");
+    let fetch_stmt = cur_exec
+        .statements
+        .iter()
+        .find(|s| s.result_set.as_ref().is_some_and(|rs| !rs.rows.is_empty()))
+        .expect("cursor fetch result set");
+    assert_eq!(fetch_stmt.result_set.as_ref().unwrap().rows.len(), 2);
+
+    // 4. toggle_statement_for_share_at adds FOR SHARE cleanly, executes on live PG, and strips back.
+    let share_add = toggle_statement_for_share_at(base, 0).expect("add FOR SHARE");
+    let mut with_share = base.to_owned();
+    with_share.replace_range(share_add.range, &share_add.replacement);
+    assert_eq!(with_share, format!("{base} FOR SHARE"));
+    let share_exec = fx.block_on(fx.session.execute(&with_share, 100, JobId(10063)));
+    assert_eq!(
+        share_exec.status,
+        ExecutionStatus::Succeeded,
+        "{share_exec:?}"
+    );
+    assert_eq!(
+        share_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let share_rem = toggle_statement_for_share_at(&with_share, 0).expect("remove FOR SHARE");
+    let mut stripped = with_share;
+    stripped.replace_range(share_rem.range, &share_rem.replacement);
+    assert_eq!(stripped, base);
+}

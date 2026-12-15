@@ -578,6 +578,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::WrapStatementInRowJson,
         Action::WrapStatementInDistinctCount,
         Action::ToggleStatementOffset,
+        Action::WrapStatementInExplainAnalyzeJson,
+        Action::WrapStatementInResultChecksum,
+        Action::WrapStatementInDeclareCursor,
+        Action::ToggleStatementForShare,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1147,6 +1151,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::WrapStatementInRowJson
         | Action::WrapStatementInDistinctCount
         | Action::ToggleStatementOffset
+        | Action::WrapStatementInExplainAnalyzeJson
+        | Action::WrapStatementInResultChecksum
+        | Action::WrapStatementInDeclareCursor
+        | Action::ToggleStatementForShare
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2259,6 +2267,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::WrapStatementInRowJson
         | Action::WrapStatementInDistinctCount
         | Action::ToggleStatementOffset
+        | Action::WrapStatementInExplainAnalyzeJson
+        | Action::WrapStatementInResultChecksum
+        | Action::WrapStatementInDeclareCursor
+        | Action::ToggleStatementForShare
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2538,6 +2550,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::WrapStatementInRowJson
         | Action::WrapStatementInDistinctCount
         | Action::ToggleStatementOffset
+        | Action::WrapStatementInExplainAnalyzeJson
+        | Action::WrapStatementInResultChecksum
+        | Action::WrapStatementInDeclareCursor
+        | Action::ToggleStatementForShare
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments

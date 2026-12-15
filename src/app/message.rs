@@ -361,6 +361,14 @@ pub enum Action {
     WrapStatementInDistinctCount,
     /// Toggle `OFFSET 100` on the active SQL query.
     ToggleStatementOffset,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`.
+    WrapStatementInExplainAnalyzeJson,
+    /// Wrap the active SQL query in an order-independent MD5 result checksum query.
+    WrapStatementInResultChecksum,
+    /// Wrap the active SQL query in `DECLARE ignatius_cur CURSOR FOR ...`.
+    WrapStatementInDeclareCursor,
+    /// Toggle `FOR SHARE` on the active SQL query.
+    ToggleStatementForShare,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -923,6 +931,10 @@ impl Action {
             Self::WrapStatementInRowJson,
             Self::WrapStatementInDistinctCount,
             Self::ToggleStatementOffset,
+            Self::WrapStatementInExplainAnalyzeJson,
+            Self::WrapStatementInResultChecksum,
+            Self::WrapStatementInDeclareCursor,
+            Self::ToggleStatementForShare,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

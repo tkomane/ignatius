@@ -25592,6 +25592,82 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_off
 }
 
 #[test]
+fn statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_offline() {
+    let mut model = connected();
+    let base = "SELECT 1;\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainAnalyzeJson)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInResultChecksum)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInDeclareCursor)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nDECLARE ignatius_cur CURSOR FOR\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementForShare)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs LIMIT 50 FOR SHARE;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementForShare)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        (
+            "EXPLAIN SELECT 1;",
+            Action::WrapStatementInExplainAnalyzeJson,
+        ),
+        ("DELETE FROM jobs;", Action::WrapStatementInResultChecksum),
+        ("DELETE FROM jobs;", Action::WrapStatementInDeclareCursor),
+        ("SELECT 1 FOR UPDATE;", Action::ToggleStatementForShare),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+        assert!(model.buffer_notice.is_some());
+    }
+}
+
+#[test]
 fn session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_and_clear_on_disconnect()
  {
     use crate::connection::SessionPlannerGuc;

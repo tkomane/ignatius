@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Statement `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` wrapping (`wrap-statement-in-explain-analyze-json`), deterministic PG 18.7 result MD5 checksum wrapping (`wrap-statement-in-result-checksum`), transactional `DECLARE ignatius_cur CURSOR FOR ...; FETCH ALL; CLOSE; ROLLBACK;` wrapping (`wrap-statement-in-declare-cursor`), and `FOR SHARE` row-lock toggling (`toggle-statement-for-share`) in [133](specs/133-statement-explain-analyze-json-result-checksum-cursor-and-for-share-ops/spec.md).
 - New: Results Grid negated `NOT ILIKE` cell predicates, deduplicated column
   `WITH vals("col") AS (VALUES ...)` CTE queries, HTML-escaped `<table>`
   export with `<em>NULL</em>` cells, and deduplicated column Markdown bulleted

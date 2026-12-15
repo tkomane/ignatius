@@ -4,6 +4,33 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON), Result Checksum, Cursor & FOR SHARE Ops (`133`, M87) - 15 December 2026
+
+Implemented `133-statement-explain-analyze-json-result-checksum-cursor-and-for-share-ops`
+(`M87`) on
+`feat/m87-statement-explain-analyze-json-result-checksum-cursor-and-for-share-ops`:
+
+- Added four configurable single-statement Editor transforms in
+  `src/query/statement_ops.rs` and wired them across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`:
+  `wrap-statement-in-explain-analyze-json`, `wrap-statement-in-result-checksum`,
+  `wrap-statement-in-declare-cursor`, and `toggle-statement-for-share`
+  (sharing `toggle_statement_row_lock_at` with `toggle-statement-for-update`).
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `query::statement_ops::tests` (19 passed),
+  `app::discovery::tests` (36 passed), `ui::keymap::tests` (38 passed),
+  `statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_offline`
+  (1 passed), and live PostgreSQL 18.7 integration test
+  `statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,203` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed; `cargo --locked xtask security`
+  passed `7/8` gates (`cargo-deny` skipped because it is not on `PATH`).
+
 ## Results Cell NOT ILIKE, Column VALUES CTE, Table HTML & Column Markdown List (`132`, M86) - 15 December 2026
 
 Implemented `132-results-cell-not-ilike-column-values-cte-table-html-and-column-markdown-list`

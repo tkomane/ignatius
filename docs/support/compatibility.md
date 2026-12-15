@@ -514,6 +514,13 @@ literal search/replace with zero disk I/O and zero database calls:
   `SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`),
   `wrap-statement-in-distinct-count` (wrapping queries in
   `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`),
+  `wrap-statement-in-explain-analyze-json` (wrapping eligible statements in
+  `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`), `wrap-statement-in-result-checksum`
+  (wrapping read queries in deterministic `row_count` and `result_md5`
+  checksumming), `wrap-statement-in-declare-cursor` (wrapping read queries in a
+  transactional `BEGIN; DECLARE ignatius_cur CURSOR FOR ...; FETCH ALL; CLOSE;
+  ROLLBACK;` script), `toggle-statement-for-share` (toggling trailing `FOR SHARE`
+  on eligible `SELECT` statements without conflicting row locks or `FETCH`),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
