@@ -3473,8 +3473,14 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyTableAsYaml => {
             begin_copy_retained(model, crate::app::model::CopyKind::TableYaml)
         }
+        Action::CopyTableColumnarJson => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableColumnarJson)
+        }
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
+        }
+        Action::CopyColumnSqlLiterals => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnSqlLiterals)
         }
         Action::CopyRowAsYaml => begin_copy_retained(model, crate::app::model::CopyKind::RowYaml),
         Action::InsertValuesCte => insert_values_cte(model),
@@ -3485,8 +3491,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::FilterColumnNull => filter_selected_column_null(model, true),
         Action::FilterColumnNotNull => filter_selected_column_null(model, false),
         Action::ClearResultFilter => clear_result_filter(model),
-        Action::InsertCellWhereClause => insert_cell_where_predicate(model, false),
-        Action::InsertCellNotEqualClause => insert_cell_where_predicate(model, true),
+        Action::InsertCellWhereClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Equal)
+        }
+        Action::InsertCellNotEqualClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::NotEqual)
+        }
+        Action::InsertCellIlikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Ilike)
+        }
         Action::InsertRowWhereClause => insert_row_where_clause(model),
         Action::InsertRowJsonbLiteral => insert_row_jsonb_literal(model),
         Action::InsertRowUpdateSql => insert_row_keyed_sql(model, KeyedRowSqlKind::Update),
@@ -3504,6 +3517,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertColumnNotAnyClause => {
             insert_column_collection_sql(model, ColumnCollectionSqlKind::NotAnyClause)
+        }
+        Action::InsertColumnUnnestCte => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::UnnestCte)
         }
         Action::InsertColumnNotInList => {
             insert_column_collection_sql(model, ColumnCollectionSqlKind::NotInList)
@@ -9421,6 +9437,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TableInsertSql
             | crate::app::model::CopyKind::TableValuesCte
             | crate::app::model::CopyKind::TableYaml
+            | crate::app::model::CopyKind::TableColumnarJson
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -9561,6 +9578,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TableInsertSql
             | crate::app::model::CopyKind::TableValuesCte
             | crate::app::model::CopyKind::TableYaml
+            | crate::app::model::CopyKind::TableColumnarJson
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -9625,6 +9643,13 @@ fn build_retained_copy_text(
                 &row_refs,
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
             ),
+            crate::app::model::CopyKind::TableColumnarJson => {
+                crate::query::copy_sql::build_table_columnar_json(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
             _ => unreachable!("table copy kind checked above"),
         };
         return built
@@ -9637,6 +9662,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::ColumnDistinctValues
             | crate::app::model::CopyKind::ColumnInList
             | crate::app::model::CopyKind::ColumnJsonArray
+            | crate::app::model::CopyKind::ColumnSqlLiterals
     ) {
         let col = model.selected_column;
         if col >= set.columns.len()
@@ -9670,6 +9696,12 @@ fn build_retained_copy_text(
             }
             crate::app::model::CopyKind::ColumnJsonArray => {
                 crate::query::copy_sql::build_column_json_array(
+                    &cells,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::ColumnSqlLiterals => {
+                crate::query::copy_sql::build_column_sql_literals(
                     &cells,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
@@ -9765,10 +9797,12 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableInsertSql
         | crate::app::model::CopyKind::TableValuesCte
         | crate::app::model::CopyKind::TableYaml
+        | crate::app::model::CopyKind::TableColumnarJson
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
         | crate::app::model::CopyKind::ColumnJsonArray
+        | crate::app::model::CopyKind::ColumnSqlLiterals
         | crate::app::model::CopyKind::ColumnStats
         | crate::app::model::CopyKind::StatementSql
         | crate::app::model::CopyKind::ObjectQualifiedName
@@ -9944,14 +9978,27 @@ fn clear_result_filter(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellWherePredicate {
+    Equal,
+    NotEqual,
+    Ilike,
+}
+
+impl CellWherePredicate {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Equal => "WHERE clause",
+            Self::NotEqual => "negated WHERE clause",
+            Self::Ilike => "ILIKE WHERE clause",
+        }
+    }
+}
+
 /// Inserts a query-ready `WHERE` clause for the selected retained cell into the
 /// active SQL editor as a single undoable edit without executing any SQL.
-fn insert_cell_where_predicate(model: &mut Model, negated: bool) -> Vec<Effect> {
-    let label = if negated {
-        "negated WHERE clause"
-    } else {
-        "WHERE clause"
-    };
+fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate) -> Vec<Effect> {
+    let label = predicate.label();
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
@@ -9981,10 +10028,14 @@ fn insert_cell_where_predicate(model: &mut Model, negated: bool) -> Vec<Effect> 
         }
         let col_name = set.columns.get(model.selected_column)?;
         let cell = set.rows.get(source_row)?.get(model.selected_column)?;
-        let sql_res = if negated {
-            crate::query::copy_sql::build_not_where_clause(col_name, cell)
-        } else {
-            crate::query::copy_sql::build_where_clause(col_name, cell)
+        let sql_res = match predicate {
+            CellWherePredicate::Equal => crate::query::copy_sql::build_where_clause(col_name, cell),
+            CellWherePredicate::NotEqual => {
+                crate::query::copy_sql::build_not_where_clause(col_name, cell)
+            }
+            CellWherePredicate::Ilike => {
+                crate::query::copy_sql::build_cell_ilike_clause(col_name, cell)
+            }
         };
         Some((col_name.clone(), sql_res))
     });
@@ -10282,6 +10333,7 @@ enum ColumnCollectionSqlKind {
     ArrayLiteral,
     AnyClause,
     NotAnyClause,
+    UnnestCte,
     NotInList,
 }
 
@@ -10291,6 +10343,7 @@ impl ColumnCollectionSqlKind {
             Self::ArrayLiteral => "ARRAY literal",
             Self::AnyClause => "= ANY predicate",
             Self::NotAnyClause => "<> ALL predicate",
+            Self::UnnestCte => "unnest CTE",
             Self::NotInList => "NOT IN list",
         }
     }
@@ -10348,6 +10401,9 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
             }
             ColumnCollectionSqlKind::NotAnyClause => {
                 crate::query::copy_sql::build_column_not_any_clause(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::UnnestCte => {
+                crate::query::copy_sql::build_column_unnest_cte(col_name, &cells, max_values)
             }
             ColumnCollectionSqlKind::NotInList => {
                 crate::query::copy_sql::build_column_not_in_list(col_name, &cells, max_values)
@@ -12220,13 +12276,15 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableNdjson
                 | crate::app::model::CopyKind::TableInsertSql
                 | crate::app::model::CopyKind::TableValuesCte
-                | crate::app::model::CopyKind::TableYaml) => {
+                | crate::app::model::CopyKind::TableYaml
+                | crate::app::model::CopyKind::TableColumnarJson) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
                 | crate::app::model::CopyKind::ColumnDistinctValues
                 | crate::app::model::CopyKind::ColumnInList
-                | crate::app::model::CopyKind::ColumnJsonArray) => {
+                | crate::app::model::CopyKind::ColumnJsonArray
+                | crate::app::model::CopyKind::ColumnSqlLiterals) => {
                     if model.selected_column != candidate.column {
                         return None;
                     }
@@ -15061,6 +15119,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Draft negated WHERE clause (<> or IS NOT NULL) for selected cell in SQL editor",
         ),
         (
+            Action::InsertCellIlikeClause,
+            "Draft case-insensitive ILIKE WHERE clause for selected cell in SQL editor",
+        ),
+        (
             Action::InsertRowWhereClause,
             "Draft a composite WHERE clause for the selected result row",
         ),
@@ -15107,6 +15169,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::InsertColumnNotAnyClause,
             "Draft selected column <> ALL(ARRAY[...]) predicate in SQL editor",
+        ),
+        (
+            Action::InsertColumnUnnestCte,
+            "Draft selected column unnest(ARRAY[...]) CTE query in SQL editor",
         ),
         (
             Action::InsertColumnNotInList,
@@ -15185,8 +15251,16 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Copy visible Results rows as YAML sequence via OSC 52",
         ),
         (
+            Action::CopyTableColumnarJson,
+            "Copy visible Results rows as columnar JSON object via OSC 52",
+        ),
+        (
             Action::CopyColumnJsonArray,
             "Copy visible Results column values as JSON array via OSC 52",
+        ),
+        (
+            Action::CopyColumnSqlLiterals,
+            "Copy distinct non-NULL column values as SQL literals via OSC 52",
         ),
         (
             Action::InsertValuesCte,

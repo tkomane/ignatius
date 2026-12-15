@@ -648,6 +648,16 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "Confirm copy column as JSON array",
             "preserving NULL",
         ),
+        (
+            crate::app::model::CopyKind::TableColumnarJson,
+            "Confirm copy table as columnar JSON",
+            "columnar JSON object through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnSqlLiterals,
+            "Confirm copy column SQL literals",
+            "distinct non-NULL literal(s)",
+        ),
     ] {
         model.pending_copy_kind = kind;
         let wide = view(&model, Kind::Copy, 80, 24);

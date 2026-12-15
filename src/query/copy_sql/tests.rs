@@ -658,3 +658,69 @@ fn column_not_any_negated_where_table_yaml_and_column_json_array_validate_and_ca
     assert!(build_column_json_array(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
     assert!(build_column_json_array(&[&oversized_cell], 5).is_err());
 }
+
+#[test]
+fn cell_ilike_unnest_cte_columnar_json_and_sql_literals_build_and_reject_safely() {
+    let ilike_cell = Cell::Text("100%_A\\B's".to_owned());
+    assert_eq!(
+        build_cell_ilike_clause("tag \"name\"", &ilike_cell),
+        Ok("WHERE \"tag \"\"name\"\"\" ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'".to_owned())
+    );
+    assert!(build_cell_ilike_clause("note", &Cell::Null).is_err());
+    assert!(build_cell_ilike_clause("note", &Cell::Text(String::new())).is_err());
+    assert!(build_cell_ilike_clause("", &ilike_cell).is_err());
+    assert!(build_cell_ilike_clause("bad\0", &ilike_cell).is_err());
+    assert!(build_cell_ilike_clause("note", &Cell::Text("bad\0".to_owned())).is_err());
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES));
+    assert!(build_cell_ilike_clause("note", &oversized_cell).is_err());
+
+    let c_alpha = Cell::Text("alpha".to_owned());
+    let c_oreilly = Cell::Text("O'Reilly".to_owned());
+    let c_beta = Cell::Text("beta".to_owned());
+    let cells = vec![&c_alpha, &Cell::Null, &c_oreilly, &c_alpha, &c_beta];
+
+    let (unnest_sql, unnest_count, unnest_trunc) =
+        build_column_unnest_cte("tag \"name\"", &cells, 2).unwrap();
+    assert_eq!(unnest_count, 2);
+    assert!(unnest_trunc);
+    assert_eq!(
+        unnest_sql,
+        "WITH vals(\"tag \"\"name\"\"\") AS (\n    SELECT * FROM unnest(ARRAY['alpha', 'O''Reilly'])\n)\nSELECT * FROM vals;"
+    );
+    assert!(build_column_unnest_cte("", &cells, 5).is_err());
+    assert!(build_column_unnest_cte("bad\0", &cells, 5).is_err());
+    assert!(build_column_unnest_cte("c", &[&Cell::Null], 5).is_err());
+    assert!(build_column_unnest_cte("c", &cells, 0).is_err());
+    assert!(build_column_unnest_cte("c", &[&oversized_cell], 5).is_err());
+
+    let cols = vec!["id".to_owned(), "note".to_owned()];
+    let row_one = vec![Cell::Text("1".to_owned()), Cell::Text("ok".to_owned())];
+    let row_two = vec![Cell::Text("2".to_owned()), Cell::Null];
+    let row_three = vec![Cell::Text("3".to_owned()), Cell::Text("skip".to_owned())];
+    let rows = vec![row_one.as_slice(), row_two.as_slice(), row_three.as_slice()];
+    let (col_json, included_rows, col_trunc) = build_table_columnar_json(&cols, &rows, 2).unwrap();
+    assert_eq!(included_rows, 2);
+    assert!(col_trunc);
+    let parsed: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&col_json).expect("valid columnar JSON");
+    assert_eq!(parsed.get("id"), Some(&serde_json::json!(["1", "2"])));
+    assert_eq!(parsed.get("note"), Some(&serde_json::json!(["ok", null])));
+    assert!(build_table_columnar_json(&cols, &rows, 0).is_err());
+    assert!(build_table_columnar_json(&[], &rows, 5).is_err());
+    assert!(build_table_columnar_json(&cols, &[], 5).is_err());
+    assert!(build_table_columnar_json(&[String::new()], &[row_two.as_slice()], 5).is_err());
+    assert!(build_table_columnar_json(&["bad\0".to_owned()], &[row_two.as_slice()], 5).is_err());
+    let nul_row = [Cell::Text("bad\0".to_owned())];
+    assert!(build_table_columnar_json(&["id".to_owned()], &[nul_row.as_slice()], 5).is_err());
+    let oversized_row = [oversized_cell.clone()];
+    assert!(build_table_columnar_json(&["id".to_owned()], &[oversized_row.as_slice()], 5).is_err());
+
+    let (literals, lit_count, lit_trunc) = build_column_sql_literals(&cells, 2).unwrap();
+    assert_eq!(lit_count, 2);
+    assert!(lit_trunc);
+    assert_eq!(literals, "'alpha', 'O''Reilly'");
+    assert!(build_column_sql_literals(&cells, 0).is_err());
+    assert!(build_column_sql_literals(&[&Cell::Null], 5).is_err());
+    assert!(build_column_sql_literals(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
+    assert!(build_column_sql_literals(&[&oversized_cell], 5).is_err());
+}

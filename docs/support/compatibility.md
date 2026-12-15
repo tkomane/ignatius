@@ -1122,21 +1122,30 @@ ASCII separators when colour or Unicode styling is unavailable.
   `copy-table-insert-sql`, `copy-table-values-cte` (PostgreSQL
   `WITH sample (...) AS (VALUES ...)` CTE), `copy-table-yaml` (bounded YAML
   1.2 sequence of mappings across visible rows and columns),
+  `copy-table-columnar-json` (bounded columnar JSON object mapping visible
+  column names to ordered cell arrays with JSON `null`),
   `copy-column-values`, `copy-column-distinct-values` (encounter-order
   deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
-  JSON array preserving SQL `NULL` as JSON `null`), and `copy-column-in-list`
+  JSON array preserving SQL `NULL` as JSON `null`),
+  `copy-column-sql-literals` (comma-separated distinct non-NULL SQL string
+  literals), and `copy-column-in-list`
   (capped at `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200`
   and 1 MiB) serialize retained data cleanly and route strictly through the
   value-free opt-in `[clipboard] osc52 = true` confirmation review, while
   `insert-cell-not-equal-clause` (negated cell `WHERE "col" <> ...` or `IS NOT
-  NULL`), `insert-row-where-clause`, `insert-row-jsonb-literal`,
+  NULL`), `insert-cell-ilike-clause` (wildcard-escaped `WHERE "col" ILIKE
+  '%...%' ESCAPE '\'` for non-NULL, non-empty cells),
+  `insert-row-where-clause`, `insert-row-jsonb-literal`,
   `insert-column-array-literal`, `insert-column-any-clause`,
-  `insert-column-not-any-clause`, `insert-column-not-in-list`,
+  `insert-column-not-any-clause`, `insert-column-unnest-cte` (deduplicated
+  `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE),
+  `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and
   `insert-row-upsert-sql` draft composite visible-column `WHERE` predicates,
   `'{"col":...}'::jsonb` literals, deduplicated `ARRAY[...]` /
-  `= ANY(ARRAY[...])` / `<> ALL(ARRAY[...])` / `NOT IN (...)` column
-  predicates, negated cell predicates, or keyed single-row `UPDATE` /
+  `= ANY(ARRAY[...])` / `<> ALL(ARRAY[...])` / `unnest(ARRAY[...])` /
+  `NOT IN (...)` column predicates or queries, negated or ILIKE cell
+  predicates, or keyed single-row `UPDATE` /
   `DELETE` / `ON CONFLICT` upsert statements as a single undo step without
   executing SQL, `insert-values-cte`
   drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM

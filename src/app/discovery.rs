@@ -495,7 +495,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyColumnStats,
         Action::CopyTableValuesCte,
         Action::CopyTableAsYaml,
+        Action::CopyTableColumnarJson,
         Action::CopyColumnJsonArray,
+        Action::CopyColumnSqlLiterals,
         Action::CopyRowAsYaml,
         Action::InsertValuesCte,
         Action::InsertResultColumnName,
@@ -507,6 +509,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ClearResultFilter,
         Action::InsertCellWhereClause,
         Action::InsertCellNotEqualClause,
+        Action::InsertCellIlikeClause,
         Action::InsertRowWhereClause,
         Action::InsertRowJsonbLiteral,
         Action::InsertRowUpdateSql,
@@ -519,6 +522,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::InsertColumnArrayLiteral,
         Action::InsertColumnAnyClause,
         Action::InsertColumnNotAnyClause,
+        Action::InsertColumnUnnestCte,
         Action::InsertColumnNotInList,
         Action::CopyColumnInList,
         Action::GenerateCellUpdate,
@@ -871,6 +875,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::CopyValue
         | Action::InsertCellWhereClause
         | Action::InsertCellNotEqualClause
+        | Action::InsertCellIlikeClause
         | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => copy_action_is_available(model),
@@ -922,11 +927,13 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::InsertColumnArrayLiteral
         | Action::InsertColumnAnyClause
         | Action::InsertColumnNotAnyClause
+        | Action::InsertColumnUnnestCte
         | Action::InsertColumnNotInList
         | Action::CopyColumnInList
         | Action::CopyColumnValues
         | Action::CopyColumnDistinctValues
         | Action::CopyColumnJsonArray
+        | Action::CopyColumnSqlLiterals
         | Action::CopyColumnStats => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -982,6 +989,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyTableAsInsertSql
         | Action::CopyTableValuesCte
         | Action::CopyTableAsYaml
+        | Action::CopyTableColumnarJson
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -1765,6 +1773,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::CopyValue
         | Action::InsertCellWhereClause
         | Action::InsertCellNotEqualClause
+        | Action::InsertCellIlikeClause
         | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => {
@@ -1826,11 +1835,13 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::InsertColumnArrayLiteral
         | Action::InsertColumnAnyClause
         | Action::InsertColumnNotAnyClause
+        | Action::InsertColumnUnnestCte
         | Action::InsertColumnNotInList
         | Action::CopyColumnInList
         | Action::CopyColumnValues
         | Action::CopyColumnDistinctValues
         | Action::CopyColumnJsonArray
+        | Action::CopyColumnSqlLiterals
         | Action::CopyColumnStats => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained column".to_owned()
@@ -1871,6 +1882,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyTableAsInsertSql
         | Action::CopyTableValuesCte
         | Action::CopyTableAsYaml
+        | Action::CopyTableColumnarJson
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -2472,7 +2484,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyColumnStats
         | Action::CopyTableValuesCte
         | Action::CopyTableAsYaml
+        | Action::CopyTableColumnarJson
         | Action::CopyColumnJsonArray
+        | Action::CopyColumnSqlLiterals
         | Action::CopyRowAsYaml
         | Action::InsertValuesCte
         | Action::InsertResultColumnName
@@ -2484,6 +2498,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ClearResultFilter
         | Action::InsertCellWhereClause
         | Action::InsertCellNotEqualClause
+        | Action::InsertCellIlikeClause
         | Action::InsertRowWhereClause
         | Action::InsertRowJsonbLiteral
         | Action::InsertRowUpdateSql
@@ -2496,6 +2511,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::InsertColumnArrayLiteral
         | Action::InsertColumnAnyClause
         | Action::InsertColumnNotAnyClause
+        | Action::InsertColumnUnnestCte
         | Action::InsertColumnNotInList
         | Action::CopyColumnInList
         | Action::GenerateCellUpdate

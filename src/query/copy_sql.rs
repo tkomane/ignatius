@@ -105,6 +105,45 @@ pub fn build_not_where_clause(column: &str, cell: &Cell) -> Result<String, &'sta
     build_cell_where_clause(column, cell, true)
 }
 
+/// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let raw = match cell {
+        Cell::Null => return Err("cannot build ILIKE clause from a NULL cell"),
+        Cell::Text(text) => {
+            if text.is_empty() {
+                return Err("cannot build ILIKE clause from an empty cell");
+            }
+            if text.contains('\0') {
+                return Err("cell value contains a NUL byte");
+            }
+            text
+        }
+    };
+    let mut escaped = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '%' => escaped.push_str("\\%"),
+            '_' => escaped.push_str("\\_"),
+            '\'' => escaped.push_str("''"),
+            other => escaped.push(other),
+        }
+    }
+    let sql = format!(
+        "WHERE {} ILIKE '%{escaped}%' ESCAPE '\\'",
+        quote_identifier(column)
+    );
+    ensure_within_copy_limit(&sql, "generated ILIKE WHERE clause exceeds the 1 MiB limit")?;
+    Ok(sql)
+}
+
 /// Builds a query-ready `"col" IN ('a', 'b', ...)` list over distinct non-NULL
 /// values in encounter order, bounded by `max_values`.
 ///
@@ -1330,6 +1369,108 @@ pub fn build_column_json_array(
     json.push(']');
     ensure_within_copy_limit(&json, "column JSON array exceeds the 1 MiB limit")?;
     Ok((json, included, truncated))
+}
+
+/// Builds a `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE query
+/// from visible deduplicated non-NULL column values capped at `max_values`.
+pub fn build_column_unnest_cte(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let (array_sql, count, truncated) = build_column_array_literal(cells, max_values)?;
+    let quoted_col = quote_identifier(column);
+    let sql = format!(
+        "WITH vals({quoted_col}) AS (\n    SELECT * FROM unnest({array_sql})\n)\nSELECT * FROM vals;"
+    );
+    ensure_within_copy_limit(&sql, "generated unnest CTE exceeds the 1 MiB limit")?;
+    Ok((sql, count, truncated))
+}
+
+/// Formats visible retained result rows as a compact columnar JSON object
+/// (`{"col1":[...],"col2":[...]}`) preserving SQL `NULL` as `null`.
+pub fn build_table_columnar_json(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for columnar JSON export",
+        "columnar JSON row limit must be at least 1",
+        "no retained rows are available for columnar JSON export",
+    )?;
+    for column in columns {
+        if column.is_empty() {
+            return Err("column name must not be empty");
+        }
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+    }
+
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut map = serde_json::Map::with_capacity(columns.len());
+    let mut running_bytes = 2usize;
+
+    for (col_index, column) in columns.iter().enumerate() {
+        running_bytes = running_bytes.saturating_add(column.len() + 6);
+        let mut col_values = Vec::with_capacity(included);
+        for row in &rows[..included] {
+            let value = match row.get(col_index) {
+                Some(Cell::Text(text)) => {
+                    if text.contains('\0') {
+                        return Err("cell value contains a NUL byte");
+                    }
+                    running_bytes = running_bytes.saturating_add(text.len() + 3);
+                    if running_bytes > MAX_COPY_SQL_BYTES {
+                        return Err("columnar JSON exceeds the 1 MiB limit");
+                    }
+                    serde_json::Value::String(text.clone())
+                }
+                Some(Cell::Null) | None => {
+                    running_bytes = running_bytes.saturating_add(5);
+                    if running_bytes > MAX_COPY_SQL_BYTES {
+                        return Err("columnar JSON exceeds the 1 MiB limit");
+                    }
+                    serde_json::Value::Null
+                }
+            };
+            col_values.push(value);
+        }
+        map.insert(column.clone(), serde_json::Value::Array(col_values));
+    }
+
+    let json = serde_json::to_string(&serde_json::Value::Object(map))
+        .map_err(|_| "failed to serialize table as columnar JSON")?;
+    ensure_within_copy_limit(&json, "columnar JSON exceeds the 1 MiB limit")?;
+    Ok((json, included, truncated))
+}
+
+/// Joins up to `max_values` distinct escaped non-NULL SQL string literals from
+/// one column with `", "`, bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_sql_literals(
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    let (literals, truncated) = collect_distinct_sql_literals(
+        cells,
+        max_values,
+        "SQL literal list limit must be at least 1",
+        "no non-NULL values are available for SQL literals",
+    )?;
+    let sql = literals.join(", ");
+    ensure_within_copy_limit(&sql, "column SQL literals exceed the 1 MiB limit")?;
+    Ok((sql, literals.len(), truncated))
 }
 
 #[cfg(test)]

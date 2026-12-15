@@ -385,6 +385,8 @@ pub enum Action {
     InsertCellWhereClause,
     /// Draft a negated `WHERE` clause (`<>` or `IS NOT NULL`) for the selected result cell.
     InsertCellNotEqualClause,
+    /// Draft a case-insensitive `WHERE ... ILIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellIlikeClause,
     /// Draft a composite `WHERE` clause over visible columns for the selected result row.
     InsertRowWhereClause,
     /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
@@ -399,6 +401,8 @@ pub enum Action {
     InsertColumnAnyClause,
     /// Draft a PostgreSQL `"col" <> ALL(ARRAY[...])` predicate from distinct column values.
     InsertColumnNotAnyClause,
+    /// Draft a PostgreSQL `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE from distinct column values.
+    InsertColumnUnnestCte,
     /// Draft a SQL `"col" NOT IN (...)` predicate from distinct column values.
     InsertColumnNotInList,
     /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
@@ -447,8 +451,12 @@ pub enum Action {
     CopyRowAsYaml,
     /// Copy visible retained result rows as a bounded YAML 1.2 sequence via OSC 52 confirmation review.
     CopyTableAsYaml,
+    /// Copy visible retained result rows as a compact columnar JSON object via OSC 52 confirmation review.
+    CopyTableColumnarJson,
     /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
     CopyColumnJsonArray,
+    /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
+    CopyColumnSqlLiterals,
     /// Insert a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE from visible retained rows.
     InsertValuesCte,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
@@ -887,6 +895,7 @@ impl Action {
             Self::InsertVisibleColumnList,
             Self::InsertCellWhereClause,
             Self::InsertCellNotEqualClause,
+            Self::InsertCellIlikeClause,
             Self::InsertRowWhereClause,
             Self::InsertRowJsonbLiteral,
             Self::CopyTableAsNdjson,
@@ -894,6 +903,7 @@ impl Action {
             Self::InsertColumnArrayLiteral,
             Self::InsertColumnAnyClause,
             Self::InsertColumnNotAnyClause,
+            Self::InsertColumnUnnestCte,
             Self::InsertColumnNotInList,
             Self::InsertRowUpdateSql,
             Self::InsertRowDeleteSql,
@@ -918,7 +928,9 @@ impl Action {
             Self::CopyTableValuesCte,
             Self::CopyRowAsYaml,
             Self::CopyTableAsYaml,
+            Self::CopyTableColumnarJson,
             Self::CopyColumnJsonArray,
+            Self::CopyColumnSqlLiterals,
             Self::InsertValuesCte,
             Self::SetSearchPath,
             Self::SetStatementTimeout,

@@ -2196,7 +2196,7 @@ fn copy_model(rows: Vec<Vec<Cell>>) -> Model {
         statements: vec![StatementResult {
             result_set: Some(set),
             rows_affected: None,
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -2251,7 +2251,7 @@ fn cell_update_model() -> Model {
         statements: vec![StatementResult {
             result_set: Some(set),
             rows_affected: None,
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -2446,7 +2446,7 @@ fn refreshing_a_zero_row_result_is_still_an_explicit_read() {
         statements: vec![StatementResult {
             result_set: Some(ResultSet::new(vec!["value".into()], 100)),
             rows_affected: None,
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -3894,7 +3894,7 @@ fn a_lost_connection_during_execution_is_recorded_on_the_connection_too() {
             job,
             statements: Vec::new(),
             status: ExecutionStatus::ConnectionLost,
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             error: None,
 
             transaction: crate::query::result::TransactionState::Autocommit,
@@ -16541,7 +16541,7 @@ fn watch_loop_starts_ticks_and_stops_on_stop_cancel_and_loss() {
             job: job2,
             statements: Vec::new(),
             status: crate::query::result::ExecutionStatus::Failed,
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             error: Some(Diagnostic::new(
                 DiagnosticKind::Query,
                 "syntax error",
@@ -22461,7 +22461,7 @@ fn result_column_visibility_and_projection_sql_work_offline() {
                 100,
             )),
             rows_affected: Some(0),
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -24028,7 +24028,7 @@ fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
         statements: vec![StatementResult {
             result_set: Some(set),
             rows_affected: Some(2),
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -24138,7 +24138,7 @@ fn results_ndjson_table_insert_array_literal_and_row_update_work_cleanly() {
         statements: vec![StatementResult {
             result_set: Some(set),
             rows_affected: Some(2),
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -24256,7 +24256,7 @@ fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_cleanly() {
         statements: vec![StatementResult {
             result_set: Some(set),
             rows_affected: Some(3),
-            elapsed: Duration::from_millis(1),
+            elapsed: std::time::Duration::from_millis(1),
             notices: Vec::new(),
         }],
         status: ExecutionStatus::Succeeded,
@@ -25388,4 +25388,132 @@ fn object_publications_extended_stats_index_io_and_column_whitespace_work_cleanl
         assert_eq!(model.editor.text(), "-- intact", "{action:?}");
         assert!(model.buffer_notice.is_some(), "{action:?}");
     }
+}
+
+#[test]
+fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(
+        vec!["id".into(), "tag".into(), "secret".into(), "note".into()],
+        100,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("100%_A\\B's".into()),
+        Cell::Text("hidden_1".into()),
+        Cell::Null,
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("O'Reilly".into()),
+        Cell::Text("hidden_2".into()),
+        Cell::Text("line1".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Null,
+        Cell::Text("hidden_3".into()),
+        Cell::Text("".into()),
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(45),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 4));
+
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+
+    // 1. InsertCellIlikeClause drafts escaped ILIKE predicate as one undoable edit; NULL/empty refuse cleanly.
+    assert!(update(&mut model, Message::Action(Action::InsertCellIlikeClause)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    model.selected_row = 2; // NULL cell in column 1
+    model.editor.set_text("-- intact");
+    assert!(update(&mut model, Message::Action(Action::InsertCellIlikeClause)).is_empty());
+    assert_eq!(model.editor.text(), "-- intact");
+
+    // 2. InsertColumnUnnestCte drafts deduplicated unnest CTE without executing.
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    assert!(update(&mut model, Message::Action(Action::InsertColumnUnnestCte)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "WITH vals(\"tag\") AS (\n    SELECT * FROM unnest(ARRAY['100%_A\\B''s', 'O''Reilly'])\n)\nSELECT * FROM vals;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. CopyTableColumnarJson respects OSC 52 opt-in, omits hidden column 2, and confirms columnar JSON.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyTableColumnarJson)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyTableColumnarJson)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableColumnarJson
+    );
+    let col_json_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(col_json_effects.len(), 1);
+    match &col_json_effects[0] {
+        Effect::CopyValue { payload } => {
+            let parsed: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&payload.clone().into_inner()).expect("valid columnar JSON");
+            assert!(!parsed.contains_key("secret"));
+            assert_eq!(parsed.get("id"), Some(&serde_json::json!(["1", "2", "3"])));
+            assert_eq!(
+                parsed.get("tag"),
+                Some(&serde_json::json!(["100%_A\\B's", "O'Reilly", null]))
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyColumnSqlLiterals emits distinct non-NULL literals and rejects stale column change.
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnSqlLiterals)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ColumnSqlLiterals
+    );
+    let lit_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(lit_effects.len(), 1);
+    match &lit_effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), "'100%_A\\B''s', 'O''Reilly'");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnSqlLiterals)).is_empty());
+    model.selected_column = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
