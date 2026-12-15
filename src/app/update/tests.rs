@@ -25809,3 +25809,112 @@ fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end() {
     model.connection_generation += 1;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn object_inheritance_comments_referencing_views_and_column_case_conflicts_work_cleanly() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "analytics".to_owned(),
+        name: "order_events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "event tag".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (
+            Action::ObjectTableInheritance,
+            "FROM pg_catalog.pg_inherits i",
+        ),
+        (
+            Action::ObjectTableComments,
+            "FROM pg_catalog.pg_description d",
+        ),
+        (
+            Action::ObjectTableReferencingViews,
+            "FROM pg_catalog.pg_depend d",
+        ),
+        (
+            Action::ObjectColumnCaseConflicts,
+            "lower(\"event tag\"::text) AS normalized_value",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // View supports comments, referencing views, and column case conflicts when a
+    // column is selected, while inheritance and missing column selection refuse cleanly.
+    let mut view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    view.expanded = true;
+    view.loaded = true;
+    view.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "tag".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![view];
+    model.tree.selected = 1;
+    model.editor.set_text("");
+    model.focus = Focus::Objects;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ObjectColumnCaseConflicts)
+        )
+        .is_empty()
+    );
+    assert!(model.editor.text().contains("HAVING count(DISTINCT"));
+
+    model.tree.selected = 0;
+    model.editor.set_text("");
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectTableComments)).is_empty());
+    assert!(model.editor.text().contains("pg_catalog.pg_description"));
+
+    for action in [
+        Action::ObjectTableInheritance,
+        Action::ObjectColumnCaseConflicts,
+    ] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "-- intact", "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}

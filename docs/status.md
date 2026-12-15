@@ -4,6 +4,46 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Inheritance, Comments, Referencing Views & Case Conflicts SQL (`131`, M85) - 15 December 2026
+
+Implemented `131-object-inheritance-comments-referencing-views-and-column-case-conflicts-sql`
+(`M85`) on
+`feat/m85-object-inheritance-comments-referencing-views-and-column-case-conflicts-sql`:
+
+- Implemented `build_table_inheritance_sql`, `build_table_comments_sql`,
+  `build_table_referencing_views_sql`, and `build_column_case_conflicts_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`) with
+  regclass/identifier quoting, single-quote escaping, and
+  `MAX_OBJECT_SQL_BYTES` bounds.
+- Wired `Action::{ObjectTableInheritance, ObjectTableComments,
+  ObjectTableReferencingViews, ObjectColumnCaseConflicts}`
+  (`object-table-inheritance`, `object-table-comments`,
+  `object-table-referencing-views`, `object-column-case-conflicts`) and
+  `ObjectQuickSqlKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`), enforcing
+  relation-kind gating and single-undo non-executing editor drafting.
+- Added live PostgreSQL integration test
+  `object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of all four
+  queries against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::object_sql::tests` (26),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `object_inheritance_comments_referencing_views_and_column_case_conflicts_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,197 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Query Plan TID Scan, Window & Multi-Loop Jumps + NDJSON Copy (`130`, M84) - 15 December 2026
 
 Implemented `130-plan-tid-scan-window-multi-loop-jumps-and-ndjson-copy`

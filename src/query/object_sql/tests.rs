@@ -842,3 +842,65 @@ fn table_publications_extended_stats_index_io_and_column_whitespace_sql_quote_an
         Err(ObjectSqlError::EmbeddedNul { what: "column" })
     );
 }
+
+#[test]
+fn table_inheritance_comments_referencing_views_and_column_case_conflicts_quote_escape_and_bound() {
+    let inh = build_table_inheritance_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(inh.contains("FROM pg_catalog.pg_inherits i"));
+    assert!(inh.contains("'parent' AS direction"));
+    assert!(inh.contains("'child' AS direction"));
+    assert!(inh.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let comments = build_table_comments_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(comments.contains("FROM pg_catalog.pg_description d"));
+    assert!(comments.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let views = build_table_referencing_views_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(views.contains("FROM pg_catalog.pg_depend d"));
+    assert!(views.contains("v.relkind IN ('v', 'm')"));
+    assert!(views.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let clash = build_column_case_conflicts_sql("O'Brien", "my\"tbl", "full\"tag").unwrap();
+    assert!(clash.contains("lower(\"full\"\"tag\"::text) AS normalized_value"));
+    assert!(clash.contains("HAVING count(DISTINCT \"full\"\"tag\"::text) > 1"));
+    assert!(clash.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_inheritance_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_inheritance_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_comments_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_comments_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_referencing_views_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_referencing_views_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_column_case_conflicts_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_case_conflicts_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_case_conflicts_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

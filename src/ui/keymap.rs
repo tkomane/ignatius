@@ -481,6 +481,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "object-column-whitespace-check",
         Action::ObjectColumnWhitespaceCheck,
     ),
+    ("object-table-inheritance", Action::ObjectTableInheritance),
+    ("object-table-comments", Action::ObjectTableComments),
+    (
+        "object-table-referencing-views",
+        Action::ObjectTableReferencingViews,
+    ),
+    (
+        "object-column-case-conflicts",
+        Action::ObjectColumnCaseConflicts,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2142,6 +2152,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnWhitespaceCheck) {
         return "Draft leading/trailing whitespace and non-ASCII check for the selected column";
     }
+    if matches!(action, Action::ObjectTableInheritance) {
+        return "Draft parent and child table inheritance query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableComments) {
+        return "Draft relation and column comments query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableReferencingViews) {
+        return "Draft referencing views and materialized views query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnCaseConflicts) {
+        return "Draft case-only collision check query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2522,6 +2544,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableExtendedStats => "Ext stats",
         Action::ObjectTableIndexIo => "Index I/O",
         Action::ObjectColumnWhitespaceCheck => "Col whitespace",
+        Action::ObjectTableInheritance => "Table inherits",
+        Action::ObjectTableComments => "Table comments",
+        Action::ObjectTableReferencingViews => "Ref views",
+        Action::ObjectColumnCaseConflicts => "Col case clash",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

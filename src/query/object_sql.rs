@@ -895,6 +895,52 @@ pub fn build_column_whitespace_check_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_inherits` parent and child inheritance hierarchy query for `"schema"."name"`.
+pub fn build_table_inheritance_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT 'parent' AS direction,\n       n.nspname AS related_schema,\n       c.relname AS related_table,\n       c.relkind::text AS relkind,\n       i.inhseqno AS seq_no,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size\nFROM pg_catalog.pg_inherits i\nJOIN pg_catalog.pg_class c ON c.oid = i.inhparent\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nWHERE i.inhrelid = {regclass}\nUNION ALL\nSELECT 'child' AS direction,\n       n.nspname AS related_schema,\n       c.relname AS related_table,\n       c.relkind::text AS relkind,\n       i.inhseqno AS seq_no,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size\nFROM pg_catalog.pg_inherits i\nJOIN pg_catalog.pg_class c ON c.oid = i.inhrelid\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nWHERE i.inhparent = {regclass}\nORDER BY direction ASC, seq_no ASC, related_schema ASC, related_table ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_description` relation and column comments query for `"schema"."name"`.
+pub fn build_table_comments_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT 'table' AS target_kind,\n       NULL::text AS column_name,\n       0 AS attnum,\n       d.description\nFROM pg_catalog.pg_description d\nWHERE d.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass\n  AND d.objoid = {regclass}\n  AND d.objsubid = 0\nUNION ALL\nSELECT 'column' AS target_kind,\n       a.attname AS column_name,\n       a.attnum,\n       d.description\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_description d\n  ON d.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass\n AND d.objoid = a.attrelid\n AND d.objsubid = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY attnum ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_depend` / `pg_rewrite` query listing views and materialized views
+/// referencing `"schema"."name"`.
+pub fn build_table_referencing_views_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT DISTINCT n.nspname AS view_schema,\n       v.relname AS view_name,\n       CASE v.relkind\n           WHEN 'v' THEN 'view'\n           WHEN 'm' THEN 'materialized view'\n           ELSE v.relkind::text\n       END AS view_kind,\n       pg_catalog.pg_get_userbyid(v.relowner) AS owner\nFROM pg_catalog.pg_depend d\nJOIN pg_catalog.pg_rewrite r ON r.oid = d.objid\nJOIN pg_catalog.pg_class v ON v.oid = r.ev_class\nJOIN pg_catalog.pg_namespace n ON n.oid = v.relnamespace\nWHERE d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass\n  AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass\n  AND d.refobjid = {regclass}\n  AND v.oid <> {regclass}\n  AND v.relkind IN ('v', 'm')\nORDER BY view_schema ASC, view_name ASC;"
+    ))
+}
+
+/// Builds a case-only collision audit query grouping `lower(col::text)` across `(schema, name, column)`.
+pub fn build_column_case_conflicts_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT lower({col}::text) AS normalized_value,\n       count(DISTINCT {col}::text) AS distinct_variants,\n       count(*) AS total_rows,\n       array_agg(DISTINCT {col}::text ORDER BY {col}::text) AS variants\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY lower({col}::text)\nHAVING count(DISTINCT {col}::text) > 1\nORDER BY total_rows DESC, normalized_value ASC\nLIMIT 50;"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

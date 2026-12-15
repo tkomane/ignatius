@@ -9792,3 +9792,121 @@ fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postg
         "{win_ndjson}"
     );
 }
+
+#[test]
+fn object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_work_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_case_conflicts_sql, build_table_comments_sql, build_table_inheritance_sql,
+        build_table_referencing_views_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let parent = format!("m85_parent_{pid}");
+    let child = format!("m85_child_{pid}");
+    let view = format!("m85_view_{pid}");
+
+    let ddl = format!(
+        "DROP VIEW IF EXISTS \"public\".\"{view}\"; \
+         DROP TABLE IF EXISTS \"public\".\"{child}\" CASCADE; \
+         DROP TABLE IF EXISTS \"public\".\"{parent}\" CASCADE; \
+         CREATE TABLE \"public\".\"{parent}\" (id integer PRIMARY KEY, tag text); \
+         CREATE TABLE \"public\".\"{child}\" (extra integer) INHERITS (\"public\".\"{parent}\"); \
+         COMMENT ON TABLE \"public\".\"{parent}\" IS 'Parent events table'; \
+         COMMENT ON COLUMN \"public\".\"{parent}\".\"tag\" IS 'Event tag value'; \
+         CREATE VIEW \"public\".\"{view}\" AS SELECT id, tag FROM \"public\".\"{parent}\"; \
+         INSERT INTO \"public\".\"{parent}\" (id, tag) VALUES (1, 'Alpha'), (2, 'alpha'), (3, 'ALPHA'), (4, 'Beta'), (5, NULL);"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(10049)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    // 1. Inheritance SQL returns child on parent and parent on child.
+    let parent_inh_sql = build_table_inheritance_sql("public", &parent).expect("parent inh sql");
+    let parent_inh = fx.block_on(fx.session.execute(&parent_inh_sql, 100, JobId(10050)));
+    assert_eq!(
+        parent_inh.status,
+        ExecutionStatus::Succeeded,
+        "{parent_inh:?}"
+    );
+    let parent_inh_set = parent_inh.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(parent_inh_set.rows.len(), 1, "{parent_inh_set:?}");
+    assert_eq!(parent_inh_set.rows[0][0], Cell::Text("child".into()));
+    assert_eq!(parent_inh_set.rows[0][2], Cell::Text(child.clone()));
+
+    let child_inh_sql = build_table_inheritance_sql("public", &child).expect("child inh sql");
+    let child_inh = fx.block_on(fx.session.execute(&child_inh_sql, 100, JobId(10051)));
+    assert_eq!(
+        child_inh.status,
+        ExecutionStatus::Succeeded,
+        "{child_inh:?}"
+    );
+    let child_inh_set = child_inh.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(child_inh_set.rows.len(), 1, "{child_inh_set:?}");
+    assert_eq!(child_inh_set.rows[0][0], Cell::Text("parent".into()));
+    assert_eq!(child_inh_set.rows[0][2], Cell::Text(parent.clone()));
+
+    // 2. Table and column comments return both catalog descriptions in attnum order.
+    let comments_sql = build_table_comments_sql("public", &parent).expect("comments sql");
+    let comments_res = fx.block_on(fx.session.execute(&comments_sql, 100, JobId(10052)));
+    assert_eq!(
+        comments_res.status,
+        ExecutionStatus::Succeeded,
+        "{comments_res:?}"
+    );
+    let comments_set = comments_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(comments_set.rows.len(), 2, "{comments_set:?}");
+    assert_eq!(comments_set.rows[0][0], Cell::Text("table".into()));
+    assert_eq!(
+        comments_set.rows[0][3],
+        Cell::Text("Parent events table".into())
+    );
+    assert_eq!(comments_set.rows[1][0], Cell::Text("column".into()));
+    assert_eq!(comments_set.rows[1][1], Cell::Text("tag".into()));
+    assert_eq!(
+        comments_set.rows[1][3],
+        Cell::Text("Event tag value".into())
+    );
+
+    // 3. Referencing views returns m85_view_{pid}.
+    let views_sql =
+        build_table_referencing_views_sql("public", &parent).expect("referencing views sql");
+    let views_res = fx.block_on(fx.session.execute(&views_sql, 100, JobId(10053)));
+    assert_eq!(
+        views_res.status,
+        ExecutionStatus::Succeeded,
+        "{views_res:?}"
+    );
+    let views_set = views_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(views_set.rows.len(), 1, "{views_set:?}");
+    assert_eq!(views_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(views_set.rows[0][1], Cell::Text(view.clone()));
+    assert_eq!(views_set.rows[0][2], Cell::Text("view".into()));
+
+    // 4. Case conflicts audit finds the 3 case variants of "alpha".
+    let clash_sql =
+        build_column_case_conflicts_sql("public", &parent, "tag").expect("case conflicts sql");
+    let clash_res = fx.block_on(fx.session.execute(&clash_sql, 100, JobId(10054)));
+    assert_eq!(
+        clash_res.status,
+        ExecutionStatus::Succeeded,
+        "{clash_res:?}"
+    );
+    let clash_set = clash_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(clash_set.rows.len(), 1, "{clash_set:?}");
+    assert_eq!(clash_set.rows[0][0], Cell::Text("alpha".into()));
+    assert_eq!(clash_set.rows[0][1], Cell::Text("3".into()));
+    assert_eq!(clash_set.rows[0][2], Cell::Text("3".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP VIEW IF EXISTS \"public\".\"{view}\"; \
+             DROP TABLE IF EXISTS \"public\".\"{child}\" CASCADE; \
+             DROP TABLE IF EXISTS \"public\".\"{parent}\" CASCADE;"
+        ),
+        100,
+        JobId(10055),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
+}

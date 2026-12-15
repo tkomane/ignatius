@@ -1491,6 +1491,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTablePublications,
         Action::ObjectTableExtendedStats,
         Action::ObjectTableIndexIo,
+        Action::ObjectTableInheritance,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1589,6 +1590,23 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         palette_group(&Action::ObjectColumnWhitespaceCheck),
         "Objects"
     );
+    assert!(action_is_available(&model, &Action::ObjectTableInheritance));
+    assert!(action_is_available(&model, &Action::ObjectTableComments));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableReferencingViews
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnCaseConflicts
+    ));
+    assert_eq!(palette_group(&Action::ObjectTableInheritance), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableComments), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectTableReferencingViews),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectColumnCaseConflicts), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1637,6 +1655,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTablePublications,
         Action::ObjectTableExtendedStats,
         Action::ObjectTableIndexIo,
+        Action::ObjectTableInheritance,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1669,6 +1688,11 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &Action::ObjectTableExtendedStats
     ));
     assert!(action_is_available(&model, &Action::ObjectTableIndexIo));
+    assert!(action_is_available(&model, &Action::ObjectTableComments));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableReferencingViews
+    ));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
@@ -1678,6 +1702,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableVacuumStatus,
         Action::ObjectTableSequences,
         Action::ObjectTablePublications,
+        Action::ObjectTableInheritance,
         Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1717,6 +1742,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableExtendedStats,
         Action::ObjectTableIndexIo,
         Action::ObjectColumnWhitespaceCheck,
+        Action::ObjectTableInheritance,
+        Action::ObjectTableComments,
+        Action::ObjectTableReferencingViews,
+        Action::ObjectColumnCaseConflicts,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

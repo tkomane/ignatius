@@ -1019,6 +1019,13 @@ single undoable edit without executing anything against PostgreSQL:
   hit ratio SQL for a selected table or materialized view,
   `object-column-whitespace-check` drafts leading/trailing whitespace,
   control-character, and non-ASCII row count SQL for a selected column,
+  `object-table-inheritance` drafts `pg_inherits` parent and child inheritance
+  hierarchy SQL for a selected table, `object-table-comments` drafts
+  `pg_description` table and column comment SQL for a selected relation,
+  `object-table-referencing-views` drafts `pg_depend` / `pg_rewrite` views and
+  materialized views referencing a selected relation,
+  `object-column-case-conflicts` drafts `lower(col::text)` case-collision audit
+  SQL for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1310,7 +1317,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-sequences`, `object-table-dependencies`,
 `object-column-percentiles`, `object-table-publications`,
 `object-table-extended-stats`, `object-table-index-io`,
-`object-column-whitespace-check`, `object-vacuum-template`,
+`object-column-whitespace-check`, `object-table-inheritance`,
+`object-table-comments`, `object-table-referencing-views`,
+`object-column-case-conflicts`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 
