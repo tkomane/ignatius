@@ -724,3 +724,78 @@ fn cell_ilike_unnest_cte_columnar_json_and_sql_literals_build_and_reject_safely(
     assert!(build_column_sql_literals(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
     assert!(build_column_sql_literals(&[&oversized_cell], 5).is_err());
 }
+
+#[test]
+fn cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_escape_and_bound() {
+    let cell = Cell::Text("100%_A\\B's".to_owned());
+    assert_eq!(
+        build_cell_not_ilike_clause("tag \"name\"", &cell),
+        Ok("WHERE \"tag \"\"name\"\"\" NOT ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'".to_owned())
+    );
+    assert!(build_cell_not_ilike_clause("note", &Cell::Null).is_err());
+    assert!(build_cell_not_ilike_clause("note", &Cell::Text(String::new())).is_err());
+    assert!(build_cell_not_ilike_clause("", &cell).is_err());
+    assert!(build_cell_not_ilike_clause("bad\0", &cell).is_err());
+    assert!(build_cell_not_ilike_clause("note", &Cell::Text("bad\0".to_owned())).is_err());
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES));
+    assert!(build_cell_not_ilike_clause("note", &oversized_cell).is_err());
+
+    let c_alpha = Cell::Text("alpha".to_owned());
+    let c_oreilly = Cell::Text("O'Reilly".to_owned());
+    let c_beta = Cell::Text("beta\nline".to_owned());
+    let cells = vec![&c_alpha, &Cell::Null, &c_oreilly, &c_alpha, &c_beta];
+
+    let (values_sql, values_count, values_trunc) =
+        build_column_values_cte("tag \"name\"", &cells, 2).unwrap();
+    assert_eq!(values_count, 2);
+    assert!(values_trunc);
+    assert_eq!(
+        values_sql,
+        "WITH vals(\"tag \"\"name\"\"\") AS (\n    VALUES ('alpha'), ('O''Reilly')\n)\nSELECT * FROM vals;"
+    );
+    assert!(build_column_values_cte("", &cells, 5).is_err());
+    assert!(build_column_values_cte("bad\0", &cells, 5).is_err());
+    assert!(build_column_values_cte("c", &[&Cell::Null], 5).is_err());
+    assert!(build_column_values_cte("c", &cells, 0).is_err());
+    assert!(build_column_values_cte("c", &[&oversized_cell], 5).is_err());
+
+    let cols = vec!["id".to_owned(), "a<b&\"c\"".to_owned()];
+    let row_one = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("<ok & 'hi'>".to_owned()),
+    ];
+    let row_two = vec![Cell::Text("2".to_owned()), Cell::Null];
+    let row_three = vec![Cell::Text("3".to_owned()), Cell::Text("skip".to_owned())];
+    let rows = vec![row_one.as_slice(), row_two.as_slice(), row_three.as_slice()];
+    let (html, included_rows, html_trunc) = build_table_html(&cols, &rows, 2).unwrap();
+    assert_eq!(included_rows, 2);
+    assert!(html_trunc);
+    assert!(html.contains("<th>a&lt;b&amp;&quot;c&quot;</th>"), "{html}");
+    assert!(
+        html.contains("<td>&lt;ok &amp; &#39;hi&#39;&gt;</td>"),
+        "{html}"
+    );
+    assert!(html.contains("<td><em>NULL</em></td>"), "{html}");
+    assert!(!html.contains("skip"), "{html}");
+    assert!(build_table_html(&cols, &rows, 0).is_err());
+    assert!(build_table_html(&[], &rows, 5).is_err());
+    assert!(build_table_html(&cols, &[], 5).is_err());
+    assert!(build_table_html(&[String::new()], &[row_two.as_slice()], 5).is_err());
+    assert!(build_table_html(&["bad\0".to_owned()], &[row_two.as_slice()], 5).is_err());
+    let nul_row = [Cell::Text("bad\0".to_owned())];
+    assert!(build_table_html(&["id".to_owned()], &[nul_row.as_slice()], 5).is_err());
+    let oversized_row = [oversized_cell.clone()];
+    assert!(build_table_html(&["id".to_owned()], &[oversized_row.as_slice()], 5).is_err());
+
+    let (md_list, md_count, md_trunc) = build_column_markdown_list(&cells, 5).unwrap();
+    assert_eq!(md_count, 3);
+    assert!(!md_trunc);
+    assert_eq!(md_list, "- alpha\n- O'Reilly\n- beta line");
+    let (_, trunc_count, trunc_flag) = build_column_markdown_list(&cells, 2).unwrap();
+    assert_eq!(trunc_count, 2);
+    assert!(trunc_flag);
+    assert!(build_column_markdown_list(&cells, 0).is_err());
+    assert!(build_column_markdown_list(&[&Cell::Null], 5).is_err());
+    assert!(build_column_markdown_list(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
+    assert!(build_column_markdown_list(&[&oversized_cell], 5).is_err());
+}

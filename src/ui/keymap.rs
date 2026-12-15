@@ -267,6 +267,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::InsertCellNotEqualClause,
     ),
     ("insert-cell-ilike-clause", Action::InsertCellIlikeClause),
+    (
+        "insert-cell-not-ilike-clause",
+        Action::InsertCellNotIlikeClause,
+    ),
     ("insert-row-where-clause", Action::InsertRowWhereClause),
     ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
     ("copy-table-ndjson", Action::CopyTableAsNdjson),
@@ -281,6 +285,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::InsertColumnNotAnyClause,
     ),
     ("insert-column-unnest-cte", Action::InsertColumnUnnestCte),
+    ("insert-column-values-cte", Action::InsertColumnValuesCte),
     ("insert-column-not-in-list", Action::InsertColumnNotInList),
     ("insert-row-update-sql", Action::InsertRowUpdateSql),
     ("insert-row-delete-sql", Action::InsertRowDeleteSql),
@@ -308,8 +313,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-yaml", Action::CopyRowAsYaml),
     ("copy-table-yaml", Action::CopyTableAsYaml),
     ("copy-table-columnar-json", Action::CopyTableColumnarJson),
+    ("copy-table-html", Action::CopyTableHtml),
     ("copy-column-json-array", Action::CopyColumnJsonArray),
     ("copy-column-sql-literals", Action::CopyColumnSqlLiterals),
+    ("copy-column-markdown-list", Action::CopyColumnMarkdownList),
     ("insert-values-cte", Action::InsertValuesCte),
     ("set-search-path", Action::SetSearchPath),
     ("set-statement-timeout", Action::SetStatementTimeout),
@@ -1648,6 +1655,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellIlikeClause) {
         return "Draft case-insensitive ILIKE WHERE clause for selected cell in SQL editor";
     }
+    if matches!(action, Action::InsertCellNotIlikeClause) {
+        return "Draft negated case-insensitive NOT ILIKE WHERE clause for selected cell";
+    }
     if matches!(action, Action::InsertRowWhereClause) {
         return "Draft a composite WHERE clause for the selected result row";
     }
@@ -1672,6 +1682,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertColumnUnnestCte) {
         return "Draft selected column unnest(ARRAY[...]) CTE query in SQL editor";
     }
+    if matches!(action, Action::InsertColumnValuesCte) {
+        return "Draft selected column WITH vals (VALUES ...) CTE query in SQL editor";
+    }
     if matches!(action, Action::InsertColumnNotInList) {
         return "Draft selected column NOT IN (...) predicate in SQL editor";
     }
@@ -1687,11 +1700,17 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyTableColumnarJson) {
         return "Copy visible Results rows as columnar JSON object via OSC 52";
     }
+    if matches!(action, Action::CopyTableHtml) {
+        return "Copy visible Results rows as an HTML table via OSC 52";
+    }
     if matches!(action, Action::CopyColumnJsonArray) {
         return "Copy visible Results column values as JSON array via OSC 52";
     }
     if matches!(action, Action::CopyColumnSqlLiterals) {
         return "Copy distinct non-NULL column values as SQL literals via OSC 52";
+    }
+    if matches!(action, Action::CopyColumnMarkdownList) {
+        return "Copy distinct non-NULL column values as a Markdown list via OSC 52";
     }
     if matches!(action, Action::InsertRowUpdateSql) {
         return "Draft a PostgreSQL UPDATE statement for the selected result row";
@@ -2419,6 +2438,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertCellWhereClause => "Insert WHERE",
         Action::InsertCellNotEqualClause => "Insert WHERE <>",
         Action::InsertCellIlikeClause => "ILIKE WHERE",
+        Action::InsertCellNotIlikeClause => "NOT ILIKE",
         Action::InsertRowWhereClause => "Row WHERE",
         Action::InsertRowJsonbLiteral => "Row JSONB",
         Action::CopyTableAsNdjson => "Table NDJSON",
@@ -2427,13 +2447,16 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertColumnAnyClause => "Column = ANY",
         Action::InsertColumnNotAnyClause => "Column <> ALL",
         Action::InsertColumnUnnestCte => "Unnest CTE",
+        Action::InsertColumnValuesCte => "Col VALUES CTE",
         Action::InsertColumnNotInList => "Column NOT IN",
         Action::CopyTableValuesCte => "Copy VALUES CTE",
         Action::CopyRowAsYaml => "Copy row YAML",
         Action::CopyTableAsYaml => "Copy table YAML",
         Action::CopyTableColumnarJson => "Columnar JSON",
+        Action::CopyTableHtml => "Table HTML",
         Action::CopyColumnJsonArray => "Copy col JSON",
         Action::CopyColumnSqlLiterals => "Copy literals",
+        Action::CopyColumnMarkdownList => "Col MD list",
         Action::InsertRowUpdateSql => "Row UPDATE",
         Action::InsertRowDeleteSql => "Row DELETE",
         Action::InsertRowUpsertSql => "Row UPSERT",

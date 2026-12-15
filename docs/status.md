@@ -4,6 +4,51 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Cell NOT ILIKE, Column VALUES CTE, Table HTML & Column Markdown List (`132`, M86) - 15 December 2026
+
+Implemented `132-results-cell-not-ilike-column-values-cte-table-html-and-column-markdown-list`
+(`M86`) on
+`feat/m86-results-cell-not-ilike-column-values-cte-table-html-and-column-markdown-list`:
+
+- Shared `build_cell_ilike_predicate` across `build_cell_ilike_clause` and
+  `build_cell_not_ilike_clause`, and implemented `build_column_values_cte`,
+  `build_table_html`, and `build_column_markdown_list` in
+  `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), escaping LIKE
+  wildcards and HTML entities cleanly, preserving `<em>NULL</em>` cells,
+  flattening newlines before Markdown bullet sanitization, and enforcing
+  NUL/1 MiB bounds.
+- Wired `Action::{InsertCellNotIlikeClause, InsertColumnValuesCte,
+  CopyTableHtml, CopyColumnMarkdownList}` and `CopyKind::{TableHtml,
+  ColumnMarkdownList}` with `CellWherePredicate::NotIlike`,
+  `ColumnCollectionSqlKind::ValuesCte`, value-free OSC 52 confirmation review,
+  and stale selection/opt-in checks across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of escaped
+  `NOT ILIKE` and `WITH vals(...) AS (VALUES ...)` plus HTML table and Markdown
+  list formatting against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::copy_sql::tests` (20),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38), `ui::review::tests`
+  (12),
+  `results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,200 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
 ## Object Inheritance, Comments, Referencing Views & Case Conflicts SQL (`131`, M85) - 15 December 2026
 
 Implemented `131-object-inheritance-comments-referencing-views-and-column-case-conflicts-sql`
