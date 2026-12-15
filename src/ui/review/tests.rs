@@ -659,9 +659,19 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "columnar JSON object through the terminal?",
         ),
         (
+            crate::app::model::CopyKind::TableHtml,
+            "Confirm copy table as HTML",
+            "HTML table through the terminal?",
+        ),
+        (
             crate::app::model::CopyKind::ColumnSqlLiterals,
             "Confirm copy column SQL literals",
             "distinct non-NULL literal(s)",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnMarkdownList,
+            "Confirm copy column as Markdown list",
+            "distinct non-NULL item(s)",
         ),
     ] {
         model.pending_copy_kind = kind;

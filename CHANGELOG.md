@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Results Grid negated `NOT ILIKE` cell predicates, deduplicated column
+  `WITH vals("col") AS (VALUES ...)` CTE queries, HTML-escaped `<table>`
+  export with `<em>NULL</em>` cells, and deduplicated column Markdown bulleted
+  list copy (`insert-cell-not-ilike-clause`, `insert-column-values-cte`,
+  `copy-table-html`, `copy-column-markdown-list`) in `src/query/copy_sql.rs`,
+  `src/app/`, `src/ui/keymap.rs`, and `src/ui/review.rs`, escaping LIKE
+  wildcards and HTML entities cleanly, enforcing 1 MiB bounds, and drafting SQL
+  into the active editor as one undoable edit (`132`).
 - New: Object Tree `pg_inherits` table inheritance hierarchy, `pg_description`
   relation/column comments, `pg_depend`/`pg_rewrite` referencing views and
   materialized views, and column case-only string collision audit SQL builders

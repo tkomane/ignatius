@@ -108,6 +108,21 @@ pub fn build_not_where_clause(column: &str, cell: &Cell) -> Result<String, &'sta
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_ilike_predicate(column, cell, false)
+}
+
+/// Builds a query-ready negated `WHERE "col" NOT ILIKE '%...%' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_not_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_ilike_predicate(column, cell, true)
+}
+
+fn build_cell_ilike_predicate(
+    column: &str,
+    cell: &Cell,
+    negated: bool,
+) -> Result<String, &'static str> {
+    let op = if negated { "NOT ILIKE" } else { "ILIKE" };
     if column.is_empty() {
         return Err("column name must not be empty");
     }
@@ -137,7 +152,7 @@ pub fn build_cell_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'st
         }
     }
     let sql = format!(
-        "WHERE {} ILIKE '%{escaped}%' ESCAPE '\\'",
+        "WHERE {} {op} '%{escaped}%' ESCAPE '\\'",
         quote_identifier(column)
     );
     ensure_within_copy_limit(&sql, "generated ILIKE WHERE clause exceeds the 1 MiB limit")?;
@@ -1471,6 +1486,159 @@ pub fn build_column_sql_literals(
     let sql = literals.join(", ");
     ensure_within_copy_limit(&sql, "column SQL literals exceed the 1 MiB limit")?;
     Ok((sql, literals.len(), truncated))
+}
+
+/// Builds a `WITH vals("col") AS (VALUES ('a'), ('b')) SELECT * FROM vals;`
+/// CTE query from deduplicated visible non-NULL column values capped at `max_values`.
+pub fn build_column_values_cte(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    let (literals, truncated) = collect_distinct_sql_literals(
+        cells,
+        max_values,
+        "VALUES CTE limit must be at least 1",
+        "no non-NULL values are available for a VALUES CTE",
+    )?;
+    let count = literals.len();
+    let quoted_col = quote_identifier(column);
+    let rows_sql: Vec<String> = literals.into_iter().map(|lit| format!("({lit})")).collect();
+    let sql = format!(
+        "WITH vals({quoted_col}) AS (\n    VALUES {}\n)\nSELECT * FROM vals;",
+        rows_sql.join(", ")
+    );
+    ensure_within_copy_limit(&sql, "generated VALUES CTE exceeds the 1 MiB limit")?;
+    Ok((sql, count, truncated))
+}
+
+fn escape_html(raw: &str) -> String {
+    let cleaned = crate::query::value::sanitize_for_display(raw);
+    let mut out = String::with_capacity(cleaned.len());
+    for ch in cleaned.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Formats visible retained result rows as an HTML `<table>` preserving `NULL`
+/// cells as `<em>NULL</em>`, bounded by `max_rows` and [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_html(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for HTML export",
+        "HTML row limit must be at least 1",
+        "no retained rows are available for HTML export",
+    )?;
+    let mut header = String::from("<table>\n<thead><tr>");
+    for column in columns {
+        if column.is_empty() {
+            return Err("column name must not be empty");
+        }
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        header.push_str("<th>");
+        header.push_str(&escape_html(column));
+        header.push_str("</th>");
+    }
+    header.push_str("</tr></thead>\n<tbody>\n");
+    ensure_within_copy_limit(&header, "HTML table exceeds the 1 MiB limit")?;
+
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut out = header;
+    for row in &rows[..included] {
+        out.push_str("<tr>");
+        for col_index in 0..columns.len() {
+            match row.get(col_index) {
+                Some(Cell::Text(text)) => {
+                    if text.contains('\0') {
+                        return Err("cell value contains a NUL byte");
+                    }
+                    out.push_str("<td>");
+                    out.push_str(&escape_html(text));
+                    out.push_str("</td>");
+                }
+                Some(Cell::Null) | None => out.push_str("<td><em>NULL</em></td>"),
+            }
+        }
+        out.push_str("</tr>\n");
+        ensure_within_copy_limit(&out, "HTML table exceeds the 1 MiB limit")?;
+    }
+    out.push_str("</tbody>\n</table>");
+    ensure_within_copy_limit(&out, "HTML table exceeds the 1 MiB limit")?;
+    Ok((out, included, truncated))
+}
+
+/// Joins up to `max_values` distinct non-NULL column values in encounter order as
+/// a Markdown bulleted list (`- ...`), bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_markdown_list(
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if max_values == 0 {
+        return Err("Markdown list limit must be at least 1");
+    }
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut truncated = false;
+    let mut byte_count = 0usize;
+
+    for cell in cells {
+        let Some(raw) = cell.raw() else {
+            continue;
+        };
+        if raw.contains('\0') {
+            return Err("cell value contains a NUL byte");
+        }
+        if !seen.insert(raw) {
+            continue;
+        }
+        if lines.len() >= max_values {
+            truncated = true;
+            continue;
+        }
+        let normalized = raw.replace("\r\n", " ").replace(['\r', '\n'], " ");
+        let cleaned = crate::query::value::sanitize_for_display(&normalized);
+        let line = format!("- {cleaned}");
+        let added = if lines.is_empty() {
+            line.len()
+        } else {
+            1 + line.len()
+        };
+        byte_count = byte_count.saturating_add(added);
+        if byte_count > MAX_COPY_SQL_BYTES {
+            return Err("column Markdown list exceeds the 1 MiB limit");
+        }
+        lines.push(line);
+    }
+
+    if lines.is_empty() {
+        return Err("no non-NULL values are available for a Markdown list");
+    }
+
+    Ok((lines.join("\n"), lines.len(), truncated))
 }
 
 #[cfg(test)]

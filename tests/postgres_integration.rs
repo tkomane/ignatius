@@ -9910,3 +9910,85 @@ fn object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_w
     ));
     assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
 }
+
+#[test]
+fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        build_cell_not_ilike_clause, build_column_markdown_list, build_column_values_cte,
+        build_table_html,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let source_sql = "SELECT id, note FROM (VALUES \
+                      (1, 'prefix 100%_A\\B''s suffix'), \
+                      (2, '100X_A\\B''s'), \
+                      (3, NULL), \
+                      (4, '100X_A\\B''s')) AS t(id, note) \
+                      ORDER BY id";
+    let seed = fx.block_on(fx.session.execute(source_sql, 100, JobId(10056)));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let seed_set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(seed_set.rows.len(), 4);
+
+    let row_refs: Vec<&[Cell]> = seed_set.rows.iter().map(Vec::as_slice).collect();
+    let note_cells: Vec<&Cell> = seed_set.rows.iter().map(|row| &row[1]).collect();
+
+    // 1. Escaped NOT ILIKE clause excludes wildcard match (row 1) and NULL (row 3), leaving 2 & 4.
+    let not_ilike_where = build_cell_not_ilike_clause("note", &Cell::Text("100%_a\\b's".into()))
+        .expect("build cell not ilike clause");
+    let not_ilike_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT id FROM (VALUES \
+             (1, 'prefix 100%_A\\B''s suffix'), \
+             (2, '100X_A\\B''s'), \
+             (3, NULL), \
+             (4, '100X_A\\B''s')) AS t(id, note) {not_ilike_where} ORDER BY id"
+        ),
+        100,
+        JobId(10057),
+    ));
+    assert_eq!(
+        not_ilike_exec.status,
+        ExecutionStatus::Succeeded,
+        "{not_ilike_exec:?}"
+    );
+    let not_ilike_set = not_ilike_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(not_ilike_set.rows.len(), 2);
+    assert_eq!(not_ilike_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(not_ilike_set.rows[1][0], Cell::Text("4".into()));
+
+    // 2. Column VALUES CTE returns deduplicated non-NULL column values on live PG.
+    let (values_cte, values_count, _) =
+        build_column_values_cte("note", &note_cells, 100).expect("build values cte");
+    assert_eq!(values_count, 2);
+    let values_exec = fx.block_on(fx.session.execute(&values_cte, 100, JobId(10058)));
+    assert_eq!(
+        values_exec.status,
+        ExecutionStatus::Succeeded,
+        "{values_exec:?}"
+    );
+    let values_set = values_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(values_set.rows.len(), 2);
+    assert_eq!(
+        values_set.rows[0][0],
+        Cell::Text("prefix 100%_A\\B's suffix".into())
+    );
+    assert_eq!(values_set.rows[1][0], Cell::Text("100X_A\\B's".into()));
+
+    // 3. HTML table escapes entities and marks NULL explicitly.
+    let (html, included_rows, _) =
+        build_table_html(&seed_set.columns, &row_refs, 100).expect("build table html");
+    assert_eq!(included_rows, 4);
+    assert!(html.contains("<table>"), "{html}");
+    assert!(html.contains("<td>100X_A\\B&#39;s</td>"), "{html}");
+    assert!(html.contains("<td><em>NULL</em></td>"), "{html}");
+
+    // 4. Column Markdown list deduplicates and omits NULL.
+    let (md_list, md_count, _) =
+        build_column_markdown_list(&note_cells, 100).expect("build column markdown list");
+    assert_eq!(md_count, 2);
+    assert_eq!(md_list, "- prefix 100%_A\\B's suffix\n- 100X_A\\B's");
+}

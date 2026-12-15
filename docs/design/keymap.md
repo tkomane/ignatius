@@ -824,28 +824,35 @@ without executing SQL automatically:
 - `copy-row-csv`, `copy-row-tsv`, `copy-row-markdown`, `copy-row-yaml`,
   `copy-table-markdown`, `copy-table-csv`, `copy-table-json`, `copy-table-tsv`,
   `copy-table-ndjson`, `copy-table-insert-sql`, `copy-table-values-cte`,
-  `copy-table-yaml`, `copy-table-columnar-json`, `copy-column-values`,
+  `copy-table-yaml`, `copy-table-columnar-json`, `copy-table-html`,
+  `copy-column-values`,
   `copy-column-distinct-values`, `copy-column-in-list`,
-  `copy-column-json-array`, and `copy-column-sql-literals` format the
+  `copy-column-json-array`, `copy-column-sql-literals`, and
+  `copy-column-markdown-list` format the
   selected row (including YAML 1.2 key-value mapping), visible retained table
   slice (or `WITH sample (VALUES ...)` CTE / YAML 1.2 sequence / columnar JSON
-  object), visible non-NULL or deduplicated column values, row-ordered JSON
+  object / HTML-escaped `<table>`), visible non-NULL or deduplicated column values,
+  row-ordered JSON
   array (preserving SQL `NULL` as JSON `null`), deduplicated `"col" IN (...)`
-  predicate, or comma-separated distinct non-NULL SQL literals (capped at
+  predicate, distinct non-NULL SQL literals, or Markdown bulleted list (capped at
   `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200` and `1 MiB`,
-  flattening embedded tabs/CR/LF to spaces in TSV) through the same value-free
+  flattening embedded tabs/CR/LF to spaces in TSV and newlines in Markdown lists)
+  through the same value-free
   opt-in OSC 52 confirmation review.
 - `insert-row-where-clause`, `insert-row-jsonb-literal`,
   `insert-column-array-literal`, `insert-column-any-clause`,
   `insert-column-not-any-clause`, `insert-column-unnest-cte`,
+  `insert-column-values-cte`,
   `insert-column-not-in-list`, `insert-cell-not-equal-clause`,
-  `insert-cell-ilike-clause`, `insert-row-update-sql`,
+  `insert-cell-ilike-clause`, `insert-cell-not-ilike-clause`,
+  `insert-row-update-sql`,
   `insert-row-delete-sql`, and `insert-row-upsert-sql` draft a composite
   `WHERE "col1" = ... AND "col2" IS NULL` clause, `'{"col":...}'::jsonb`
   literal, deduplicated `ARRAY[...]` / `= ANY(ARRAY[...])` /
-  `<> ALL(ARRAY[...])` / `unnest(ARRAY[...])` CTE / `NOT IN (...)` column
+  `<> ALL(ARRAY[...])` / `unnest(ARRAY[...])` CTE / `VALUES (...)` CTE /
+  `NOT IN (...)` column
   predicate or query, negated cell `WHERE "col" <> ...` / `IS NOT NULL` or
-  escaped `WHERE "col" ILIKE '%...%' ESCAPE '\'` clause, or keyed `UPDATE` /
+  escaped `WHERE "col" [NOT] ILIKE '%...%' ESCAPE '\'` clause, or keyed `UPDATE` /
   `DELETE` / `ON CONFLICT` upsert statement across visible columns of the
   selected row into the active SQL editor as one undo step without executing
   SQL.
@@ -1270,20 +1277,22 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `copy-plan-yaml`, `copy-plan-ndjson`,
 `show-all-result-columns`, `insert-where-clause`,
 `insert-cell-not-equal-clause`, `insert-cell-ilike-clause`,
+`insert-cell-not-ilike-clause`,
 `insert-row-where-clause`, `insert-row-jsonb-literal`, `insert-row-update-sql`,
 `insert-row-delete-sql`, `insert-row-upsert-sql`, `insert-filter-where-clause`,
 `insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,
 `insert-column-array-literal`, `insert-column-any-clause`,
 `insert-column-not-any-clause`, `insert-column-unnest-cte`,
+`insert-column-values-cte`,
 `insert-column-not-in-list`, `copy-column-in-list`,
 `insert-result-column-name`, `insert-visible-column-list`,
 `copy-row-json`, `insert-row-sql`, `copy-row-csv`, `copy-row-tsv`,
 `copy-row-markdown`, `copy-row-yaml`, `copy-table-markdown`, `copy-table-csv`,
 `copy-table-json`, `copy-table-tsv`, `copy-table-ndjson`,
 `copy-table-insert-sql`, `copy-table-values-cte`, `copy-table-yaml`,
-`copy-table-columnar-json`, `copy-column-values`,
+`copy-table-columnar-json`, `copy-table-html`, `copy-column-values`,
 `copy-column-distinct-values`, `copy-column-json-array`,
-`copy-column-sql-literals`, `copy-column-stats`,
+`copy-column-sql-literals`, `copy-column-markdown-list`, `copy-column-stats`,
 `insert-values-cte`,
 `set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,

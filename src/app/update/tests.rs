@@ -25918,3 +25918,135 @@ fn object_inheritance_comments_referencing_views_and_column_case_conflicts_work_
         assert!(model.buffer_notice.is_some(), "{action:?}");
     }
 }
+
+#[test]
+fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(vec!["id".into(), "tag".into(), "secret".into()], 100);
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("100%_A\\B's".into()),
+        Cell::Text("hidden_val".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("O'Reilly".into()),
+        Cell::Text("hidden_two".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Null,
+        Cell::Text("hidden_three".into()),
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(86),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 3));
+
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+
+    // 1. InsertCellNotIlikeClause drafts escaped NOT ILIKE predicate as one undoable edit; NULL refuses cleanly.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellNotIlikeClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" NOT ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    model.selected_row = 2;
+    model.editor.set_text("-- intact");
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellNotIlikeClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "-- intact");
+
+    // 2. InsertColumnValuesCte drafts deduplicated WITH vals (VALUES ...) CTE without executing.
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    assert!(update(&mut model, Message::Action(Action::InsertColumnValuesCte)).is_empty());
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "WITH vals(\"tag\") AS (\n    VALUES ('100%_A\\B''s'), ('O''Reilly')\n)\nSELECT * FROM vals;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. CopyTableHtml respects OSC 52 opt-in, omits hidden column 2, and escapes HTML.
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyTableHtml)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyTableHtml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableHtml
+    );
+    let html_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(html_effects.len(), 1);
+    match &html_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("secret"));
+            assert!(!text.contains("hidden_val"));
+            assert!(text.contains("<table>"));
+            assert!(text.contains("<td>O&#39;Reilly</td>"));
+            assert!(text.contains("<td><em>NULL</em></td>"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyColumnMarkdownList emits distinct non-NULL bullets and rejects stale column change.
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnMarkdownList)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::ColumnMarkdownList
+    );
+    let md_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(md_effects.len(), 1);
+    match &md_effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), "- 100%_A\\B's\n- O'Reilly");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyColumnMarkdownList)).is_empty());
+    model.selected_column = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
