@@ -780,3 +780,65 @@ fn table_rules_sequences_dependencies_and_column_percentiles_sql_quote_and_valid
         Err(ObjectSqlError::EmbeddedNul { what: "column" })
     );
 }
+
+#[test]
+fn table_publications_extended_stats_index_io_and_column_whitespace_sql_quote_and_validate() {
+    let pubs = build_table_publications_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(pubs.contains("FROM pg_catalog.pg_publication_tables pt"));
+    assert!(pubs.contains("WHERE pt.schemaname = 'O''Brien'"));
+    assert!(pubs.contains("AND pt.tablename = 'my\"tbl'"));
+
+    let ext = build_table_extended_stats_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(ext.contains("FROM pg_catalog.pg_statistic_ext s"));
+    assert!(ext.contains("pg_catalog.pg_get_statisticsobjdef(s.oid) AS definition"));
+    assert!(ext.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let index_io = build_table_index_io_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(index_io.contains("FROM pg_catalog.pg_statio_user_indexes s"));
+    assert!(index_io.contains("s.idx_blks_hit"));
+    assert!(index_io.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let ws = build_column_whitespace_check_sql("O'Brien", "my\"tbl", "full\"note").unwrap();
+    assert!(
+        ws.contains(
+            "count(*) FILTER (WHERE \"full\"\"note\"::text ~ '^\\s') AS leading_space_rows"
+        )
+    );
+    assert!(ws.contains(
+        "count(*) FILTER (WHERE \"full\"\"note\"::text ~ '[^\\x01-\\x7F]') AS non_ascii_rows"
+    ));
+    assert!(ws.contains("FROM \"O'Brien\".\"my\"\"tbl\";"));
+
+    assert_eq!(
+        build_table_publications_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_publications_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_extended_stats_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_extended_stats_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_index_io_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_index_io_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_column_whitespace_check_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_whitespace_check_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}

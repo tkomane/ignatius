@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: Object Tree logical replication publications, extended planner
+  statistics, per-index buffer I/O hit ratios, and column leading/trailing
+  whitespace and non-ASCII check SQL builders
+  (`object-table-publications`, `object-table-extended-stats`,
+  `object-table-index-io`, `object-column-whitespace-check`) in
+  `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped non-executing PostgreSQL catalog and data quality
+  queries into the active editor as one undoable edit (`126`).
 - New: Query Plan `Limit`, `ModifyTable` / `LockRows`, and `Function Scan` /
   `Values Scan` / `ProjectSet` node jumps plus opt-in OSC 52 bounded YAML 1.2
   plan export (`plan-jump-limit`, `plan-jump-modify-table`,

@@ -852,6 +852,49 @@ pub fn build_column_percentiles_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_publication_tables` logical replication publications query for `(schema, name)`.
+pub fn build_table_publications_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = escape_sql_string(schema);
+    let name_lit = escape_sql_string(name);
+    check_byte_cap(format!(
+        "SELECT pt.pubname AS publication_name,\n       pg_catalog.pg_get_userbyid(p.pubowner) AS owner,\n       p.puballtables AS all_tables,\n       p.pubinsert AS publish_insert,\n       p.pubupdate AS publish_update,\n       p.pubdelete AS publish_delete,\n       p.pubtruncate AS publish_truncate,\n       p.pubviaroot AS via_root\nFROM pg_catalog.pg_publication_tables pt\nJOIN pg_catalog.pg_publication p ON p.pubname = pt.pubname\nWHERE pt.schemaname = {schema_lit}\n  AND pt.tablename = {name_lit}\nORDER BY pt.pubname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_statistic_ext` extended planner statistics query for `"schema"."name"`.
+pub fn build_table_extended_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT n.nspname AS stats_schema,\n       s.stxname AS stats_name,\n       array_to_string(s.stxkind, ', ') AS kinds,\n       s.stxstattarget AS stats_target,\n       pg_catalog.pg_get_statisticsobjdef(s.oid) AS definition\nFROM pg_catalog.pg_statistic_ext s\nJOIN pg_catalog.pg_namespace n ON n.oid = s.stxnamespace\nWHERE s.stxrelid = {regclass}\nORDER BY n.nspname ASC, s.stxname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_statio_user_indexes` per-index buffer I/O hit ratio query for `"schema"."name"`.
+pub fn build_table_index_io_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.indexrelname AS index_name,\n       s.idx_blks_read,\n       s.idx_blks_hit,\n       round(100.0 * s.idx_blks_hit / NULLIF(s.idx_blks_hit + s.idx_blks_read, 0), 2) AS idx_hit_pct,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(s.indexrelid)) AS index_size\nFROM pg_catalog.pg_statio_user_indexes s\nWHERE s.relid = {regclass}\nORDER BY s.idx_blks_read DESC, s.indexrelname ASC;"
+    ))
+}
+
+/// Builds a leading/trailing whitespace, control character, and non-ASCII check query for `(schema, name, column)`.
+pub fn build_column_whitespace_check_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) FILTER (WHERE {col}::text ~ '^\\s') AS leading_space_rows,\n       count(*) FILTER (WHERE {col}::text ~ '\\s$') AS trailing_space_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND btrim({col}::text) = '') AS blank_only_rows,\n       count(*) FILTER (WHERE {col}::text ~ '[\\r\\n\\t]') AS control_ws_rows,\n       count(*) FILTER (WHERE {col}::text ~ '[^\\x01-\\x7F]') AS non_ascii_rows,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {
