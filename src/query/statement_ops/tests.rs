@@ -959,3 +959,107 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_and
         );
     }
 }
+
+#[test]
+fn explain_analyze_json_result_checksum_declare_cursor_and_for_share_isolate_statement_and_validate()
+ {
+    let script = "SELECT 1;\n-- probe query\nSELECT id, name FROM orders WHERE active;\nSELECT 2;";
+    let cursor = script.find("FROM orders").expect("target statement");
+
+    // 1. EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) isolates middle statement and preserves comment.
+    let exp =
+        wrap_statement_in_explain_analyze_json_at(script, cursor).expect("wrap explain json+");
+    let mut exp_buf = script.to_owned();
+    exp_buf.replace_range(exp.range, &exp.replacement);
+    assert_eq!(
+        exp_buf,
+        "SELECT 1;\n-- probe query\nEXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\nSELECT id, name FROM orders WHERE active;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_explain_analyze_json_at("EXPLAIN SELECT 1;", 0),
+        Err(StatementOpError::NotWrappableInExplainAnalyzeJson)
+    );
+    assert_eq!(
+        wrap_statement_in_explain_analyze_json_at("DROP TABLE t;", 0),
+        Err(StatementOpError::NotWrappableInExplainAnalyzeJson)
+    );
+
+    // 2. Result checksum isolates middle query and refuses DML.
+    let cksum = wrap_statement_in_result_checksum_at(script, cursor).expect("wrap checksum");
+    let mut cksum_buf = script.to_owned();
+    cksum_buf.replace_range(cksum.range, &cksum.replacement);
+    assert_eq!(
+        cksum_buf,
+        "SELECT 1;\n-- probe query\nSELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_result_checksum_at("DELETE FROM orders;", 0),
+        Err(StatementOpError::NotWrappableInResultChecksum)
+    );
+
+    // 3. Declare cursor isolates middle query and preserves CRLF.
+    let crlf_sql = "SELECT 1;\r\n-- cursor probe\r\nSELECT id FROM orders;\r\nSELECT 2;";
+    let cur = wrap_statement_in_declare_cursor_at(crlf_sql, crlf_sql.find("FROM orders").unwrap())
+        .expect("wrap cursor");
+    let mut cur_buf = crlf_sql.to_owned();
+    cur_buf.replace_range(cur.range, &cur.replacement);
+    assert_eq!(
+        cur_buf,
+        "SELECT 1;\r\n-- cursor probe\r\nDECLARE ignatius_cur CURSOR FOR\r\nSELECT id FROM orders;\r\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_declare_cursor_at("UPDATE t SET a = 1;", 0),
+        Err(StatementOpError::NotWrappableInDeclareCursor)
+    );
+
+    // 4. FOR SHARE toggles cleanly on single-line and CRLF multiline queries and refuses FOR UPDATE / OF.
+    let base = "SELECT id FROM items ORDER BY id;";
+    let added = toggle_statement_for_share_at(base, 0).expect("add FOR SHARE");
+    let mut share_buf = base.to_owned();
+    share_buf.replace_range(added.range, &added.replacement);
+    assert_eq!(share_buf, "SELECT id FROM items ORDER BY id FOR SHARE;");
+    let removed = toggle_statement_for_share_at(&share_buf, 0).expect("remove FOR SHARE");
+    share_buf.replace_range(removed.range, &removed.replacement);
+    assert_eq!(share_buf, base);
+
+    for variant in [
+        "SELECT id FROM items FOR SHARE NOWAIT;",
+        "SELECT id FROM items FOR SHARE SKIP LOCKED;",
+    ] {
+        let strip = toggle_statement_for_share_at(variant, 0).expect("strip FOR SHARE variant");
+        let mut out = variant.to_owned();
+        out.replace_range(strip.range, &strip.replacement);
+        assert_eq!(out, "SELECT id FROM items;");
+    }
+
+    let crlf_multi = "SELECT id\r\nFROM items\r\nORDER BY id;";
+    let added_crlf = toggle_statement_for_share_at(crlf_multi, 0).expect("add crlf FOR SHARE");
+    let mut crlf_buf = crlf_multi.to_owned();
+    crlf_buf.replace_range(added_crlf.range, &added_crlf.replacement);
+    assert_eq!(
+        crlf_buf,
+        "SELECT id\r\nFROM items\r\nORDER BY id\r\nFOR SHARE;"
+    );
+    let rem_crlf = toggle_statement_for_share_at(&crlf_buf, 0).expect("rem crlf FOR SHARE");
+    crlf_buf.replace_range(rem_crlf.range, &rem_crlf.replacement);
+    assert_eq!(crlf_buf, crlf_multi);
+
+    assert_eq!(
+        toggle_statement_for_share_at("INSERT INTO t VALUES (1);", 0),
+        Err(StatementOpError::NotForShareToggleable)
+    );
+    assert_eq!(
+        toggle_statement_for_share_at("SELECT id FROM items FOR UPDATE;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+    assert_eq!(
+        toggle_statement_for_share_at("SELECT id FROM items FOR SHARE OF items;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+
+    let near_limit = format!("SELECT '{}'", "x".repeat(MAX_STATEMENT_OP_BYTES - 12));
+    assert_eq!(
+        toggle_statement_for_share_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}

@@ -124,6 +124,14 @@ pub enum StatementOpError {
     NotOffsetToggleable,
     /// Statement has a `FETCH`, `FOR UPDATE/SHARE`, or non-trailing/complex `OFFSET` clause.
     ComplexOffsetClause,
+    /// Statement head cannot be wrapped in `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`.
+    NotWrappableInExplainAnalyzeJson,
+    /// Query head cannot be wrapped in an MD5 result checksum query.
+    NotWrappableInResultChecksum,
+    /// Query head cannot be wrapped in `DECLARE ignatius_cur CURSOR FOR`.
+    NotWrappableInDeclareCursor,
+    /// Statement does not support toggling a trailing `FOR SHARE` clause.
+    NotForShareToggleable,
 }
 
 impl StatementOpError {
@@ -261,6 +269,21 @@ impl StatementOpError {
             Self::ComplexOffsetClause => {
                 "Cannot toggle OFFSET on a query with FETCH, row-locking FOR, or a non-trailing/complex OFFSET clause."
                     .to_owned()
+            }
+            Self::NotWrappableInExplainAnalyzeJson => {
+                "Only SELECT, VALUES, WITH, TABLE, INSERT, UPDATE, or DELETE statements can be wrapped in EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)."
+                    .to_owned()
+            }
+            Self::NotWrappableInResultChecksum => {
+                "Wrap in result checksum supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotWrappableInDeclareCursor => {
+                "Wrap in DECLARE CURSOR supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotForShareToggleable => {
+                "Toggle FOR SHARE supports SELECT, TABLE, or read-only WITH queries.".to_owned()
             }
         }
     }
@@ -501,6 +524,9 @@ enum WrapKind {
     ExplainAnalyzeBuffers,
     RowJson,
     DistinctCount,
+    ExplainAnalyzeJson,
+    ResultChecksum,
+    DeclareCursor,
 }
 
 fn ensure_post_edit_within_limit(
@@ -557,6 +583,9 @@ fn wrap_query_statement_at(
             }
             WrapKind::RowJson => StatementOpError::NotWrappableInRowJson,
             WrapKind::DistinctCount => StatementOpError::NotWrappableInDistinctCount,
+            WrapKind::ExplainAnalyzeJson => StatementOpError::NotWrappableInExplainAnalyzeJson,
+            WrapKind::ResultChecksum => StatementOpError::NotWrappableInResultChecksum,
+            WrapKind::DeclareCursor => StatementOpError::NotWrappableInDeclareCursor,
         });
     };
     let is_select_or_values =
@@ -624,6 +653,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::DistinctCount if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDistinctCount);
+        }
+        WrapKind::ExplainAnalyzeJson if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainAnalyzeJson);
+        }
+        WrapKind::ResultChecksum if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInResultChecksum);
+        }
+        WrapKind::DeclareCursor if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInDeclareCursor);
         }
         _ => {}
     }
@@ -730,6 +768,20 @@ fn wrap_query_statement_at(
                 "{leading_comments}SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::ExplainAnalyzeJson => (
+            format!("{leading_comments}EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)".len(),
+        ),
+        WrapKind::ResultChecksum => (
+            format!(
+                "{leading_comments}SELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::DeclareCursor => (
+            format!("{leading_comments}DECLARE ignatius_cur CURSOR FOR{eol}{trimmed_body}"),
+            leading_comments.len() + "DECLARE ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -938,6 +990,45 @@ pub fn wrap_statement_in_distinct_count_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::DistinctCount)
+}
+
+/// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainAnalyzeJson`].
+pub fn wrap_statement_in_explain_analyze_json_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainAnalyzeJson)
+}
+
+/// Wrap the active query statement in an order-independent MD5 result checksum query.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInResultChecksum`].
+pub fn wrap_statement_in_result_checksum_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ResultChecksum)
+}
+
+/// Wrap the active query statement in `DECLARE ignatius_cur CURSOR FOR ...`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInDeclareCursor`].
+pub fn wrap_statement_in_declare_cursor_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::DeclareCursor)
 }
 
 fn transform_statement_keywords_at(
@@ -2273,6 +2364,45 @@ pub fn toggle_statement_for_update_at(
     sql: &str,
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
+    toggle_statement_row_lock_at(
+        sql,
+        cursor,
+        "UPDATE",
+        "FOR UPDATE SKIP LOCKED",
+        StatementOpError::NotForUpdateToggleable,
+    )
+}
+
+/// Toggles a `FOR SHARE` row-locking clause on the active `SELECT`, `TABLE`, or read-only `WITH` statement.
+///
+/// Removes an existing simple `FOR SHARE` / `FOR SHARE NOWAIT` / `FOR SHARE SKIP LOCKED` clause,
+/// or appends `FOR SHARE` cleanly. Refuses non-query statements and `FOR UPDATE` or table-targeted
+/// lock clauses.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotForShareToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_for_share_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_statement_row_lock_at(
+        sql,
+        cursor,
+        "SHARE",
+        "FOR SHARE",
+        StatementOpError::NotForShareToggleable,
+    )
+}
+
+fn toggle_statement_row_lock_at(
+    sql: &str,
+    cursor: usize,
+    lock_word: &str,
+    default_clause: &str,
+    not_toggleable_err: StatementOpError,
+) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
     }
@@ -2298,7 +2428,7 @@ pub fn toggle_statement_for_update_at(
         _ => false,
     };
     if !is_supported_query {
-        return Err(StatementOpError::NotForUpdateToggleable);
+        return Err(not_toggleable_err);
     }
 
     let eol = if sql.contains("\r\n") { "\r\n" } else { "\n" };
@@ -2311,13 +2441,13 @@ pub fn toggle_statement_for_update_at(
             .iter()
             .map(|t| t.word.as_deref())
             .collect();
-        let is_simple_for_update = matches!(
-            tail_words.as_slice(),
-            [Some("FOR"), Some("UPDATE")]
-                | [Some("FOR"), Some("UPDATE"), Some("NOWAIT")]
-                | [Some("FOR"), Some("UPDATE"), Some("SKIP"), Some("LOCKED")]
-        );
-        if !is_simple_for_update {
+        let is_simple_lock = match tail_words.as_slice() {
+            [Some("FOR"), Some(kind)]
+            | [Some("FOR"), Some(kind), Some("NOWAIT")]
+            | [Some("FOR"), Some(kind), Some("SKIP"), Some("LOCKED")] => *kind == lock_word,
+            _ => false,
+        };
+        if !is_simple_lock {
             return Err(StatementOpError::ComplexLockClause);
         }
 
@@ -2345,10 +2475,11 @@ pub fn toggle_statement_for_update_at(
     let insert_at = stmt.start + last_tok.end;
     let is_multiline = stmt.text[..last_tok.end].contains('\n');
     let addition = if is_multiline {
-        format!("{eol}FOR UPDATE SKIP LOCKED")
+        format!("{eol}{default_clause}")
     } else {
-        " FOR UPDATE SKIP LOCKED".to_owned()
+        format!(" {default_clause}")
     };
+    ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
     let new_cursor = insert_at + addition.len();
 
     Ok(StatementEdit {

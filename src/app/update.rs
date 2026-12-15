@@ -2330,6 +2330,10 @@ enum StatementTransformKind {
     WrapInRowJson,
     WrapInDistinctCount,
     ToggleOffset,
+    WrapInExplainAnalyzeJson,
+    WrapInResultChecksum,
+    WrapInDeclareCursor,
+    ToggleForShare,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2428,6 +2432,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::ToggleOffset => {
             crate::query::statement_ops::toggle_statement_offset_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainAnalyzeJson => {
+            crate::query::statement_ops::wrap_statement_in_explain_analyze_json_at(source, cursor)
+        }
+        StatementTransformKind::WrapInResultChecksum => {
+            crate::query::statement_ops::wrap_statement_in_result_checksum_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDeclareCursor => {
+            crate::query::statement_ops::wrap_statement_in_declare_cursor_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForShare => {
+            crate::query::statement_ops::toggle_statement_for_share_at(source, cursor)
         }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
@@ -2617,6 +2633,25 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added OFFSET 100 to active SQL query (not executed).".to_owned()
             } else {
                 "Removed trailing OFFSET clause from active SQL query (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainAnalyzeJson => {
+            "Wrapped active SQL statement in EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInResultChecksum => {
+            "Wrapped active SQL query in an MD5 result checksum query (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInDeclareCursor => {
+            "Wrapped active SQL query in DECLARE ignatius_cur CURSOR FOR (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::ToggleForShare => {
+            if replacement.contains("FOR SHARE") {
+                "Added FOR SHARE to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR SHARE clause from active SQL query (not executed)."
+                    .to_owned()
             }
         }
         StatementTransformKind::WrapInTransaction => {
@@ -3803,6 +3838,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementOffset => {
             apply_statement_transform(model, StatementTransformKind::ToggleOffset)
+        }
+        Action::WrapStatementInExplainAnalyzeJson => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainAnalyzeJson)
+        }
+        Action::WrapStatementInResultChecksum => {
+            apply_statement_transform(model, StatementTransformKind::WrapInResultChecksum)
+        }
+        Action::WrapStatementInDeclareCursor => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDeclareCursor)
+        }
+        Action::ToggleStatementForShare => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForShare)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -16053,6 +16100,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementOffset,
             "Toggle OFFSET 100 on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainAnalyzeJson,
+            "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)",
+        ),
+        (
+            Action::WrapStatementInResultChecksum,
+            "Wrap active SQL query in an MD5 result checksum query",
+        ),
+        (
+            Action::WrapStatementInDeclareCursor,
+            "Wrap active SQL query in DECLARE ignatius_cur CURSOR FOR",
+        ),
+        (
+            Action::ToggleStatementForShare,
+            "Toggle FOR SHARE on active SQL query",
         ),
         (
             Action::WrapStatementInTransaction,

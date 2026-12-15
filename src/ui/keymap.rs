@@ -244,6 +244,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ),
     ("toggle-statement-offset", Action::ToggleStatementOffset),
     (
+        "wrap-statement-in-explain-analyze-json",
+        Action::WrapStatementInExplainAnalyzeJson,
+    ),
+    (
+        "wrap-statement-in-result-checksum",
+        Action::WrapStatementInResultChecksum,
+    ),
+    (
+        "wrap-statement-in-declare-cursor",
+        Action::WrapStatementInDeclareCursor,
+    ),
+    (
+        "toggle-statement-for-share",
+        Action::ToggleStatementForShare,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2024,6 +2040,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementOffset) {
         return "Toggle OFFSET 100 on active SQL query";
     }
+    if matches!(action, Action::WrapStatementInExplainAnalyzeJson) {
+        return "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)";
+    }
+    if matches!(action, Action::WrapStatementInResultChecksum) {
+        return "Wrap active SQL query in an MD5 result checksum query";
+    }
+    if matches!(action, Action::WrapStatementInDeclareCursor) {
+        return "Wrap active SQL query in DECLARE ignatius_cur CURSOR FOR";
+    }
+    if matches!(action, Action::ToggleStatementForShare) {
+        return "Toggle FOR SHARE on active SQL query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2417,6 +2445,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInRowJson => "Wrap row JSON",
         Action::WrapStatementInDistinctCount => "Distinct count",
         Action::ToggleStatementOffset => "Toggle OFFSET",
+        Action::WrapStatementInExplainAnalyzeJson => "EXPLAIN JSON+",
+        Action::WrapStatementInResultChecksum => "Result MD5",
+        Action::WrapStatementInDeclareCursor => "Declare cursor",
+        Action::ToggleStatementForShare => "Toggle FOR SHARE",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

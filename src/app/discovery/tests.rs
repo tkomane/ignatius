@@ -1002,6 +1002,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInRowJson,
         Action::WrapStatementInDistinctCount,
         Action::ToggleStatementOffset,
+        Action::WrapStatementInExplainAnalyzeJson,
+        Action::WrapStatementInResultChecksum,
+        Action::WrapStatementInDeclareCursor,
+        Action::ToggleStatementForShare,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1108,6 +1112,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         &Action::WrapStatementInDistinctCount
     ));
     assert!(!action_is_available(&model, &Action::ToggleStatementOffset));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainAnalyzeJson
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInResultChecksum
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInDeclareCursor
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementForShare
+    ));
     assert!(!action_is_available(
         &model,
         &Action::WrapStatementInTransaction
