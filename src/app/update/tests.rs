@@ -25976,6 +25976,103 @@ fn live_session_plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_wor
 }
 
 #[test]
+fn session_cpu_tuple_parallel_costs_and_jit_above_cost_controls_round_trip_and_clear_on_disconnect()
+{
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 24;
+
+    for (action, kind, val) in [
+        (
+            Action::SetCpuTupleCost,
+            SessionPlannerGuc::CpuTupleCost,
+            "0.05",
+        ),
+        (
+            Action::SetParallelSetupCost,
+            SessionPlannerGuc::ParallelSetupCost,
+            "250",
+        ),
+        (
+            Action::SetParallelTupleCost,
+            SessionPlannerGuc::ParallelTupleCost,
+            "0.25",
+        ),
+        (
+            Action::SetJitAboveCost,
+            SessionPlannerGuc::JitAboveCost,
+            "-1",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 24,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 24,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_cpu_tuple_cost.as_deref(), Some("0.05"));
+    assert_eq!(model.session_parallel_setup_cost.as_deref(), Some("250"));
+    assert_eq!(model.session_parallel_tuple_cost.as_deref(), Some("0.25"));
+    assert_eq!(model.session_jit_above_cost.as_deref(), Some("-1"));
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 23,
+            kind: SessionPlannerGuc::JitAboveCost,
+            result: Box::new(Ok("999".to_owned())),
+        },
+    );
+    assert_eq!(model.session_jit_above_cost.as_deref(), Some("-1"));
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetJitAboveCost)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "-1");
+    model.name_prompt.as_mut().unwrap().typed = "-0.5".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("jit_above_cost"))
+    );
+    assert_eq!(model.session_jit_above_cost.as_deref(), Some("-1"));
+
+    // Empty submit resets jit_above_cost; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetJitAboveCost)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 24,
+            kind: SessionPlannerGuc::JitAboveCost,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_cpu_tuple_cost, None);
+    assert_eq!(model.session_parallel_setup_cost, None);
+    assert_eq!(model.session_parallel_tuple_cost, None);
+    assert_eq!(model.session_jit_above_cost, None);
+}
+
+#[test]
 fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end() {
     let mut model = connected();
     for action in [

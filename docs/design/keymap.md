@@ -923,6 +923,8 @@ and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
 `set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
 `set-parallel-leader-participation`, `set-hash-mem-multiplier`,
+`set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 (`on`/`off`), `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
@@ -938,7 +940,9 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 (`on`/`off`), `geqo` (`on`/`off`), `default_statistics_target` (`1..=10000`),
 `plan_cache_mode` (`auto`/`force_generic_plan`/`force_custom_plan`),
 `constraint_exclusion` (`partition`/`on`/`off`), `parallel_leader_participation`
-(`on`/`off`), `hash_mem_multiplier` (`1.0..=1000.0`),
+(`on`/`off`), `hash_mem_multiplier` (`1.0..=1000.0`), `cpu_tuple_cost`
+(`0.0..=100.0`), `parallel_setup_cost` (`0.0..=1000000.0`), `parallel_tuple_cost`
+(`0.0..=100.0`), `jit_above_cost` (`-1` or `0.0..=10000000.0`),
 `max_parallel_workers_per_gather` (`0..=64`),
 `join_collapse_limit` (`1..=1000`), `from_collapse_limit` (`1..=1000`),
 `geqo_threshold` (`2..=1000`), `maintenance_work_mem` (`1MB..=64GB`),
@@ -950,7 +954,8 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `Incremental sort`, `Gather merge`, `Parallel hash`, `Partition pruning`,
 `Parallel append`, `Partitionwise join`, `Partitionwise agg`, `TID scan`,
 `Async append`, `GEQO`, `Stats target`, `Plan cache mode`, `Constraint excl`,
-`Parallel leader`, `Hash mem mult`,
+`Parallel leader`, `Hash mem mult`, `CPU tuple cost`, `Par setup cost`,
+`Par tuple cost`, `JIT above cost`,
 `Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
 `Seq page cost`, and `Random page cost` rows in **Connection details**.
 
@@ -1333,6 +1338,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
 `set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
 `set-parallel-leader-participation`, `set-hash-mem-multiplier`,
+`set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`,
 `set-maintenance-work-mem`,
 `set-effective-cache-size`, `set-seq-page-cost`, `set-random-page-cost`,
 `toggle-read-only`,

@@ -3499,6 +3499,22 @@ impl NamePrompt {
                 crate::connection::MAX_HASH_MEM_MULTIPLIER,
                 kind.guc_name()
             ),
+            crate::connection::SessionPlannerGuc::CpuTupleCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ParallelSetupCost => format!(
+                "Enter 0..=1000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ParallelTupleCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitAboveCost => format!(
+                "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
         };
         Self {
             typed: current.unwrap_or("").to_owned(),
@@ -4877,6 +4893,14 @@ pub struct Model {
     pub session_parallel_leader_participation: Option<String>,
     /// Server-confirmed session `hash_mem_multiplier` when updated via session controls.
     pub session_hash_mem_multiplier: Option<String>,
+    /// Server-confirmed session `cpu_tuple_cost` when updated via session controls.
+    pub session_cpu_tuple_cost: Option<String>,
+    /// Server-confirmed session `parallel_setup_cost` when updated via session controls.
+    pub session_parallel_setup_cost: Option<String>,
+    /// Server-confirmed session `parallel_tuple_cost` when updated via session controls.
+    pub session_parallel_tuple_cost: Option<String>,
+    /// Server-confirmed session `jit_above_cost` when updated via session controls.
+    pub session_jit_above_cost: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

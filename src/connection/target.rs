@@ -882,6 +882,30 @@ pub const MIN_HASH_MEM_MULTIPLIER: f64 = 1.0;
 /// Maximum allowed PostgreSQL `hash_mem_multiplier` for interactive tuning.
 pub const MAX_HASH_MEM_MULTIPLIER: f64 = 1000.0;
 
+/// Minimum allowed PostgreSQL `cpu_tuple_cost` for interactive tuning.
+pub const MIN_CPU_TUPLE_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cpu_tuple_cost` for interactive tuning.
+pub const MAX_CPU_TUPLE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `parallel_setup_cost` for interactive tuning.
+pub const MIN_PARALLEL_SETUP_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `parallel_setup_cost` for interactive tuning.
+pub const MAX_PARALLEL_SETUP_COST: f64 = 1_000_000.0;
+
+/// Minimum allowed PostgreSQL `parallel_tuple_cost` for interactive tuning.
+pub const MIN_PARALLEL_TUPLE_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `parallel_tuple_cost` for interactive tuning.
+pub const MAX_PARALLEL_TUPLE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `jit_above_cost` (`-1` disables JIT).
+pub const MIN_JIT_ABOVE_COST: f64 = -1.0;
+
+/// Maximum allowed PostgreSQL `jit_above_cost` for interactive tuning.
+pub const MAX_JIT_ABOVE_COST: f64 = 10_000_000.0;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -955,6 +979,14 @@ pub enum SessionPlannerGuc {
     ParallelLeaderParticipation,
     /// Session `hash_mem_multiplier` (`1.0..=1000.0`).
     HashMemMultiplier,
+    /// Session `cpu_tuple_cost` (`0.0..=100.0`).
+    CpuTupleCost,
+    /// Session `parallel_setup_cost` (`0.0..=1000000.0`).
+    ParallelSetupCost,
+    /// Session `parallel_tuple_cost` (`0.0..=100.0`).
+    ParallelTupleCost,
+    /// Session `jit_above_cost` (`-1` or `0.0..=10000000.0`).
+    JitAboveCost,
 }
 
 impl SessionPlannerGuc {
@@ -997,6 +1029,10 @@ impl SessionPlannerGuc {
             Self::ConstraintExclusion => "constraint_exclusion",
             Self::ParallelLeaderParticipation => "parallel_leader_participation",
             Self::HashMemMultiplier => "hash_mem_multiplier",
+            Self::CpuTupleCost => "cpu_tuple_cost",
+            Self::ParallelSetupCost => "parallel_setup_cost",
+            Self::ParallelTupleCost => "parallel_tuple_cost",
+            Self::JitAboveCost => "jit_above_cost",
         }
     }
 
@@ -1039,6 +1075,10 @@ impl SessionPlannerGuc {
             Self::ConstraintExclusion => "constraint_exclusion",
             Self::ParallelLeaderParticipation => "parallel_leader_participation",
             Self::HashMemMultiplier => "hash_mem_multiplier",
+            Self::CpuTupleCost => "cpu_tuple_cost",
+            Self::ParallelSetupCost => "parallel_setup_cost",
+            Self::ParallelTupleCost => "parallel_tuple_cost",
+            Self::JitAboveCost => "jit_above_cost",
         }
     }
 
@@ -1081,6 +1121,10 @@ impl SessionPlannerGuc {
             Self::ConstraintExclusion => "Constraint exclusion: ",
             Self::ParallelLeaderParticipation => "Parallel leader: ",
             Self::HashMemMultiplier => "Hash mem mult: ",
+            Self::CpuTupleCost => "CPU tuple cost: ",
+            Self::ParallelSetupCost => "Parallel setup cost: ",
+            Self::ParallelTupleCost => "Parallel tuple cost: ",
+            Self::JitAboveCost => "JIT above cost: ",
         }
     }
 
@@ -1123,6 +1167,10 @@ impl SessionPlannerGuc {
             Self::ConstraintExclusion => "Set constraint_exclusion",
             Self::ParallelLeaderParticipation => "Set parallel_leader_participation",
             Self::HashMemMultiplier => "Set hash_mem_multiplier",
+            Self::CpuTupleCost => "Set cpu_tuple_cost",
+            Self::ParallelSetupCost => "Set parallel_setup_cost",
+            Self::ParallelTupleCost => "Set parallel_tuple_cost",
+            Self::JitAboveCost => "Set jit_above_cost",
         }
     }
 
@@ -1164,6 +1212,10 @@ impl SessionPlannerGuc {
             Self::PlanCacheMode => parse_plan_cache_mode_input(raw),
             Self::ConstraintExclusion => parse_constraint_exclusion_input(raw),
             Self::HashMemMultiplier => parse_hash_mem_multiplier_input(raw),
+            Self::CpuTupleCost => parse_cpu_tuple_cost_input(raw),
+            Self::ParallelSetupCost => parse_parallel_setup_cost_input(raw),
+            Self::ParallelTupleCost => parse_parallel_tuple_cost_input(raw),
+            Self::JitAboveCost => parse_jit_above_cost_input(raw),
         }
     }
 }
@@ -1390,6 +1442,7 @@ fn parse_pg_cost_guc_input(
             "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
         ));
     }
+    let parsed = if parsed == 0.0 { 0.0 } else { parsed };
     let formatted = format!("{parsed:.4}");
     let normalized = formatted
         .trim_end_matches('0')
@@ -1462,6 +1515,75 @@ pub fn parse_hash_mem_multiplier_input(raw: &str) -> Result<Option<String>, Stri
         MIN_HASH_MEM_MULTIPLIER,
         MAX_HASH_MEM_MULTIPLIER,
     )
+}
+
+/// Parses `cpu_tuple_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cpu_tuple_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cpu_tuple_cost",
+        MIN_CPU_TUPLE_COST,
+        MAX_CPU_TUPLE_COST,
+    )
+}
+
+/// Parses `parallel_setup_cost` (`0.0..=1000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_setup_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "parallel_setup_cost",
+        MIN_PARALLEL_SETUP_COST,
+        MAX_PARALLEL_SETUP_COST,
+    )
+}
+
+/// Parses `parallel_tuple_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_tuple_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "parallel_tuple_cost",
+        MIN_PARALLEL_TUPLE_COST,
+        MAX_PARALLEL_TUPLE_COST,
+    )
+}
+
+/// Parses `jit_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err("jit_above_cost must not contain control characters".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let parsed: f64 = trimmed.parse().map_err(|_| {
+        format!(
+            "Invalid jit_above_cost: use -1 or 0..={MAX_JIT_ABOVE_COST} or empty/default to RESET"
+        )
+    })?;
+    if !parsed.is_finite() {
+        return Err(format!(
+            "Invalid jit_above_cost: use -1 or 0..={MAX_JIT_ABOVE_COST} or empty/default to RESET"
+        ));
+    }
+    if parsed == -1.0 {
+        return Ok(Some("-1".to_owned()));
+    }
+    if !(0.0..=MAX_JIT_ABOVE_COST).contains(&parsed) {
+        return Err(format!(
+            "Invalid jit_above_cost: use -1 or 0..={MAX_JIT_ABOVE_COST} or empty/default to RESET"
+        ));
+    }
+    let parsed = if parsed == 0.0 { 0.0 } else { parsed };
+    let formatted = format!("{parsed:.4}");
+    let normalized = formatted
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned();
+    Ok(Some(normalized))
 }
 
 impl ConnectionTarget {

@@ -601,6 +601,14 @@ pub enum Action {
     SetParallelLeaderParticipation,
     /// Open a prompt to update or reset PostgreSQL session `hash_mem_multiplier` (`1.0..=1000.0`) live.
     SetHashMemMultiplier,
+    /// Open a prompt to update or reset PostgreSQL session `cpu_tuple_cost` (`0.0..=100.0`) live.
+    SetCpuTupleCost,
+    /// Open a prompt to update or reset PostgreSQL session `parallel_setup_cost` (`0.0..=1000000.0`) live.
+    SetParallelSetupCost,
+    /// Open a prompt to update or reset PostgreSQL session `parallel_tuple_cost` (`0.0..=100.0`) live.
+    SetParallelTupleCost,
+    /// Open a prompt to update or reset PostgreSQL session `jit_above_cost` (`-1` or `0.0..=10000000.0`) live.
+    SetJitAboveCost,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1091,6 +1099,10 @@ impl Action {
             Self::SetConstraintExclusion,
             Self::SetParallelLeaderParticipation,
             Self::SetHashMemMultiplier,
+            Self::SetCpuTupleCost,
+            Self::SetParallelSetupCost,
+            Self::SetParallelTupleCost,
+            Self::SetJitAboveCost,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

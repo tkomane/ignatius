@@ -10534,3 +10534,102 @@ fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_
     stripped.replace_range(lock_rem.range, &lock_rem.replacement);
     assert_eq!(stripped, base);
 }
+
+#[test]
+fn live_session_cpu_tuple_parallel_costs_and_jit_above_cost_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let cpu_tuple = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuTupleCost, Some("0.05")),
+        )
+        .expect("set cpu_tuple_cost 0.05");
+    assert_eq!(cpu_tuple, "0.05");
+    let cpu_tuple_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuTupleCost, None),
+        )
+        .expect("reset cpu_tuple_cost");
+    assert_eq!(cpu_tuple_reset, "0.01");
+
+    let par_setup = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelSetupCost, Some("250")),
+        )
+        .expect("set parallel_setup_cost 250");
+    assert_eq!(par_setup, "250");
+    let par_setup_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelSetupCost, None),
+        )
+        .expect("reset parallel_setup_cost");
+    assert_eq!(par_setup_reset, "1000");
+
+    let par_tuple = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelTupleCost, Some("0")),
+        )
+        .expect("set parallel_tuple_cost 0");
+    assert_eq!(par_tuple, "0");
+    let par_tuple_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelTupleCost, None),
+        )
+        .expect("reset parallel_tuple_cost");
+    assert_eq!(par_tuple_reset, "0.1");
+
+    let jit_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitAboveCost, Some("-1")),
+        )
+        .expect("set jit_above_cost -1");
+    assert_eq!(jit_off, "-1");
+    let jit_custom = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitAboveCost, Some("500000")),
+        )
+        .expect("set jit_above_cost 500000");
+    assert_eq!(jit_custom, "500000");
+    let jit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitAboveCost, None),
+        )
+        .expect("reset jit_above_cost");
+    assert_eq!(jit_reset, "100000");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::CpuTupleCost, "-0.1"),
+        (SessionPlannerGuc::CpuTupleCost, "100.1"),
+        (SessionPlannerGuc::ParallelSetupCost, "1000001"),
+        (SessionPlannerGuc::ParallelTupleCost, "-0.5"),
+        (SessionPlannerGuc::JitAboveCost, "-0.5"),
+        (SessionPlannerGuc::JitAboveCost, "-2"),
+        (SessionPlannerGuc::JitAboveCost, "10000001"),
+        (SessionPlannerGuc::CpuTupleCost, "abc"),
+        (SessionPlannerGuc::ParallelSetupCost, "1\n"),
+        (SessionPlannerGuc::JitAboveCost, "1\0"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

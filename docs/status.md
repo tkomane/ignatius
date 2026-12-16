@@ -4,6 +4,30 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session CPU Tuple Cost, Parallel Setup/Tuple Costs & JIT Above Cost Controls (`139`, M93) - 16 December 2026
+
+Implemented `139-live-session-cpu-tuple-parallel-costs-and-jit-above-cost-controls`
+(`M93`) on
+`feat/m93-live-session-cpu-tuple-parallel-costs-and-jit-above-cost-controls`:
+
+- Extended `SessionPlannerGuc` with `CpuTupleCost`, `ParallelSetupCost`,
+  `ParallelTupleCost`, and `JitAboveCost` (`MIN_*`/`MAX_*` bounds and
+  `parse_*_input` validators in `src/connection/target.rs`, re-exported in
+  `src/connection/mod.rs`), normalizing `-0.0` to `"0"` and supporting `-1` or
+  `0..=10000000` for `jit_above_cost`.
+- Wired `Action::{SetCpuTupleCost, SetParallelSetupCost, SetParallelTupleCost,
+  SetJitAboveCost}` and `Model::session_{cpu_tuple_cost,parallel_setup_cost,
+  parallel_tuple_cost,jit_above_cost}` across `message.rs`, `model.rs`,
+  `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs` (conditional
+  **Connection details** rows with `overlay_box` height `72`), and `update.rs`
+  with unit, discovery, keymap, layout, reducer, and live PostgreSQL 18.7
+  round-trip coverage.
+- Full `cargo --locked xtask verify` passed (`3,223` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
 ## Statement EXPLAIN VERBOSE SETTINGS, Duplicate Rows, Temp Table Drop & FOR NO KEY UPDATE Ops (`138`, M92) - 16 December 2026
 
 Implemented `138-statement-explain-verbose-settings-duplicate-rows-temp-drop-and-for-no-key-update-ops`

@@ -424,6 +424,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::SetParallelLeaderParticipation,
     ),
     ("set-hash-mem-multiplier", Action::SetHashMemMultiplier),
+    ("set-cpu-tuple-cost", Action::SetCpuTupleCost),
+    ("set-parallel-setup-cost", Action::SetParallelSetupCost),
+    ("set-parallel-tuple-cost", Action::SetParallelTupleCost),
+    ("set-jit-above-cost", Action::SetJitAboveCost),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -2018,6 +2022,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetHashMemMultiplier) {
         return "Set or reset PostgreSQL session hash_mem_multiplier (1..=1000)";
     }
+    if matches!(action, Action::SetCpuTupleCost) {
+        return "Set or reset PostgreSQL session cpu_tuple_cost (0..=100)";
+    }
+    if matches!(action, Action::SetParallelSetupCost) {
+        return "Set or reset PostgreSQL session parallel_setup_cost (0..=1000000)";
+    }
+    if matches!(action, Action::SetParallelTupleCost) {
+        return "Set or reset PostgreSQL session parallel_tuple_cost (0..=100)";
+    }
+    if matches!(action, Action::SetJitAboveCost) {
+        return "Set or reset PostgreSQL session jit_above_cost (-1 or 0..=10000000)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -2675,6 +2691,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetConstraintExclusion => "Constraint excl",
         Action::SetParallelLeaderParticipation => "Parallel leader",
         Action::SetHashMemMultiplier => "Hash mem mult",
+        Action::SetCpuTupleCost => "CPU tuple cost",
+        Action::SetParallelSetupCost => "Par setup cost",
+        Action::SetParallelTupleCost => "Par tuple cost",
+        Action::SetJitAboveCost => "JIT above cost",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

@@ -112,6 +112,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_constraint_exclusion = None;
     model.session_parallel_leader_participation = None;
     model.session_hash_mem_multiplier = None;
+    model.session_cpu_tuple_cost = None;
+    model.session_parallel_setup_cost = None;
+    model.session_parallel_tuple_cost = None;
+    model.session_jit_above_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2017,6 +2021,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::HashMemMultiplier => {
                             model.session_hash_mem_multiplier = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CpuTupleCost => {
+                            model.session_cpu_tuple_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelSetupCost => {
+                            model.session_parallel_setup_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelTupleCost => {
+                            model.session_parallel_tuple_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitAboveCost => {
+                            model.session_jit_above_cost = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4205,6 +4221,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model,
             crate::connection::SessionPlannerGuc::HashMemMultiplier,
         ),
+        Action::SetCpuTupleCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::CpuTupleCost)
+        }
+        Action::SetParallelSetupCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelSetupCost,
+        ),
+        Action::SetParallelTupleCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelTupleCost,
+        ),
+        Action::SetJitAboveCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::JitAboveCost)
+        }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -15202,6 +15232,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_constraint_exclusion = None;
     model.session_parallel_leader_participation = None;
     model.session_hash_mem_multiplier = None;
+    model.session_cpu_tuple_cost = None;
+    model.session_parallel_setup_cost = None;
+    model.session_parallel_tuple_cost = None;
+    model.session_jit_above_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -16013,6 +16047,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetHashMemMultiplier,
             "Set or reset PostgreSQL session hash_mem_multiplier (1..=1000)",
+        ),
+        (
+            Action::SetCpuTupleCost,
+            "Set or reset PostgreSQL session cpu_tuple_cost (0..=100)",
+        ),
+        (
+            Action::SetParallelSetupCost,
+            "Set or reset PostgreSQL session parallel_setup_cost (0..=1000000)",
+        ),
+        (
+            Action::SetParallelTupleCost,
+            "Set or reset PostgreSQL session parallel_tuple_cost (0..=100)",
+        ),
+        (
+            Action::SetJitAboveCost,
+            "Set or reset PostgreSQL session jit_above_cost (-1 or 0..=10000000)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -17621,6 +17671,18 @@ fn begin_set_planner_guc(
         }
         crate::connection::SessionPlannerGuc::HashMemMultiplier => {
             model.session_hash_mem_multiplier.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CpuTupleCost => {
+            model.session_cpu_tuple_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelSetupCost => {
+            model.session_parallel_setup_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelTupleCost => {
+            model.session_parallel_tuple_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitAboveCost => {
+            model.session_jit_above_cost.as_deref()
         }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
