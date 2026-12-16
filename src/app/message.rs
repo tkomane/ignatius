@@ -457,6 +457,14 @@ pub enum Action {
     WrapStatementInExplainVerbose,
     /// Toggle `SKIP LOCKED` on a trailing row-locking `FOR` clause in the active SQL query.
     ToggleStatementSkipLocked,
+    /// Wrap the active SQL statement in `EXPLAIN (BUFFERS)`.
+    WrapStatementInExplainBuffers,
+    /// Wrap the active SQL query in a per-column NULL profile.
+    WrapStatementInColumnNulls,
+    /// Toggle top-level `INTERSECT` and `INTERSECT ALL` in the active SQL query.
+    ToggleStatementIntersectAll,
+    /// Toggle top-level `EXCEPT` and `EXCEPT ALL` in the active SQL query.
+    ToggleStatementExceptAll,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -1211,6 +1219,10 @@ impl Action {
             Self::WrapStatementInExplainSettings,
             Self::WrapStatementInExplainVerbose,
             Self::ToggleStatementSkipLocked,
+            Self::WrapStatementInExplainBuffers,
+            Self::WrapStatementInColumnNulls,
+            Self::ToggleStatementIntersectAll,
+            Self::ToggleStatementExceptAll,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,
