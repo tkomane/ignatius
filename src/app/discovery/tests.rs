@@ -1790,6 +1790,19 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectColumnPatternProfile
     ));
+    assert!(action_is_available(&model, &Action::ObjectTableFreezeAge));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableDuplicateIndexes
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableUnindexedFks
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnEmptyVsNull
+    ));
     assert_eq!(
         palette_group(&Action::ObjectTableAutovacuumThresholds),
         "Objects"
@@ -1800,6 +1813,13 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         palette_group(&Action::ObjectColumnPatternProfile),
         "Objects"
     );
+    assert_eq!(palette_group(&Action::ObjectTableFreezeAge), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectTableDuplicateIndexes),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectTableUnindexedFks), "Objects");
+    assert_eq!(palette_group(&Action::ObjectColumnEmptyVsNull), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1977,6 +1997,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableUnusedIndexes,
         Action::ObjectTableColumnGrants,
         Action::ObjectColumnPatternProfile,
+        Action::ObjectTableFreezeAge,
+        Action::ObjectTableDuplicateIndexes,
+        Action::ObjectTableUnindexedFks,
+        Action::ObjectColumnEmptyVsNull,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

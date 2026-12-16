@@ -625,6 +625,19 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "object-column-pattern-profile",
         Action::ObjectColumnPatternProfile,
     ),
+    ("object-table-freeze-age", Action::ObjectTableFreezeAge),
+    (
+        "object-table-duplicate-indexes",
+        Action::ObjectTableDuplicateIndexes,
+    ),
+    (
+        "object-table-unindexed-fks",
+        Action::ObjectTableUnindexedFks,
+    ),
+    (
+        "object-column-empty-vs-null",
+        Action::ObjectColumnEmptyVsNull,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2466,6 +2479,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnPatternProfile) {
         return "Draft value shape pattern profile query for the selected column";
     }
+    if matches!(action, Action::ObjectTableFreezeAge) {
+        return "Draft XID and multixact freeze age audit query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableDuplicateIndexes) {
+        return "Draft duplicate and prefix-redundant index audit query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableUnindexedFks) {
+        return "Draft unindexed foreign key constraint audit query for the selected table";
+    }
+    if matches!(action, Action::ObjectColumnEmptyVsNull) {
+        return "Draft NULL vs empty string vs whitespace breakdown query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2906,6 +2931,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableUnusedIndexes => "Unused indexes",
         Action::ObjectTableColumnGrants => "Col grants",
         Action::ObjectColumnPatternProfile => "Col patterns",
+        Action::ObjectTableFreezeAge => "Freeze age",
+        Action::ObjectTableDuplicateIndexes => "Dup indexes",
+        Action::ObjectTableUnindexedFks => "Unindexed FKs",
+        Action::ObjectColumnEmptyVsNull => "Empty vs NULL",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

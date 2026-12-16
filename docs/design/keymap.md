@@ -1069,6 +1069,13 @@ single undoable edit without executing anything against PostgreSQL:
   explicit column-level ACL privilege grants SQL via `aclexplode(attacl)` for a
   selected relation, `object-column-pattern-profile` drafts value-shape pattern
   frequency profile SQL collapsing letters and digits for a selected column,
+  `object-table-freeze-age` drafts XID and multixact freeze wraparound age SQL
+  (including TOAST) for a selected table or materialized view,
+  `object-table-duplicate-indexes` drafts exact and prefix-covered duplicate
+  valid index audit SQL for a selected table or materialized view,
+  `object-table-unindexed-fks` drafts unindexed outgoing foreign key audit SQL
+  for a selected table, `object-column-empty-vs-null` drafts NULL vs empty
+  string vs whitespace breakdown SQL for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1397,7 +1404,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-column-defaults`, `object-table-bloat-estimate`,
 `object-column-cardinality`, `object-table-autovacuum-thresholds`,
 `object-table-unused-indexes`, `object-table-column-grants`,
-`object-column-pattern-profile`, `object-vacuum-template`,
+`object-column-pattern-profile`, `object-table-freeze-age`,
+`object-table-duplicate-indexes`, `object-table-unindexed-fks`,
+`object-column-empty-vs-null`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

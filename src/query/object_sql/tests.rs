@@ -1017,3 +1017,64 @@ fn table_autovacuum_thresholds_unused_indexes_column_grants_and_pattern_profile_
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn table_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_quote_escape_and_bound()
+ {
+    let freeze = build_table_freeze_age_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(freeze.contains("pg_catalog.age(c.relfrozenxid) AS xid_age"));
+    assert!(freeze.contains("pg_catalog.mxid_age(c.relminmxid) AS mxid_age"));
+    assert!(freeze.contains("autovacuum_freeze_max_age"));
+    assert!(freeze.contains("toast_xid_age"));
+    assert!(freeze.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let dups = build_table_duplicate_indexes_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(dups.contains("string_to_array(i.indkey::text, ' ')::int2[]"));
+    assert!(dups.contains("AS redundant_index"));
+    assert!(dups.contains("AS covering_index"));
+    assert!(dups.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let fks = build_table_unindexed_fks_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(fks.contains("WHERE c.contype = 'f'"));
+    assert!(fks.contains("AND NOT EXISTS"));
+    assert!(fks.contains("string_to_array(i.indkey::text, ' ')::int2[]"));
+    assert!(fks.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let empty = build_column_empty_vs_null_sql("O'Brien", "my\"tbl", "note\"col").unwrap();
+    assert!(empty.contains("AS null_rows"));
+    assert!(empty.contains("AS empty_string_rows"));
+    assert!(empty.contains("AS whitespace_only_rows"));
+    assert!(empty.contains("pg_catalog.btrim(\"note\"\"col\"::text)"));
+    assert!(empty.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_freeze_age_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_freeze_age_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_duplicate_indexes_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_unindexed_fks_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_empty_vs_null_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_empty_vs_null_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_empty_vs_null_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

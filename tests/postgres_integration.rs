@@ -11160,3 +11160,65 @@ fn plan_project_set_recursive_union_worktable_jumps_and_toml_copy_work_against_l
         "{rec_toml}"
     );
 }
+
+#[test]
+fn object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_empty_vs_null_sql, build_table_duplicate_indexes_sql,
+        build_table_freeze_age_sql, build_table_unindexed_fks_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. XID / multixact freeze wraparound age audit on public.orders.
+    let freeze_sql = build_table_freeze_age_sql("public", "orders").expect("freeze age sql");
+    let freeze_exec = fx.block_on(fx.session.execute(&freeze_sql, 20, JobId(10096)));
+    assert_eq!(
+        freeze_exec.status,
+        ExecutionStatus::Succeeded,
+        "{freeze_exec:?}"
+    );
+    let freeze_rs = freeze_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(freeze_rs.rows.len(), 1);
+    assert_eq!(freeze_rs.columns.len(), 8);
+    assert!(
+        matches!(&freeze_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        freeze_rs.rows
+    );
+
+    // 2. Duplicate and prefix-redundant indexes audit on public.orders.
+    let dup_sql =
+        build_table_duplicate_indexes_sql("public", "orders").expect("duplicate indexes sql");
+    let dup_exec = fx.block_on(fx.session.execute(&dup_sql, 50, JobId(10097)));
+    assert_eq!(dup_exec.status, ExecutionStatus::Succeeded, "{dup_exec:?}");
+    let dup_rs = dup_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(dup_rs.columns.len(), 7);
+
+    // 3. Unindexed foreign key constraints audit on public.orders.
+    let fk_sql = build_table_unindexed_fks_sql("public", "orders").expect("unindexed fks sql");
+    let fk_exec = fx.block_on(fx.session.execute(&fk_sql, 50, JobId(10098)));
+    assert_eq!(fk_exec.status, ExecutionStatus::Succeeded, "{fk_exec:?}");
+    let fk_rs = fk_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(fk_rs.columns.len(), 4);
+
+    // 4. Column NULL vs empty string vs whitespace breakdown on public.orders(note).
+    let empty_sql =
+        build_column_empty_vs_null_sql("public", "orders", "note").expect("empty vs null sql");
+    let empty_exec = fx.block_on(fx.session.execute(&empty_sql, 20, JobId(10099)));
+    assert_eq!(
+        empty_exec.status,
+        ExecutionStatus::Succeeded,
+        "{empty_exec:?}"
+    );
+    let empty_rs = empty_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(empty_rs.rows.len(), 1);
+    assert_eq!(empty_rs.columns.len(), 6);
+    assert!(
+        matches!(&empty_rs.rows[0][0], Cell::Text(v) if v.parse::<i64>().is_ok_and(|n| n >= 1)),
+        "{:?}",
+        empty_rs.rows
+    );
+}
