@@ -535,6 +535,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-jit-tuple-deforming", Action::SetJitTupleDeforming),
     ("set-geqo-selection-bias", Action::SetGeqoSelectionBias),
     ("set-geqo-seed", Action::SetGeqoSeed),
+    ("set-synchronous-commit", Action::SetSynchronousCommit),
+    ("set-bytea-output", Action::SetByteaOutput),
+    ("set-intervalstyle", Action::SetIntervalStyle),
+    ("set-extra-float-digits", Action::SetExtraFloatDigits),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -2344,6 +2348,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetGeqoSeed) {
         return "Set or reset PostgreSQL session geqo_seed (0.0..=1.0)";
     }
+    if matches!(action, Action::SetSynchronousCommit) {
+        return "Set session synchronous_commit (on, off, local, remote_write, remote_apply)";
+    }
+    if matches!(action, Action::SetByteaOutput) {
+        return "Set session bytea_output (hex or escape)";
+    }
+    if matches!(action, Action::SetIntervalStyle) {
+        return "Set session intervalstyle (postgres, postgres_verbose, sql_standard, iso_8601)";
+    }
+    if matches!(action, Action::SetExtraFloatDigits) {
+        return "Set session extra_float_digits (-15..=3)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -3161,6 +3177,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetJitTupleDeforming => "JIT deform",
         Action::SetGeqoSelectionBias => "GEQO bias",
         Action::SetGeqoSeed => "GEQO seed",
+        Action::SetSynchronousCommit => "Sync commit",
+        Action::SetByteaOutput => "Bytea output",
+        Action::SetIntervalStyle => "Interval style",
+        Action::SetExtraFloatDigits => "Float digits",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

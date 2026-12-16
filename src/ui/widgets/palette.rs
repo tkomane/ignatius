@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 80), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 86), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2466,6 +2466,54 @@ pub(crate) fn render_connection_details(
                 "GEQO seed",
                 sanitize_for_display(seed),
                 theme.style(if seed == "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(sync_commit) = &model.session_synchronous_commit {
+            push_detail(
+                &mut lines,
+                "Sync commit",
+                sanitize_for_display(sync_commit),
+                theme.style(if sync_commit == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(bytea_output) = &model.session_bytea_output {
+            push_detail(
+                &mut lines,
+                "Bytea output",
+                sanitize_for_display(bytea_output),
+                theme.style(if bytea_output == "hex" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(interval_style) = &model.session_intervalstyle {
+            push_detail(
+                &mut lines,
+                "Interval style",
+                sanitize_for_display(interval_style),
+                theme.style(if interval_style == "postgres" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(float_digits) = &model.session_extra_float_digits {
+            push_detail(
+                &mut lines,
+                "Float digits",
+                sanitize_for_display(float_digits),
+                theme.style(if float_digits == "1" {
                     Token::Text
                 } else {
                     Token::Warning

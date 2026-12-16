@@ -257,11 +257,17 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-min-parallel-table-scan-size`, `set-min-parallel-index-scan-size`,
   `set-cursor-tuple-fraction`, `set-geqo-effort`, `set-jit-expressions`,
   `set-jit-tuple-deforming`, `set-geqo-selection-bias`, `set-geqo-seed`,
+  `set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`,
+  `set-extra-float-digits`,
   `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
   and `set-random-page-cost` validate boolean aliases
   (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
   (`plan_cache_mode`: `auto`/`force_generic_plan`/`force_custom_plan`;
-  `constraint_exclusion`: `partition`/`on`/`off`), integer bounds (`0..=64` via
+  `constraint_exclusion`: `partition`/`on`/`off`; `synchronous_commit`:
+  `on`/`off`/`local`/`remote_write`/`remote_apply`; `bytea_output`:
+  `hex`/`escape`; `intervalstyle`:
+  `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`), integer bounds
+  (`-15..=3` via `MIN_EXTRA_FLOAT_DIGITS..=MAX_EXTRA_FLOAT_DIGITS`, `0..=64` via
   `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
   `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and
   `MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, `2..=1000` via

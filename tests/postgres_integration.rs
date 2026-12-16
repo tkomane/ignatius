@@ -12458,3 +12458,86 @@ fn statement_explain_summary_settings_verbose_and_skip_locked_ops_execute_agains
         3
     );
 }
+
+#[test]
+fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SynchronousCommit, Some("local"))
+        ),
+        Ok("local".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SynchronousCommit, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ByteaOutput, Some("escape"))
+        ),
+        Ok("escape".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ByteaOutput, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::IntervalStyle, Some("iso_8601"))
+        ),
+        Ok("iso_8601".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::IntervalStyle, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ExtraFloatDigits, Some("-2"))
+        ),
+        Ok("-2".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ExtraFloatDigits, None)
+        )
+        .is_ok()
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::SynchronousCommit, "bogus"),
+        (SessionPlannerGuc::ByteaOutput, "base64"),
+        (SessionPlannerGuc::IntervalStyle, "iso"),
+        (SessionPlannerGuc::ExtraFloatDigits, "4"),
+        (SessionPlannerGuc::ExtraFloatDigits, "-16"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}

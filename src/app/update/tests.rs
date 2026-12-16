@@ -28582,6 +28582,103 @@ fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls
 }
 
 #[test]
+fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 27;
+
+    for (action, kind, val) in [
+        (
+            Action::SetSynchronousCommit,
+            SessionPlannerGuc::SynchronousCommit,
+            "local",
+        ),
+        (
+            Action::SetByteaOutput,
+            SessionPlannerGuc::ByteaOutput,
+            "escape",
+        ),
+        (
+            Action::SetIntervalStyle,
+            SessionPlannerGuc::IntervalStyle,
+            "iso_8601",
+        ),
+        (
+            Action::SetExtraFloatDigits,
+            SessionPlannerGuc::ExtraFloatDigits,
+            "-2",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 27,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 27,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_synchronous_commit.as_deref(), Some("local"));
+    assert_eq!(model.session_bytea_output.as_deref(), Some("escape"));
+    assert_eq!(model.session_intervalstyle.as_deref(), Some("iso_8601"));
+    assert_eq!(model.session_extra_float_digits.as_deref(), Some("-2"));
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 26,
+            kind: SessionPlannerGuc::ExtraFloatDigits,
+            result: Box::new(Ok("3".to_owned())),
+        },
+    );
+    assert_eq!(model.session_extra_float_digits.as_deref(), Some("-2"));
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetExtraFloatDigits)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "-2");
+    model.name_prompt.as_mut().unwrap().typed = "4".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("extra_float_digits"))
+    );
+    assert_eq!(model.session_extra_float_digits.as_deref(), Some("-2"));
+
+    // Empty submit resets synchronous_commit; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetSynchronousCommit)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 27,
+            kind: SessionPlannerGuc::SynchronousCommit,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_synchronous_commit, None);
+    assert_eq!(model.session_bytea_output, None);
+    assert_eq!(model.session_intervalstyle, None);
+    assert_eq!(model.session_extra_float_digits, None);
+}
+
+#[test]
 fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_end_to_end() {
     let mut model = connected();
     for action in [

@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session Synchronous Commit, Bytea Output, IntervalStyle & Extra Float Digits Controls (`159`, M113) - 16 December 2026
+
+Milestone M113 (`159`) extends live PostgreSQL session controls in `src/connection/target.rs` with `synchronous_commit` (`set-synchronous-commit`, `on`/`off`/`local`/`remote_write`/`remote_apply`), `bytea_output` (`set-bytea-output`, `hex`/`escape`), `IntervalStyle` (`set-intervalstyle`, `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`), and `extra_float_digits` (`set-extra-float-digits`, `-15..=3`) across bounds/enum parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
+
+- **Implementation**: Added `MIN_EXTRA_FLOAT_DIGITS`, `MAX_EXTRA_FLOAT_DIGITS`, `SessionPlannerGuc::{SynchronousCommit, ByteaOutput, IntervalStyle, ExtraFloatDigits}`, `parse_pg_int_guc_input`, and `parse_{synchronous_commit, bytea_output, intervalstyle, extra_float_digits}_input` in `src/connection/target.rs` (re-exported via `src/connection/mod.rs`); wired `Action::{SetSynchronousCommit, SetByteaOutput, SetIntervalStyle, SetExtraFloatDigits}` and `Model` state/hints across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs` with conditional **Connection details** rows (`Sync commit`, `Bytea output`, `Interval style`, `Float digits`), overlay height adjustment `(96, 86)`, and disconnect reset.
+- **Verification**:
+  - Focused: `connection::target::tests` (`49 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `set_planner_guc` round-trips, `RESET` cleanup, and `DiagnosticKind::Usage` refusal of out-of-range/invalid inputs.
+  - Full suite (`cargo --locked xtask verify`): `3,287` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Statement EXPLAIN Summary, Settings, Verbose & SKIP LOCKED (`158`, M112) - 16 December 2026
 
 Milestone M112 (`158`) adds four single-statement offline PostgreSQL 14-18 SQL transforms without automatic execution: `EXPLAIN (SUMMARY ON)` wrapping (`wrap-statement-in-explain-summary`), `EXPLAIN (SETTINGS ON)` wrapping (`wrap-statement-in-explain-settings`), `EXPLAIN (VERBOSE)` wrapping (`wrap-statement-in-explain-verbose`), and `SKIP LOCKED` row-lock modifier toggling (`toggle-statement-skip-locked`).
