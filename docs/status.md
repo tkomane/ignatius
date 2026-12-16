@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree Freeze Age, Duplicate Indexes, Unindexed FKs & Column Empty vs NULL SQL (`146`, M100) - 16 December 2026
+
+Milestone M100 (`146`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL XID/multixact freeze age (`object-table-freeze-age`), exact and prefix-covered duplicate valid indexes (`object-table-duplicate-indexes`), unindexed outgoing foreign keys (`object-table-unindexed-fks`), and column NULL vs empty string vs whitespace breakdown (`object-column-empty-vs-null`).
+
+- **Implementation**: Added `build_table_freeze_age_sql`, `build_table_duplicate_indexes_sql`, `build_table_unindexed_fks_sql`, and `build_column_empty_vs_null_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableFreezeAge, ObjectTableDuplicateIndexes, ObjectTableUnindexedFks, ObjectColumnEmptyVsNull}` and `ObjectQuickSqlKind::{TableFreezeAge, TableDuplicateIndexes, TableUnindexedFks, ColumnEmptyVsNull}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`29 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_sql_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,246` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Query Plan ProjectSet, Recursive Union & WorkTable Scan Jumps + TOML Copy (`145`, M99) - 16 December 2026
 
 Milestone M99 (`145`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `ProjectSet` (`plan-jump-project-set`), `Recursive Union` (`plan-jump-recursive-union`), and `WorkTable Scan` (`plan-jump-worktable-scan`) nodes plus opt-in OSC 52 TOML 1.0 document export (`copy-plan-toml`).

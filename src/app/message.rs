@@ -773,6 +773,14 @@ pub enum Action {
     ObjectTableColumnGrants,
     /// Draft a `regexp_replace` value-shape pattern frequency profile query for the selected column.
     ObjectColumnPatternProfile,
+    /// Draft an XID and multixact freeze age audit query for the selected relation.
+    ObjectTableFreezeAge,
+    /// Draft a duplicate and prefix-redundant index audit query for the selected relation.
+    ObjectTableDuplicateIndexes,
+    /// Draft an unindexed foreign key constraint audit query for the selected table.
+    ObjectTableUnindexedFks,
+    /// Draft a NULL vs empty string vs whitespace breakdown query for the selected column.
+    ObjectColumnEmptyVsNull,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1233,6 +1241,10 @@ impl Action {
             Self::ObjectTableUnusedIndexes,
             Self::ObjectTableColumnGrants,
             Self::ObjectColumnPatternProfile,
+            Self::ObjectTableFreezeAge,
+            Self::ObjectTableDuplicateIndexes,
+            Self::ObjectTableUnindexedFks,
+            Self::ObjectColumnEmptyVsNull,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

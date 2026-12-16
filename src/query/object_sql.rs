@@ -1031,6 +1031,51 @@ pub fn build_column_pattern_profile_sql(
     ))
 }
 
+/// Builds an XID and multixact freeze wraparound age audit query (including linked TOAST table) for `"schema"."name"`.
+pub fn build_table_freeze_age_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       pg_catalog.age(c.relfrozenxid) AS xid_age,\n       pg_catalog.mxid_age(c.relminmxid) AS mxid_age,\n       pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint AS freeze_max_age,\n       round(100.0 * pg_catalog.age(c.relfrozenxid) / NULLIF(pg_catalog.current_setting('autovacuum_freeze_max_age')::numeric, 0), 2) AS pct_to_autovacuum_freeze,\n       t.relname AS toast_table,\n       pg_catalog.age(t.relfrozenxid) AS toast_xid_age,\n       pg_catalog.mxid_age(t.relminmxid) AS toast_mxid_age\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_class t ON t.oid = c.reltoastrelid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` audit query detecting exact and prefix-covered duplicate valid indexes for `"schema"."name"`.
+pub fn build_table_duplicate_indexes_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "WITH idx AS (\n    SELECT i.indexrelid,\n           ic.relname AS index_name,\n           ic.relam,\n           am.amname AS access_method,\n           i.indisunique,\n           i.indpred,\n           i.indexprs,\n           i.indnkeyatts,\n           (pg_catalog.string_to_array(i.indkey::text, ' ')::int2[])[1:i.indnkeyatts] AS key_cols,\n           pg_catalog.pg_relation_size(ic.oid) AS index_bytes\n    FROM pg_catalog.pg_index i\n    JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\n    JOIN pg_catalog.pg_am am ON am.oid = ic.relam\n    WHERE i.indrelid = {regclass}\n      AND i.indisvalid\n      AND i.indisready\n      AND i.indnkeyatts > 0\n)\nSELECT i1.index_name AS redundant_index,\n       i2.index_name AS covering_index,\n       i1.access_method,\n       i1.indisunique AS redundant_is_unique,\n       pg_catalog.pg_size_pretty(i1.index_bytes) AS redundant_size,\n       pg_catalog.pg_get_indexdef(i1.indexrelid) AS redundant_def,\n       pg_catalog.pg_get_indexdef(i2.indexrelid) AS covering_def\nFROM idx i1\nJOIN idx i2\n  ON i1.indexrelid <> i2.indexrelid\n AND i1.relam = i2.relam\n AND i1.indpred IS NOT DISTINCT FROM i2.indpred\n AND i1.indexprs IS NOT DISTINCT FROM i2.indexprs\n AND ((i1.key_cols = i2.key_cols AND i1.indexrelid < i2.indexrelid)\n      OR (i1.indnkeyatts < i2.indnkeyatts AND i2.key_cols[1:i1.indnkeyatts] = i1.key_cols))\nORDER BY i1.index_bytes DESC, i1.index_name ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` audit query listing outgoing foreign keys lacking a matching leading-column index for `"schema"."name"`.
+pub fn build_table_unindexed_fks_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       c.confrelid::pg_catalog.regclass::text AS referenced_table,\n       (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname), ', ' ORDER BY k.ord)\n        FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)\n        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS fk_columns,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND c.conrelid = {regclass}\n  AND NOT EXISTS (\n      SELECT 1\n      FROM pg_catalog.pg_index i\n      WHERE i.indrelid = c.conrelid\n        AND i.indisvalid\n        AND i.indisready\n        AND i.indpred IS NULL\n        AND i.indnkeyatts >= pg_catalog.array_length(c.conkey, 1)\n        AND (pg_catalog.string_to_array(i.indkey::text, ' ')::int2[])[1:pg_catalog.array_length(c.conkey, 1)] = c.conkey\n  )\nORDER BY c.conname ASC;"
+    ))
+}
+
+/// Builds a NULL vs empty string vs whitespace-only breakdown query for `(schema, name, column)`.
+pub fn build_column_empty_vs_null_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) AS total_rows,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND {col}::text = '') AS empty_string_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND {col}::text <> '' AND pg_catalog.btrim({col}::text) = '') AS whitespace_only_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND pg_catalog.btrim({col}::text) <> '') AS populated_rows,\n       round(100.0 * count(*) FILTER (WHERE {col} IS NULL OR pg_catalog.btrim({col}::text) = '') / NULLIF(count(*), 0), 2) AS blank_or_null_pct\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {
