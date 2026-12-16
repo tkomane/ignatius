@@ -166,6 +166,14 @@ pub enum StatementOpError {
     NotWrappableInExplainXml,
     /// Statement does not support toggling `NOWAIT` on a simple row-locking `FOR` clause.
     NotNowaitToggleable,
+    /// Statement head cannot be wrapped in `EXPLAIN (SUMMARY ON)`.
+    NotWrappableInExplainSummary,
+    /// Statement head cannot be wrapped in `EXPLAIN (SETTINGS ON)`.
+    NotWrappableInExplainSettings,
+    /// Statement head cannot be wrapped in `EXPLAIN (VERBOSE)`.
+    NotWrappableInExplainVerbose,
+    /// Statement does not support toggling `SKIP LOCKED` on a simple row-locking `FOR` clause.
+    NotSkipLockedToggleable,
 }
 
 impl StatementOpError {
@@ -385,6 +393,22 @@ impl StatementOpError {
             }
             Self::NotNowaitToggleable => {
                 "Toggle NOWAIT requires a SELECT, TABLE, or read-only WITH query with a trailing FOR row-locking clause."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainSummary => {
+                "Wrap in EXPLAIN (SUMMARY ON) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainSettings => {
+                "Wrap in EXPLAIN (SETTINGS ON) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainVerbose => {
+                "Wrap in EXPLAIN (VERBOSE) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotSkipLockedToggleable => {
+                "Toggle SKIP LOCKED requires a SELECT, TABLE, or read-only WITH query with a trailing FOR row-locking clause."
                     .to_owned()
             }
         }
@@ -641,6 +665,9 @@ enum WrapKind {
     ExplainYaml,
     ExplainNoTiming,
     ExplainXml,
+    ExplainSummary,
+    ExplainSettings,
+    ExplainVerbose,
 }
 
 fn ensure_post_edit_within_limit(
@@ -716,6 +743,9 @@ fn wrap_query_statement_at(
             WrapKind::ExplainYaml => StatementOpError::NotWrappableInExplainYaml,
             WrapKind::ExplainNoTiming => StatementOpError::NotWrappableInExplainNoTiming,
             WrapKind::ExplainXml => StatementOpError::NotWrappableInExplainXml,
+            WrapKind::ExplainSummary => StatementOpError::NotWrappableInExplainSummary,
+            WrapKind::ExplainSettings => StatementOpError::NotWrappableInExplainSettings,
+            WrapKind::ExplainVerbose => StatementOpError::NotWrappableInExplainVerbose,
         });
     };
     let is_select_or_values =
@@ -828,6 +858,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::ExplainXml if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainXml);
+        }
+        WrapKind::ExplainSummary if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainSummary);
+        }
+        WrapKind::ExplainSettings if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainSettings);
+        }
+        WrapKind::ExplainVerbose if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainVerbose);
         }
         _ => {}
     }
@@ -1011,6 +1050,18 @@ fn wrap_query_statement_at(
         WrapKind::ExplainXml => (
             format!("{leading_comments}EXPLAIN (FORMAT XML){eol}{trimmed_body}"),
             leading_comments.len() + "EXPLAIN (FORMAT XML)".len(),
+        ),
+        WrapKind::ExplainSummary => (
+            format!("{leading_comments}EXPLAIN (SUMMARY ON){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (SUMMARY ON)".len(),
+        ),
+        WrapKind::ExplainSettings => (
+            format!("{leading_comments}EXPLAIN (SETTINGS ON){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (SETTINGS ON)".len(),
+        ),
+        WrapKind::ExplainVerbose => (
+            format!("{leading_comments}EXPLAIN (VERBOSE){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (VERBOSE)".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -1414,6 +1465,45 @@ pub fn wrap_statement_in_explain_xml_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::ExplainXml)
+}
+
+/// Wrap the active statement in `EXPLAIN (SUMMARY ON)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainSummary`].
+pub fn wrap_statement_in_explain_summary_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainSummary)
+}
+
+/// Wrap the active statement in `EXPLAIN (SETTINGS ON)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainSettings`].
+pub fn wrap_statement_in_explain_settings_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainSettings)
+}
+
+/// Wrap the active statement in `EXPLAIN (VERBOSE)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainVerbose`].
+pub fn wrap_statement_in_explain_verbose_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainVerbose)
 }
 
 fn transform_statement_keywords_at(
@@ -3396,20 +3486,24 @@ pub fn toggle_statement_union_all_at(
     })
 }
 
-/// Toggles `NOWAIT` on a simple trailing `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, or
-/// `FOR KEY SHARE` clause in the active `SELECT`, `TABLE`, or read-only `WITH` statement.
-///
-/// # Errors
-///
-/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
-/// [`StatementOpError::NotNowaitToggleable`], or [`StatementOpError::ComplexLockClause`].
-pub fn toggle_statement_nowait_at(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowLockSuffix {
+    Nowait,
+    SkipLocked,
+}
+
+fn toggle_row_lock_suffix_at(
     sql: &str,
     cursor: usize,
+    suffix: RowLockSuffix,
 ) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
     }
+    let not_toggleable = match suffix {
+        RowLockSuffix::Nowait => StatementOpError::NotNowaitToggleable,
+        RowLockSuffix::SkipLocked => StatementOpError::NotSkipLockedToggleable,
+    };
     let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
     if stmt.text.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
@@ -3432,14 +3526,14 @@ pub fn toggle_statement_nowait_at(
         _ => false,
     };
     if !is_supported_query {
-        return Err(StatementOpError::NotNowaitToggleable);
+        return Err(not_toggleable);
     }
 
     let Some(for_idx) = top_tokens
         .iter()
         .position(|t| t.word.as_deref() == Some("FOR"))
     else {
-        return Err(StatementOpError::NotNowaitToggleable);
+        return Err(not_toggleable);
     };
 
     let tail_words: Vec<Option<&str>> = top_tokens[for_idx..]
@@ -3460,8 +3554,8 @@ pub fn toggle_statement_nowait_at(
 
     let after_lock = &tail_words[1 + lock_len..];
     let prev_tok = &top_tokens[for_idx + lock_len];
-    match after_lock {
-        [] => {
+    match (suffix, after_lock) {
+        (RowLockSuffix::Nowait, []) => {
             let insert_at = stmt.start + prev_tok.end;
             let addition = " NOWAIT";
             ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
@@ -3472,7 +3566,7 @@ pub fn toggle_statement_nowait_at(
                 changed: true,
             })
         }
-        [Some("NOWAIT")] => {
+        (RowLockSuffix::Nowait, [Some("NOWAIT")]) => {
             let nowait_tok = &top_tokens[for_idx + 1 + lock_len];
             let gap = &stmt.text[prev_tok.end..nowait_tok.start];
             if !gap.bytes().all(|b| b.is_ascii_whitespace()) {
@@ -3487,8 +3581,66 @@ pub fn toggle_statement_nowait_at(
                 changed: true,
             })
         }
+        (RowLockSuffix::SkipLocked, []) => {
+            let insert_at = stmt.start + prev_tok.end;
+            let addition = " SKIP LOCKED";
+            ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
+            Ok(StatementEdit {
+                range: insert_at..insert_at,
+                replacement: addition.to_owned(),
+                cursor: insert_at + addition.len(),
+                changed: true,
+            })
+        }
+        (RowLockSuffix::SkipLocked, [Some("SKIP"), Some("LOCKED")]) => {
+            let skip_tok = &top_tokens[for_idx + 1 + lock_len];
+            let locked_tok = &top_tokens[for_idx + 2 + lock_len];
+            let gap1 = &stmt.text[prev_tok.end..skip_tok.start];
+            let gap2 = &stmt.text[skip_tok.end..locked_tok.start];
+            if !gap1.bytes().all(|b| b.is_ascii_whitespace())
+                || !gap2.bytes().all(|b| b.is_ascii_whitespace())
+            {
+                return Err(StatementOpError::ComplexLockClause);
+            }
+            let cut_start = stmt.start + prev_tok.end;
+            let cut_end = stmt.start + locked_tok.end;
+            Ok(StatementEdit {
+                range: cut_start..cut_end,
+                replacement: String::new(),
+                cursor: cut_start,
+                changed: true,
+            })
+        }
         _ => Err(StatementOpError::ComplexLockClause),
     }
+}
+
+/// Toggles `NOWAIT` on a simple trailing `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, or
+/// `FOR KEY SHARE` clause in the active `SELECT`, `TABLE`, or read-only `WITH` statement.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotNowaitToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_nowait_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_row_lock_suffix_at(sql, cursor, RowLockSuffix::Nowait)
+}
+
+/// Toggles `SKIP LOCKED` on a simple trailing `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, or
+/// `FOR KEY SHARE` clause in the active `SELECT`, `TABLE`, or read-only `WITH` statement.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotSkipLockedToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_skip_locked_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_row_lock_suffix_at(sql, cursor, RowLockSuffix::SkipLocked)
 }
 
 #[cfg(test)]

@@ -28419,6 +28419,76 @@ fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly() {
 }
 
 #[test]
+fn statement_explain_summary_settings_verbose_and_skip_locked_ops_work_cleanly() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+
+    for (action, expected_prefix) in [
+        (
+            Action::WrapStatementInExplainSummary,
+            "EXPLAIN (SUMMARY ON)\nSELECT 1;",
+        ),
+        (
+            Action::WrapStatementInExplainSettings,
+            "EXPLAIN (SETTINGS ON)\nSELECT 1;",
+        ),
+        (
+            Action::WrapStatementInExplainVerbose,
+            "EXPLAIN (VERBOSE)\nSELECT 1;",
+        ),
+    ] {
+        model.editor.set_text("SELECT 1;");
+        model.editor.set_cursor(0);
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.editor.text(), expected_prefix, "{action:?}");
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert_eq!(model.editor.text(), "SELECT 1;", "{action:?}");
+    }
+
+    model.editor.set_text("SELECT 1 FOR UPDATE;");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementSkipLocked)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "SELECT 1 FOR UPDATE SKIP LOCKED;");
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementSkipLocked)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "SELECT 1 FOR UPDATE;");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1 FOR UPDATE SKIP LOCKED;");
+
+    for (bad_sql, action) in [
+        ("EXPLAIN SELECT 1;", Action::WrapStatementInExplainSummary),
+        (
+            "CREATE TABLE t (id int);",
+            Action::WrapStatementInExplainVerbose,
+        ),
+        ("SELECT 1;", Action::ToggleStatementSkipLocked),
+        (
+            "SELECT 1 FOR UPDATE NOWAIT;",
+            Action::ToggleStatementSkipLocked,
+        ),
+    ] {
+        model.editor.set_text(bad_sql);
+        model.editor.set_cursor(0);
+        model.buffer_notice = None;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), bad_sql, "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}
+
+#[test]
 fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_round_trip_and_clear_on_disconnect()
  {
     use crate::connection::SessionPlannerGuc;

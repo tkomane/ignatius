@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN Summary, Settings, Verbose & SKIP LOCKED (`158`, M112) - 16 December 2026
+
+Milestone M112 (`158`) adds four single-statement offline PostgreSQL 14-18 SQL transforms without automatic execution: `EXPLAIN (SUMMARY ON)` wrapping (`wrap-statement-in-explain-summary`), `EXPLAIN (SETTINGS ON)` wrapping (`wrap-statement-in-explain-settings`), `EXPLAIN (VERBOSE)` wrapping (`wrap-statement-in-explain-verbose`), and `SKIP LOCKED` row-lock modifier toggling (`toggle-statement-skip-locked`).
+
+- **Implementation**: Added `StatementOpError::{NotWrappableInExplainSummary, NotWrappableInExplainSettings, NotWrappableInExplainVerbose, NotSkipLockedToggleable}`, `WrapKind::{ExplainSummary, ExplainSettings, ExplainVerbose}`, `wrap_statement_in_explain_summary_at`, `wrap_statement_in_explain_settings_at`, `wrap_statement_in_explain_verbose_at`, and `toggle_statement_skip_locked_at` (sharing `toggle_row_lock_suffix_at` with `toggle_statement_nowait_at`) in `src/query/statement_ops.rs`; wired `Action::{WrapStatementInExplainSummary, WrapStatementInExplainSettings, WrapStatementInExplainVerbose, ToggleStatementSkipLocked}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with depth-0 lexer validation, refusal of `NOWAIT`, `OF table`, or comment-split `SKIP LOCKED`, `MAX_STATEMENT_OP_BYTES` bounds, and atomic single-undo editor edits.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`24 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_summary_settings_verbose_and_skip_locked_ops_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_summary_settings_verbose_and_skip_locked_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `EXPLAIN (SUMMARY ON)` (`Planning Time:`), `EXPLAIN (SETTINGS ON)`, `EXPLAIN (VERBOSE)` (`Output:`), and `FOR SHARE` / `FOR SHARE SKIP LOCKED` round-trip execution on `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,284` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Results Cell LIKE and NOT LIKE, Row ASCII Box & Table psql Export (`157`, M111) - 16 December 2026
 
 Milestone M111 (`157`) adds case-sensitive `LIKE` (`insert-cell-like-clause`) and `NOT LIKE` (`insert-cell-not-like-clause`) cell predicate drafts, opt-in OSC 52 single-row vertical 2-column ASCII box export (`copy-row-ascii`), and bounded classic PostgreSQL `psql` aligned table export (`copy-table-psql`).

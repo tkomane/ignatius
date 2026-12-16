@@ -638,6 +638,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::WrapStatementInExplainNoTiming,
         Action::WrapStatementInExplainXml,
         Action::ToggleStatementNowait,
+        Action::WrapStatementInExplainSummary,
+        Action::WrapStatementInExplainSettings,
+        Action::WrapStatementInExplainVerbose,
+        Action::ToggleStatementSkipLocked,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1352,6 +1356,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::WrapStatementInExplainNoTiming
         | Action::WrapStatementInExplainXml
         | Action::ToggleStatementNowait
+        | Action::WrapStatementInExplainSummary
+        | Action::WrapStatementInExplainSettings
+        | Action::WrapStatementInExplainVerbose
+        | Action::ToggleStatementSkipLocked
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2674,6 +2682,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::WrapStatementInExplainNoTiming
         | Action::WrapStatementInExplainXml
         | Action::ToggleStatementNowait
+        | Action::WrapStatementInExplainSummary
+        | Action::WrapStatementInExplainSettings
+        | Action::WrapStatementInExplainVerbose
+        | Action::ToggleStatementSkipLocked
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2993,6 +3005,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::WrapStatementInExplainNoTiming
         | Action::WrapStatementInExplainXml
         | Action::ToggleStatementNowait
+        | Action::WrapStatementInExplainSummary
+        | Action::WrapStatementInExplainSettings
+        | Action::WrapStatementInExplainVerbose
+        | Action::ToggleStatementSkipLocked
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments

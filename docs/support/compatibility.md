@@ -592,6 +592,13 @@ literal search/replace with zero disk I/O and zero database calls:
   `EXPLAIN (FORMAT XML)`), `toggle-statement-nowait` (toggling `NOWAIT` on a
   trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY
   SHARE` row lock while refusing `SKIP LOCKED` or table-targeted lock clauses),
+  `wrap-statement-in-explain-summary` (wrapping eligible statements in
+  `EXPLAIN (SUMMARY ON)`), `wrap-statement-in-explain-settings` (wrapping
+  eligible statements in `EXPLAIN (SETTINGS ON)`),
+  `wrap-statement-in-explain-verbose` (wrapping eligible statements in
+  `EXPLAIN (VERBOSE)`), `toggle-statement-skip-locked` (toggling `SKIP LOCKED`
+  on a trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR
+  KEY SHARE` row lock while refusing `NOWAIT` or table-targeted lock clauses),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),

@@ -12333,3 +12333,128 @@ fn results_cell_like_not_like_row_ascii_and_table_psql_work_against_live_postgre
     assert!(psql_table.contains("NULL"), "{psql_table}");
     assert!(psql_table.ends_with("\n(3 rows)"), "{psql_table}");
 }
+
+#[test]
+fn statement_explain_summary_settings_verbose_and_skip_locked_ops_execute_against_live_postgresql()
+{
+    use ignatius::query::statement_ops::{
+        toggle_statement_skip_locked_at, wrap_statement_in_explain_settings_at,
+        wrap_statement_in_explain_summary_at, wrap_statement_in_explain_verbose_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let base_sql = "SELECT order_id FROM public.orders ORDER BY order_id";
+
+    // 1. EXPLAIN (SUMMARY ON) executes cleanly and includes Planning Time:.
+    let summary_edit = wrap_statement_in_explain_summary_at(base_sql, 0).expect("explain summary");
+    let summary_res = fx.block_on(
+        fx.session
+            .execute(&summary_edit.replacement, 100, JobId(10135)),
+    );
+    assert_eq!(
+        summary_res.status,
+        ExecutionStatus::Succeeded,
+        "{summary_res:?}"
+    );
+    let summary_text = summary_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(summary_text.contains("Planning Time:"), "{summary_text}");
+
+    // 2. EXPLAIN (SETTINGS ON) executes cleanly across PG 14..18.
+    let settings_edit =
+        wrap_statement_in_explain_settings_at(base_sql, 0).expect("explain settings");
+    let settings_res = fx.block_on(fx.session.execute(
+        &settings_edit.replacement,
+        100,
+        JobId(10136),
+    ));
+    assert_eq!(
+        settings_res.status,
+        ExecutionStatus::Succeeded,
+        "{settings_res:?}"
+    );
+    assert!(
+        !settings_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    // 3. EXPLAIN (VERBOSE) executes cleanly and includes Output: column projection.
+    let verbose_edit = wrap_statement_in_explain_verbose_at(base_sql, 0).expect("explain verbose");
+    let verbose_res = fx.block_on(
+        fx.session
+            .execute(&verbose_edit.replacement, 100, JobId(10137)),
+    );
+    assert_eq!(
+        verbose_res.status,
+        ExecutionStatus::Succeeded,
+        "{verbose_res:?}"
+    );
+    let verbose_text = verbose_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(verbose_text.contains("Output:"), "{verbose_text}");
+
+    // 4. toggle_statement_skip_locked_at toggles FOR SHARE <-> FOR SHARE SKIP LOCKED cleanly on PG.
+    let lock_base = "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE";
+    let add_skip = toggle_statement_skip_locked_at(lock_base, 0).expect("add SKIP LOCKED");
+    let mut locked_sql = lock_base.to_owned();
+    locked_sql.replace_range(add_skip.range, &add_skip.replacement);
+    assert_eq!(
+        locked_sql,
+        "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE SKIP LOCKED"
+    );
+    let skip_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10138)));
+    assert_eq!(skip_res.status, ExecutionStatus::Succeeded, "{skip_res:?}");
+    assert_eq!(
+        skip_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let remove_skip = toggle_statement_skip_locked_at(&locked_sql, 0).expect("remove SKIP LOCKED");
+    locked_sql.replace_range(remove_skip.range, &remove_skip.replacement);
+    assert_eq!(locked_sql, lock_base);
+    let restored_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10139)));
+    assert_eq!(
+        restored_res.status,
+        ExecutionStatus::Succeeded,
+        "{restored_res:?}"
+    );
+    assert_eq!(
+        restored_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+}

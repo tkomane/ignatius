@@ -441,6 +441,14 @@ pub enum Action {
     WrapStatementInExplainXml,
     /// Toggle `NOWAIT` on a trailing row-locking `FOR` clause in the active SQL query.
     ToggleStatementNowait,
+    /// Wrap the active SQL statement in `EXPLAIN (SUMMARY ON)`.
+    WrapStatementInExplainSummary,
+    /// Wrap the active SQL statement in `EXPLAIN (SETTINGS ON)`.
+    WrapStatementInExplainSettings,
+    /// Wrap the active SQL statement in `EXPLAIN (VERBOSE)`.
+    WrapStatementInExplainVerbose,
+    /// Toggle `SKIP LOCKED` on a trailing row-locking `FOR` clause in the active SQL query.
+    ToggleStatementSkipLocked,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -1163,6 +1171,10 @@ impl Action {
             Self::WrapStatementInExplainNoTiming,
             Self::WrapStatementInExplainXml,
             Self::ToggleStatementNowait,
+            Self::WrapStatementInExplainSummary,
+            Self::WrapStatementInExplainSettings,
+            Self::WrapStatementInExplainVerbose,
+            Self::ToggleStatementSkipLocked,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,
