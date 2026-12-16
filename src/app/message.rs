@@ -633,6 +633,14 @@ pub enum Action {
     SetParallelTupleCost,
     /// Open a prompt to update or reset PostgreSQL session `jit_above_cost` (`-1` or `0.0..=10000000.0`) live.
     SetJitAboveCost,
+    /// Open a prompt to update or reset PostgreSQL session `cpu_index_tuple_cost` (`0.0..=100.0`) live.
+    SetCpuIndexTupleCost,
+    /// Open a prompt to update or reset PostgreSQL session `cpu_operator_cost` (`0.0..=100.0`) live.
+    SetCpuOperatorCost,
+    /// Open a prompt to update or reset PostgreSQL session `jit_inline_above_cost` (`-1` or `0.0..=10000000.0`) live.
+    SetJitInlineAboveCost,
+    /// Open a prompt to update or reset PostgreSQL session `jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`) live.
+    SetJitOptimizeAboveCost,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1147,6 +1155,10 @@ impl Action {
             Self::SetParallelSetupCost,
             Self::SetParallelTupleCost,
             Self::SetJitAboveCost,
+            Self::SetCpuIndexTupleCost,
+            Self::SetCpuOperatorCost,
+            Self::SetJitInlineAboveCost,
+            Self::SetJitOptimizeAboveCost,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

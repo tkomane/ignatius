@@ -2405,3 +2405,147 @@ fn session_cpu_tuple_parallel_costs_and_jit_above_cost_validate_bounds_and_reset
         );
     }
 }
+
+#[test]
+fn session_cpu_index_operator_and_jit_inline_optimize_costs_validate_bounds_and_reset() {
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.guc_name(),
+        "cpu_index_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.guc_name(),
+        "cpu_operator_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.guc_name(),
+        "jit_inline_above_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.guc_name(),
+        "jit_optimize_above_cost"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.label(),
+        "cpu_index_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.label(),
+        "cpu_operator_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.label(),
+        "jit_inline_above_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.label(),
+        "jit_optimize_above_cost"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.prompt_label(),
+        "CPU index tuple cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.prompt_label(),
+        "CPU operator cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.prompt_label(),
+        "JIT inline above cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.prompt_label(),
+        "JIT optimize above cost: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.prompt_title(),
+        "Set cpu_index_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.prompt_title(),
+        "Set cpu_operator_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.prompt_title(),
+        "Set jit_inline_above_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.prompt_title(),
+        "Set jit_optimize_above_cost"
+    );
+
+    for kind in [
+        SessionPlannerGuc::CpuIndexTupleCost,
+        SessionPlannerGuc::CpuOperatorCost,
+        SessionPlannerGuc::JitInlineAboveCost,
+        SessionPlannerGuc::JitOptimizeAboveCost,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input(" default "), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert_eq!(kind.parse_input("-0"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0.0000"), Ok(Some("0".to_owned())));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.parse_input("0.0050"),
+        Ok(Some("0.005".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::CpuIndexTupleCost
+                .parse_input(bad)
+                .is_err(),
+            "cpu_index_tuple_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.parse_input("0.0025"),
+        Ok(Some("0.0025".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::CpuOperatorCost.parse_input(bad).is_err(),
+            "cpu_operator_cost should reject {bad:?}"
+        );
+    }
+
+    for kind in [
+        SessionPlannerGuc::JitInlineAboveCost,
+        SessionPlannerGuc::JitOptimizeAboveCost,
+    ] {
+        assert_eq!(kind.parse_input("-1"), Ok(Some("-1".to_owned())));
+        assert_eq!(kind.parse_input(" -1.0 "), Ok(Some("-1".to_owned())));
+        assert_eq!(kind.parse_input("500000"), Ok(Some("500000".to_owned())));
+        assert_eq!(
+            kind.parse_input("10000000"),
+            Ok(Some("10000000".to_owned()))
+        );
+        for bad in [
+            "-0.5",
+            "-2",
+            "10000000.1",
+            "NaN",
+            "inf",
+            "abc",
+            "1\n",
+            "1\0",
+        ] {
+            assert!(
+                kind.parse_input(bad).is_err(),
+                "{kind:?} should reject {bad:?}"
+            );
+        }
+    }
+}

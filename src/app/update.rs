@@ -116,6 +116,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_parallel_setup_cost = None;
     model.session_parallel_tuple_cost = None;
     model.session_jit_above_cost = None;
+    model.session_cpu_index_tuple_cost = None;
+    model.session_cpu_operator_cost = None;
+    model.session_jit_inline_above_cost = None;
+    model.session_jit_optimize_above_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2033,6 +2037,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::JitAboveCost => {
                             model.session_jit_above_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CpuIndexTupleCost => {
+                            model.session_cpu_index_tuple_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CpuOperatorCost => {
+                            model.session_cpu_operator_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitInlineAboveCost => {
+                            model.session_jit_inline_above_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => {
+                            model.session_jit_optimize_above_cost = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4307,6 +4323,21 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetJitAboveCost => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::JitAboveCost)
         }
+        Action::SetCpuIndexTupleCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::CpuIndexTupleCost,
+        ),
+        Action::SetCpuOperatorCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::CpuOperatorCost)
+        }
+        Action::SetJitInlineAboveCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JitInlineAboveCost,
+        ),
+        Action::SetJitOptimizeAboveCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JitOptimizeAboveCost,
+        ),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -15436,6 +15467,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_parallel_setup_cost = None;
     model.session_parallel_tuple_cost = None;
     model.session_jit_above_cost = None;
+    model.session_cpu_index_tuple_cost = None;
+    model.session_cpu_operator_cost = None;
+    model.session_jit_inline_above_cost = None;
+    model.session_jit_optimize_above_cost = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -16295,6 +16330,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetJitAboveCost,
             "Set or reset PostgreSQL session jit_above_cost (-1 or 0..=10000000)",
+        ),
+        (
+            Action::SetCpuIndexTupleCost,
+            "Set or reset PostgreSQL session cpu_index_tuple_cost (0..=100)",
+        ),
+        (
+            Action::SetCpuOperatorCost,
+            "Set or reset PostgreSQL session cpu_operator_cost (0..=100)",
+        ),
+        (
+            Action::SetJitInlineAboveCost,
+            "Set or reset PostgreSQL session jit_inline_above_cost (-1 or 0..=10000000)",
+        ),
+        (
+            Action::SetJitOptimizeAboveCost,
+            "Set or reset PostgreSQL session jit_optimize_above_cost (-1 or 0..=10000000)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -17947,6 +17998,18 @@ fn begin_set_planner_guc(
         }
         crate::connection::SessionPlannerGuc::JitAboveCost => {
             model.session_jit_above_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CpuIndexTupleCost => {
+            model.session_cpu_index_tuple_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CpuOperatorCost => {
+            model.session_cpu_operator_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitInlineAboveCost => {
+            model.session_jit_inline_above_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => {
+            model.session_jit_optimize_above_cost.as_deref()
         }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(

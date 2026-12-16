@@ -994,6 +994,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetParallelSetupCost,
         Action::SetParallelTupleCost,
         Action::SetJitAboveCost,
+        Action::SetCpuIndexTupleCost,
+        Action::SetCpuOperatorCost,
+        Action::SetJitInlineAboveCost,
+        Action::SetJitOptimizeAboveCost,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

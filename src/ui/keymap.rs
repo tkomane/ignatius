@@ -454,6 +454,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-parallel-setup-cost", Action::SetParallelSetupCost),
     ("set-parallel-tuple-cost", Action::SetParallelTupleCost),
     ("set-jit-above-cost", Action::SetJitAboveCost),
+    ("set-cpu-index-tuple-cost", Action::SetCpuIndexTupleCost),
+    ("set-cpu-operator-cost", Action::SetCpuOperatorCost),
+    ("set-jit-inline-above-cost", Action::SetJitInlineAboveCost),
+    (
+        "set-jit-optimize-above-cost",
+        Action::SetJitOptimizeAboveCost,
+    ),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -2104,6 +2111,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetJitAboveCost) {
         return "Set or reset PostgreSQL session jit_above_cost (-1 or 0..=10000000)";
     }
+    if matches!(action, Action::SetCpuIndexTupleCost) {
+        return "Set or reset PostgreSQL session cpu_index_tuple_cost (0..=100)";
+    }
+    if matches!(action, Action::SetCpuOperatorCost) {
+        return "Set or reset PostgreSQL session cpu_operator_cost (0..=100)";
+    }
+    if matches!(action, Action::SetJitInlineAboveCost) {
+        return "Set or reset PostgreSQL session jit_inline_above_cost (-1 or 0..=10000000)";
+    }
+    if matches!(action, Action::SetJitOptimizeAboveCost) {
+        return "Set or reset PostgreSQL session jit_optimize_above_cost (-1 or 0..=10000000)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -2801,6 +2820,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetParallelSetupCost => "Par setup cost",
         Action::SetParallelTupleCost => "Par tuple cost",
         Action::SetJitAboveCost => "JIT above cost",
+        Action::SetCpuIndexTupleCost => "CPU idx cost",
+        Action::SetCpuOperatorCost => "CPU op cost",
+        Action::SetJitInlineAboveCost => "JIT inline",
+        Action::SetJitOptimizeAboveCost => "JIT optimize",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

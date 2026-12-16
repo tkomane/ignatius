@@ -26162,6 +26162,109 @@ fn session_cpu_tuple_parallel_costs_and_jit_above_cost_controls_round_trip_and_c
 }
 
 #[test]
+fn live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 25;
+
+    for (action, kind, val) in [
+        (
+            Action::SetCpuIndexTupleCost,
+            SessionPlannerGuc::CpuIndexTupleCost,
+            "0.02",
+        ),
+        (
+            Action::SetCpuOperatorCost,
+            SessionPlannerGuc::CpuOperatorCost,
+            "0.01",
+        ),
+        (
+            Action::SetJitInlineAboveCost,
+            SessionPlannerGuc::JitInlineAboveCost,
+            "-1",
+        ),
+        (
+            Action::SetJitOptimizeAboveCost,
+            SessionPlannerGuc::JitOptimizeAboveCost,
+            "750000",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 25,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 25,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_cpu_index_tuple_cost.as_deref(), Some("0.02"));
+    assert_eq!(model.session_cpu_operator_cost.as_deref(), Some("0.01"));
+    assert_eq!(model.session_jit_inline_above_cost.as_deref(), Some("-1"));
+    assert_eq!(
+        model.session_jit_optimize_above_cost.as_deref(),
+        Some("750000")
+    );
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 24,
+            kind: SessionPlannerGuc::JitOptimizeAboveCost,
+            result: Box::new(Ok("999".to_owned())),
+        },
+    );
+    assert_eq!(
+        model.session_jit_optimize_above_cost.as_deref(),
+        Some("750000")
+    );
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetJitInlineAboveCost)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "-1");
+    model.name_prompt.as_mut().unwrap().typed = "-0.5".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("jit_inline_above_cost"))
+    );
+    assert_eq!(model.session_jit_inline_above_cost.as_deref(), Some("-1"));
+
+    // Empty submit resets jit_optimize_above_cost; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetJitOptimizeAboveCost)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 25,
+            kind: SessionPlannerGuc::JitOptimizeAboveCost,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_cpu_index_tuple_cost, None);
+    assert_eq!(model.session_cpu_operator_cost, None);
+    assert_eq!(model.session_jit_inline_above_cost, None);
+    assert_eq!(model.session_jit_optimize_above_cost, None);
+}
+
+#[test]
 fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end() {
     let mut model = connected();
     for action in [
