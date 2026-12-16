@@ -680,6 +680,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetCpuOperatorCost,
         Action::SetJitInlineAboveCost,
         Action::SetJitOptimizeAboveCost,
+        Action::SetMinParallelTableScanSize,
+        Action::SetMinParallelIndexScanSize,
+        Action::SetCursorTupleFraction,
+        Action::SetGeqoEffort,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1645,7 +1649,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetCpuIndexTupleCost
         | Action::SetCpuOperatorCost
         | Action::SetJitInlineAboveCost
-        | Action::SetJitOptimizeAboveCost => {
+        | Action::SetJitOptimizeAboveCost
+        | Action::SetMinParallelTableScanSize
+        | Action::SetMinParallelIndexScanSize
+        | Action::SetCursorTupleFraction
+        | Action::SetGeqoEffort => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -2620,7 +2628,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetCpuIndexTupleCost
         | Action::SetCpuOperatorCost
         | Action::SetJitInlineAboveCost
-        | Action::SetJitOptimizeAboveCost => {
+        | Action::SetJitOptimizeAboveCost
+        | Action::SetMinParallelTableScanSize
+        | Action::SetMinParallelIndexScanSize
+        | Action::SetCursorTupleFraction
+        | Action::SetGeqoEffort => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -3135,6 +3147,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetCpuOperatorCost
         | Action::SetJitInlineAboveCost
         | Action::SetJitOptimizeAboveCost
+        | Action::SetMinParallelTableScanSize
+        | Action::SetMinParallelIndexScanSize
+        | Action::SetCursorTupleFraction
+        | Action::SetGeqoEffort
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

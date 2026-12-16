@@ -3531,6 +3531,22 @@ impl NamePrompt {
                 "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
+            crate::connection::SessionPlannerGuc::MinParallelTableScanSize => format!(
+                "Enter 0 or 8kB..=64GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::MinParallelIndexScanSize => format!(
+                "Enter 0 or 8kB..=64GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::CursorTupleFraction => format!(
+                "Enter 0.0..=1.0 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::GeqoEffort => format!(
+                "Enter 1..=10 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
         };
         Self {
             typed: current.unwrap_or("").to_owned(),
@@ -4937,6 +4953,14 @@ pub struct Model {
     pub session_jit_inline_above_cost: Option<String>,
     /// Server-confirmed session `jit_optimize_above_cost` when updated via session controls.
     pub session_jit_optimize_above_cost: Option<String>,
+    /// Server-confirmed session `min_parallel_table_scan_size` when updated via session controls.
+    pub session_min_parallel_table_scan_size: Option<String>,
+    /// Server-confirmed session `min_parallel_index_scan_size` when updated via session controls.
+    pub session_min_parallel_index_scan_size: Option<String>,
+    /// Server-confirmed session `cursor_tuple_fraction` when updated via session controls.
+    pub session_cursor_tuple_fraction: Option<String>,
+    /// Server-confirmed session `geqo_effort` when updated via session controls.
+    pub session_geqo_effort: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

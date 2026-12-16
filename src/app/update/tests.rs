@@ -27725,3 +27725,108 @@ fn statement_explain_costs_off_explain_wal_first_row_and_union_all_work_cleanly(
         assert!(model.buffer_notice.is_some());
     }
 }
+
+#[test]
+fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 25;
+
+    for (action, kind, val) in [
+        (
+            Action::SetMinParallelTableScanSize,
+            SessionPlannerGuc::MinParallelTableScanSize,
+            "1MB",
+        ),
+        (
+            Action::SetMinParallelIndexScanSize,
+            SessionPlannerGuc::MinParallelIndexScanSize,
+            "64kB",
+        ),
+        (
+            Action::SetCursorTupleFraction,
+            SessionPlannerGuc::CursorTupleFraction,
+            "0.5",
+        ),
+        (Action::SetGeqoEffort, SessionPlannerGuc::GeqoEffort, "8"),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 25,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 25,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(
+        model.session_min_parallel_table_scan_size.as_deref(),
+        Some("1MB")
+    );
+    assert_eq!(
+        model.session_min_parallel_index_scan_size.as_deref(),
+        Some("64kB")
+    );
+    assert_eq!(model.session_cursor_tuple_fraction.as_deref(), Some("0.5"));
+    assert_eq!(model.session_geqo_effort.as_deref(), Some("8"));
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 24,
+            kind: SessionPlannerGuc::GeqoEffort,
+            result: Box::new(Ok("2".to_owned())),
+        },
+    );
+    assert_eq!(model.session_geqo_effort.as_deref(), Some("8"));
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetCursorTupleFraction)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "0.5");
+    model.name_prompt.as_mut().unwrap().typed = "1.5".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("cursor_tuple_fraction"))
+    );
+    assert_eq!(model.session_cursor_tuple_fraction.as_deref(), Some("0.5"));
+
+    // Empty submit resets min_parallel_table_scan_size; ConnectionLost clears cached overrides.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::SetMinParallelTableScanSize)
+        )
+        .is_empty()
+    );
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 25,
+            kind: SessionPlannerGuc::MinParallelTableScanSize,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_min_parallel_table_scan_size, None);
+    assert_eq!(model.session_min_parallel_index_scan_size, None);
+    assert_eq!(model.session_cursor_tuple_fraction, None);
+    assert_eq!(model.session_geqo_effort, None);
+}

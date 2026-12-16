@@ -120,6 +120,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_cpu_operator_cost = None;
     model.session_jit_inline_above_cost = None;
     model.session_jit_optimize_above_cost = None;
+    model.session_min_parallel_table_scan_size = None;
+    model.session_min_parallel_index_scan_size = None;
+    model.session_cursor_tuple_fraction = None;
+    model.session_geqo_effort = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2049,6 +2053,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => {
                             model.session_jit_optimize_above_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::MinParallelTableScanSize => {
+                            model.session_min_parallel_table_scan_size = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::MinParallelIndexScanSize => {
+                            model.session_min_parallel_index_scan_size = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CursorTupleFraction => {
+                            model.session_cursor_tuple_fraction = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoEffort => {
+                            model.session_geqo_effort = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4410,6 +4426,21 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model,
             crate::connection::SessionPlannerGuc::JitOptimizeAboveCost,
         ),
+        Action::SetMinParallelTableScanSize => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::MinParallelTableScanSize,
+        ),
+        Action::SetMinParallelIndexScanSize => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::MinParallelIndexScanSize,
+        ),
+        Action::SetCursorTupleFraction => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::CursorTupleFraction,
+        ),
+        Action::SetGeqoEffort => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoEffort)
+        }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -15669,6 +15700,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_cpu_operator_cost = None;
     model.session_jit_inline_above_cost = None;
     model.session_jit_optimize_above_cost = None;
+    model.session_min_parallel_table_scan_size = None;
+    model.session_min_parallel_index_scan_size = None;
+    model.session_cursor_tuple_fraction = None;
+    model.session_geqo_effort = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -16576,6 +16611,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetJitOptimizeAboveCost,
             "Set or reset PostgreSQL session jit_optimize_above_cost (-1 or 0..=10000000)",
+        ),
+        (
+            Action::SetMinParallelTableScanSize,
+            "Set or reset PostgreSQL session min_parallel_table_scan_size (0 or 8kB..=64GB)",
+        ),
+        (
+            Action::SetMinParallelIndexScanSize,
+            "Set or reset PostgreSQL session min_parallel_index_scan_size (0 or 8kB..=64GB)",
+        ),
+        (
+            Action::SetCursorTupleFraction,
+            "Set or reset PostgreSQL session cursor_tuple_fraction (0..=1)",
+        ),
+        (
+            Action::SetGeqoEffort,
+            "Set or reset PostgreSQL session geqo_effort (1..=10)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -18273,6 +18324,16 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => {
             model.session_jit_optimize_above_cost.as_deref()
         }
+        crate::connection::SessionPlannerGuc::MinParallelTableScanSize => {
+            model.session_min_parallel_table_scan_size.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::MinParallelIndexScanSize => {
+            model.session_min_parallel_index_scan_size.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CursorTupleFraction => {
+            model.session_cursor_tuple_fraction.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoEffort => model.session_geqo_effort.as_deref(),
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
         kind, current,

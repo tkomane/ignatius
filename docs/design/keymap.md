@@ -930,6 +930,8 @@ and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-parallel-setup-cost`, `set-parallel-tuple-cost`,
 `set-jit-above-cost`, `set-jit-inline-above-cost`,
 `set-jit-optimize-above-cost`,
+`set-min-parallel-table-scan-size`, `set-min-parallel-index-scan-size`,
+`set-cursor-tuple-fraction`, `set-geqo-effort`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 (`on`/`off`), `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
@@ -965,6 +967,7 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `Parallel leader`, `Hash mem mult`, `CPU tuple cost`, `CPU idx cost`,
 `CPU op cost`, `Par setup cost`, `Par tuple cost`, `JIT above cost`,
 `JIT inline cost`, `JIT opt cost`,
+`Min par table`, `Min par index`, `Cursor fraction`, `GEQO effort`,
 `Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
 `Seq page cost`, and `Random page cost` rows in **Connection details**.
 

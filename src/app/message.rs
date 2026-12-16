@@ -665,6 +665,14 @@ pub enum Action {
     SetJitInlineAboveCost,
     /// Open a prompt to update or reset PostgreSQL session `jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`) live.
     SetJitOptimizeAboveCost,
+    /// Open a prompt to update or reset PostgreSQL session `min_parallel_table_scan_size` (`0` or `8kB..=64GB`) live.
+    SetMinParallelTableScanSize,
+    /// Open a prompt to update or reset PostgreSQL session `min_parallel_index_scan_size` (`0` or `8kB..=64GB`) live.
+    SetMinParallelIndexScanSize,
+    /// Open a prompt to update or reset PostgreSQL session `cursor_tuple_fraction` (`0.0..=1.0`) live.
+    SetCursorTupleFraction,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_effort` (`1..=10`) live.
+    SetGeqoEffort,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1203,6 +1211,10 @@ impl Action {
             Self::SetCpuOperatorCost,
             Self::SetJitInlineAboveCost,
             Self::SetJitOptimizeAboveCost,
+            Self::SetMinParallelTableScanSize,
+            Self::SetMinParallelIndexScanSize,
+            Self::SetCursorTupleFraction,
+            Self::SetGeqoEffort,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

@@ -254,6 +254,8 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-parallel-setup-cost`, `set-parallel-tuple-cost`,
 `set-jit-above-cost`, `set-jit-inline-above-cost`,
 `set-jit-optimize-above-cost`,
+`set-min-parallel-table-scan-size`, `set-min-parallel-index-scan-size`,
+`set-cursor-tuple-fraction`, `set-geqo-effort`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` validate boolean aliases
 (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
@@ -262,10 +264,14 @@ and `set-random-page-cost` validate boolean aliases
 `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
 `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and
 `MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, `2..=1000` via
-`MIN_GEQO_THRESHOLD..=MAX_GEQO_THRESHOLD`, and `1..=10000` via
+`MIN_GEQO_THRESHOLD..=MAX_GEQO_THRESHOLD`, `1..=10` via
+`MIN_GEQO_EFFORT..=MAX_GEQO_EFFORT`, and `1..=10000` via
 `MIN_DEFAULT_STATISTICS_TARGET..=MAX_DEFAULT_STATISTICS_TARGET`), PostgreSQL memory sizes
 (`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
-`effective_cache_size`, normalized across `kB`/`MB`/`GB`), or finite
+`effective_cache_size`, and `0` or `8kB..=64GB` for
+`min_parallel_table_scan_size` / `min_parallel_index_scan_size`, normalized across `kB`/`MB`/`GB`), or finite
+`cursor_tuple_fraction` (`0.0..=1.0` via
+`MIN_CURSOR_TUPLE_FRACTION..=MAX_CURSOR_TUPLE_FRACTION`),
 `seq_page_cost` / `random_page_cost` (`0.1..=100.0`), `hash_mem_multiplier`
 (`1.0..=1000.0` via `MIN_HASH_MEM_MULTIPLIER..=MAX_HASH_MEM_MULTIPLIER`),
 `cpu_tuple_cost` (`0.0..=100.0` via `MIN_CPU_TUPLE_COST..=MAX_CPU_TUPLE_COST`),
@@ -290,6 +296,7 @@ and `set-random-page-cost` validate boolean aliases
 `Plan cache mode`, `Constraint excl`, `Parallel leader`, `Hash mem mult`,
 `CPU tuple cost`, `CPU idx cost`, `CPU op cost`, `Par setup cost`,
 `Par tuple cost`, `JIT above cost`, `JIT inline cost`, `JIT opt cost`,
+`Min par table`, `Min par index`, `Cursor fraction`, `GEQO effort`,
 `Parallel workers`, `Join collapse`, `From collapse`,
 `GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
 `Seq page cost` rows in **Connection details** (highlighted with

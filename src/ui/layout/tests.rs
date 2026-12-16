@@ -5655,8 +5655,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_cpu_operator_cost = Some("0.01".to_owned());
     model.session_jit_inline_above_cost = Some("250000".to_owned());
     model.session_jit_optimize_above_cost = Some("750000".to_owned());
+    model.session_min_parallel_table_scan_size = Some("1MB".to_owned());
+    model.session_min_parallel_index_scan_size = Some("64kB".to_owned());
+    model.session_cursor_tuple_fraction = Some("0.5".to_owned());
+    model.session_geqo_effort = Some("8".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 80);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 84);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5728,6 +5732,14 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "250000",
         "JIT opt cost",
         "750000",
+        "Min par table",
+        "1MB",
+        "Min par index",
+        "64kB",
+        "Cursor fraction",
+        "0.5",
+        "GEQO effort",
+        "8",
         "off",
         "on",
         "0",

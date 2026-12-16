@@ -930,6 +930,30 @@ pub const MIN_JIT_OPTIMIZE_ABOVE_COST: f64 = -1.0;
 /// Maximum allowed PostgreSQL `jit_optimize_above_cost` for interactive tuning.
 pub const MAX_JIT_OPTIMIZE_ABOVE_COST: f64 = 10_000_000.0;
 
+/// Minimum non-zero PostgreSQL `min_parallel_table_scan_size` in kibibytes (`8kB`).
+pub const MIN_PARALLEL_TABLE_SCAN_SIZE_KB: u64 = 8;
+
+/// Maximum allowed PostgreSQL `min_parallel_table_scan_size` in kibibytes (`64GB`).
+pub const MAX_PARALLEL_TABLE_SCAN_SIZE_KB: u64 = 64 * 1024 * 1024;
+
+/// Minimum non-zero PostgreSQL `min_parallel_index_scan_size` in kibibytes (`8kB`).
+pub const MIN_PARALLEL_INDEX_SCAN_SIZE_KB: u64 = 8;
+
+/// Maximum allowed PostgreSQL `min_parallel_index_scan_size` in kibibytes (`64GB`).
+pub const MAX_PARALLEL_INDEX_SCAN_SIZE_KB: u64 = 64 * 1024 * 1024;
+
+/// Minimum allowed PostgreSQL `cursor_tuple_fraction` for interactive tuning.
+pub const MIN_CURSOR_TUPLE_FRACTION: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cursor_tuple_fraction` for interactive tuning.
+pub const MAX_CURSOR_TUPLE_FRACTION: f64 = 1.0;
+
+/// Minimum allowed PostgreSQL `geqo_effort` for interactive tuning.
+pub const MIN_GEQO_EFFORT: u32 = 1;
+
+/// Maximum allowed PostgreSQL `geqo_effort` for interactive tuning.
+pub const MAX_GEQO_EFFORT: u32 = 10;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -1019,6 +1043,14 @@ pub enum SessionPlannerGuc {
     JitInlineAboveCost,
     /// Session `jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`).
     JitOptimizeAboveCost,
+    /// Session `min_parallel_table_scan_size` (`0` or `8kB..=64GB`).
+    MinParallelTableScanSize,
+    /// Session `min_parallel_index_scan_size` (`0` or `8kB..=64GB`).
+    MinParallelIndexScanSize,
+    /// Session `cursor_tuple_fraction` (`0.0..=1.0`).
+    CursorTupleFraction,
+    /// Session `geqo_effort` (`1..=10`).
+    GeqoEffort,
 }
 
 impl SessionPlannerGuc {
@@ -1069,6 +1101,10 @@ impl SessionPlannerGuc {
             Self::CpuOperatorCost => "cpu_operator_cost",
             Self::JitInlineAboveCost => "jit_inline_above_cost",
             Self::JitOptimizeAboveCost => "jit_optimize_above_cost",
+            Self::MinParallelTableScanSize => "min_parallel_table_scan_size",
+            Self::MinParallelIndexScanSize => "min_parallel_index_scan_size",
+            Self::CursorTupleFraction => "cursor_tuple_fraction",
+            Self::GeqoEffort => "geqo_effort",
         }
     }
 
@@ -1119,6 +1155,10 @@ impl SessionPlannerGuc {
             Self::CpuOperatorCost => "cpu_operator_cost",
             Self::JitInlineAboveCost => "jit_inline_above_cost",
             Self::JitOptimizeAboveCost => "jit_optimize_above_cost",
+            Self::MinParallelTableScanSize => "min_parallel_table_scan_size",
+            Self::MinParallelIndexScanSize => "min_parallel_index_scan_size",
+            Self::CursorTupleFraction => "cursor_tuple_fraction",
+            Self::GeqoEffort => "geqo_effort",
         }
     }
 
@@ -1169,6 +1209,10 @@ impl SessionPlannerGuc {
             Self::CpuOperatorCost => "CPU operator cost: ",
             Self::JitInlineAboveCost => "JIT inline above cost: ",
             Self::JitOptimizeAboveCost => "JIT optimize above cost: ",
+            Self::MinParallelTableScanSize => "Min par table scan: ",
+            Self::MinParallelIndexScanSize => "Min par index scan: ",
+            Self::CursorTupleFraction => "Cursor tuple fraction: ",
+            Self::GeqoEffort => "GEQO effort: ",
         }
     }
 
@@ -1219,6 +1263,10 @@ impl SessionPlannerGuc {
             Self::CpuOperatorCost => "Set cpu_operator_cost",
             Self::JitInlineAboveCost => "Set jit_inline_above_cost",
             Self::JitOptimizeAboveCost => "Set jit_optimize_above_cost",
+            Self::MinParallelTableScanSize => "Set min_parallel_table_scan_size",
+            Self::MinParallelIndexScanSize => "Set min_parallel_index_scan_size",
+            Self::CursorTupleFraction => "Set cursor_tuple_fraction",
+            Self::GeqoEffort => "Set geqo_effort",
         }
     }
 
@@ -1268,6 +1316,10 @@ impl SessionPlannerGuc {
             Self::CpuOperatorCost => parse_cpu_operator_cost_input(raw),
             Self::JitInlineAboveCost => parse_jit_inline_above_cost_input(raw),
             Self::JitOptimizeAboveCost => parse_jit_optimize_above_cost_input(raw),
+            Self::MinParallelTableScanSize => parse_min_parallel_table_scan_size_input(raw),
+            Self::MinParallelIndexScanSize => parse_min_parallel_index_scan_size_input(raw),
+            Self::CursorTupleFraction => parse_cursor_tuple_fraction_input(raw),
+            Self::GeqoEffort => parse_geqo_effort_input(raw),
         }
     }
 }
@@ -1275,6 +1327,7 @@ impl SessionPlannerGuc {
 fn parse_pg_memory_guc_input(
     raw: &str,
     guc_name: &str,
+    allow_zero: bool,
     min_kb: u64,
     max_kb: u64,
     min_label: &str,
@@ -1295,8 +1348,13 @@ fn parse_pg_memory_guc_input(
     let digit_end = trimmed.bytes().take_while(u8::is_ascii_digit).count();
     let digits = &trimmed[..digit_end];
     if digits.is_empty() {
+        let example = if allow_zero {
+            "0, 512kB, 8MB, 1GB"
+        } else {
+            "64MB, 256MB, 4GB"
+        };
         return Err(format!(
-            "{guc_name} must start with a positive integer (e.g. 64MB, 256MB, 4GB)"
+            "{guc_name} must start with a non-negative integer (e.g. {example})"
         ));
     }
     let unit = trimmed[digit_end..].trim();
@@ -1317,8 +1375,15 @@ fn parse_pg_memory_guc_input(
     let kb = value
         .checked_mul(multiplier)
         .ok_or_else(|| format!("{guc_name} exceeds interactive {max_label} cap"))?;
+    if allow_zero && kb == 0 {
+        return Ok(Some("0".to_owned()));
+    }
     if kb < min_kb {
-        return Err(format!("{guc_name} must be at least {min_label}"));
+        return if allow_zero {
+            Err(format!("{guc_name} must be 0 or at least {min_label}"))
+        } else {
+            Err(format!("{guc_name} must be at least {min_label}"))
+        };
     }
     if kb > max_kb {
         return Err(format!("{guc_name} exceeds interactive {max_label} cap"));
@@ -1333,11 +1398,31 @@ fn parse_pg_memory_guc_input(
     Ok(Some(normalized))
 }
 
+fn parse_pg_zero_or_memory_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min_nonzero_kb: u64,
+    max_kb: u64,
+    min_label: &str,
+    max_label: &str,
+) -> Result<Option<String>, String> {
+    parse_pg_memory_guc_input(
+        raw,
+        guc_name,
+        true,
+        min_nonzero_kb,
+        max_kb,
+        min_label,
+        max_label,
+    )
+}
+
 /// Parses and validates `maintenance_work_mem` (`1MB..=64GB`, or empty/`default`/`reset` for `RESET`).
 pub fn parse_maintenance_work_mem_input(raw: &str) -> Result<Option<String>, String> {
     parse_pg_memory_guc_input(
         raw,
         "maintenance_work_mem",
+        false,
         MIN_MAINTENANCE_WORK_MEM_KB,
         MAX_MAINTENANCE_WORK_MEM_KB,
         "1MB",
@@ -1350,6 +1435,7 @@ pub fn parse_effective_cache_size_input(raw: &str) -> Result<Option<String>, Str
     parse_pg_memory_guc_input(
         raw,
         "effective_cache_size",
+        false,
         MIN_EFFECTIVE_CACHE_SIZE_KB,
         MAX_EFFECTIVE_CACHE_SIZE_KB,
         "1MB",
@@ -1672,6 +1758,45 @@ pub fn parse_jit_inline_above_cost_input(raw: &str) -> Result<Option<String>, St
 /// Parses `jit_optimize_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
 pub fn parse_jit_optimize_above_cost_input(raw: &str) -> Result<Option<String>, String> {
     parse_pg_jit_threshold_guc_input(raw, "jit_optimize_above_cost", MAX_JIT_OPTIMIZE_ABOVE_COST)
+}
+
+/// Parses `min_parallel_table_scan_size` (`0` or `8kB..=64GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_min_parallel_table_scan_size_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_zero_or_memory_guc_input(
+        raw,
+        "min_parallel_table_scan_size",
+        MIN_PARALLEL_TABLE_SCAN_SIZE_KB,
+        MAX_PARALLEL_TABLE_SCAN_SIZE_KB,
+        "8kB",
+        "64GB",
+    )
+}
+
+/// Parses `min_parallel_index_scan_size` (`0` or `8kB..=64GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_min_parallel_index_scan_size_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_zero_or_memory_guc_input(
+        raw,
+        "min_parallel_index_scan_size",
+        MIN_PARALLEL_INDEX_SCAN_SIZE_KB,
+        MAX_PARALLEL_INDEX_SCAN_SIZE_KB,
+        "8kB",
+        "64GB",
+    )
+}
+
+/// Parses `cursor_tuple_fraction` (`0.0..=1.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cursor_tuple_fraction_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cursor_tuple_fraction",
+        MIN_CURSOR_TUPLE_FRACTION,
+        MAX_CURSOR_TUPLE_FRACTION,
+    )
+}
+
+/// Parses `geqo_effort` (`1..=10`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_effort_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(raw, "geqo_effort", MIN_GEQO_EFFORT, MAX_GEQO_EFFORT)
 }
 
 impl ConnectionTarget {
