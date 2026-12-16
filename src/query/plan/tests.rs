@@ -1014,3 +1014,84 @@ fn project_set_recursive_union_worktable_paths_and_render_toml_work_and_enforce_
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_toml().is_err());
 }
+
+#[test]
+fn sample_scan_table_function_group_paths_and_render_xml_work_and_enforce_bounds() {
+    let json = concat!(
+        r#"[{"Planning Time":0.42,"Execution Time":4.15,"Plan":{"#,
+        r#""Node Type":"Group","Total Cost":12.0,"Plan Rows":5,"Actual Rows":5,"Actual Total Time":4.1,"Actual Loops":1,"Group Key":["id"],"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Sample Scan","Relation Name":"orders","Sampling Method":"system","Total Cost":4.0,"Plan Rows":3,"Actual Rows":3,"Actual Total Time":1.2,"Actual Loops":1},"#,
+        r#"{"Node Type":"Table Function Scan","Table Function Name":"xmltable","Total Cost":2.0,"Plan Rows":2,"Actual Rows":2,"Actual Total Time":0.8,"Actual Loops":1}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse analyzed");
+    assert_eq!(doc.group_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.sample_scan_paths(), vec![vec![0]]);
+    assert_eq!(doc.table_function_scan_paths(), vec![vec![1]]);
+
+    assert!(doc.root.is_group_node());
+    assert!(doc.root.children[0].is_sample_scan_node());
+    assert!(doc.root.children[1].is_table_function_scan());
+    assert!(
+        doc.root.children[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Sampling Method" && f.value == "system")
+    );
+    assert!(
+        doc.root.children[1]
+            .facts
+            .iter()
+            .any(|f| f.label == "Table Function Name" && f.value == "xmltable")
+    );
+
+    let md = doc.render_markdown().expect("render md");
+    assert!(md.contains("sample_scans=1"), "{md}");
+    assert!(md.contains("table_functions=1"), "{md}");
+    assert!(md.contains("group_nodes=1"), "{md}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["sample_scans"], 1);
+    assert_eq!(json_val["counts"]["table_functions"], 1);
+    assert_eq!(json_val["counts"]["group_nodes"], 1);
+
+    let xml = doc.render_xml().expect("render xml");
+    assert!(
+        xml.starts_with(
+            "<plan mode=\"EXPLAIN ANALYZE\" analyzed=\"true\" truncated=\"false\" node_count=\"3\" planning_time_ms=\"0.42\" execution_time_ms=\"4.15\">\n  <nodes>"
+        ),
+        "{xml}"
+    );
+    assert!(xml.ends_with("\n  </nodes>\n</plan>"), "{xml}");
+    assert!(xml.contains("node_type=\"Group\""), "{xml}");
+    assert!(
+        xml.contains("node_type=\"Sample Scan\" relation=\"orders\""),
+        "{xml}"
+    );
+    assert!(xml.contains("sample-scan"), "{xml}");
+    assert!(xml.contains("table-function"), "{xml}");
+    assert!(xml.contains("group"), "{xml}");
+
+    // Entity-escapes XML special characters and strips terminal control sequences.
+    let nasty_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Sample Scan","Relation Name":"a<b&c>'\"d\u001b[31m\n","Total Cost":1.0,"Plan Rows":1}}]"#,
+    );
+    let nasty_doc = PlanDocument::parse(nasty_json, false).expect("parse nasty");
+    let nasty_xml = nasty_doc.render_xml().expect("render nasty xml");
+    assert!(!nasty_xml.contains('\x1b'), "{nasty_xml}");
+    assert!(
+        nasty_xml.contains("relation=\"a&lt;b&amp;c&gt;&apos;&quot;d"),
+        "{nasty_xml}"
+    );
+    assert!(nasty_xml.contains("mode=\"EXPLAIN\""), "{nasty_xml}");
+
+    let huge_rel = "<".repeat(MAX_PLAN_JSON_BYTES / 3);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_xml().is_err());
+}

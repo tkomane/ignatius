@@ -1062,6 +1062,28 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         Token::Text,
                     );
                 }
+                crate::app::model::CopyKind::PlanXml => {
+                    doc.title = "Confirm copy plan XML";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as an XML document through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
             }
             push(
                 &mut rows,

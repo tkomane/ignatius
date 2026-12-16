@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Sample Scan, Table Function Scan & Group Jumps + XML Copy (`150`, M104) - 16 December 2026
+
+Milestone M104 (`150`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Sample Scan` (`plan-jump-sample-scan`), `Table Function Scan` (`plan-jump-table-function`), and `Group` (`plan-jump-group`) nodes plus sanitized, entity-escaped, bounded XML document export (`copy-plan-xml`).
+
+- **Implementation**: Retained `Sampling Method` and `Table Function Name` in `DISPLAY_FACTS`, added `PlanNode::{is_sample_scan_node, is_table_function_scan, is_group_node}`, `PlanDocument::{sample_scan_paths, table_function_scan_paths, group_node_paths, render_xml}`, Markdown/JSON summary counts (`sample_scans`, `table_functions`, `group_nodes`), and `node_flags` (`sample-scan`, `table-function`, `group`) in `src/query/plan.rs`; added `PlanView::jump_to_next_{sample_scan, table_function, group}` in `src/app/plan.rs`; wired `Action::{PlanJumpSampleScan, PlanJumpTableFunction, PlanJumpGroup, CopyPlanXml}` and `CopyKind::PlanXml` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `query::plan::tests` (`20 passed`), `app::plan::tests` (`16 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_sample_scan_table_function_group_jumps_and_xml_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_sample_scan_table_function_group_jumps_and_xml_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), executing live `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans for `Sample Scan` (`Sampling Method`), `Table Function Scan` (`xmltable`, `Table Function Name`), and `Group` (`enable_hashagg = off`), verifying jumps and `<plan>` / `</plan>` XML export.
+  - Full suite (`cargo --locked xtask verify`): `3,259` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Live Session Min Parallel Scan Sizes, Cursor Fraction & GEQO Effort Controls (`149`, M103) - 16 December 2026
 
 Milestone M103 (`149`) extends live PostgreSQL session planner tuning with `min_parallel_table_scan_size` (`set-min-parallel-table-scan-size`, `0` or `8kB..=64GB`), `min_parallel_index_scan_size` (`set-min-parallel-index-scan-size`, `0` or `8kB..=64GB`), `cursor_tuple_fraction` (`set-cursor-tuple-fraction`, `0.0..=1.0`), and `geqo_effort` (`set-geqo-effort`, `1..=10`) across bounds parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.

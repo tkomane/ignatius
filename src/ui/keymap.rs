@@ -543,6 +543,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-project-set", Action::PlanJumpProjectSet),
     ("plan-jump-recursive-union", Action::PlanJumpRecursiveUnion),
     ("plan-jump-worktable-scan", Action::PlanJumpWorkTableScan),
+    ("plan-jump-sample-scan", Action::PlanJumpSampleScan),
+    ("plan-jump-table-function", Action::PlanJumpTableFunction),
+    ("plan-jump-group", Action::PlanJumpGroup),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -558,6 +561,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-plan-mermaid", Action::CopyPlanMermaid),
     ("copy-plan-dot", Action::CopyPlanDot),
     ("copy-plan-toml", Action::CopyPlanToml),
+    ("copy-plan-xml", Action::CopyPlanXml),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1795,6 +1799,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpWorkTableScan) {
         return "Jump to the next WorkTable Scan node in the active query plan";
     }
+    if matches!(action, Action::PlanJumpSampleScan) {
+        return "Jump to the next Sample Scan node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpTableFunction) {
+        return "Jump to the next Table Function Scan node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpGroup) {
+        return "Jump to the next Group node in the active query plan";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -1839,6 +1852,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanToml) {
         return "Copy the active query plan as TOML via OSC 52";
+    }
+    if matches!(action, Action::CopyPlanXml) {
+        return "Copy the active query plan as XML via OSC 52";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -2667,6 +2683,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpProjectSet => "ProjectSet",
         Action::PlanJumpRecursiveUnion => "Recursive Union",
         Action::PlanJumpWorkTableScan => "WorkTable Scan",
+        Action::PlanJumpSampleScan => "Next sample scan",
+        Action::PlanJumpTableFunction => "Next table func",
+        Action::PlanJumpGroup => "Next group",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
@@ -2682,6 +2701,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyPlanMermaid => "Copy plan Mermaid",
         Action::CopyPlanDot => "Copy plan DOT",
         Action::CopyPlanToml => "Copy plan TOML",
+        Action::CopyPlanXml => "Copy plan XML",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

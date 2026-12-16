@@ -11561,3 +11561,123 @@ fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_work
         );
     }
 }
+
+#[test]
+fn plan_sample_scan_table_function_group_jumps_and_xml_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Sample Scan node + Sampling Method fact + XML export.
+    let sample_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT order_id FROM public.orders TABLESAMPLE SYSTEM (50);",
+        10,
+        JobId(10108),
+    ));
+    assert_eq!(
+        sample_exec.status,
+        ExecutionStatus::Succeeded,
+        "{sample_exec:?}"
+    );
+    let Cell::Text(sample_json) =
+        &sample_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sample_doc = PlanDocument::parse(sample_json, true).expect("parse Sample Scan plan");
+    assert!(!sample_doc.sample_scan_paths().is_empty(), "{sample_json}");
+    let mut sample_view = PlanView::default();
+    sample_view.ready(sample_doc.clone());
+    assert!(sample_view.jump_to_next_sample_scan().is_some());
+    let sample_node = sample_view.selected_node().unwrap();
+    assert!(sample_node.is_sample_scan_node());
+    assert!(
+        sample_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Sampling Method"),
+        "{:?}",
+        sample_node.facts
+    );
+    let sample_xml = sample_doc.render_xml().expect("render Sample Scan XML");
+    assert!(sample_xml.starts_with("<plan "), "{sample_xml}");
+    assert!(
+        sample_xml.contains("node_type=\"Sample Scan\"") && sample_xml.contains("sample-scan"),
+        "{sample_xml}"
+    );
+    assert!(
+        sample_xml.ends_with("\n  </nodes>\n</plan>"),
+        "{sample_xml}"
+    );
+
+    // 2. Live Table Function Scan node (xmltable) + Table Function Name fact + XML export.
+    let tf_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM xmltable('/r/i' PASSING xml '<r><i>1</i><i>2</i></r>' COLUMNS v int PATH '.');",
+        10,
+        JobId(10109),
+    ));
+    assert_eq!(tf_exec.status, ExecutionStatus::Succeeded, "{tf_exec:?}");
+    let Cell::Text(tf_json) = &tf_exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let tf_doc = PlanDocument::parse(tf_json, true).expect("parse Table Function Scan plan");
+    assert!(!tf_doc.table_function_scan_paths().is_empty(), "{tf_json}");
+    let mut tf_view = PlanView::default();
+    tf_view.ready(tf_doc.clone());
+    assert!(tf_view.jump_to_next_table_function().is_some());
+    let tf_node = tf_view.selected_node().unwrap();
+    assert!(tf_node.is_table_function_scan());
+    assert!(
+        tf_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Table Function Name"),
+        "{:?}",
+        tf_node.facts
+    );
+    let tf_xml = tf_doc.render_xml().expect("render Table Function Scan XML");
+    assert!(
+        tf_xml.contains("node_type=\"Table Function Scan\"") && tf_xml.contains("table-function"),
+        "{tf_xml}"
+    );
+
+    // 3. Live Group node (enable_hashagg = off forces Sort + Group) + XML export.
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashagg, Some("off")),
+    )
+    .expect("disable hashagg to emit Group node");
+    let group_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT order_id FROM public.orders GROUP BY order_id;",
+        10,
+        JobId(10110),
+    ));
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashagg, None),
+    )
+    .expect("reset enable_hashagg");
+    assert_eq!(
+        group_exec.status,
+        ExecutionStatus::Succeeded,
+        "{group_exec:?}"
+    );
+    let Cell::Text(group_json) = &group_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let group_doc = PlanDocument::parse(group_json, true).expect("parse Group plan");
+    assert!(!group_doc.group_node_paths().is_empty(), "{group_json}");
+    let mut group_view = PlanView::default();
+    group_view.ready(group_doc.clone());
+    assert!(group_view.jump_to_next_group().is_some());
+    assert!(group_view.selected_node().unwrap().is_group_node());
+    let group_xml = group_doc.render_xml().expect("render Group XML");
+    assert!(
+        group_xml.contains("node_type=\"Group\"") && group_xml.contains("group"),
+        "{group_xml}"
+    );
+}

@@ -3695,6 +3695,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpProjectSet => plan_jump_project_set(model),
         Action::PlanJumpRecursiveUnion => plan_jump_recursive_union(model),
         Action::PlanJumpWorkTableScan => plan_jump_worktable_scan(model),
+        Action::PlanJumpSampleScan => plan_jump_sample_scan(model),
+        Action::PlanJumpTableFunction => plan_jump_table_function(model),
+        Action::PlanJumpGroup => plan_jump_group(model),
         Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
@@ -3710,6 +3713,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanMermaid => begin_copy_plan_mermaid(model),
         Action::CopyPlanDot => begin_copy_plan_dot(model),
         Action::CopyPlanToml => begin_copy_plan_toml(model),
+        Action::CopyPlanXml => begin_copy_plan_xml(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -10360,7 +10364,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::PlanNdjson
         | crate::app::model::CopyKind::PlanMermaid
         | crate::app::model::CopyKind::PlanDot
-        | crate::app::model::CopyKind::PlanToml => {
+        | crate::app::model::CopyKind::PlanToml
+        | crate::app::model::CopyKind::PlanXml => {
             unreachable!("handled before row serializer")
         }
     };
@@ -12764,6 +12769,39 @@ fn plan_jump_worktable_scan(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn plan_jump_sample_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Sample Scan nodes.",
+        "No Sample Scan nodes in this query plan.",
+        "Sample Scan",
+        "Sample Scan",
+        crate::app::plan::PlanView::jump_to_next_sample_scan,
+    )
+}
+
+fn plan_jump_table_function(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Table Function Scan nodes.",
+        "No Table Function Scan nodes in this query plan.",
+        "Table Function Scan",
+        "Table Function Scan",
+        crate::app::plan::PlanView::jump_to_next_table_function,
+    )
+}
+
+fn plan_jump_group(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Group nodes.",
+        "No Group nodes in this query plan.",
+        "Group",
+        "Group",
+        crate::app::plan::PlanView::jump_to_next_group,
+    )
+}
+
 fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
     if model.plan.document().is_none() {
         model.buffer_notice =
@@ -13065,6 +13103,14 @@ fn begin_copy_plan_toml(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn begin_copy_plan_xml(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanXml,
+        crate::query::plan::PlanDocument::render_xml,
+    )
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -13226,6 +13272,18 @@ fn copy_payload_for_candidate(
             }
             doc.render_toml().ok()?
         }
+        crate::app::model::CopyKind::PlanXml => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_xml().ok()?
+        }
         other => {
             if model.focus != Focus::Results
                 || model.phase.is_busy()
@@ -13317,7 +13375,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::PlanNdjson
                 | crate::app::model::CopyKind::PlanMermaid
                 | crate::app::model::CopyKind::PlanDot
-                | crate::app::model::CopyKind::PlanToml => return None,
+                | crate::app::model::CopyKind::PlanToml
+                | crate::app::model::CopyKind::PlanXml => return None,
             }
         }
     };
@@ -16159,8 +16218,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Jump to the next WorkTable Scan node in the active query plan",
         ),
         (
+            Action::PlanJumpSampleScan,
+            "Jump to the next Sample Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpTableFunction,
+            "Jump to the next Table Function Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpGroup,
+            "Jump to the next Group node in the active query plan",
+        ),
+        (
             Action::CopyPlanToml,
             "Copy the active query plan as TOML via OSC 52",
+        ),
+        (
+            Action::CopyPlanXml,
+            "Copy the active query plan as XML via OSC 52",
         ),
         (
             Action::ToggleColumnStats,
