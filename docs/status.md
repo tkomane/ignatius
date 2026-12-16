@@ -4,6 +4,15 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN ANALYZE VERBOSE, Sample Rows, Distinct Rows & FOR KEY SHARE Ops (`143`, M97) - 16 December 2026
+
+Implemented `143-statement-explain-analyze-verbose-sample-rows-distinct-rows-and-for-key-share-ops` (`M97`) on
+`feat/m97-statement-explain-analyze-verbose-sample-rows-distinct-rows-and-for-key-share-ops`:
+
+- Extended `StatementOpError` and `WrapKind` in `src/query/statement_ops.rs` with `wrap_statement_in_explain_analyze_verbose_at`, `wrap_statement_in_sample_rows_at`, `wrap_statement_in_distinct_rows_at`, and `toggle_statement_for_key_share_at` (with sidecar unit tests in `src/query/statement_ops/tests.rs` covering comment/CRLF preservation, Neighbor isolation, invalid heads, NOWAIT/SKIP LOCKED stripping, and `ComplexLockClause` refusal).
+- Wired `Action::{WrapStatementInExplainAnalyzeVerbose, WrapStatementInSampleRows, WrapStatementInDistinctRows, ToggleStatementForKeyShare}` (`wrap-statement-in-explain-analyze-verbose`, `wrap-statement-in-sample-rows`, `wrap-statement-in-distinct-rows`, `toggle-statement-for-key-share`) and `StatementTransformKind` across `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with discovery, keymap, reducer, and live PostgreSQL 18.7 integration tests.
+- Full `cargo --locked xtask verify` passed (`3,236` tests across `54` non-empty executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7 over plain TCP and TLS; Unix socket skipped cleanly with `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
 ## Results Cell IS DISTINCT FROM, Column NOT BETWEEN, Row TOML & Table TOML (`142`, M96) - 16 December 2026
 
 Implemented `142-results-cell-is-distinct-column-not-between-row-toml-and-table-toml` (`M96`) on

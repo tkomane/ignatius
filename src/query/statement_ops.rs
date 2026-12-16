@@ -140,6 +140,14 @@ pub enum StatementOpError {
     NotWrappableInTempTableDrop,
     /// Statement does not support toggling a trailing `FOR NO KEY UPDATE` clause.
     NotForNoKeyUpdateToggleable,
+    /// Statement head cannot be wrapped in `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)`.
+    NotWrappableInExplainAnalyzeVerbose,
+    /// Query head cannot be wrapped in a random sample query.
+    NotWrappableInSampleRows,
+    /// Query head cannot be wrapped in `SELECT DISTINCT *`.
+    NotWrappableInDistinctRows,
+    /// Statement does not support toggling a trailing `FOR KEY SHARE` clause.
+    NotForKeyShareToggleable,
 }
 
 impl StatementOpError {
@@ -307,6 +315,22 @@ impl StatementOpError {
             }
             Self::NotForNoKeyUpdateToggleable => {
                 "Toggle FOR NO KEY UPDATE supports SELECT, TABLE, or read-only WITH queries."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainAnalyzeVerbose => {
+                "Wrap in EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInSampleRows => {
+                "Wrap in sample rows supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotWrappableInDistinctRows => {
+                "Wrap in distinct rows supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotForKeyShareToggleable => {
+                "Toggle FOR KEY SHARE supports SELECT, TABLE, or read-only WITH queries."
                     .to_owned()
             }
         }
@@ -554,6 +578,9 @@ enum WrapKind {
     ExplainVerboseSettings,
     DuplicateRows,
     TempTableDrop,
+    ExplainAnalyzeVerbose,
+    SampleRows,
+    DistinctRows,
 }
 
 fn ensure_post_edit_within_limit(
@@ -618,6 +645,11 @@ fn wrap_query_statement_at(
             }
             WrapKind::DuplicateRows => StatementOpError::NotWrappableInDuplicateRows,
             WrapKind::TempTableDrop => StatementOpError::NotWrappableInTempTableDrop,
+            WrapKind::ExplainAnalyzeVerbose => {
+                StatementOpError::NotWrappableInExplainAnalyzeVerbose
+            }
+            WrapKind::SampleRows => StatementOpError::NotWrappableInSampleRows,
+            WrapKind::DistinctRows => StatementOpError::NotWrappableInDistinctRows,
         });
     };
     let is_select_or_values =
@@ -703,6 +735,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::TempTableDrop if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInTempTableDrop);
+        }
+        WrapKind::ExplainAnalyzeVerbose if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainAnalyzeVerbose);
+        }
+        WrapKind::SampleRows if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInSampleRows);
+        }
+        WrapKind::DistinctRows if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInDistinctRows);
         }
         _ => {}
     }
@@ -841,6 +882,25 @@ fn wrap_query_statement_at(
                 "{leading_comments}CREATE TEMP TABLE tmp_result ON COMMIT DROP AS{eol}{trimmed_body}"
             ),
             leading_comments.len() + "CREATE TEMP TABLE ".len(),
+        ),
+        WrapKind::ExplainAnalyzeVerbose => (
+            format!(
+                "{leading_comments}EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON){eol}{trimmed_body}"
+            ),
+            leading_comments.len()
+                + "EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)".len(),
+        ),
+        WrapKind::SampleRows => (
+            format!(
+                "{leading_comments}SELECT *{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}ORDER BY random(){eol}LIMIT 20"
+            ),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::DistinctRows => (
+            format!(
+                "{leading_comments}SELECT DISTINCT *{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -1127,6 +1187,45 @@ pub fn wrap_statement_in_temp_table_drop_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::TempTableDrop)
+}
+
+/// Wrap the active statement in `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainAnalyzeVerbose`].
+pub fn wrap_statement_in_explain_analyze_verbose_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainAnalyzeVerbose)
+}
+
+/// Wrap the active query statement in `SELECT * FROM (...) AS sub ORDER BY random() LIMIT 20`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInSampleRows`].
+pub fn wrap_statement_in_sample_rows_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::SampleRows)
+}
+
+/// Wrap the active query statement in `SELECT DISTINCT * FROM (...) AS sub`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInDistinctRows`].
+pub fn wrap_statement_in_distinct_rows_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::DistinctRows)
 }
 
 fn transform_statement_keywords_at(
@@ -2514,6 +2613,29 @@ pub fn toggle_statement_for_no_key_update_at(
         &["NO", "KEY", "UPDATE"],
         "FOR NO KEY UPDATE",
         StatementOpError::NotForNoKeyUpdateToggleable,
+    )
+}
+
+/// Toggles a `FOR KEY SHARE` row-locking clause on the active `SELECT`, `TABLE`, or read-only `WITH` statement.
+///
+/// Removes an existing simple `FOR KEY SHARE` / `FOR KEY SHARE NOWAIT` /
+/// `FOR KEY SHARE SKIP LOCKED` clause, or appends `FOR KEY SHARE` cleanly.
+/// Refuses non-query statements and other or table-targeted lock clauses.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotForKeyShareToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_for_key_share_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_statement_row_lock_at(
+        sql,
+        cursor,
+        &["KEY", "SHARE"],
+        "FOR KEY SHARE",
+        StatementOpError::NotForKeyShareToggleable,
     )
 }
 

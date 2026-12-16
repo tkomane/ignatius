@@ -25760,6 +25760,95 @@ fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_
 }
 
 #[test]
+fn statement_explain_analyze_verbose_sample_rows_distinct_rows_and_for_key_share_work_cleanly() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+    let base = "SELECT 1;\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainAnalyzeVerbose)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInSampleRows)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT *\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub\nORDER BY random()\nLIMIT 20;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInDistinctRows)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT DISTINCT *\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementForKeyShare)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs LIMIT 50 FOR KEY SHARE;\nSELECT 2;"
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementForKeyShare)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        (
+            "EXPLAIN SELECT 1;",
+            Action::WrapStatementInExplainAnalyzeVerbose,
+        ),
+        ("DELETE FROM jobs;", Action::WrapStatementInSampleRows),
+        ("DELETE FROM jobs;", Action::WrapStatementInDistinctRows),
+        ("SELECT 1 FOR UPDATE;", Action::ToggleStatementForKeyShare),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+        assert!(model.buffer_notice.is_some());
+    }
+}
+
+#[test]
 fn session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_and_clear_on_disconnect()
  {
     use crate::connection::SessionPlannerGuc;

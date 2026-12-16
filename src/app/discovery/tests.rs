@@ -1063,6 +1063,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInDuplicateRows,
         Action::WrapStatementInTempTableDrop,
         Action::ToggleStatementForNoKeyUpdate,
+        Action::WrapStatementInExplainAnalyzeVerbose,
+        Action::WrapStatementInSampleRows,
+        Action::WrapStatementInDistinctRows,
+        Action::ToggleStatementForKeyShare,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1200,6 +1204,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::ToggleStatementForNoKeyUpdate
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainAnalyzeVerbose
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInSampleRows
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInDistinctRows
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementForKeyShare
     ));
     assert!(!action_is_available(
         &model,

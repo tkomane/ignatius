@@ -10882,3 +10882,94 @@ fn results_cell_is_distinct_column_not_between_row_toml_and_table_toml_work_agai
         Some("ZAR")
     );
 }
+
+#[test]
+fn statement_explain_analyze_verbose_sample_rows_distinct_rows_and_for_key_share_work_against_live_postgresql()
+ {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_key_share_at, wrap_statement_in_distinct_rows_at,
+        wrap_statement_in_explain_analyze_verbose_at, wrap_statement_in_sample_rows_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. wrap_statement_in_explain_analyze_verbose_at executes and parses as an analyzed verbose JSON plan.
+    let base = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let exp_edit = wrap_statement_in_explain_analyze_verbose_at(base, 0)
+        .expect("wrap explain analyze verbose");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10090)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let Cell::Text(exp_json) = &exp_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN ANALYZE VERBOSE JSON output");
+    };
+    let plan_doc = PlanDocument::parse(exp_json, true).expect("parse analyzed EXPLAIN JSON");
+    assert!(plan_doc.analyzed);
+    assert!(plan_doc.node_count >= 1);
+    assert!(exp_json.contains("\"Output\""), "{exp_json}");
+
+    // 2. wrap_statement_in_sample_rows_at executes cleanly on public.orders.
+    let smpl_edit =
+        wrap_statement_in_sample_rows_at("SELECT order_id FROM orders", 0).expect("sample rows");
+    let smpl_exec = fx.block_on(fx.session.execute(&smpl_edit.replacement, 50, JobId(10091)));
+    assert_eq!(
+        smpl_exec.status,
+        ExecutionStatus::Succeeded,
+        "{smpl_exec:?}"
+    );
+    assert_eq!(
+        smpl_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    // 3. wrap_statement_in_distinct_rows_at deduplicates repeated rows.
+    let dist_edit = wrap_statement_in_distinct_rows_at("VALUES (1, 'a'), (1, 'a'), (2, 'b')", 0)
+        .expect("distinct rows");
+    let dist_exec = fx.block_on(fx.session.execute(&dist_edit.replacement, 50, JobId(10092)));
+    assert_eq!(
+        dist_exec.status,
+        ExecutionStatus::Succeeded,
+        "{dist_exec:?}"
+    );
+    assert_eq!(
+        dist_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+
+    // 4. toggle_statement_for_key_share_at adds FOR KEY SHARE cleanly, executes on live PG, and strips back.
+    let lock_add = toggle_statement_for_key_share_at(base, 0).expect("add FOR KEY SHARE");
+    let mut with_lock = base.to_owned();
+    with_lock.replace_range(lock_add.range, &lock_add.replacement);
+    assert_eq!(with_lock, format!("{base} FOR KEY SHARE"));
+    let lock_exec = fx.block_on(fx.session.execute(&with_lock, 100, JobId(10093)));
+    assert_eq!(
+        lock_exec.status,
+        ExecutionStatus::Succeeded,
+        "{lock_exec:?}"
+    );
+    assert_eq!(
+        lock_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let lock_rem = toggle_statement_for_key_share_at(&with_lock, 0).expect("remove FOR KEY SHARE");
+    let mut stripped = with_lock;
+    stripped.replace_range(lock_rem.range, &lock_rem.replacement);
+    assert_eq!(stripped, base);
+}
