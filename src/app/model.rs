@@ -3997,6 +3997,8 @@ pub enum CopyKind {
     PlanXml,
     /// Deterministic sanitized HTML table export for the active query plan.
     PlanHtml,
+    /// Deterministic sanitized fixed-width ASCII box table export for the active query plan.
+    PlanAscii,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

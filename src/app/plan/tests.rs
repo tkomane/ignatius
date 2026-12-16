@@ -494,3 +494,31 @@ fn plan_view_jumps_across_memoize_incremental_sort_and_subplan() {
     assert_eq!(view.jump_to_next_incremental_sort(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn plan_view_jumps_across_index_only_scan_gather_and_merge_append() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Merge Append","Total Cost":25.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Gather","Total Cost":15.0,"Plan Rows":5,"Plans":[{"Node Type":"Index Only Scan","Total Cost":5.0,"Plan Rows":5}]},"#,
+        r#"{"Node Type":"Append","Total Cost":4.0,"Plan Rows":2}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("parse plan");
+    let mut view = PlanView::default();
+    view.ready(doc);
+
+    view.collapsed.insert(Vec::new());
+    view.collapsed.insert(vec![0]);
+
+    assert_eq!(view.jump_to_next_index_only_scan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert!(view.collapsed.is_empty());
+
+    assert_eq!(view.jump_to_next_gather(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_merge_append(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

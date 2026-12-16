@@ -12541,3 +12541,143 @@ fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_
         assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
     }
 }
+
+#[test]
+fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Index Only Scan + Heap Fetches fact + ASCII box table export.
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableSeqscan, Some("off")),
+        (SessionPlannerGuc::EnableBitmapscan, Some("off")),
+        (SessionPlannerGuc::EnableIndexonlyscan, Some("on")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure index only scan GUCs");
+    }
+    let ios_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT oid FROM pg_catalog.pg_class WHERE oid = 1259;",
+        10,
+        JobId(10140),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableSeqscan,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(ios_exec.status, ExecutionStatus::Succeeded, "{ios_exec:?}");
+    let Cell::Text(ios_json) = &ios_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let ios_doc = PlanDocument::parse(ios_json, true).expect("parse Index Only Scan plan");
+    assert!(!ios_doc.index_only_scan_paths().is_empty(), "{ios_json}");
+    let mut ios_view = PlanView::default();
+    ios_view.ready(ios_doc.clone());
+    assert!(ios_view.jump_to_next_index_only_scan().is_some());
+    let ios_node = ios_view.selected_node().unwrap();
+    assert!(ios_node.is_index_only_scan());
+    assert!(
+        ios_node.facts.iter().any(|f| f.label == "Heap Fetches"),
+        "{:?}",
+        ios_node.facts
+    );
+    let ios_ascii = ios_doc
+        .render_ascii()
+        .expect("render Index Only Scan ASCII");
+    assert!(ios_ascii.contains("+---"), "{ios_ascii}");
+    assert!(ios_ascii.contains("Index Only Scan"), "{ios_ascii}");
+    assert!(ios_ascii.contains("index-only-scan"), "{ios_ascii}");
+
+    // 2. Live Gather + Workers Planned fact + ASCII box table export.
+    for (guc, val) in [
+        (SessionPlannerGuc::ParallelWorkers, Some("2")),
+        (SessionPlannerGuc::ParallelSetupCost, Some("0")),
+        (SessionPlannerGuc::ParallelTupleCost, Some("0")),
+        (SessionPlannerGuc::MinParallelTableScanSize, Some("0")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure gather GUCs");
+    }
+    let gather_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) FROM pg_catalog.pg_attribute;",
+        10,
+        JobId(10141),
+    ));
+    for guc in [
+        SessionPlannerGuc::MinParallelTableScanSize,
+        SessionPlannerGuc::ParallelTupleCost,
+        SessionPlannerGuc::ParallelSetupCost,
+        SessionPlannerGuc::ParallelWorkers,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(
+        gather_exec.status,
+        ExecutionStatus::Succeeded,
+        "{gather_exec:?}"
+    );
+    let Cell::Text(gather_json) =
+        &gather_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let gather_doc = PlanDocument::parse(gather_json, true).expect("parse Gather plan");
+    assert!(!gather_doc.gather_paths().is_empty(), "{gather_json}");
+    let mut gather_view = PlanView::default();
+    gather_view.ready(gather_doc.clone());
+    assert!(gather_view.jump_to_next_gather().is_some());
+    let gather_node = gather_view.selected_node().unwrap();
+    assert!(gather_node.is_gather_node());
+    assert!(
+        gather_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Workers Planned"),
+        "{:?}",
+        gather_node.facts
+    );
+    let gather_ascii = gather_doc.render_ascii().expect("render Gather ASCII");
+    assert!(gather_ascii.contains("Gather"), "{gather_ascii}");
+    assert!(gather_ascii.contains("gather"), "{gather_ascii}");
+
+    // 3. Live Merge Append + ASCII box table export.
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableSeqscan, Some("off")),
+        (SessionPlannerGuc::EnableBitmapscan, Some("off")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure merge append GUCs");
+    }
+    let ma_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT oid FROM pg_catalog.pg_class UNION ALL SELECT oid FROM pg_catalog.pg_proc ORDER BY 1;",
+        10,
+        JobId(10142),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableSeqscan,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(ma_exec.status, ExecutionStatus::Succeeded, "{ma_exec:?}");
+    let Cell::Text(ma_json) = &ma_exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let ma_doc = PlanDocument::parse(ma_json, true).expect("parse Merge Append plan");
+    assert!(!ma_doc.merge_append_paths().is_empty(), "{ma_json}");
+    let mut ma_view = PlanView::default();
+    ma_view.ready(ma_doc.clone());
+    assert!(ma_view.jump_to_next_merge_append().is_some());
+    assert!(ma_view.selected_node().unwrap().is_merge_append_node());
+    let ma_ascii = ma_doc.render_ascii().expect("render Merge Append ASCII");
+    assert!(ma_ascii.contains("Merge Append"), "{ma_ascii}");
+    assert!(ma_ascii.contains("merge-append"), "{ma_ascii}");
+}

@@ -43,6 +43,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Hash Batches",
     "Hash Cond",
     "HashAgg Batches",
+    "Heap Fetches",
     "Index Cond",
     "Join Filter",
     "Local Read Blocks",
@@ -61,6 +62,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Sampling Method",
     "Schema",
     "Shared Read Blocks",
+    "Single Copy",
     "Sort Key",
     "Sort Method",
     "Sort Space Type",
@@ -446,6 +448,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_subplan_node)
     }
 
+    /// Depth-first paths of every retained `Index Only Scan` node.
+    #[must_use]
+    pub fn index_only_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_index_only_scan)
+    }
+
+    /// Depth-first paths of every retained `Gather` or `Gather Merge` node.
+    #[must_use]
+    pub fn gather_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_gather_node)
+    }
+
+    /// Depth-first paths of every retained `Merge Append` node.
+    #[must_use]
+    pub fn merge_append_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_merge_append_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -585,7 +605,7 @@ impl PlanDocument {
         Ok(out)
     }
 
-    fn count_metrics(&self) -> [(&'static str, usize); 37] {
+    fn count_metrics(&self) -> [(&'static str, usize); 40] {
         [
             ("seq_scans", self.seq_scan_paths().len()),
             ("index_scans", self.index_scan_paths().len()),
@@ -624,6 +644,9 @@ impl PlanDocument {
             ("memoize_nodes", self.memoize_paths().len()),
             ("incremental_sorts", self.incremental_sort_paths().len()),
             ("subplans", self.subplan_paths().len()),
+            ("index_only_scans", self.index_only_scan_paths().len()),
+            ("gathers", self.gather_paths().len()),
+            ("merge_appends", self.merge_append_paths().len()),
         ]
     }
 
@@ -903,6 +926,211 @@ impl PlanDocument {
         }
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) fixed-width
+    /// ASCII box table of all retained nodes in depth-first preorder.
+    pub fn render_ascii(&self) -> Result<String, &'static str> {
+        let mode = if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        };
+        let mut summary_parts = vec![
+            mode.to_owned(),
+            format!(
+                "{} node{}",
+                self.node_count,
+                if self.node_count == 1 { "" } else { "s" }
+            ),
+        ];
+        if self.truncated {
+            summary_parts.push("truncated".to_owned());
+        }
+        if let Some(planning) = self.planning_time_ms.filter(|ms| ms.is_finite()) {
+            summary_parts.push(format!("planning={planning:.2}ms"));
+        }
+        if let Some(execution) = self.execution_time_ms.filter(|ms| ms.is_finite()) {
+            summary_parts.push(format!("execution={execution:.2}ms"));
+        }
+
+        let headers = [
+            "#",
+            "Operation",
+            "Target",
+            "Cost",
+            "Est Rows",
+            "Act Rows",
+            "Self",
+            "Share",
+            "Flags",
+        ];
+        let mut widths = headers.map(|h| h.chars().count());
+        let mut rows = Vec::new();
+        let mut row_num = 0usize;
+        collect_ascii_plan_rows(self, &self.root, &mut Vec::new(), &mut row_num, &mut rows);
+        for row in &rows {
+            for (idx, cell) in row.iter().enumerate() {
+                widths[idx] = widths[idx].max(cell.chars().count());
+            }
+        }
+
+        let border = format_ascii_plan_border(&widths);
+        let right_align = [true, false, false, true, true, true, true, true, false];
+        let mut out = summary_parts.join(" | ");
+        out.push('\n');
+        out.push_str(&border);
+        out.push('\n');
+        out.push_str(&format_ascii_plan_row(&headers, &widths, &[false; 9]));
+        out.push('\n');
+        out.push_str(&border);
+        for row in &rows {
+            let refs = [
+                row[0].as_str(),
+                row[1].as_str(),
+                row[2].as_str(),
+                row[3].as_str(),
+                row[4].as_str(),
+                row[5].as_str(),
+                row[6].as_str(),
+                row[7].as_str(),
+                row[8].as_str(),
+            ];
+            out.push('\n');
+            out.push_str(&format_ascii_plan_row(&refs, &widths, &right_align));
+            if out.len() > MAX_PLAN_JSON_BYTES {
+                return Err("plan ASCII exceeds the 1 MiB limit");
+            }
+        }
+        out.push('\n');
+        out.push_str(&border);
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan ASCII exceeds the 1 MiB limit");
+        }
+        Ok(out)
+    }
+}
+
+fn sanitize_ascii_cell(raw: &str) -> String {
+    crate::query::value::sanitize_for_display(raw).replace(['\r', '\n'], " ")
+}
+
+fn format_ascii_target(node: &PlanNode) -> String {
+    let rel = node
+        .relation
+        .as_deref()
+        .map(sanitize_ascii_cell)
+        .filter(|s| !s.is_empty());
+    let idx = node
+        .index
+        .as_deref()
+        .map(sanitize_ascii_cell)
+        .filter(|s| !s.is_empty());
+    match (rel, idx) {
+        (Some(r), Some(i)) => format!("{r} ({i})"),
+        (Some(r), None) => r,
+        (None, Some(i)) => i,
+        (None, None) => "-".to_owned(),
+    }
+}
+
+fn collect_ascii_plan_rows(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    rows: &mut Vec<[String; 9]>,
+) {
+    *row_num += 1;
+    let op_raw = sanitize_ascii_cell(&node.node_type);
+    let op = if path.is_empty() {
+        op_raw
+    } else {
+        format!("{}> {}", "-".repeat(path.len()), op_raw)
+    };
+    let target = format_ascii_target(node);
+    let cost = node
+        .total_cost
+        .filter(|c| c.is_finite())
+        .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"));
+    let est_rows = node
+        .plan_rows
+        .filter(|r| r.is_finite())
+        .map_or_else(|| "-".to_owned(), |r| format!("{r:.0}"));
+    let act_rows = node.actual_rows.filter(|r| r.is_finite()).map_or_else(
+        || "-".to_owned(),
+        |r| match node.actual_loops.filter(|l| l.is_finite() && *l > 1.0) {
+            Some(loops) => format!("{r:.0} x{loops:.0}"),
+            None => format!("{r:.0}"),
+        },
+    );
+    let self_metric = if doc.analyzed {
+        node.exclusive_time_ms()
+            .map_or_else(|| "-".to_owned(), |ms| format!("{ms:.3}ms"))
+    } else {
+        node.exclusive_cost()
+            .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"))
+    };
+    let share = node
+        .share_of_root(&doc.root, doc.analyzed)
+        .map_or_else(|| "-".to_owned(), |s| format!("{:.1}%", s * 100.0));
+    let flags_list = node_flags(doc, node, path);
+    let flags = if flags_list.is_empty() {
+        "-".to_owned()
+    } else {
+        flags_list.join(", ")
+    };
+
+    rows.push([
+        row_num.to_string(),
+        op,
+        target,
+        cost,
+        est_rows,
+        act_rows,
+        self_metric,
+        share,
+        flags,
+    ]);
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        collect_ascii_plan_rows(doc, child, path, row_num, rows);
+        path.pop();
+    }
+}
+
+fn format_ascii_plan_border(widths: &[usize; 9]) -> String {
+    let mut out = String::from("+");
+    for width in widths {
+        out.push_str(&"-".repeat(width + 2));
+        out.push('+');
+    }
+    out
+}
+
+fn format_ascii_plan_row(
+    cells: &[&str; 9],
+    widths: &[usize; 9],
+    right_align: &[bool; 9],
+) -> String {
+    let mut out = String::from("|");
+    for idx in 0..9 {
+        let cell = cells[idx];
+        let pad = widths[idx].saturating_sub(cell.chars().count());
+        out.push(' ');
+        if right_align[idx] {
+            for _ in 0..pad {
+                out.push(' ');
+            }
+            out.push_str(cell);
+        } else {
+            out.push_str(cell);
+            for _ in 0..pad {
+                out.push(' ');
+            }
+        }
+        out.push_str(" |");
+    }
+    out
 }
 
 fn escape_plan_html(raw: &str) -> String {
@@ -1431,6 +1659,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_subplan_node() {
         flags.push("subplan");
+    }
+    if node.is_index_only_scan() {
+        flags.push("index-only-scan");
+    }
+    if node.is_gather_node() {
+        flags.push("gather");
+    }
+    if node.is_merge_append_node() {
+        flags.push("merge-append");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -2142,6 +2379,25 @@ impl PlanNode {
             let lower = fact.value.trim().to_ascii_lowercase();
             lower.starts_with("subplan") || lower.starts_with("initplan")
         })
+    }
+
+    /// Whether this node is a PostgreSQL `Index Only Scan` operation.
+    #[must_use]
+    pub fn is_index_only_scan(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Index Only Scan")
+    }
+
+    /// Whether this node is a PostgreSQL `Gather` or `Gather Merge` coordinator.
+    #[must_use]
+    pub fn is_gather_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Gather")
+            || self.node_type.eq_ignore_ascii_case("Gather Merge")
+    }
+
+    /// Whether this node is a PostgreSQL `Merge Append` operation.
+    #[must_use]
+    pub fn is_merge_append_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Merge Append")
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

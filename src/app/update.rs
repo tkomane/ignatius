@@ -3805,6 +3805,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpMemoize => plan_jump_memoize(model),
         Action::PlanJumpIncrementalSort => plan_jump_incremental_sort(model),
         Action::PlanJumpSubplan => plan_jump_subplan(model),
+        Action::PlanJumpIndexOnlyScan => plan_jump_index_only_scan(model),
+        Action::PlanJumpGather => plan_jump_gather(model),
+        Action::PlanJumpMergeAppend => plan_jump_merge_append(model),
         Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
@@ -3822,6 +3825,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanToml => begin_copy_plan_toml(model),
         Action::CopyPlanXml => begin_copy_plan_xml(model),
         Action::CopyPlanHtml => begin_copy_plan_html(model),
+        Action::CopyPlanAscii => begin_copy_plan_ascii(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -10592,7 +10596,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::PlanDot
         | crate::app::model::CopyKind::PlanToml
         | crate::app::model::CopyKind::PlanXml
-        | crate::app::model::CopyKind::PlanHtml => {
+        | crate::app::model::CopyKind::PlanHtml
+        | crate::app::model::CopyKind::PlanAscii => {
             unreachable!("handled before row serializer")
         }
     };
@@ -13177,6 +13182,39 @@ fn plan_jump_subplan(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn plan_jump_index_only_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Index Only Scan nodes.",
+        "No Index Only Scan nodes in this query plan.",
+        "Index Only Scan",
+        "Index Only Scan",
+        crate::app::plan::PlanView::jump_to_next_index_only_scan,
+    )
+}
+
+fn plan_jump_gather(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Gather nodes.",
+        "No Gather or Gather Merge nodes in this query plan.",
+        "Gather",
+        "Gather",
+        crate::app::plan::PlanView::jump_to_next_gather,
+    )
+}
+
+fn plan_jump_merge_append(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Merge Append nodes.",
+        "No Merge Append nodes in this query plan.",
+        "Merge Append",
+        "Merge Append",
+        crate::app::plan::PlanView::jump_to_next_merge_append,
+    )
+}
+
 fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
     if model.plan.document().is_none() {
         model.buffer_notice =
@@ -13494,6 +13532,14 @@ fn begin_copy_plan_html(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn begin_copy_plan_ascii(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanAscii,
+        crate::query::plan::PlanDocument::render_ascii,
+    )
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -13679,6 +13725,18 @@ fn copy_payload_for_candidate(
             }
             doc.render_html().ok()?
         }
+        crate::app::model::CopyKind::PlanAscii => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_ascii().ok()?
+        }
         other => {
             if model.focus != Focus::Results
                 || model.phase.is_busy()
@@ -13776,7 +13834,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::PlanDot
                 | crate::app::model::CopyKind::PlanToml
                 | crate::app::model::CopyKind::PlanXml
-                | crate::app::model::CopyKind::PlanHtml => return None,
+                | crate::app::model::CopyKind::PlanHtml
+                | crate::app::model::CopyKind::PlanAscii => return None,
             }
         }
     };
@@ -16660,6 +16719,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyPlanHtml,
             "Copy the active query plan as an HTML table via OSC 52",
+        ),
+        (
+            Action::CopyPlanAscii,
+            "Copy the active query plan as an ASCII box table via OSC 52",
+        ),
+        (
+            Action::PlanJumpIndexOnlyScan,
+            "Jump to the next Index Only Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpGather,
+            "Jump to the next Gather or Gather Merge node in the active query plan",
+        ),
+        (
+            Action::PlanJumpMergeAppend,
+            "Jump to the next Merge Append node in the active query plan",
         ),
         (
             Action::ToggleColumnStats,

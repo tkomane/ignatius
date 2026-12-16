@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Index-Only Scan, Gather & Merge Append Jumps + ASCII Copy (`160`, M114) - 16 December 2026
+
+Milestone M114 (`160`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Index Only Scan` (`plan-jump-index-only-scan`, retaining `Heap Fetches`), `Gather` / `Gather Merge` (`plan-jump-gather`, retaining `Single Copy`), and `Merge Append` (`plan-jump-merge-append`) nodes plus sanitized, single-line-escaped, bounded fixed-width ASCII box table export (`copy-plan-ascii`).
+
+- **Implementation**: Retained `Heap Fetches` and `Single Copy` in `DISPLAY_FACTS`, added `PlanNode::{is_index_only_scan, is_gather_node, is_merge_append_node}`, `PlanDocument::{index_only_scan_paths, gather_paths, merge_append_paths, render_ascii}`, `count_metrics` (`index_only_scans`, `gathers`, `merge_appends`), and `node_flags` (`index-only-scan`, `gather`, `merge-append`) in `src/query/plan.rs`; added `PlanView::jump_to_next_{index_only_scan, gather, merge_append}` in `src/app/plan.rs`; wired `Action::{PlanJumpIndexOnlyScan, PlanJumpGather, PlanJumpMergeAppend, CopyPlanAscii}` and `CopyKind::PlanAscii` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `query::plan::tests` (`22 passed`), `app::plan::tests` (`18 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans for `Index Only Scan` (`Heap Fetches`), `Gather` (`Workers Planned`), and `Merge Append`, node jumps, and fixed-width ASCII box export.
+  - Full suite (`cargo --locked xtask verify`): `3,291` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Live Session Synchronous Commit, Bytea Output, IntervalStyle & Extra Float Digits Controls (`159`, M113) - 16 December 2026
 
 Milestone M113 (`159`) extends live PostgreSQL session controls in `src/connection/target.rs` with `synchronous_commit` (`set-synchronous-commit`, `on`/`off`/`local`/`remote_write`/`remote_apply`), `bytea_output` (`set-bytea-output`, `hex`/`escape`), `IntervalStyle` (`set-intervalstyle`, `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`), and `extra_float_digits` (`set-extra-float-digits`, `-15..=3`) across bounds/enum parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.

@@ -420,6 +420,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Index Only Scan` node.
+    pub fn jump_to_next_index_only_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.index_only_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Gather` or `Gather Merge` node.
+    pub fn jump_to_next_gather(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.gather_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Merge Append` node.
+    pub fn jump_to_next_merge_append(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.merge_append_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

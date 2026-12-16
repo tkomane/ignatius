@@ -356,7 +356,7 @@ fn nested_loop_index_parallel_paths_and_render_markdown_cover_diagnostics_and_sa
 
     let md = doc.render_markdown().expect("markdown report");
     assert!(
-        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1, bitmap_scans=2, multi_loops=2\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
+        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n- Summary: nodes=5, planning=0.50ms, execution=10.00ms, index_scans=3, nested_loops=1, parallel=2, estimate_mismatches=1, bitmap_scans=2, multi_loops=2, index_only_scans=1, gathers=1\n\n| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |\n| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |"),
         "{md}"
     );
     assert!(md.contains("| 1 | Gather | - | 100.00 | 20 | 20 |"), "{md}");
@@ -1148,4 +1148,65 @@ fn memoize_incremental_sort_subplan_and_render_html_work_and_escape_cleanly() {
     );
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_html().is_err());
+}
+
+#[test]
+fn index_only_scan_gather_merge_append_and_render_ascii_work_and_sanitize_cleanly() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Merge Append","Total Cost":25.5,"Plan Rows":12,"Actual Total Time":4.2,"Actual Rows":12,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Gather Merge","Workers Planned":2,"Workers Launched":2,"Single Copy":true,"Total Cost":18.0,"Plan Rows":10,"Actual Total Time":3.1,"Actual Rows":10,"Actual Loops":1,"#,
+        r#""Plans":[{"Node Type":"Index Only Scan","Relation Name":"orders\u001b[31m","Index Name":"orders_pk","Heap Fetches":2,"Total Cost":8.0,"Plan Rows":10,"Actual Total Time":1.5,"Actual Rows":10,"Actual Loops":1}]},"#,
+        r#"{"Node Type":"Append","Total Cost":4.0,"Plan Rows":2,"Plans":[{"Node Type":"Index Scan","Relation Name":"items","Index Name":"items_pk","Total Cost":3.0,"Plan Rows":2}]}"#,
+        r#"]},"Planning Time":0.4,"Execution Time":4.5}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse plan");
+    assert_eq!(doc.merge_append_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.gather_paths(), vec![vec![0]]);
+    assert_eq!(doc.index_only_scan_paths(), vec![vec![0, 0]]);
+    assert!(!doc.root.children[1].is_merge_append_node());
+    assert!(!doc.root.children[1].children[0].is_index_only_scan());
+
+    let gather_detail = doc.render_node_detail(&[0]).expect("gather detail");
+    assert!(
+        gather_detail.contains("Single Copy: true"),
+        "{gather_detail}"
+    );
+    let ios_detail = doc.render_node_detail(&[0, 0]).expect("ios detail");
+    assert!(ios_detail.contains("Heap Fetches: 2"), "{ios_detail}");
+
+    let md = doc.render_markdown().expect("md");
+    assert!(md.contains("merge_appends=1"), "{md}");
+    assert!(md.contains("gathers=1"), "{md}");
+    assert!(md.contains("index_only_scans=1"), "{md}");
+
+    let ascii = doc.render_ascii().expect("ascii");
+    let lines: Vec<&str> = ascii.lines().collect();
+    assert!(
+        lines[0].starts_with("EXPLAIN ANALYZE | 5 nodes | planning=0.40ms | execution=4.50ms"),
+        "{ascii}"
+    );
+    assert!(lines[1].starts_with("+---"), "{ascii}");
+    assert!(
+        lines[1..]
+            .iter()
+            .filter(|l| l.starts_with('|'))
+            .all(|l| l.chars().count() == lines[1].chars().count()),
+        "expected fixed-width ASCII columns:\n{ascii}"
+    );
+    assert!(!ascii.contains('\x1b'), "{ascii}");
+    assert!(ascii.contains("Merge Append"), "{ascii}");
+    assert!(ascii.contains("merge-append"), "{ascii}");
+    assert!(ascii.contains("Gather Merge"), "{ascii}");
+    assert!(ascii.contains("gather"), "{ascii}");
+    assert!(ascii.contains("Index Only Scan"), "{ascii}");
+    assert!(ascii.contains("index-only-scan"), "{ascii}");
+
+    let huge_rel = "x".repeat(MAX_PLAN_JSON_BYTES / 2);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_ascii().is_err());
 }
