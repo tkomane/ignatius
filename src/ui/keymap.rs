@@ -572,6 +572,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ObjectTableBloatEstimate,
     ),
     ("object-column-cardinality", Action::ObjectColumnCardinality),
+    (
+        "object-table-autovacuum-thresholds",
+        Action::ObjectTableAutovacuumThresholds,
+    ),
+    (
+        "object-table-unused-indexes",
+        Action::ObjectTableUnusedIndexes,
+    ),
+    (
+        "object-table-column-grants",
+        Action::ObjectTableColumnGrants,
+    ),
+    (
+        "object-column-pattern-profile",
+        Action::ObjectColumnPatternProfile,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2353,6 +2369,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnCardinality) {
         return "Draft distinct count, selectivity percentage, and duplicate-row audit query for the selected column";
     }
+    if matches!(action, Action::ObjectTableAutovacuumThresholds) {
+        return "Draft effective autovacuum and autoanalyze threshold query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableUnusedIndexes) {
+        return "Draft unused non-unique index audit query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableColumnGrants) {
+        return "Draft column-level privilege grants query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnPatternProfile) {
+        return "Draft value shape pattern profile query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2773,6 +2801,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableColumnDefaults => "Col defaults",
         Action::ObjectTableBloatEstimate => "Table bloat",
         Action::ObjectColumnCardinality => "Col cardinality",
+        Action::ObjectTableAutovacuumThresholds => "Autovacuum thr",
+        Action::ObjectTableUnusedIndexes => "Unused indexes",
+        Action::ObjectTableColumnGrants => "Col grants",
+        Action::ObjectColumnPatternProfile => "Col patterns",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

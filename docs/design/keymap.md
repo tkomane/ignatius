@@ -1053,7 +1053,14 @@ single undoable edit without executing anything against PostgreSQL:
   dead-tuple percentage, and vacuum/analyze recency SQL for a selected table or
   materialized view, `object-column-cardinality` drafts total, non-null,
   distinct, selectivity percentage, uniqueness, and duplicate-row audit SQL for
-  a selected column,
+  a selected column, `object-table-autovacuum-thresholds` drafts effective
+  autovacuum and autoanalyze tuple thresholds combining `reloptions` overrides
+  with server GUCs for a selected table, `object-table-unused-indexes` drafts an
+  unused non-primary, non-unique index audit SQL sorted by relation size for a
+  selected table or materialized view, `object-table-column-grants` drafts
+  explicit column-level ACL privilege grants SQL via `aclexplode(attacl)` for a
+  selected relation, `object-column-pattern-profile` drafts value-shape pattern
+  frequency profile SQL collapsing letters and digits for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1370,7 +1377,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-comments`, `object-table-referencing-views`,
 `object-column-case-conflicts`, `object-table-replica-identity`,
 `object-table-column-defaults`, `object-table-bloat-estimate`,
-`object-column-cardinality`, `object-vacuum-template`,
+`object-column-cardinality`, `object-table-autovacuum-thresholds`,
+`object-table-unused-indexes`, `object-table-column-grants`,
+`object-column-pattern-profile`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

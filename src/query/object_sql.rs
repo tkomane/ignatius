@@ -986,6 +986,51 @@ pub fn build_column_cardinality_sql(
     ))
 }
 
+/// Builds a query computing effective per-table autovacuum and autoanalyze tuple thresholds from `reloptions` and server GUCs for `"schema"."name"`.
+pub fn build_table_autovacuum_thresholds_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       c.reloptions,\n       COALESCE(s.n_live_tup, 0) AS live_tuples,\n       COALESCE(s.n_dead_tup, 0) AS dead_tuples,\n       COALESCE(s.n_mod_since_analyze, 0) AS mod_since_analyze,\n       round(\n           COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_vacuum_threshold'), pg_catalog.current_setting('autovacuum_vacuum_threshold')::numeric)\n           + COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_vacuum_scale_factor'), pg_catalog.current_setting('autovacuum_vacuum_scale_factor')::numeric) * GREATEST(c.reltuples, 0)::numeric\n       )::bigint AS vacuum_threshold,\n       round(\n           COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_analyze_threshold'), pg_catalog.current_setting('autovacuum_analyze_threshold')::numeric)\n           + COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_analyze_scale_factor'), pg_catalog.current_setting('autovacuum_analyze_scale_factor')::numeric) * GREATEST(c.reltuples, 0)::numeric\n       )::bigint AS analyze_threshold,\n       s.last_autovacuum,\n       s.last_autoanalyze\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` audit query listing unused non-primary, non-unique indexes for `"schema"."name"`.
+pub fn build_table_unused_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       COALESCE(s.idx_scan, 0) AS idx_scan,\n       i.indisunique AS is_unique,\n       i.indisprimary AS is_primary,\n       i.indisvalid AS is_valid,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(ic.oid)) AS index_size,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_index i\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_stat_all_indexes s ON s.indexrelid = i.indexrelid\nWHERE i.indrelid = {regclass}\n  AND COALESCE(s.idx_scan, 0) = 0\n  AND NOT i.indisprimary\n  AND NOT i.indisunique\nORDER BY pg_catalog.pg_relation_size(ic.oid) DESC, ic.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.aclexplode(a.attacl)` explicit column-level privilege grants query for `"schema"."name"`.
+pub fn build_table_column_grants_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum,\n       a.attname AS column_name,\n       COALESCE(pg_catalog.pg_get_userbyid(p.grantor), 'PUBLIC') AS grantor,\n       CASE WHEN p.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(p.grantee) END AS grantee,\n       p.privilege_type,\n       p.is_grantable\nFROM pg_catalog.pg_attribute a\nCROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) p\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\n  AND a.attacl IS NOT NULL\nORDER BY a.attnum ASC, grantee ASC, p.privilege_type ASC;"
+    ))
+}
+
+/// Builds a value-shape pattern frequency profile query collapsing ASCII letters and digits for `(schema, name, column)`.
+pub fn build_column_pattern_profile_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT regexp_replace(regexp_replace(regexp_replace({col}::text, '[A-Z]', 'A', 'g'), '[a-z]', 'a', 'g'), '[0-9]', '9', 'g') AS value_pattern,\n       count(*) AS row_count,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct_rows,\n       min({col}::text) AS sample_value\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY 1\nORDER BY row_count DESC, value_pattern ASC\nLIMIT 50;"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {
