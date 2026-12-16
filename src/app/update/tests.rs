@@ -28024,3 +28024,121 @@ fn object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_work_c
         assert!(model.buffer_notice.is_some(), "{action:?}");
     }
 }
+
+#[test]
+fn results_cell_gt_lt_row_sql_values_and_table_ascii_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(
+        vec!["id".into(), "tag".into(), "secret".into(), "score".into()],
+        100,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("alpha'1".into()),
+        Cell::Text("hidden_val".into()),
+        Cell::Text("10".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("Bob\nLine".into()),
+        Cell::Text("hidden_two".into()),
+        Cell::Text("2".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Null,
+        Cell::Text("hidden_three".into()),
+        Cell::Text("5".into()),
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(102),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 4));
+
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+
+    // 1. InsertCellGtClause and InsertCellLtClause insert cleanly (single undo) and refuse NULL cells.
+    assert!(update(&mut model, Message::Action(Action::InsertCellGtClause)).is_empty());
+    assert_eq!(model.editor.text(), "WHERE \"tag\" > 'alpha''1'");
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::InsertCellLtClause)).is_empty());
+    assert_eq!(model.editor.text(), "WHERE \"tag\" < 'Bob\nLine'");
+
+    model.focus = Focus::Results;
+    model.selected_row = 2;
+    model.editor.set_text("-- intact");
+    assert!(update(&mut model, Message::Action(Action::InsertCellGtClause)).is_empty());
+    assert_eq!(model.editor.text(), "-- intact");
+    assert!(model.buffer_notice.is_some());
+
+    // 2. CopyRowSqlValues respects OSC 52 opt-in, omits hidden column 2, emits SQL NULL, and rejects stale rows.
+    model.selected_row = 2;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyRowSqlValues)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyRowSqlValues)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowSqlValues
+    );
+    let row_values_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(row_values_effects.len(), 1);
+    match &row_values_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("secret"));
+            assert!(!text.contains("hidden_three"));
+            assert_eq!(text, "VALUES ('3', NULL, '5')");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyRowSqlValues)).is_empty());
+    model.selected_row = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    // 3. CopyTableAscii omits hidden column 2 and renders bounded plain ASCII box table.
+    assert!(update(&mut model, Message::Action(Action::CopyTableAscii)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableAscii
+    );
+    let table_ascii_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(table_ascii_effects.len(), 1);
+    match &table_ascii_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_val"));
+            assert!(text.starts_with("+----+-----------+-------+\n"), "{text}");
+            assert!(text.ends_with("\n+----+-----------+-------+"), "{text}");
+            assert!(text.contains("| 1  | alpha'1   | 10    |"), "{text}");
+            assert!(text.contains("| 2  | Bob\\nLine | 2     |"), "{text}");
+            assert!(text.contains("| 3  | NULL      | 5     |"), "{text}");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}

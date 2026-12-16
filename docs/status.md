@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Cell > and <, Row SQL VALUES & Table ASCII Box (`152`, M106) - 16 December 2026
+
+Milestone M106 (`152`) adds strict non-NULL cell `WHERE "col" > ...` (`insert-cell-gt-clause`) and `WHERE "col" < ...` (`insert-cell-lt-clause`) editor predicates, opt-in OSC 52 single-row escaped SQL `VALUES (...)` tuple export (`copy-row-sql-values`), and bounded plain ASCII `+---+` box table export (`copy-table-ascii`).
+
+- **Implementation**: Extended `CellComparisonOp` with `GreaterThan` / `LessThan` and exported `build_cell_gt_clause`, `build_cell_lt_clause`, `build_row_sql_values` (sharing `append_sql_values_tuple` with `build_table_sql_values`), and `build_table_ascii` (sanitizing control characters via `sanitize_ascii_cell`) in `src/query/copy_sql.rs`; wired `Action::{InsertCellGtClause, InsertCellLtClause, CopyRowSqlValues, CopyTableAscii}` and `CopyKind::{RowSqlValues, TableAscii}` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` (including `CellWherePredicate::{GreaterThan, LessThan}` and atomic single-undo editor insertion).
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`24 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_gt_lt_row_sql_values_and_table_ascii_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_gt_lt_row_sql_values_and_table_ascii_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `>` / `<` queries on `public.orders`, NULL rejection, SQL `VALUES (...)` round-tripping with `NULL`, and ASCII box formatting.
+  - Full suite (`cargo --locked xtask verify`): `3,265` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Object Tree Invalid Indexes, HOT Updates, Column Storage & Column Non-ASCII SQL (`151`, M105) - 16 December 2026
 
 Milestone M105 (`151`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL invalid/unready/dead index detection (`object-table-invalid-indexes`), HOT update ratio and `reloptions` inspection (`object-table-hot-updates`), per-column TOAST storage/compression/alignment audit (`object-table-column-storage`), and column non-ASCII / control-character audit (`object-column-non-ascii`).

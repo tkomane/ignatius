@@ -63,6 +63,8 @@ enum CellComparisonOp {
     IsDistinctFrom,
     GreaterThanOrEqual,
     LessThanOrEqual,
+    GreaterThan,
+    LessThan,
 }
 
 fn build_cell_comparison_clause(
@@ -90,6 +92,12 @@ fn build_cell_comparison_clause(
                 CellComparisonOp::LessThanOrEqual => {
                     return Err("cannot build <= clause from a NULL cell");
                 }
+                CellComparisonOp::GreaterThan => {
+                    return Err("cannot build > clause from a NULL cell");
+                }
+                CellComparisonOp::LessThan => {
+                    return Err("cannot build < clause from a NULL cell");
+                }
             };
             format!("WHERE {quoted_col} {pred}")
         }
@@ -102,6 +110,8 @@ fn build_cell_comparison_clause(
                 CellComparisonOp::IsDistinctFrom => "IS DISTINCT FROM",
                 CellComparisonOp::GreaterThanOrEqual => ">=",
                 CellComparisonOp::LessThanOrEqual => "<=",
+                CellComparisonOp::GreaterThan => ">",
+                CellComparisonOp::LessThan => "<",
             };
             format!("WHERE {quoted_col} {sym} {literal}")
         }
@@ -117,6 +127,8 @@ fn build_cell_comparison_clause(
         }
         CellComparisonOp::GreaterThanOrEqual => "generated >= clause exceeds the 1 MiB limit",
         CellComparisonOp::LessThanOrEqual => "generated <= clause exceeds the 1 MiB limit",
+        CellComparisonOp::GreaterThan => "generated > clause exceeds the 1 MiB limit",
+        CellComparisonOp::LessThan => "generated < clause exceeds the 1 MiB limit",
     };
     ensure_within_copy_limit(&sql, limit_err)?;
     Ok(sql)
@@ -167,6 +179,20 @@ pub fn build_cell_gte_clause(column: &str, cell: &Cell) -> Result<String, &'stat
 /// payloads exceeding 1 MiB.
 pub fn build_cell_lte_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
     build_cell_comparison_clause(column, cell, CellComparisonOp::LessThanOrEqual)
+}
+
+/// Builds a query-ready strict lower-bound `WHERE "col" > 'escaped'` predicate
+/// for one non-NULL retained result cell, refusing NULL cells, NUL bytes, and
+/// payloads exceeding 1 MiB.
+pub fn build_cell_gt_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_comparison_clause(column, cell, CellComparisonOp::GreaterThan)
+}
+
+/// Builds a query-ready strict upper-bound `WHERE "col" < 'escaped'` predicate
+/// for one non-NULL retained result cell, refusing NULL cells, NUL bytes, and
+/// payloads exceeding 1 MiB.
+pub fn build_cell_lt_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_comparison_clause(column, cell, CellComparisonOp::LessThan)
 }
 
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
@@ -1891,20 +1917,41 @@ pub fn build_table_sql_values(
         if row_idx > 0 {
             out.push_str(",\n       ");
         }
-        out.push('(');
-        for col_index in 0..columns.len() {
-            if col_index > 0 {
-                out.push_str(", ");
-            }
-            match row.get(col_index) {
-                Some(Cell::Text(text)) => out.push_str(&escape_sql_literal(text)?),
-                Some(Cell::Null) | None => out.push_str("NULL"),
-            }
-        }
-        out.push(')');
+        append_sql_values_tuple(columns.len(), row, &mut out)?;
         ensure_within_copy_limit(&out, "table SQL VALUES payload exceeds the 1 MiB limit")?;
     }
     Ok((out, included, truncated))
+}
+
+fn append_sql_values_tuple(
+    column_count: usize,
+    row: &[Cell],
+    out: &mut String,
+) -> Result<(), &'static str> {
+    out.push('(');
+    for col_index in 0..column_count {
+        if col_index > 0 {
+            out.push_str(", ");
+        }
+        match row.get(col_index) {
+            Some(Cell::Text(text)) => out.push_str(&escape_sql_literal(text)?),
+            Some(Cell::Null) | None => out.push_str("NULL"),
+        }
+    }
+    out.push(')');
+    Ok(())
+}
+
+/// Formats one visible retained row as a standalone PostgreSQL `VALUES (...)`
+/// tuple bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_sql_values(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for VALUES export");
+    }
+    let mut out = String::from("VALUES ");
+    append_sql_values_tuple(columns.len(), row, &mut out)?;
+    ensure_within_copy_limit(&out, "row SQL VALUES payload exceeds the 1 MiB limit")?;
+    Ok(out)
 }
 
 fn format_toml_basic_string(raw: &str, nul_err: &'static str) -> Result<String, &'static str> {
@@ -2121,6 +2168,101 @@ pub fn build_table_xml(
     }
     out.push_str("</table>");
     ensure_within_copy_limit(&out, "table XML exceeds the 1 MiB limit")?;
+    Ok((out, included, truncated))
+}
+
+fn sanitize_ascii_cell(raw: &str, nul_err: &'static str) -> Result<String, &'static str> {
+    if raw.contains('\0') {
+        return Err(nul_err);
+    }
+    Ok(crate::query::value::sanitize_for_display(raw).replace(['\r', '\n', '\t'], " "))
+}
+
+/// Formats up to `max_rows` visible retained rows as a plain ASCII box table
+/// (`+---+`, `| col |`) bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_ascii(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for ASCII export",
+        "ASCII export row limit must be at least 1",
+        "no retained rows are available for ASCII export",
+    )?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+
+    let mut clean_cols = Vec::with_capacity(columns.len());
+    for col in columns {
+        if col.is_empty() {
+            return Err("column name must not be empty");
+        }
+        clean_cols.push(sanitize_ascii_cell(col, "column name contains a NUL byte")?);
+    }
+    let mut widths: Vec<usize> = clean_cols
+        .iter()
+        .map(|col| col.chars().count().max(1))
+        .collect();
+
+    let mut clean_rows = Vec::with_capacity(included);
+    for row in &rows[..included] {
+        let mut cells = Vec::with_capacity(columns.len());
+        for (col_idx, width) in widths.iter_mut().enumerate() {
+            let text = match row.get(col_idx) {
+                Some(Cell::Text(val)) => {
+                    sanitize_ascii_cell(val, "result cell value contains a NUL byte")?
+                }
+                Some(Cell::Null) | None => "NULL".to_owned(),
+            };
+            let w = text.chars().count();
+            if w > *width {
+                *width = w;
+            }
+            cells.push(text);
+        }
+        clean_rows.push(cells);
+    }
+
+    let mut border = String::from("+");
+    for w in &widths {
+        for _ in 0..(*w + 2) {
+            border.push('-');
+        }
+        border.push('+');
+    }
+
+    let append_row = |out: &mut String, cells: &[String]| {
+        out.push('|');
+        for (idx, cell) in cells.iter().enumerate() {
+            out.push(' ');
+            out.push_str(cell);
+            let pad = widths[idx].saturating_sub(cell.chars().count());
+            for _ in 0..pad {
+                out.push(' ');
+            }
+            out.push_str(" |");
+        }
+    };
+
+    let mut out = String::new();
+    out.push_str(&border);
+    out.push('\n');
+    append_row(&mut out, &clean_cols);
+    out.push('\n');
+    out.push_str(&border);
+    ensure_within_copy_limit(&out, "table ASCII payload exceeds the 1 MiB limit")?;
+    for cells in &clean_rows {
+        out.push('\n');
+        append_row(&mut out, cells);
+        ensure_within_copy_limit(&out, "table ASCII payload exceeds the 1 MiB limit")?;
+    }
+    out.push('\n');
+    out.push_str(&border);
+    ensure_within_copy_limit(&out, "table ASCII payload exceeds the 1 MiB limit")?;
     Ok((out, included, truncated))
 }
 
