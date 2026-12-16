@@ -292,6 +292,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementForKeyShare,
     ),
     (
+        "wrap-statement-in-explain-costs-off",
+        Action::WrapStatementInExplainCostsOff,
+    ),
+    (
+        "wrap-statement-in-explain-wal",
+        Action::WrapStatementInExplainWal,
+    ),
+    (
+        "wrap-statement-in-first-row",
+        Action::WrapStatementInFirstRow,
+    ),
+    (
+        "toggle-statement-union-all",
+        Action::ToggleStatementUnionAll,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2312,6 +2328,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementForKeyShare) {
         return "Toggle FOR KEY SHARE row lock on active query";
     }
+    if matches!(action, Action::WrapStatementInExplainCostsOff) {
+        return "Wrap active statement in EXPLAIN (COSTS OFF)";
+    }
+    if matches!(action, Action::WrapStatementInExplainWal) {
+        return "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, WAL)";
+    }
+    if matches!(action, Action::WrapStatementInFirstRow) {
+        return "Wrap active query in SELECT * FROM (...) LIMIT 1";
+    }
+    if matches!(action, Action::ToggleStatementUnionAll) {
+        return "Toggle top-level UNION and UNION ALL on active query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2765,6 +2793,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInSampleRows => "Sample rows",
         Action::WrapStatementInDistinctRows => "Distinct rows",
         Action::ToggleStatementForKeyShare => "Toggle KEY SHARE",
+        Action::WrapStatementInExplainCostsOff => "EXPLAIN COSTS OFF",
+        Action::WrapStatementInExplainWal => "EXPLAIN WAL",
+        Action::WrapStatementInFirstRow => "First row",
+        Action::ToggleStatementUnionAll => "UNION ALL",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

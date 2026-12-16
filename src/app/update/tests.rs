@@ -27654,3 +27654,74 @@ fn results_cell_gte_lte_row_xml_and_table_xml_work_cleanly() {
         other => panic!("expected Effect::CopyValue, got {other:?}"),
     }
 }
+
+#[test]
+fn statement_explain_costs_off_explain_wal_first_row_and_union_all_work_cleanly() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+    let base = "SELECT 1;\nSELECT id FROM jobs\nUNION\nSELECT id FROM archived_jobs;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainCostsOff)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (COSTS OFF)\nSELECT id FROM jobs\nUNION\nSELECT id FROM archived_jobs;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainWal)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (ANALYZE, BUFFERS, WAL)\nSELECT id FROM jobs\nUNION\nSELECT id FROM archived_jobs;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::WrapStatementInFirstRow)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT *\nFROM (\n  SELECT id FROM jobs\n  UNION\n  SELECT id FROM archived_jobs\n) AS sub\nLIMIT 1;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementUnionAll)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs\nUNION ALL\nSELECT id FROM archived_jobs;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementUnionAll)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        ("EXPLAIN SELECT 1;", Action::WrapStatementInExplainCostsOff),
+        (
+            "CREATE TABLE x (id int);",
+            Action::WrapStatementInExplainWal,
+        ),
+        ("DELETE FROM jobs;", Action::WrapStatementInFirstRow),
+        ("SELECT 1;", Action::ToggleStatementUnionAll),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+        assert!(model.buffer_notice.is_some());
+    }
+}

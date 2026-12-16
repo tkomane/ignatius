@@ -11294,3 +11294,148 @@ fn results_cell_gte_lte_row_xml_and_table_xml_work_against_live_postgresql() {
         "{table_xml}"
     );
 }
+
+#[test]
+fn statement_explain_costs_off_explain_wal_first_row_and_union_all_ops_execute_against_live_postgresql()
+ {
+    use ignatius::query::statement_ops::{
+        toggle_statement_union_all_at, wrap_statement_in_explain_costs_off_at,
+        wrap_statement_in_explain_wal_at, wrap_statement_in_first_row_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m102_probe (id integer PRIMARY KEY, label text NOT NULL); \
+         INSERT INTO m102_probe VALUES (1, 'alpha'), (2, 'alpha'), (3, 'beta');",
+        100,
+        JobId(10103),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let ordered_query = "SELECT id, label FROM m102_probe ORDER BY id;";
+
+    // 1. EXPLAIN (COSTS OFF) wrapper executes cleanly on live PG 18.7 and omits planner costs.
+    let costs_off_sql = wrap_statement_in_explain_costs_off_at(ordered_query, 0)
+        .expect("wrap EXPLAIN (COSTS OFF)")
+        .replacement;
+    let costs_off_res = fx.block_on(fx.session.execute(&costs_off_sql, 100, JobId(10104)));
+    assert_eq!(
+        costs_off_res.status,
+        ExecutionStatus::Succeeded,
+        "{costs_off_res:?}"
+    );
+    let costs_off_lines: Vec<&str> = costs_off_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|row| match &row[0] {
+            Cell::Text(line) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!costs_off_lines.is_empty(), "{costs_off_lines:?}");
+    assert!(
+        costs_off_lines.iter().all(|line| !line.contains("cost=")),
+        "{costs_off_lines:?}"
+    );
+
+    // 2. EXPLAIN (ANALYZE, BUFFERS, WAL) wrapper executes cleanly and reports Execution Time.
+    let wal_sql = wrap_statement_in_explain_wal_at(ordered_query, 0)
+        .expect("wrap EXPLAIN (ANALYZE, BUFFERS, WAL)")
+        .replacement;
+    let wal_res = fx.block_on(fx.session.execute(&wal_sql, 100, JobId(10105)));
+    assert_eq!(wal_res.status, ExecutionStatus::Succeeded, "{wal_res:?}");
+    let wal_lines: Vec<&str> = wal_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|row| match &row[0] {
+            Cell::Text(line) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        wal_lines
+            .iter()
+            .any(|line| line.contains("Execution Time:")),
+        "{wal_lines:?}"
+    );
+
+    // 3. First-row LIMIT 1 subquery wrapper returns strictly the first ordered row.
+    let first_row_sql = wrap_statement_in_first_row_at(ordered_query, 0)
+        .expect("wrap first-row LIMIT 1")
+        .replacement;
+    let first_row_res = fx.block_on(fx.session.execute(&first_row_sql, 100, JobId(10106)));
+    assert_eq!(
+        first_row_res.status,
+        ExecutionStatus::Succeeded,
+        "{first_row_res:?}"
+    );
+    assert_eq!(
+        first_row_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![vec![Cell::Text("1".into()), Cell::Text("alpha".into())]]
+    );
+
+    // 4. Top-level UNION <-> UNION ALL toggle preserves duplicates when switched to UNION ALL and deduplicates again on toggle back.
+    let union_sql = "SELECT label FROM m102_probe WHERE id <= 2 \
+                     UNION \
+                     SELECT label FROM m102_probe WHERE id >= 2 \
+                     ORDER BY label;";
+    let union_all_edit = toggle_statement_union_all_at(union_sql, 0).expect("UNION -> UNION ALL");
+    let union_all_res = fx.block_on(fx.session.execute(
+        &union_all_edit.replacement,
+        100,
+        JobId(10107),
+    ));
+    assert_eq!(
+        union_all_res.status,
+        ExecutionStatus::Succeeded,
+        "{union_all_res:?}"
+    );
+    assert_eq!(
+        union_all_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("beta".into())],
+        ]
+    );
+    let union_distinct_edit =
+        toggle_statement_union_all_at(&union_all_edit.replacement, 0).expect("UNION ALL -> UNION");
+    let union_distinct_res = fx.block_on(fx.session.execute(
+        &union_distinct_edit.replacement,
+        100,
+        JobId(10107),
+    ));
+    assert_eq!(
+        union_distinct_res.status,
+        ExecutionStatus::Succeeded,
+        "{union_distinct_res:?}"
+    );
+    assert_eq!(
+        union_distinct_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("beta".into())],
+        ]
+    );
+}

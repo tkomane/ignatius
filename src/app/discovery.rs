@@ -614,6 +614,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::WrapStatementInSampleRows,
         Action::WrapStatementInDistinctRows,
         Action::ToggleStatementForKeyShare,
+        Action::WrapStatementInExplainCostsOff,
+        Action::WrapStatementInExplainWal,
+        Action::WrapStatementInFirstRow,
+        Action::ToggleStatementUnionAll,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1270,6 +1274,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::WrapStatementInSampleRows
         | Action::WrapStatementInDistinctRows
         | Action::ToggleStatementForKeyShare
+        | Action::WrapStatementInExplainCostsOff
+        | Action::WrapStatementInExplainWal
+        | Action::WrapStatementInFirstRow
+        | Action::ToggleStatementUnionAll
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2508,6 +2516,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::WrapStatementInSampleRows
         | Action::WrapStatementInDistinctRows
         | Action::ToggleStatementForKeyShare
+        | Action::WrapStatementInExplainCostsOff
+        | Action::WrapStatementInExplainWal
+        | Action::WrapStatementInFirstRow
+        | Action::ToggleStatementUnionAll
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2811,6 +2823,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::WrapStatementInSampleRows
         | Action::WrapStatementInDistinctRows
         | Action::ToggleStatementForKeyShare
+        | Action::WrapStatementInExplainCostsOff
+        | Action::WrapStatementInExplainWal
+        | Action::WrapStatementInFirstRow
+        | Action::ToggleStatementUnionAll
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments

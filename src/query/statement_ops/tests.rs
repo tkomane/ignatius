@@ -1280,3 +1280,92 @@ fn explain_analyze_verbose_sample_rows_distinct_rows_and_for_key_share_work_clea
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn explain_costs_off_explain_wal_first_row_and_union_all_ops_transform_and_refuse_safely() {
+    // 1. EXPLAIN (COSTS OFF) and EXPLAIN (ANALYZE, BUFFERS, WAL) preserve comments & CRLF.
+    let crlf_dml = "-- tag\r\nDELETE FROM items WHERE id = 1;";
+    let costs_off = wrap_statement_in_explain_costs_off_at(crlf_dml, 0).expect("explain costs off");
+    assert_eq!(
+        costs_off.replacement,
+        "-- tag\r\nEXPLAIN (COSTS OFF)\r\nDELETE FROM items WHERE id = 1"
+    );
+    let wal = wrap_statement_in_explain_wal_at(crlf_dml, 0).expect("explain wal");
+    assert_eq!(
+        wal.replacement,
+        "-- tag\r\nEXPLAIN (ANALYZE, BUFFERS, WAL)\r\nDELETE FROM items WHERE id = 1"
+    );
+    assert_eq!(
+        wrap_statement_in_explain_costs_off_at("CREATE TABLE x (id int);", 0),
+        Err(StatementOpError::NotWrappableInExplainCostsOff)
+    );
+    assert_eq!(
+        wrap_statement_in_explain_wal_at("BEGIN;", 0),
+        Err(StatementOpError::NotWrappableInExplainWal)
+    );
+
+    // 2. First row wraps SELECT/WITH/VALUES and refuses DML/TX.
+    let with_q = "-- note\nWITH s AS (SELECT 1 AS a) SELECT * FROM s;";
+    let first_row = wrap_statement_in_first_row_at(with_q, 0).expect("wrap first row");
+    assert_eq!(
+        first_row.replacement,
+        "-- note\nSELECT *\nFROM (\n  WITH s AS (SELECT 1 AS a) SELECT * FROM s\n) AS sub\nLIMIT 1"
+    );
+    assert_eq!(
+        wrap_statement_in_first_row_at("DELETE FROM items;", 0),
+        Err(StatementOpError::NotWrappableInFirstRow)
+    );
+
+    // 3. toggle_statement_union_all_at handles single, chained, and parenthesized UNION / UNION ALL.
+    let u_base = "SELECT 1\nUNION\nSELECT 2\nUNION\nSELECT 3;";
+    let u_all = toggle_statement_union_all_at(u_base, 0).expect("add ALL");
+    let mut u_buf = u_base.to_owned();
+    u_buf.replace_range(u_all.range, &u_all.replacement);
+    assert_eq!(u_buf, "SELECT 1\nUNION ALL\nSELECT 2\nUNION ALL\nSELECT 3;");
+    let u_back = toggle_statement_union_all_at(&u_buf, 0).expect("remove ALL");
+    u_buf.replace_range(u_back.range, &u_back.replacement);
+    assert_eq!(u_buf, u_base);
+
+    let paren = "(SELECT 1 ORDER BY 1) UNION (SELECT 2 ORDER BY 1);";
+    let paren_all = toggle_statement_union_all_at(paren, 0).expect("paren add ALL");
+    let mut paren_buf = paren.to_owned();
+    paren_buf.replace_range(paren_all.range, &paren_all.replacement);
+    assert_eq!(
+        paren_buf,
+        "(SELECT 1 ORDER BY 1) UNION ALL (SELECT 2 ORDER BY 1);"
+    );
+
+    // Ignores nested CTE UNION without top-level UNION.
+    assert_eq!(
+        toggle_statement_union_all_at(
+            "WITH u AS (SELECT 1 UNION SELECT 2) SELECT 'UNION' FROM u /* UNION */;",
+            0
+        ),
+        Err(StatementOpError::NotUnionAllToggleable)
+    );
+    assert_eq!(
+        toggle_statement_union_all_at("SELECT 1 UNION DISTINCT SELECT 2;", 0),
+        Err(StatementOpError::ComplexUnionClause)
+    );
+    assert_eq!(
+        toggle_statement_union_all_at("SELECT 1 UNION ALL SELECT 2 UNION SELECT 3;", 0),
+        Err(StatementOpError::ComplexUnionClause)
+    );
+    assert_eq!(
+        toggle_statement_union_all_at("SELECT 1 UNION /* keep */ ALL SELECT 2;", 0),
+        Err(StatementOpError::ComplexUnionClause)
+    );
+    assert_eq!(
+        toggle_statement_union_all_at("CREATE VIEW v AS SELECT 1 UNION SELECT 2;", 0),
+        Err(StatementOpError::NotUnionAllToggleable)
+    );
+
+    let near_limit = format!(
+        "SELECT 1 UNION SELECT '{}'",
+        "x".repeat(MAX_STATEMENT_OP_BYTES - 26)
+    );
+    assert_eq!(
+        toggle_statement_union_all_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}

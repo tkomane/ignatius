@@ -2390,6 +2390,10 @@ enum StatementTransformKind {
     WrapInSampleRows,
     WrapInDistinctRows,
     ToggleForKeyShare,
+    WrapInExplainCostsOff,
+    WrapInExplainWal,
+    WrapInFirstRow,
+    ToggleUnionAll,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2529,6 +2533,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleForKeyShare => {
             crate::query::statement_ops::toggle_statement_for_key_share_at(source, cursor)
         }
+        StatementTransformKind::WrapInExplainCostsOff => {
+            crate::query::statement_ops::wrap_statement_in_explain_costs_off_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainWal => {
+            crate::query::statement_ops::wrap_statement_in_explain_wal_at(source, cursor)
+        }
+        StatementTransformKind::WrapInFirstRow => {
+            crate::query::statement_ops::wrap_statement_in_first_row_at(source, cursor)
+        }
+        StatementTransformKind::ToggleUnionAll => {
+            crate::query::statement_ops::toggle_statement_union_all_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2584,6 +2600,8 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         .trim_end()
         .ends_with("FETCH FIRST 100 ROWS ONLY");
     let added_offset = edit.replacement.trim_end().ends_with("OFFSET 100");
+    let added_union_all = matches!(kind, StatementTransformKind::ToggleUnionAll)
+        && edit.replacement.len() > edit.range.len();
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2772,6 +2790,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added FOR KEY SHARE to active SQL query (not executed).".to_owned()
             } else {
                 "Removed trailing FOR KEY SHARE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainCostsOff => {
+            "Wrapped active statement in EXPLAIN (COSTS OFF) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainWal => {
+            "Wrapped active statement in EXPLAIN (ANALYZE, BUFFERS, WAL) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInFirstRow => {
+            "Wrapped active query in first-row LIMIT 1 subquery (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleUnionAll => {
+            if added_union_all {
+                "Switched top-level UNION to UNION ALL in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Switched top-level UNION ALL to UNION in active SQL query (not executed)."
                     .to_owned()
             }
         }
@@ -4069,6 +4105,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementForKeyShare => {
             apply_statement_transform(model, StatementTransformKind::ToggleForKeyShare)
+        }
+        Action::WrapStatementInExplainCostsOff => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainCostsOff)
+        }
+        Action::WrapStatementInExplainWal => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainWal)
+        }
+        Action::WrapStatementInFirstRow => {
+            apply_statement_transform(model, StatementTransformKind::WrapInFirstRow)
+        }
+        Action::ToggleStatementUnionAll => {
+            apply_statement_transform(model, StatementTransformKind::ToggleUnionAll)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -16997,6 +17045,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementForKeyShare,
             "Toggle FOR KEY SHARE row lock on active query",
+        ),
+        (
+            Action::WrapStatementInExplainCostsOff,
+            "Wrap active statement in EXPLAIN (COSTS OFF)",
+        ),
+        (
+            Action::WrapStatementInExplainWal,
+            "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, WAL)",
+        ),
+        (
+            Action::WrapStatementInFirstRow,
+            "Wrap active query in SELECT * FROM (...) LIMIT 1",
+        ),
+        (
+            Action::ToggleStatementUnionAll,
+            "Toggle top-level UNION and UNION ALL on active query",
         ),
         (
             Action::WrapStatementInTransaction,

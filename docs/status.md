@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN COSTS OFF, EXPLAIN WAL, First Row & UNION ALL Ops (`148`, M102) - 16 December 2026
+
+Milestone M102 (`148`) adds four single-statement offline SQL transforms without automatic execution: `EXPLAIN (COSTS OFF)` (`wrap-statement-in-explain-costs-off`), `EXPLAIN (ANALYZE, BUFFERS, WAL)` (`wrap-statement-in-explain-wal`), first-row `SELECT * FROM (...) AS sub LIMIT 1` wrapping (`wrap-statement-in-first-row`), and top-level `UNION` / `UNION ALL` toggling (`toggle-statement-union-all`).
+
+- **Implementation**: Extended `WrapKind` (`ExplainCostsOff`, `ExplainWal`, `FirstRow`) and added `wrap_statement_in_explain_costs_off_at`, `wrap_statement_in_explain_wal_at`, `wrap_statement_in_first_row_at`, and `toggle_statement_union_all_at` in `src/query/statement_ops.rs`; wired `Action::{WrapStatementInExplainCostsOff, WrapStatementInExplainWal, WrapStatementInFirstRow, ToggleStatementUnionAll}` and `StatementTransformKind` variants across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with depth-0 lexer scanning, refusal of `UNION DISTINCT`, mixed `UNION`/`UNION ALL`, or comment-split `UNION ALL`, `MAX_STATEMENT_OP_BYTES` bounds, and atomic single-undo editor edits.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`22 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_costs_off_explain_wal_first_row_and_union_all_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_costs_off_explain_wal_first_row_and_union_all_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying `EXPLAIN (COSTS OFF)` omits `cost=`, `EXPLAIN (ANALYZE, BUFFERS, WAL)` reports `Execution Time:`, first-row wrapping returns 1 ordered row, and `UNION` / `UNION ALL` round-trips between 4 and 2 rows.
+  - Full suite (`cargo --locked xtask verify`): `3,252` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Results Grid `>=` / `<=` Predicates, Row XML & Table XML (`147`, M101) - 16 December 2026
 
 Milestone M101 (`147`) adds non-NULL cell lower/upper range predicate builders (`insert-cell-gte-clause`, `insert-cell-lte-clause`), single-row XML element export (`copy-row-xml`), and bounded XML `<table>` document export (`copy-table-xml`) over retained PostgreSQL results.
