@@ -198,25 +198,37 @@ pub fn build_cell_lt_clause(column: &str, cell: &Cell) -> Result<String, &'stati
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_pattern_predicate(column, cell, "ILIKE", false)
+    build_cell_pattern_predicate(column, cell, "ILIKE", false, true, true)
 }
 
 /// Builds a query-ready negated `WHERE "col" NOT ILIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_not_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_pattern_predicate(column, cell, "NOT ILIKE", false)
+    build_cell_pattern_predicate(column, cell, "NOT ILIKE", false, true, true)
 }
 
 /// Builds a query-ready case-sensitive `WHERE "col" LIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_like_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_pattern_predicate(column, cell, "LIKE", true)
+    build_cell_pattern_predicate(column, cell, "LIKE", true, true, true)
 }
 
 /// Builds a query-ready case-sensitive negated `WHERE "col" NOT LIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_not_like_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_pattern_predicate(column, cell, "NOT LIKE", true)
+    build_cell_pattern_predicate(column, cell, "NOT LIKE", true, true, true)
+}
+
+/// Builds a query-ready case-sensitive prefix `WHERE "col" LIKE '...%' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_prefix_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_pattern_predicate(column, cell, "LIKE", true, false, true)
+}
+
+/// Builds a query-ready case-sensitive suffix `WHERE "col" LIKE '%...' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_suffix_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_pattern_predicate(column, cell, "LIKE", true, true, false)
 }
 
 fn build_cell_pattern_predicate(
@@ -224,6 +236,8 @@ fn build_cell_pattern_predicate(
     cell: &Cell,
     op: &str,
     case_sensitive: bool,
+    leading_wildcard: bool,
+    trailing_wildcard: bool,
 ) -> Result<String, &'static str> {
     if column.is_empty() {
         return Err("column name must not be empty");
@@ -263,8 +277,10 @@ fn build_cell_pattern_predicate(
             other => escaped.push(other),
         }
     }
+    let lead = if leading_wildcard { "%" } else { "" };
+    let trail = if trailing_wildcard { "%" } else { "" };
     let sql = format!(
-        "WHERE {} {op} '%{escaped}%' ESCAPE '\\'",
+        "WHERE {} {op} '{lead}{escaped}{trail}' ESCAPE '\\'",
         quote_identifier(column)
     );
     ensure_within_copy_limit(
@@ -2444,6 +2460,111 @@ pub fn build_table_psql(
         out.push_str(&format!("({included} rows)"));
     }
     ensure_within_copy_limit(&out, "table psql payload exceeds the 1 MiB limit")?;
+    Ok((out, included, truncated))
+}
+
+fn render_psql_expanded_rows(
+    columns: &[String],
+    rows: &[&[Cell]],
+    limit_err: &'static str,
+) -> Result<String, &'static str> {
+    let mut clean_cols = Vec::with_capacity(columns.len());
+    for col in columns {
+        if col.is_empty() {
+            return Err("column name must not be empty");
+        }
+        clean_cols.push(sanitize_ascii_cell(col, "column name contains a NUL byte")?);
+    }
+
+    let tag_max_len = format!("-[ RECORD {} ]", rows.len()).chars().count();
+    let mut key_w = clean_cols
+        .iter()
+        .map(|c| c.chars().count())
+        .max()
+        .unwrap_or(1)
+        .max(tag_max_len);
+    let mut val_w = 1usize;
+
+    let mut clean_rows = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = Vec::with_capacity(clean_cols.len());
+        for col_idx in 0..clean_cols.len() {
+            let text = match row.get(col_idx) {
+                Some(Cell::Text(val)) => {
+                    sanitize_ascii_cell(val, "result cell value contains a NUL byte")?
+                }
+                Some(Cell::Null) | None => "NULL".to_owned(),
+            };
+            val_w = val_w.max(text.chars().count());
+            cells.push(text);
+        }
+        clean_rows.push(cells);
+    }
+    key_w = key_w.max(1);
+
+    let val_dashes = "-".repeat(val_w + 1);
+    let mut out = String::new();
+    for (rec_idx, cells) in clean_rows.iter().enumerate() {
+        if rec_idx > 0 {
+            out.push('\n');
+        }
+        let label = format!("-[ RECORD {} ]", rec_idx + 1);
+        let label_dashes = "-".repeat((key_w + 1).saturating_sub(label.chars().count()));
+        out.push_str(&label);
+        out.push_str(&label_dashes);
+        out.push('+');
+        out.push_str(&val_dashes);
+        ensure_within_copy_limit(&out, limit_err)?;
+        for (col_idx, val_text) in cells.iter().enumerate() {
+            let col_name = &clean_cols[col_idx];
+            out.push('\n');
+            out.push_str(col_name);
+            for _ in 0..key_w.saturating_sub(col_name.chars().count()) {
+                out.push(' ');
+            }
+            out.push_str(" | ");
+            out.push_str(val_text);
+            ensure_within_copy_limit(&out, limit_err)?;
+        }
+    }
+    Ok(out)
+}
+
+/// Formats one visible retained row as PostgreSQL `psql \x` expanded display
+/// (`-[ RECORD 1 ]-+---...`) bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_psql_expanded(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for psql expanded export");
+    }
+    render_psql_expanded_rows(
+        columns,
+        &[row],
+        "row psql expanded payload exceeds the 1 MiB limit",
+    )
+}
+
+/// Formats up to `max_rows` visible retained rows as PostgreSQL `psql \x` expanded
+/// records (`-[ RECORD 1 ]`, `-[ RECORD 2 ]`, ...) bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_psql_expanded(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for psql expanded export",
+        "psql expanded export row limit must be at least 1",
+        "no retained rows are available for psql expanded export",
+    )?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let out = render_psql_expanded_rows(
+        columns,
+        &rows[..included],
+        "table psql expanded payload exceeds the 1 MiB limit",
+    )?;
     Ok((out, included, truncated))
 }
 

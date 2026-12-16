@@ -381,6 +381,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "insert-cell-not-like-clause",
         Action::InsertCellNotLikeClause,
     ),
+    ("insert-cell-prefix-clause", Action::InsertCellPrefixClause),
+    ("insert-cell-suffix-clause", Action::InsertCellSuffixClause),
     ("insert-row-where-clause", Action::InsertRowWhereClause),
     ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
     ("copy-table-ndjson", Action::CopyTableAsNdjson),
@@ -434,6 +436,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-xml", Action::CopyRowXml),
     ("copy-row-sql-values", Action::CopyRowSqlValues),
     ("copy-row-ascii", Action::CopyRowAscii),
+    ("copy-row-psql-expanded", Action::CopyRowPsqlExpanded),
     ("copy-table-yaml", Action::CopyTableAsYaml),
     ("copy-table-columnar-json", Action::CopyTableColumnarJson),
     ("copy-table-html", Action::CopyTableHtml),
@@ -442,6 +445,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-table-xml", Action::CopyTableXml),
     ("copy-table-ascii", Action::CopyTableAscii),
     ("copy-table-psql", Action::CopyTablePsql),
+    ("copy-table-psql-expanded", Action::CopyTablePsqlExpanded),
     ("copy-column-json-array", Action::CopyColumnJsonArray),
     ("copy-column-sql-literals", Action::CopyColumnSqlLiterals),
     ("copy-column-markdown-list", Action::CopyColumnMarkdownList),
@@ -2020,6 +2024,12 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellNotLikeClause) {
         return "Insert case-sensitive NOT LIKE WHERE clause for selected cell";
     }
+    if matches!(action, Action::InsertCellPrefixClause) {
+        return "Insert case-sensitive prefix LIKE WHERE clause for selected cell";
+    }
+    if matches!(action, Action::InsertCellSuffixClause) {
+        return "Insert case-sensitive suffix LIKE WHERE clause for selected cell";
+    }
     if matches!(action, Action::InsertRowWhereClause) {
         return "Draft a composite WHERE clause for the selected result row";
     }
@@ -2077,6 +2087,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyRowAscii) {
         return "Copy selected row as vertical ASCII box table (opt-in OSC 52)";
     }
+    if matches!(action, Action::CopyRowPsqlExpanded) {
+        return "Copy selected row as psql \\x expanded record (opt-in OSC 52)";
+    }
     if matches!(action, Action::CopyTableAsYaml) {
         return "Copy visible Results rows as YAML sequence via OSC 52";
     }
@@ -2100,6 +2113,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyTablePsql) {
         return "Copy visible rows as psql aligned table (opt-in OSC 52)";
+    }
+    if matches!(action, Action::CopyTablePsqlExpanded) {
+        return "Copy visible rows as psql \\x expanded records (opt-in OSC 52)";
     }
     if matches!(action, Action::CopyColumnJsonArray) {
         return "Copy visible Results column values as JSON array via OSC 52";
@@ -3109,6 +3125,8 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertCellLtClause => "Insert <",
         Action::InsertCellLikeClause => "Insert LIKE",
         Action::InsertCellNotLikeClause => "Insert NOT LIKE",
+        Action::InsertCellPrefixClause => "Cell prefix SQL",
+        Action::InsertCellSuffixClause => "Cell suffix SQL",
         Action::InsertRowWhereClause => "Row WHERE",
         Action::InsertRowJsonbLiteral => "Row JSONB",
         Action::CopyTableAsNdjson => "Table NDJSON",
@@ -3128,6 +3146,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyRowXml => "Copy row XML",
         Action::CopyRowSqlValues => "Copy row VALUES",
         Action::CopyRowAscii => "Copy row ASCII",
+        Action::CopyRowPsqlExpanded => "Copy row \\x",
         Action::CopyTableAsYaml => "Copy table YAML",
         Action::CopyTableColumnarJson => "Columnar JSON",
         Action::CopyTableHtml => "Table HTML",
@@ -3136,6 +3155,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTableXml => "Copy table XML",
         Action::CopyTableAscii => "Copy table ASCII",
         Action::CopyTablePsql => "Copy table psql",
+        Action::CopyTablePsqlExpanded => "Copy table \\x",
         Action::CopyColumnJsonArray => "Copy col JSON",
         Action::CopyColumnSqlLiterals => "Copy literals",
         Action::CopyColumnMarkdownList => "Col MD list",

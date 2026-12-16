@@ -694,6 +694,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "vertical ASCII box table",
         ),
         (
+            crate::app::model::CopyKind::RowPsqlExpanded,
+            "Confirm copy row psql \\x",
+            "psql \\x expanded record",
+        ),
+        (
             crate::app::model::CopyKind::TableSqlValues,
             "Confirm copy table as SQL VALUES",
             "standalone SQL VALUES tuples",
@@ -717,6 +722,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             crate::app::model::CopyKind::TablePsql,
             "Confirm copy table psql",
             "classic psql aligned table",
+        ),
+        (
+            crate::app::model::CopyKind::TablePsqlExpanded,
+            "Confirm copy table psql \\x",
+            "psql \\x expanded records",
         ),
         (
             crate::app::model::CopyKind::ColumnSqlLiterals,
