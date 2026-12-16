@@ -547,6 +547,15 @@ literal search/replace with zero disk I/O and zero database calls:
   `toggle-statement-for-no-key-update` (toggling trailing `FOR NO KEY UPDATE`
   on eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing
   conflicting or table-targeted row locks),
+  `wrap-statement-in-explain-analyze-verbose` (wrapping eligible statements in
+  `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)`),
+  `wrap-statement-in-sample-rows` (wrapping read queries in
+  `SELECT * FROM (...) AS sub ORDER BY random() LIMIT 20`),
+  `wrap-statement-in-distinct-rows` (wrapping read queries in
+  `SELECT DISTINCT * FROM (...) AS sub`),
+  `toggle-statement-for-key-share` (toggling trailing `FOR KEY SHARE` on
+  eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing
+  conflicting or table-targeted row locks),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),

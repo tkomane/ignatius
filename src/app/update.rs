@@ -2370,6 +2370,10 @@ enum StatementTransformKind {
     WrapInDuplicateRows,
     WrapInTempTableDrop,
     ToggleForNoKeyUpdate,
+    WrapInExplainAnalyzeVerbose,
+    WrapInSampleRows,
+    WrapInDistinctRows,
+    ToggleForKeyShare,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2494,6 +2498,20 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::ToggleForNoKeyUpdate => {
             crate::query::statement_ops::toggle_statement_for_no_key_update_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainAnalyzeVerbose => {
+            crate::query::statement_ops::wrap_statement_in_explain_analyze_verbose_at(
+                source, cursor,
+            )
+        }
+        StatementTransformKind::WrapInSampleRows => {
+            crate::query::statement_ops::wrap_statement_in_sample_rows_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDistinctRows => {
+            crate::query::statement_ops::wrap_statement_in_distinct_rows_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForKeyShare => {
+            crate::query::statement_ops::toggle_statement_for_key_share_at(source, cursor)
         }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
@@ -2720,6 +2738,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added FOR NO KEY UPDATE to active SQL query (not executed).".to_owned()
             } else {
                 "Removed trailing FOR NO KEY UPDATE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainAnalyzeVerbose => {
+            "Wrapped active statement in EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInSampleRows => {
+            "Wrapped active query in ORDER BY random() LIMIT 20 sample query (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInDistinctRows => {
+            "Wrapped active query in SELECT DISTINCT * subquery (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleForKeyShare => {
+            if replacement.contains("FOR KEY SHARE") {
+                "Added FOR KEY SHARE to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR KEY SHARE clause from active SQL query (not executed)."
                     .to_owned()
             }
         }
@@ -3981,6 +4017,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementForNoKeyUpdate => {
             apply_statement_transform(model, StatementTransformKind::ToggleForNoKeyUpdate)
+        }
+        Action::WrapStatementInExplainAnalyzeVerbose => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainAnalyzeVerbose)
+        }
+        Action::WrapStatementInSampleRows => {
+            apply_statement_transform(model, StatementTransformKind::WrapInSampleRows)
+        }
+        Action::WrapStatementInDistinctRows => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDistinctRows)
+        }
+        Action::ToggleStatementForKeyShare => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForKeyShare)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -16684,6 +16732,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementForNoKeyUpdate,
             "Toggle FOR NO KEY UPDATE on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainAnalyzeVerbose,
+            "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)",
+        ),
+        (
+            Action::WrapStatementInSampleRows,
+            "Wrap active query in ORDER BY random() LIMIT 20 sample query",
+        ),
+        (
+            Action::WrapStatementInDistinctRows,
+            "Wrap active query in SELECT DISTINCT * subquery",
+        ),
+        (
+            Action::ToggleStatementForKeyShare,
+            "Toggle FOR KEY SHARE row lock on active query",
         ),
         (
             Action::WrapStatementInTransaction,

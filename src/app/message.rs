@@ -393,6 +393,14 @@ pub enum Action {
     WrapStatementInTempTableDrop,
     /// Toggle `FOR NO KEY UPDATE` on the active SQL query.
     ToggleStatementForNoKeyUpdate,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)`.
+    WrapStatementInExplainAnalyzeVerbose,
+    /// Wrap the active SQL query in an `ORDER BY random() LIMIT 20` sample query.
+    WrapStatementInSampleRows,
+    /// Wrap the active SQL query in `SELECT DISTINCT * FROM (...) AS sub`.
+    WrapStatementInDistinctRows,
+    /// Toggle `FOR KEY SHARE` on the active SQL query.
+    ToggleStatementForKeyShare,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -1019,6 +1027,10 @@ impl Action {
             Self::WrapStatementInDuplicateRows,
             Self::WrapStatementInTempTableDrop,
             Self::ToggleStatementForNoKeyUpdate,
+            Self::WrapStatementInExplainAnalyzeVerbose,
+            Self::WrapStatementInSampleRows,
+            Self::WrapStatementInDistinctRows,
+            Self::ToggleStatementForKeyShare,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

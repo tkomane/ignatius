@@ -1178,3 +1178,105 @@ fn explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn explain_analyze_verbose_sample_rows_distinct_rows_and_for_key_share_work_cleanly() {
+    // 1. EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON) preserves leading comments and refuses DDL.
+    let led = "-- full verbose plan\nSELECT id FROM orders;\nSELECT 2;";
+    let exp = wrap_statement_in_explain_analyze_verbose_at(led, led.find("orders").unwrap())
+        .expect("wrap explain analyze verbose");
+    let mut exp_buf = led.to_owned();
+    exp_buf.replace_range(exp.range, &exp.replacement);
+    assert_eq!(
+        exp_buf,
+        "-- full verbose plan\nEXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)\nSELECT id FROM orders;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_explain_analyze_verbose_at("CREATE TABLE x (id int);", 0),
+        Err(StatementOpError::NotWrappableInExplainAnalyzeVerbose)
+    );
+
+    // 2. Sample rows wraps query cleanly and refuses DML.
+    let smpl = wrap_statement_in_sample_rows_at("SELECT id, tag FROM items;", 0)
+        .expect("wrap sample rows");
+    assert_eq!(
+        smpl.replacement,
+        "SELECT *\nFROM (\n  SELECT id, tag FROM items\n) AS sub\nORDER BY random()\nLIMIT 20"
+    );
+    assert_eq!(
+        wrap_statement_in_sample_rows_at("DELETE FROM items;", 0),
+        Err(StatementOpError::NotWrappableInSampleRows)
+    );
+
+    // 3. Distinct rows isolates middle query, preserves CRLF, and refuses DML.
+    let crlf_sql = "SELECT 1;\r\n-- distinct probe\r\nSELECT tag FROM orders;\r\nSELECT 2;";
+    let dist = wrap_statement_in_distinct_rows_at(crlf_sql, crlf_sql.find("FROM orders").unwrap())
+        .expect("wrap distinct rows");
+    let mut dist_buf = crlf_sql.to_owned();
+    dist_buf.replace_range(dist.range, &dist.replacement);
+    assert_eq!(
+        dist_buf,
+        "SELECT 1;\r\n-- distinct probe\r\nSELECT DISTINCT *\r\nFROM (\r\n  SELECT tag FROM orders\r\n) AS sub;\r\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_distinct_rows_at("UPDATE t SET a = 1;", 0),
+        Err(StatementOpError::NotWrappableInDistinctRows)
+    );
+
+    // 4. FOR KEY SHARE toggles cleanly on single-line and CRLF multiline queries and refuses other lock modes / OF.
+    let base = "SELECT id FROM items ORDER BY id;";
+    let added = toggle_statement_for_key_share_at(base, 0).expect("add FOR KEY SHARE");
+    let mut lock_buf = base.to_owned();
+    lock_buf.replace_range(added.range, &added.replacement);
+    assert_eq!(lock_buf, "SELECT id FROM items ORDER BY id FOR KEY SHARE;");
+    let removed = toggle_statement_for_key_share_at(&lock_buf, 0).expect("remove FOR KEY SHARE");
+    lock_buf.replace_range(removed.range, &removed.replacement);
+    assert_eq!(lock_buf, base);
+
+    for variant in [
+        "SELECT id FROM items FOR KEY SHARE NOWAIT;",
+        "SELECT id FROM items FOR KEY SHARE SKIP LOCKED;",
+    ] {
+        let strip =
+            toggle_statement_for_key_share_at(variant, 0).expect("strip FOR KEY SHARE variant");
+        let mut out = variant.to_owned();
+        out.replace_range(strip.range, &strip.replacement);
+        assert_eq!(out, "SELECT id FROM items;");
+    }
+
+    let crlf_multi = "SELECT id\r\nFROM items\r\nORDER BY id;";
+    let added_crlf =
+        toggle_statement_for_key_share_at(crlf_multi, 0).expect("add crlf FOR KEY SHARE");
+    let mut crlf_buf = crlf_multi.to_owned();
+    crlf_buf.replace_range(added_crlf.range, &added_crlf.replacement);
+    assert_eq!(
+        crlf_buf,
+        "SELECT id\r\nFROM items\r\nORDER BY id\r\nFOR KEY SHARE;"
+    );
+    let rem_crlf = toggle_statement_for_key_share_at(&crlf_buf, 0).expect("rem crlf FOR KEY SHARE");
+    crlf_buf.replace_range(rem_crlf.range, &rem_crlf.replacement);
+    assert_eq!(crlf_buf, crlf_multi);
+
+    assert_eq!(
+        toggle_statement_for_key_share_at("INSERT INTO t VALUES (1);", 0),
+        Err(StatementOpError::NotForKeyShareToggleable)
+    );
+    for complex in [
+        "SELECT id FROM items FOR UPDATE;",
+        "SELECT id FROM items FOR SHARE;",
+        "SELECT id FROM items FOR NO KEY UPDATE;",
+        "SELECT id FROM items FOR KEY SHARE OF items;",
+    ] {
+        assert_eq!(
+            toggle_statement_for_key_share_at(complex, 0),
+            Err(StatementOpError::ComplexLockClause),
+            "{complex}"
+        );
+    }
+
+    let near_limit = format!("SELECT '{}'", "x".repeat(MAX_STATEMENT_OP_BYTES - 15));
+    assert_eq!(
+        toggle_statement_for_key_share_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}

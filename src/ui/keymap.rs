@@ -276,6 +276,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementForNoKeyUpdate,
     ),
     (
+        "wrap-statement-in-explain-analyze-verbose",
+        Action::WrapStatementInExplainAnalyzeVerbose,
+    ),
+    (
+        "wrap-statement-in-sample-rows",
+        Action::WrapStatementInSampleRows,
+    ),
+    (
+        "wrap-statement-in-distinct-rows",
+        Action::WrapStatementInDistinctRows,
+    ),
+    (
+        "toggle-statement-for-key-share",
+        Action::ToggleStatementForKeyShare,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2220,6 +2236,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementForNoKeyUpdate) {
         return "Toggle FOR NO KEY UPDATE on active SQL query";
     }
+    if matches!(action, Action::WrapStatementInExplainAnalyzeVerbose) {
+        return "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)";
+    }
+    if matches!(action, Action::WrapStatementInSampleRows) {
+        return "Wrap active query in ORDER BY random() LIMIT 20 sample query";
+    }
+    if matches!(action, Action::WrapStatementInDistinctRows) {
+        return "Wrap active query in SELECT DISTINCT * subquery";
+    }
+    if matches!(action, Action::ToggleStatementForKeyShare) {
+        return "Toggle FOR KEY SHARE row lock on active query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2653,6 +2681,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInDuplicateRows => "Duplicate rows",
         Action::WrapStatementInTempTableDrop => "Temp table drop",
         Action::ToggleStatementForNoKeyUpdate => "Toggle NO KEY UPD",
+        Action::WrapStatementInExplainAnalyzeVerbose => "EXPLAIN FULL",
+        Action::WrapStatementInSampleRows => "Sample rows",
+        Action::WrapStatementInDistinctRows => "Distinct rows",
+        Action::ToggleStatementForKeyShare => "Toggle KEY SHARE",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",
