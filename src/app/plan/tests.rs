@@ -467,3 +467,30 @@ fn jump_to_next_sample_scan_table_function_and_group_cycle_and_expand() {
     assert_eq!(view.jump_to_next_group(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn plan_view_jumps_across_memoize_incremental_sort_and_subplan() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Incremental Sort","Total Cost":15.0,"Plan Rows":5,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Memoize","Total Cost":8.0,"Plan Rows":5},"#,
+        r#"{"Node Type":"Aggregate","Subplan Name":"InitPlan 1","Total Cost":4.0,"Plan Rows":1}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("parse plan");
+    let mut view = PlanView::default();
+    view.ready(doc);
+
+    view.collapsed.insert(Vec::new());
+
+    assert_eq!(view.jump_to_next_memoize(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert!(view.collapsed.is_empty());
+
+    assert_eq!(view.jump_to_next_subplan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![1]);
+
+    assert_eq!(view.jump_to_next_incremental_sort(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

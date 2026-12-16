@@ -91,6 +91,12 @@ pub enum Action {
     PlanJumpTableFunction,
     /// Cycle depth-first to the next `Group` node in the active query plan.
     PlanJumpGroup,
+    /// Cycle depth-first to the next `Memoize` node in the active query plan.
+    PlanJumpMemoize,
+    /// Cycle depth-first to the next `Incremental Sort` node in the active query plan.
+    PlanJumpIncrementalSort,
+    /// Cycle depth-first to the next correlated `SubPlan` or `InitPlan` node in the active query plan.
+    PlanJumpSubplan,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -123,6 +129,8 @@ pub enum Action {
     CopyPlanToml,
     /// Copy the sanitized active query plan as an XML document via opt-in OSC 52 review.
     CopyPlanXml,
+    /// Copy the sanitized active query plan as an HTML table via opt-in OSC 52 review.
+    CopyPlanHtml,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -959,6 +967,9 @@ impl Action {
             Self::PlanJumpSampleScan,
             Self::PlanJumpTableFunction,
             Self::PlanJumpGroup,
+            Self::PlanJumpMemoize,
+            Self::PlanJumpIncrementalSort,
+            Self::PlanJumpSubplan,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -975,6 +986,7 @@ impl Action {
             Self::CopyPlanDot,
             Self::CopyPlanToml,
             Self::CopyPlanXml,
+            Self::CopyPlanHtml,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

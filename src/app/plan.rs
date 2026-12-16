@@ -402,6 +402,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Memoize` node.
+    pub fn jump_to_next_memoize(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.memoize_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Incremental Sort` node.
+    pub fn jump_to_next_incremental_sort(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.incremental_sort_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `SubPlan` / `InitPlan` node.
+    pub fn jump_to_next_subplan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.subplan_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

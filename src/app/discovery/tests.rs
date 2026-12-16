@@ -267,6 +267,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpSampleScan,
         Action::PlanJumpTableFunction,
         Action::PlanJumpGroup,
+        Action::PlanJumpMemoize,
+        Action::PlanJumpIncrementalSort,
+        Action::PlanJumpSubplan,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -283,6 +286,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanDot,
         Action::CopyPlanToml,
         Action::CopyPlanXml,
+        Action::CopyPlanHtml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -473,6 +477,25 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpTableFunction));
     assert!(action_is_available(&model, &Action::PlanJumpGroup));
     assert!(action_is_available(&model, &Action::CopyPlanXml));
+
+    let memoize_inc_sub_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Incremental Sort","Total Cost":15.0,"Plan Rows":5,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Memoize","Total Cost":8.0,"Plan Rows":5},"#,
+        r#"{"Node Type":"Aggregate","Subplan Name":"SubPlan 1","Total Cost":4.0,"Plan Rows":1}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(memoize_inc_sub_json, false).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpMemoize));
+    assert!(action_is_available(
+        &model,
+        &Action::PlanJumpIncrementalSort
+    ));
+    assert!(action_is_available(&model, &Action::PlanJumpSubplan));
+    assert!(action_is_available(&model, &Action::CopyPlanHtml));
 }
 
 #[test]

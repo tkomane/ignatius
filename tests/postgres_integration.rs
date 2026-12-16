@@ -12023,3 +12023,117 @@ fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls
         );
     }
 }
+
+#[test]
+fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Memoize node + HTML export (pg_class outer scan joining pg_namespace via parameterized OID lookup).
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableHashjoin, Some("off")),
+        (SessionPlannerGuc::EnableMergejoin, Some("off")),
+        (SessionPlannerGuc::EnableMaterial, Some("off")),
+        (SessionPlannerGuc::EnableMemoize, Some("on")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure memoize GUCs");
+    }
+    let memo_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT c.relname, n.nspname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace;",
+        10,
+        JobId(10124),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableMemoize,
+        SessionPlannerGuc::EnableMaterial,
+        SessionPlannerGuc::EnableMergejoin,
+        SessionPlannerGuc::EnableHashjoin,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(
+        memo_exec.status,
+        ExecutionStatus::Succeeded,
+        "{memo_exec:?}"
+    );
+    let Cell::Text(memo_json) = &memo_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let memo_doc = PlanDocument::parse(memo_json, true).expect("parse Memoize plan");
+    assert!(!memo_doc.memoize_paths().is_empty(), "{memo_json}");
+    let mut memo_view = PlanView::default();
+    memo_view.ready(memo_doc.clone());
+    assert!(memo_view.jump_to_next_memoize().is_some());
+    assert!(memo_view.selected_node().unwrap().is_memoize_node());
+    let memo_html = memo_doc.render_html().expect("render Memoize HTML");
+    assert!(memo_html.starts_with("<table>\n"), "{memo_html}");
+    assert!(memo_html.contains("<td>Memoize</td>"), "{memo_html}");
+    assert!(memo_html.contains("memoize"), "{memo_html}");
+    assert!(memo_html.ends_with("\n  </tbody>\n</table>"), "{memo_html}");
+
+    // 2. Live Incremental Sort node + Presorted Key fact on pg_class_oid_index.
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableSeqscan, Some("off")),
+        (SessionPlannerGuc::EnableIncrementalSort, Some("on")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure incremental sort GUCs");
+    }
+    let inc_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT oid, relname FROM pg_catalog.pg_class ORDER BY oid, relname;",
+        10,
+        JobId(10125),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableIncrementalSort,
+        SessionPlannerGuc::EnableSeqscan,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(inc_exec.status, ExecutionStatus::Succeeded, "{inc_exec:?}");
+    let Cell::Text(inc_json) = &inc_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let inc_doc = PlanDocument::parse(inc_json, true).expect("parse Incremental Sort plan");
+    assert!(!inc_doc.incremental_sort_paths().is_empty(), "{inc_json}");
+    let mut inc_view = PlanView::default();
+    inc_view.ready(inc_doc.clone());
+    assert!(inc_view.jump_to_next_incremental_sort().is_some());
+    let inc_node = inc_view.selected_node().unwrap();
+    assert!(inc_node.is_incremental_sort_node());
+    assert!(
+        inc_node.facts.iter().any(|f| f.label == "Presorted Key"),
+        "{:?}",
+        inc_node.facts
+    );
+    let inc_html = inc_doc.render_html().expect("render Incremental Sort HTML");
+    assert!(inc_html.contains("Incremental Sort"), "{inc_html}");
+    assert!(inc_html.contains("incremental-sort"), "{inc_html}");
+
+    // 3. Live SubPlan node on correlated scalar subquery + HTML export.
+    let sub_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT o.order_id, (SELECT count(*) FROM public.orders o2 WHERE o2.total >= o.total) FROM public.orders o;",
+        10,
+        JobId(10126),
+    ));
+    assert_eq!(sub_exec.status, ExecutionStatus::Succeeded, "{sub_exec:?}");
+    let Cell::Text(sub_json) = &sub_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sub_doc = PlanDocument::parse(sub_json, true).expect("parse SubPlan plan");
+    assert!(!sub_doc.subplan_paths().is_empty(), "{sub_json}");
+    let mut sub_view = PlanView::default();
+    sub_view.ready(sub_doc.clone());
+    assert!(sub_view.jump_to_next_subplan().is_some());
+    assert!(sub_view.selected_node().unwrap().is_subplan_node());
+    let sub_html = sub_doc.render_html().expect("render SubPlan HTML");
+    assert!(sub_html.contains("subplan"), "{sub_html}");
+}

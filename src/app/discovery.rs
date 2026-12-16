@@ -482,6 +482,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpSampleScan,
         Action::PlanJumpTableFunction,
         Action::PlanJumpGroup,
+        Action::PlanJumpMemoize,
+        Action::PlanJumpIncrementalSort,
+        Action::PlanJumpSubplan,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -498,6 +501,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyPlanDot,
         Action::CopyPlanToml,
         Action::CopyPlanXml,
+        Action::CopyPlanHtml,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -904,7 +908,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyPlanMermaid
         | Action::CopyPlanDot
         | Action::CopyPlanToml
-        | Action::CopyPlanXml => model.plan.document().is_some(),
+        | Action::CopyPlanXml
+        | Action::CopyPlanHtml => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -1037,6 +1042,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.group_node_paths().is_empty()),
+        Action::PlanJumpMemoize => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.memoize_paths().is_empty()),
+        Action::PlanJumpIncrementalSort => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.incremental_sort_paths().is_empty()),
+        Action::PlanJumpSubplan => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.subplan_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1819,7 +1836,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyPlanMermaid
         | Action::CopyPlanDot
         | Action::CopyPlanToml
-        | Action::CopyPlanXml => "a ready query plan".to_owned(),
+        | Action::CopyPlanXml
+        | Action::CopyPlanHtml => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -2049,6 +2067,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a Group query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpMemoize => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Memoize query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpIncrementalSort => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "an Incremental Sort query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpSubplan => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a SubPlan or InitPlan query plan node".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -3054,6 +3093,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpSampleScan
         | Action::PlanJumpTableFunction
         | Action::PlanJumpGroup
+        | Action::PlanJumpMemoize
+        | Action::PlanJumpIncrementalSort
+        | Action::PlanJumpSubplan
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
@@ -3070,6 +3112,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyPlanDot
         | Action::CopyPlanToml
         | Action::CopyPlanXml
+        | Action::CopyPlanHtml
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

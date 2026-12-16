@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Memoize, Incremental Sort & SubPlan Jumps + HTML Copy (`155`, M109) - 16 December 2026
+
+Milestone M109 (`155`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Memoize` (`plan-jump-memoize`, retaining `Cache Overflows`), `Incremental Sort` (`plan-jump-incremental-sort`, retaining `Presorted Key`), and correlated `SubPlan` / uncorrelated `InitPlan` (`plan-jump-subplan`, excluding `CTE` definitions) nodes plus sanitized, HTML-entity-escaped, bounded `<table>` document export (`copy-plan-html`).
+
+- **Implementation**: Retained `Cache Overflows` and `Presorted Key` in `DISPLAY_FACTS`, added `PlanNode::{is_memoize_node, is_incremental_sort_node, is_subplan_node}`, `PlanDocument::{memoize_paths, incremental_sort_paths, subplan_paths, count_metrics, render_html}`, Markdown/JSON summary counts (`memoize_nodes`, `incremental_sorts`, `subplans`), and `node_flags` (`memoize`, `incremental-sort`, `subplan`) in `src/query/plan.rs`; added `PlanView::jump_to_next_{memoize, incremental_sort, subplan}` in `src/app/plan.rs`; wired `Action::{PlanJumpMemoize, PlanJumpIncrementalSort, PlanJumpSubplan, CopyPlanHtml}` and `CopyKind::PlanHtml` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `query::plan::tests` (`21 passed`), `app::plan::tests` (`17 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), executing live `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans for `Memoize` (`pg_class JOIN pg_namespace`), `Incremental Sort` (`pg_class ORDER BY oid, relname`, verifying `Presorted Key`), and `SubPlan`, verifying jumps and HTML `<table>` / `</table>` export.
+  - Full suite (`cargo --locked xtask verify`): `3,275` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Live Session JIT Expressions, Tuple Deforming, GEQO Selection Bias & Seed Controls (`154`, M108) - 16 December 2026
 
 Milestone M108 (`154`) extends live PostgreSQL session planner tuning with `jit_expressions` (`set-jit-expressions`, `on`/`off`), `jit_tuple_deforming` (`set-jit-tuple-deforming`, `on`/`off`), `geqo_selection_bias` (`set-geqo-selection-bias`, `1.5..=2.0`), and `geqo_seed` (`set-geqo-seed`, `0.0..=1.0`, normalizing `-0.0` to `"0"`) across bounds parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
