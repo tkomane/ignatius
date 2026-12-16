@@ -697,6 +697,14 @@ pub enum Action {
     SetCursorTupleFraction,
     /// Open a prompt to update or reset PostgreSQL session `geqo_effort` (`1..=10`) live.
     SetGeqoEffort,
+    /// Open a prompt to toggle or reset PostgreSQL session `jit_expressions` (`on`/`off`) live.
+    SetJitExpressions,
+    /// Open a prompt to toggle or reset PostgreSQL session `jit_tuple_deforming` (`on`/`off`) live.
+    SetJitTupleDeforming,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_selection_bias` (`1.5..=2.0`) live.
+    SetGeqoSelectionBias,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_seed` (`0.0..=1.0`) live.
+    SetGeqoSeed,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1259,6 +1267,10 @@ impl Action {
             Self::SetMinParallelIndexScanSize,
             Self::SetCursorTupleFraction,
             Self::SetGeqoEffort,
+            Self::SetJitExpressions,
+            Self::SetJitTupleDeforming,
+            Self::SetGeqoSelectionBias,
+            Self::SetGeqoSeed,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

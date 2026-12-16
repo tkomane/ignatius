@@ -696,6 +696,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetMinParallelIndexScanSize,
         Action::SetCursorTupleFraction,
         Action::SetGeqoEffort,
+        Action::SetJitExpressions,
+        Action::SetJitTupleDeforming,
+        Action::SetGeqoSelectionBias,
+        Action::SetGeqoSeed,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1694,7 +1698,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetMinParallelTableScanSize
         | Action::SetMinParallelIndexScanSize
         | Action::SetCursorTupleFraction
-        | Action::SetGeqoEffort => {
+        | Action::SetGeqoEffort
+        | Action::SetJitExpressions
+        | Action::SetJitTupleDeforming
+        | Action::SetGeqoSelectionBias
+        | Action::SetGeqoSeed => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -2707,7 +2715,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetMinParallelTableScanSize
         | Action::SetMinParallelIndexScanSize
         | Action::SetCursorTupleFraction
-        | Action::SetGeqoEffort => {
+        | Action::SetGeqoEffort
+        | Action::SetJitExpressions
+        | Action::SetJitTupleDeforming
+        | Action::SetGeqoSelectionBias
+        | Action::SetGeqoSeed => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -3242,6 +3254,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetMinParallelIndexScanSize
         | Action::SetCursorTupleFraction
         | Action::SetGeqoEffort
+        | Action::SetJitExpressions
+        | Action::SetJitTupleDeforming
+        | Action::SetGeqoSelectionBias
+        | Action::SetGeqoSeed
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

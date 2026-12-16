@@ -2424,6 +2424,54 @@ pub(crate) fn render_connection_details(
                 }),
             );
         }
+        if let Some(jit_expr) = &model.session_jit_expressions {
+            push_detail(
+                &mut lines,
+                "JIT exprs",
+                sanitize_for_display(jit_expr),
+                theme.style(if jit_expr == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(jit_deform) = &model.session_jit_tuple_deforming {
+            push_detail(
+                &mut lines,
+                "JIT deform",
+                sanitize_for_display(jit_deform),
+                theme.style(if jit_deform == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(bias) = &model.session_geqo_selection_bias {
+            push_detail(
+                &mut lines,
+                "GEQO bias",
+                sanitize_for_display(bias),
+                theme.style(if bias == "2" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(seed) = &model.session_geqo_seed {
+            push_detail(
+                &mut lines,
+                "GEQO seed",
+                sanitize_for_display(seed),
+                theme.style(if seed == "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
         if matches!(
             model.transaction,
             crate::query::result::TransactionState::Open

@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session JIT Expressions, Tuple Deforming, GEQO Selection Bias & Seed Controls (`154`, M108) - 16 December 2026
+
+Milestone M108 (`154`) extends live PostgreSQL session planner tuning with `jit_expressions` (`set-jit-expressions`, `on`/`off`), `jit_tuple_deforming` (`set-jit-tuple-deforming`, `on`/`off`), `geqo_selection_bias` (`set-geqo-selection-bias`, `1.5..=2.0`), and `geqo_seed` (`set-geqo-seed`, `0.0..=1.0`, normalizing `-0.0` to `"0"`) across bounds parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
+
+- **Implementation**: Added `SessionPlannerGuc::{JitExpressions, JitTupleDeforming, GeqoSelectionBias, GeqoSeed}`, bounds constants (`MIN_GEQO_SELECTION_BIAS`, `MAX_GEQO_SELECTION_BIAS`, `MIN_GEQO_SEED`, `MAX_GEQO_SEED`), `parse_geqo_selection_bias_input`, and `parse_geqo_seed_input` in `src/connection/target.rs` (re-exported via `src/connection/mod.rs`); wired `Action::{SetJitExpressions, SetJitTupleDeforming, SetGeqoSelectionBias, SetGeqoSeed}` and `Model` state/hints across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs` with conditional **Connection details** rows (`JIT exprs`, `JIT deform`, `GEQO bias`, `GEQO seed`) and disconnect cleanup.
+- **Verification**:
+  - Focused: `connection::target::tests` (`48 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `set_planner_guc` round-trips, `RESET` cleanup, and `DiagnosticKind::Usage` refusal of out-of-range inputs.
+  - Full suite (`cargo --locked xtask verify`): `3,271` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Statement EXPLAIN YAML, No Timing, EXPLAIN XML & NOWAIT (`153`, M107) - 16 December 2026
 
 Milestone M107 (`153`) adds four single-statement offline SQL transforms without automatic execution: `EXPLAIN (FORMAT YAML)` wrapping (`wrap-statement-in-explain-yaml`), `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` wrapping (`wrap-statement-in-explain-no-timing`), `EXPLAIN (FORMAT XML)` wrapping (`wrap-statement-in-explain-xml`), and `NOWAIT` row-lock modifier toggling (`toggle-statement-nowait`).

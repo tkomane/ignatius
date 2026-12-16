@@ -5659,6 +5659,10 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_min_parallel_index_scan_size = Some("64kB".to_owned());
     model.session_cursor_tuple_fraction = Some("0.5".to_owned());
     model.session_geqo_effort = Some("8".to_owned());
+    model.session_jit_expressions = Some("off".to_owned());
+    model.session_jit_tuple_deforming = Some("off".to_owned());
+    model.session_geqo_selection_bias = Some("1.75".to_owned());
+    model.session_geqo_seed = Some("0.25".to_owned());
     model.connection_details = true;
     let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 84);
     for expected in [
@@ -5740,6 +5744,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "0.5",
         "GEQO effort",
         "8",
+        "JIT exprs",
+        "JIT deform",
+        "GEQO bias",
+        "1.75",
+        "GEQO seed",
+        "0.25",
         "off",
         "on",
         "0",
