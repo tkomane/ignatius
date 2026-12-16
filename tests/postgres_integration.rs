@@ -10076,3 +10076,96 @@ fn statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_agai
     stripped.replace_range(share_rem.range, &share_rem.replacement);
     assert_eq!(stripped, base);
 }
+
+#[test]
+fn live_session_plan_cache_hash_mem_parallel_leader_and_constraint_exclusion_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let mode = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::PlanCacheMode, Some("force_custom_plan")),
+        )
+        .expect("set plan_cache_mode force_custom_plan");
+    assert_eq!(mode, "force_custom_plan");
+    let mode_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::PlanCacheMode, None),
+        )
+        .expect("reset plan_cache_mode");
+    assert_eq!(mode_reset, "auto");
+
+    let excl = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ConstraintExclusion, Some("on")),
+        )
+        .expect("set constraint_exclusion on");
+    assert_eq!(excl, "on");
+    let excl_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ConstraintExclusion, None),
+        )
+        .expect("reset constraint_exclusion");
+    assert_eq!(excl_reset, "partition");
+
+    let leader = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelLeaderParticipation, Some("off")),
+        )
+        .expect("set parallel_leader_participation off");
+    assert_eq!(leader, "off");
+    let leader_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelLeaderParticipation, None),
+        )
+        .expect("reset parallel_leader_participation");
+    assert_eq!(leader_reset, "on");
+
+    let mult = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::HashMemMultiplier, Some("4.5")),
+        )
+        .expect("set hash_mem_multiplier 4.5");
+    assert_eq!(mult, "4.5");
+    let mult_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::HashMemMultiplier, None),
+        )
+        .expect("reset hash_mem_multiplier");
+    assert!(
+        matches!(mult_reset.as_str(), "1" | "2"),
+        "expected PG 14-18 default hash_mem_multiplier (1 or 2), got {mult_reset:?}"
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::PlanCacheMode, "invalid"),
+        (SessionPlannerGuc::PlanCacheMode, "auto\n"),
+        (SessionPlannerGuc::ConstraintExclusion, "all"),
+        (SessionPlannerGuc::ParallelLeaderParticipation, "maybe"),
+        (SessionPlannerGuc::ParallelLeaderParticipation, "off\0"),
+        (SessionPlannerGuc::HashMemMultiplier, "0.5"),
+        (SessionPlannerGuc::HashMemMultiplier, "1000.5"),
+        (SessionPlannerGuc::HashMemMultiplier, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

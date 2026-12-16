@@ -569,6 +569,14 @@ pub enum Action {
     SetMaintenanceWorkMem,
     /// Open a prompt to update or reset PostgreSQL session `effective_cache_size` live.
     SetEffectiveCacheSize,
+    /// Open a prompt to update or reset PostgreSQL session `plan_cache_mode` live.
+    SetPlanCacheMode,
+    /// Open a prompt to update or reset PostgreSQL session `constraint_exclusion` live.
+    SetConstraintExclusion,
+    /// Open a prompt to update or reset PostgreSQL session `parallel_leader_participation` (`on`/`off`) live.
+    SetParallelLeaderParticipation,
+    /// Open a prompt to update or reset PostgreSQL session `hash_mem_multiplier` (`1.0..=1000.0`) live.
+    SetHashMemMultiplier,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1035,6 +1043,10 @@ impl Action {
             Self::SetRandomPageCost,
             Self::SetMaintenanceWorkMem,
             Self::SetEffectiveCacheSize,
+            Self::SetPlanCacheMode,
+            Self::SetConstraintExclusion,
+            Self::SetParallelLeaderParticipation,
+            Self::SetHashMemMultiplier,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

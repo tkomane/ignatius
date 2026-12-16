@@ -2076,3 +2076,179 @@ fn tidscan_async_append_geqo_and_statistics_target_planner_guc_validate_and_labe
         );
     }
 }
+
+#[test]
+fn plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_gucs_validate_and_label() {
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.guc_name(),
+        "plan_cache_mode"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.guc_name(),
+        "constraint_exclusion"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.guc_name(),
+        "parallel_leader_participation"
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.guc_name(),
+        "hash_mem_multiplier"
+    );
+
+    assert_eq!(SessionPlannerGuc::PlanCacheMode.label(), "plan_cache_mode");
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.label(),
+        "constraint_exclusion"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.label(),
+        "parallel_leader_participation"
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.label(),
+        "hash_mem_multiplier"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.prompt_label(),
+        "Plan cache mode: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.prompt_label(),
+        "Constraint exclusion: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.prompt_label(),
+        "Parallel leader: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.prompt_label(),
+        "Hash mem mult: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.prompt_title(),
+        "Set plan_cache_mode"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.prompt_title(),
+        "Set constraint_exclusion"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.prompt_title(),
+        "Set parallel_leader_participation"
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.prompt_title(),
+        "Set hash_mem_multiplier"
+    );
+
+    assert_eq!(SessionPlannerGuc::PlanCacheMode.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input(" AUTO "),
+        Ok(Some("auto".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input("Force_Generic_Plan"),
+        Ok(Some("force_generic_plan".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input("force_custom_plan"),
+        Ok(Some("force_custom_plan".to_owned()))
+    );
+    for bad in ["custom", "on", "auto\n", "auto\0"] {
+        assert!(
+            SessionPlannerGuc::PlanCacheMode.parse_input(bad).is_err(),
+            "plan_cache_mode should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("default"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("PARTITION"),
+        Ok(Some("partition".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("ON"),
+        Ok(Some("on".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("off"),
+        Ok(Some("off".to_owned()))
+    );
+    for bad in ["all", "partition\n", "on\0"] {
+        assert!(
+            SessionPlannerGuc::ConstraintExclusion
+                .parse_input(bad)
+                .is_err(),
+            "constraint_exclusion should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.parse_input("OFF"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.parse_input("1"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::ParallelLeaderParticipation
+            .parse_input("maybe")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input("4.5000"),
+        Ok(Some("4.5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0.99", "1000.1", "-1", "abc", "2\n", "2\0"] {
+        assert!(
+            SessionPlannerGuc::HashMemMultiplier
+                .parse_input(bad)
+                .is_err(),
+            "hash_mem_multiplier should reject {bad:?}"
+        );
+    }
+}

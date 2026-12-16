@@ -3431,7 +3431,8 @@ impl NamePrompt {
             | crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate
             | crate::connection::SessionPlannerGuc::EnableTidscan
             | crate::connection::SessionPlannerGuc::EnableAsyncAppend
-            | crate::connection::SessionPlannerGuc::Geqo => format!(
+            | crate::connection::SessionPlannerGuc::Geqo
+            | crate::connection::SessionPlannerGuc::ParallelLeaderParticipation => format!(
                 "Enter on or off for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
@@ -3482,6 +3483,20 @@ impl NamePrompt {
             ),
             crate::connection::SessionPlannerGuc::EffectiveCacheSize => format!(
                 "Enter 1MB..=1024GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::PlanCacheMode => format!(
+                "Enter auto, force_generic_plan, or force_custom_plan for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ConstraintExclusion => format!(
+                "Enter partition, on, or off for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::HashMemMultiplier => format!(
+                "Enter {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_HASH_MEM_MULTIPLIER,
+                crate::connection::MAX_HASH_MEM_MULTIPLIER,
                 kind.guc_name()
             ),
         };
@@ -4848,6 +4863,14 @@ pub struct Model {
     pub session_geqo: Option<String>,
     /// Server-confirmed session `default_statistics_target` when updated via session controls.
     pub session_default_statistics_target: Option<String>,
+    /// Server-confirmed session `plan_cache_mode` when updated via session controls.
+    pub session_plan_cache_mode: Option<String>,
+    /// Server-confirmed session `constraint_exclusion` when updated via session controls.
+    pub session_constraint_exclusion: Option<String>,
+    /// Server-confirmed session `parallel_leader_participation` when updated via session controls.
+    pub session_parallel_leader_participation: Option<String>,
+    /// Server-confirmed session `hash_mem_multiplier` when updated via session controls.
+    pub session_hash_mem_multiplier: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

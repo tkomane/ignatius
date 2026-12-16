@@ -632,6 +632,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetEffectiveCacheSize,
         Action::SetSeqPageCost,
         Action::SetRandomPageCost,
+        Action::SetPlanCacheMode,
+        Action::SetConstraintExclusion,
+        Action::SetParallelLeaderParticipation,
+        Action::SetHashMemMultiplier,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1498,7 +1502,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
-        | Action::SetRandomPageCost => {
+        | Action::SetRandomPageCost
+        | Action::SetPlanCacheMode
+        | Action::SetConstraintExclusion
+        | Action::SetParallelLeaderParticipation
+        | Action::SetHashMemMultiplier => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -2359,7 +2367,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetMaintenanceWorkMem
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
-        | Action::SetRandomPageCost => {
+        | Action::SetRandomPageCost
+        | Action::SetPlanCacheMode
+        | Action::SetConstraintExclusion
+        | Action::SetParallelLeaderParticipation
+        | Action::SetHashMemMultiplier => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -2814,6 +2826,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetEffectiveCacheSize
         | Action::SetSeqPageCost
         | Action::SetRandomPageCost
+        | Action::SetPlanCacheMode
+        | Action::SetConstraintExclusion
+        | Action::SetParallelLeaderParticipation
+        | Action::SetHashMemMultiplier
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

@@ -941,6 +941,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetRandomPageCost,
         Action::SetMaintenanceWorkMem,
         Action::SetEffectiveCacheSize,
+        Action::SetPlanCacheMode,
+        Action::SetConstraintExclusion,
+        Action::SetParallelLeaderParticipation,
+        Action::SetHashMemMultiplier,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

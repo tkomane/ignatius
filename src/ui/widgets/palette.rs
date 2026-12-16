@@ -2119,6 +2119,10 @@ pub(crate) fn render_connection_details(
             ("TID scan", &model.session_enable_tidscan),
             ("Async append", &model.session_enable_async_append),
             ("GEQO", &model.session_geqo),
+            (
+                "Parallel leader",
+                &model.session_parallel_leader_participation,
+            ),
         ] {
             if let Some(value) = value_opt {
                 push_detail(
@@ -2234,6 +2238,42 @@ pub(crate) fn render_connection_details(
                 "Stats target",
                 sanitize_for_display(target),
                 theme.style(if target == "100" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(mode) = &model.session_plan_cache_mode {
+            push_detail(
+                &mut lines,
+                "Plan cache mode",
+                sanitize_for_display(mode),
+                theme.style(if mode == "auto" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(excl) = &model.session_constraint_exclusion {
+            push_detail(
+                &mut lines,
+                "Constraint excl",
+                sanitize_for_display(excl),
+                theme.style(if excl == "partition" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(mult) = &model.session_hash_mem_multiplier {
+            push_detail(
+                &mut lines,
+                "Hash mem mult",
+                sanitize_for_display(mult),
+                theme.style(if mult == "1" || mult == "2" {
                     Token::Text
                 } else {
                     Token::Warning
