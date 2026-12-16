@@ -148,6 +148,16 @@ pub enum StatementOpError {
     NotWrappableInDistinctRows,
     /// Statement does not support toggling a trailing `FOR KEY SHARE` clause.
     NotForKeyShareToggleable,
+    /// Statement head cannot be wrapped in `EXPLAIN (COSTS OFF)`.
+    NotWrappableInExplainCostsOff,
+    /// Statement head cannot be wrapped in `EXPLAIN (ANALYZE, BUFFERS, WAL)`.
+    NotWrappableInExplainWal,
+    /// Query head cannot be wrapped in a single-row `LIMIT 1` subquery.
+    NotWrappableInFirstRow,
+    /// Statement does not contain a toggleable top-level `UNION` / `UNION ALL` clause.
+    NotUnionAllToggleable,
+    /// Top-level `UNION` uses `DISTINCT`, mixed `ALL`, or intervening comments.
+    ComplexUnionClause,
 }
 
 impl StatementOpError {
@@ -331,6 +341,26 @@ impl StatementOpError {
             }
             Self::NotForKeyShareToggleable => {
                 "Toggle FOR KEY SHARE supports SELECT, TABLE, or read-only WITH queries."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainCostsOff => {
+                "Wrap in EXPLAIN (COSTS OFF) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainWal => {
+                "Wrap in EXPLAIN (ANALYZE, BUFFERS, WAL) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInFirstRow => {
+                "Wrap in first row supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotUnionAllToggleable => {
+                "Toggle UNION ALL requires a query containing a top-level UNION or UNION ALL operator."
+                    .to_owned()
+            }
+            Self::ComplexUnionClause => {
+                "Toggle UNION ALL refused UNION DISTINCT, mixed UNION/UNION ALL, or intervening comments."
                     .to_owned()
             }
         }
@@ -581,6 +611,9 @@ enum WrapKind {
     ExplainAnalyzeVerbose,
     SampleRows,
     DistinctRows,
+    ExplainCostsOff,
+    ExplainWal,
+    FirstRow,
 }
 
 fn ensure_post_edit_within_limit(
@@ -650,6 +683,9 @@ fn wrap_query_statement_at(
             }
             WrapKind::SampleRows => StatementOpError::NotWrappableInSampleRows,
             WrapKind::DistinctRows => StatementOpError::NotWrappableInDistinctRows,
+            WrapKind::ExplainCostsOff => StatementOpError::NotWrappableInExplainCostsOff,
+            WrapKind::ExplainWal => StatementOpError::NotWrappableInExplainWal,
+            WrapKind::FirstRow => StatementOpError::NotWrappableInFirstRow,
         });
     };
     let is_select_or_values =
@@ -744,6 +780,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::DistinctRows if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDistinctRows);
+        }
+        WrapKind::ExplainCostsOff if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainCostsOff);
+        }
+        WrapKind::ExplainWal if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainWal);
+        }
+        WrapKind::FirstRow if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInFirstRow);
         }
         _ => {}
     }
@@ -899,6 +944,20 @@ fn wrap_query_statement_at(
         WrapKind::DistinctRows => (
             format!(
                 "{leading_comments}SELECT DISTINCT *{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+            ),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::ExplainCostsOff => (
+            format!("{leading_comments}EXPLAIN (COSTS OFF){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (COSTS OFF)".len(),
+        ),
+        WrapKind::ExplainWal => (
+            format!("{leading_comments}EXPLAIN (ANALYZE, BUFFERS, WAL){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (ANALYZE, BUFFERS, WAL)".len(),
+        ),
+        WrapKind::FirstRow => (
+            format!(
+                "{leading_comments}SELECT *{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}LIMIT 1"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -1226,6 +1285,45 @@ pub fn wrap_statement_in_distinct_rows_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::DistinctRows)
+}
+
+/// Wrap the active statement in `EXPLAIN (COSTS OFF)`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainCostsOff`].
+pub fn wrap_statement_in_explain_costs_off_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainCostsOff)
+}
+
+/// Wrap the active statement in `EXPLAIN (ANALYZE, BUFFERS, WAL)`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainWal`].
+pub fn wrap_statement_in_explain_wal_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainWal)
+}
+
+/// Wrap the active query statement in `SELECT * FROM (...) AS sub LIMIT 1`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInFirstRow`].
+pub fn wrap_statement_in_first_row_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::FirstRow)
 }
 
 fn transform_statement_keywords_at(
@@ -3108,6 +3206,102 @@ pub fn toggle_statement_offset_at(
         range: stmt.start..stmt.end,
         replacement,
         cursor: stmt.start + rel_cursor,
+        changed,
+    })
+}
+
+/// Toggles top-level `UNION` and `UNION ALL` keywords in the active query statement.
+///
+/// Ignores nested `UNION` operators inside parenthesized subqueries, CTEs, strings,
+/// and comments. Refuses `UNION DISTINCT`, mixed `UNION` / `UNION ALL` chains, or
+/// comments situated directly between `UNION` and `ALL`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotUnionAllToggleable`], or [`StatementOpError::ComplexUnionClause`].
+pub fn toggle_statement_union_all_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    if stmt.text.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    if stmt.is_effectively_empty() {
+        return Err(StatementOpError::NoStatement);
+    }
+
+    let slice = &sql[stmt.start..stmt.end];
+    let top_tokens = scan_depth_zero_tokens(slice);
+    let Some(first) = top_tokens.first() else {
+        return Err(StatementOpError::NoStatement);
+    };
+    let has_dml_head = top_tokens.iter().any(|t| {
+        matches!(
+            t.word.as_deref(),
+            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
+        )
+    });
+    let is_supported_query = match first.word.as_deref() {
+        Some("SELECT" | "VALUES" | "TABLE") => true,
+        Some("WITH") => !has_dml_head,
+        None => &slice[first.start..first.end] == "(",
+        _ => false,
+    };
+    if !is_supported_query {
+        return Err(StatementOpError::NotUnionAllToggleable);
+    }
+
+    let mut union_ops: Vec<(usize, Option<usize>, usize)> = Vec::new();
+    for (idx, tok) in top_tokens.iter().enumerate() {
+        if tok.word.as_deref() != Some("UNION") {
+            continue;
+        }
+        let next = top_tokens.get(idx + 1);
+        match next.and_then(|n| n.word.as_deref()) {
+            Some("DISTINCT") => return Err(StatementOpError::ComplexUnionClause),
+            Some("ALL") => {
+                let all_tok = next.expect("checked Some");
+                let gap = &slice[tok.end..all_tok.start];
+                if !gap.bytes().all(|b| b.is_ascii_whitespace()) {
+                    return Err(StatementOpError::ComplexUnionClause);
+                }
+                union_ops.push((tok.start, Some(all_tok.end), tok.end));
+            }
+            _ => union_ops.push((tok.start, None, tok.end)),
+        }
+    }
+    if union_ops.is_empty() {
+        return Err(StatementOpError::NotUnionAllToggleable);
+    }
+    let first_is_all = union_ops[0].1.is_some();
+    if union_ops
+        .iter()
+        .any(|(_, all_end, _)| all_end.is_some() != first_is_all)
+    {
+        return Err(StatementOpError::ComplexUnionClause);
+    }
+
+    let mut replacement = slice.to_owned();
+    for &(_union_start, all_end, union_end) in union_ops.iter().rev() {
+        if let Some(end) = all_end {
+            replacement.replace_range(union_end..end, "");
+        } else {
+            replacement.insert_str(union_end, " ALL");
+        }
+    }
+
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    let changed = replacement != slice;
+    let first_union_start = union_ops[0].0.min(replacement.len());
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + first_union_start,
         changed,
     })
 }

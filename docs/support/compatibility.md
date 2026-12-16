@@ -566,6 +566,14 @@ literal search/replace with zero disk I/O and zero database calls:
   `toggle-statement-for-key-share` (toggling trailing `FOR KEY SHARE` on
   eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing
   conflicting or table-targeted row locks),
+  `wrap-statement-in-explain-costs-off` (wrapping eligible statements in
+  `EXPLAIN (COSTS OFF)`),
+  `wrap-statement-in-explain-wal` (wrapping eligible statements in
+  `EXPLAIN (ANALYZE, BUFFERS, WAL)`),
+  `wrap-statement-in-first-row` (wrapping read queries in
+  `SELECT * FROM (...) AS sub LIMIT 1`),
+  `toggle-statement-union-all` (toggling top-level `UNION` and `UNION ALL` on
+  eligible set queries while refusing `UNION DISTINCT` or mixed operators),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),

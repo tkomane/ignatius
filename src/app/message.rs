@@ -409,6 +409,14 @@ pub enum Action {
     WrapStatementInDistinctRows,
     /// Toggle `FOR KEY SHARE` on the active SQL query.
     ToggleStatementForKeyShare,
+    /// Wrap the active SQL statement in `EXPLAIN (COSTS OFF)`.
+    WrapStatementInExplainCostsOff,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, WAL)`.
+    WrapStatementInExplainWal,
+    /// Wrap the active SQL query in `SELECT * FROM (...) AS sub LIMIT 1`.
+    WrapStatementInFirstRow,
+    /// Toggle top-level `UNION` and `UNION ALL` in the active SQL query.
+    ToggleStatementUnionAll,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -1067,6 +1075,10 @@ impl Action {
             Self::WrapStatementInSampleRows,
             Self::WrapStatementInDistinctRows,
             Self::ToggleStatementForKeyShare,
+            Self::WrapStatementInExplainCostsOff,
+            Self::WrapStatementInExplainWal,
+            Self::WrapStatementInFirstRow,
+            Self::ToggleStatementUnionAll,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,
