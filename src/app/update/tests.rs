@@ -25668,6 +25668,98 @@ fn statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_offl
 }
 
 #[test]
+fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update_work_offline()
+ {
+    let mut model = connected();
+    let base = "SELECT 1;\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;";
+    model.editor.set_text(base);
+    model
+        .editor
+        .set_cursor(base.find("FROM jobs").expect("middle query"));
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainVerboseSettings)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nEXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInDuplicateRows)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub\nGROUP BY to_jsonb(sub)\nHAVING count(*) > 1\nORDER BY duplicate_count DESC;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInTempTableDrop)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nCREATE TEMP TABLE tmp_result ON COMMIT DROP AS\nSELECT id FROM jobs LIMIT 50;\nSELECT 2;"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), base);
+
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementForNoKeyUpdate)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1;\nSELECT id FROM jobs LIMIT 50 FOR NO KEY UPDATE;\nSELECT 2;"
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementForNoKeyUpdate)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), base);
+
+    for (sql, action) in [
+        (
+            "EXPLAIN SELECT 1;",
+            Action::WrapStatementInExplainVerboseSettings,
+        ),
+        ("DELETE FROM jobs;", Action::WrapStatementInDuplicateRows),
+        ("DELETE FROM jobs;", Action::WrapStatementInTempTableDrop),
+        (
+            "SELECT 1 FOR UPDATE;",
+            Action::ToggleStatementForNoKeyUpdate,
+        ),
+    ] {
+        model.editor.set_text(sql);
+        model.editor.set_cursor(0);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), sql);
+        assert!(model.buffer_notice.is_some());
+    }
+}
+
+#[test]
 fn session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_and_clear_on_disconnect()
  {
     use crate::connection::SessionPlannerGuc;

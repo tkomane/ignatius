@@ -4,6 +4,30 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN VERBOSE SETTINGS, Duplicate Rows, Temp Table Drop & FOR NO KEY UPDATE Ops (`138`, M92) - 16 December 2026
+
+Implemented `138-statement-explain-verbose-settings-duplicate-rows-temp-drop-and-for-no-key-update-ops`
+(`M92`) on
+`feat/m92-statement-explain-verbose-settings-duplicate-rows-temp-drop-and-for-no-key-update-ops`:
+
+- Implemented `wrap_statement_in_explain_verbose_settings_at`,
+  `wrap_statement_in_duplicate_rows_at`, `wrap_statement_in_temp_table_drop_at`,
+  multi-word `toggle_statement_row_lock_at`, and
+  `toggle_statement_for_no_key_update_at` in `src/query/statement_ops.rs` with
+  statement isolation, leading comment preservation, and single-undo safety.
+- Wired `Action::{WrapStatementInExplainVerboseSettings,
+  WrapStatementInDuplicateRows, WrapStatementInTempTableDrop,
+  ToggleStatementForNoKeyUpdate}` across `message.rs`, `ui/keymap.rs`,
+  `discovery.rs`, and `update.rs` with unit, discovery, keymap, offline
+  reducer, and live PostgreSQL 18.7 integration coverage.
+- Rebased cleanly onto `main` (`b2c8f11`, PR #354 fixing multi-address DNS
+  `Tls`/`Authentication` error precedence); full `cargo --locked xtask verify`
+  passed (`3,220` tests across `54` non-empty executed suites of `55` + `0`
+  doc-tests against disposable PostgreSQL 18.7 over plain TCP and TLS; Unix
+  socket skipped cleanly with `IGNATIUS_TEST_PG_SOCKET_URI` unset) and
+  `cargo --locked xtask security` passed `7/8` gates (`cargo-deny` skipped as
+  not on `PATH`).
+
 ## Results Cell IS NOT DISTINCT FROM, Column BETWEEN, Row HTML & Table SQL VALUES (`137`, M91) - 16 December 2026
 
 Implemented `137-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values`

@@ -1,0 +1,6 @@
+# Implementation Plan: Statement EXPLAIN VERBOSE SETTINGS, Duplicate Rows, Temp Table ON COMMIT DROP & FOR NO KEY UPDATE Ops (`138`)
+
+1. Extend `src/query/statement_ops.rs` (`StatementOpError`, `WrapKind`, `wrap_statement_in_explain_verbose_settings_at`, `wrap_statement_in_duplicate_rows_at`, `wrap_statement_in_temp_table_drop_at`, and multi-word `toggle_statement_row_lock_at` + `toggle_statement_for_no_key_update_at`) and add focused isolation/validation tests in `src/query/statement_ops/tests.rs`.
+2. Wire `Action::{WrapStatementInExplainVerboseSettings, WrapStatementInDuplicateRows, WrapStatementInTempTableDrop, ToggleStatementForNoKeyUpdate}` across `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, adding discovery and offline reducer/undo tests.
+3. Add `statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update_work_against_live_postgresql` in `tests/postgres_integration.rs` and verify against disposable PostgreSQL 18.7.
+4. Sync governed docs (`CHANGELOG.md`, `README.md`, `docs/design/keymap.md`, `docs/support/compatibility.md`, `docs/product/roadmap.md`, `docs/product/agent-delivery-plan.md`, `docs/status.md`) with zero em/en dashes and pass all verify, security, CI, and CodeQL gates.

@@ -1033,6 +1033,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInResultChecksum,
         Action::WrapStatementInDeclareCursor,
         Action::ToggleStatementForShare,
+        Action::WrapStatementInExplainVerboseSettings,
+        Action::WrapStatementInDuplicateRows,
+        Action::WrapStatementInTempTableDrop,
+        Action::ToggleStatementForNoKeyUpdate,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1154,6 +1158,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::ToggleStatementForShare
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainVerboseSettings
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInDuplicateRows
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInTempTableDrop
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementForNoKeyUpdate
     ));
     assert!(!action_is_available(
         &model,

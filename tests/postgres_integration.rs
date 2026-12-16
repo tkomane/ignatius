@@ -10449,3 +10449,88 @@ fn results_is_not_distinct_between_row_html_and_table_sql_values_work_against_li
         3
     );
 }
+
+#[test]
+fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update_work_against_live_postgresql()
+ {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_no_key_update_at, wrap_statement_in_duplicate_rows_at,
+        wrap_statement_in_explain_verbose_settings_at, wrap_statement_in_temp_table_drop_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. wrap_statement_in_explain_verbose_settings_at executes and parses as a verbose JSON plan.
+    let base = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let exp_edit = wrap_statement_in_explain_verbose_settings_at(base, 0)
+        .expect("wrap explain verbose settings");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10076)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let Cell::Text(exp_json) = &exp_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN VERBOSE SETTINGS JSON output");
+    };
+    let plan_doc = PlanDocument::parse(exp_json, false).expect("parse non-analyzed EXPLAIN JSON");
+    assert!(!plan_doc.analyzed);
+    assert!(plan_doc.node_count >= 1);
+    assert!(exp_json.contains("\"Output\""), "{exp_json}");
+
+    // 2. wrap_statement_in_duplicate_rows_at surfaces duplicated rows and exact duplicate count.
+    let dup_edit = wrap_statement_in_duplicate_rows_at("VALUES (1, 'a'), (1, 'a'), (2, 'b')", 0)
+        .expect("wrap duplicate rows");
+    let dup_exec = fx.block_on(fx.session.execute(&dup_edit.replacement, 100, JobId(10077)));
+    assert_eq!(dup_exec.status, ExecutionStatus::Succeeded, "{dup_exec:?}");
+    let dup_set = dup_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(dup_set.rows.len(), 1);
+    let Cell::Text(row_json) = &dup_set.rows[0][0] else {
+        panic!("expected duplicate row_json text cell");
+    };
+    assert!(row_json.contains("\"a\""), "{row_json}");
+    assert_eq!(dup_set.rows[0][1], Cell::Text("2".into()));
+
+    // 3. wrap_statement_in_temp_table_drop_at executes inside a transaction and leaves no lingering table.
+    let tmp_edit = wrap_statement_in_temp_table_drop_at(base, 0).expect("wrap temp table drop");
+    let tmp_sql = format!(
+        "BEGIN; {}; SELECT count(*) FROM tmp_result; ROLLBACK;",
+        tmp_edit.replacement
+    );
+    let tmp_exec = fx.block_on(fx.session.execute(&tmp_sql, 100, JobId(10078)));
+    assert_eq!(tmp_exec.status, ExecutionStatus::Succeeded, "{tmp_exec:?}");
+    let count_stmt = tmp_exec
+        .statements
+        .iter()
+        .find(|s| s.result_set.as_ref().is_some_and(|rs| !rs.rows.is_empty()))
+        .expect("temp table count result set");
+    assert_eq!(
+        count_stmt.result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("2".into())
+    );
+
+    // 4. toggle_statement_for_no_key_update_at adds FOR NO KEY UPDATE cleanly, executes on live PG, and strips back.
+    let lock_add = toggle_statement_for_no_key_update_at(base, 0).expect("add FOR NO KEY UPDATE");
+    let mut with_lock = base.to_owned();
+    with_lock.replace_range(lock_add.range, &lock_add.replacement);
+    assert_eq!(with_lock, format!("{base} FOR NO KEY UPDATE"));
+    let lock_exec = fx.block_on(fx.session.execute(&with_lock, 100, JobId(10079)));
+    assert_eq!(
+        lock_exec.status,
+        ExecutionStatus::Succeeded,
+        "{lock_exec:?}"
+    );
+    assert_eq!(
+        lock_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let lock_rem =
+        toggle_statement_for_no_key_update_at(&with_lock, 0).expect("remove FOR NO KEY UPDATE");
+    let mut stripped = with_lock;
+    stripped.replace_range(lock_rem.range, &lock_rem.replacement);
+    assert_eq!(stripped, base);
+}

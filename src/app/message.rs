@@ -377,6 +377,14 @@ pub enum Action {
     WrapStatementInDeclareCursor,
     /// Toggle `FOR SHARE` on the active SQL query.
     ToggleStatementForShare,
+    /// Wrap the active SQL statement in `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`.
+    WrapStatementInExplainVerboseSettings,
+    /// Wrap the active SQL query to surface duplicate rows and counts.
+    WrapStatementInDuplicateRows,
+    /// Wrap the active SQL query in `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`.
+    WrapStatementInTempTableDrop,
+    /// Toggle `FOR NO KEY UPDATE` on the active SQL query.
+    ToggleStatementForNoKeyUpdate,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -971,6 +979,10 @@ impl Action {
             Self::WrapStatementInResultChecksum,
             Self::WrapStatementInDeclareCursor,
             Self::ToggleStatementForShare,
+            Self::WrapStatementInExplainVerboseSettings,
+            Self::WrapStatementInDuplicateRows,
+            Self::WrapStatementInTempTableDrop,
+            Self::ToggleStatementForNoKeyUpdate,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

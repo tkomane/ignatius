@@ -132,6 +132,14 @@ pub enum StatementOpError {
     NotWrappableInDeclareCursor,
     /// Statement does not support toggling a trailing `FOR SHARE` clause.
     NotForShareToggleable,
+    /// Statement head cannot be wrapped in `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`.
+    NotWrappableInExplainVerboseSettings,
+    /// Query head cannot be wrapped to surface duplicate rows.
+    NotWrappableInDuplicateRows,
+    /// Query head cannot be wrapped in `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`.
+    NotWrappableInTempTableDrop,
+    /// Statement does not support toggling a trailing `FOR NO KEY UPDATE` clause.
+    NotForNoKeyUpdateToggleable,
 }
 
 impl StatementOpError {
@@ -284,6 +292,22 @@ impl StatementOpError {
             }
             Self::NotForShareToggleable => {
                 "Toggle FOR SHARE supports SELECT, TABLE, or read-only WITH queries.".to_owned()
+            }
+            Self::NotWrappableInExplainVerboseSettings => {
+                "Wrap in EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInDuplicateRows => {
+                "Wrap in duplicate rows supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotWrappableInTempTableDrop => {
+                "Wrap in TEMP TABLE ON COMMIT DROP supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotForNoKeyUpdateToggleable => {
+                "Toggle FOR NO KEY UPDATE supports SELECT, TABLE, or read-only WITH queries."
+                    .to_owned()
             }
         }
     }
@@ -527,6 +551,9 @@ enum WrapKind {
     ExplainAnalyzeJson,
     ResultChecksum,
     DeclareCursor,
+    ExplainVerboseSettings,
+    DuplicateRows,
+    TempTableDrop,
 }
 
 fn ensure_post_edit_within_limit(
@@ -586,6 +613,11 @@ fn wrap_query_statement_at(
             WrapKind::ExplainAnalyzeJson => StatementOpError::NotWrappableInExplainAnalyzeJson,
             WrapKind::ResultChecksum => StatementOpError::NotWrappableInResultChecksum,
             WrapKind::DeclareCursor => StatementOpError::NotWrappableInDeclareCursor,
+            WrapKind::ExplainVerboseSettings => {
+                StatementOpError::NotWrappableInExplainVerboseSettings
+            }
+            WrapKind::DuplicateRows => StatementOpError::NotWrappableInDuplicateRows,
+            WrapKind::TempTableDrop => StatementOpError::NotWrappableInTempTableDrop,
         });
     };
     let is_select_or_values =
@@ -662,6 +694,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::DeclareCursor if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDeclareCursor);
+        }
+        WrapKind::ExplainVerboseSettings if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainVerboseSettings);
+        }
+        WrapKind::DuplicateRows if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInDuplicateRows);
+        }
+        WrapKind::TempTableDrop if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInTempTableDrop);
         }
         _ => {}
     }
@@ -782,6 +823,24 @@ fn wrap_query_statement_at(
         WrapKind::DeclareCursor => (
             format!("{leading_comments}DECLARE ignatius_cur CURSOR FOR{eol}{trimmed_body}"),
             leading_comments.len() + "DECLARE ".len(),
+        ),
+        WrapKind::ExplainVerboseSettings => (
+            format!(
+                "{leading_comments}EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON){eol}{trimmed_body}"
+            ),
+            leading_comments.len() + "EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)".len(),
+        ),
+        WrapKind::DuplicateRows => (
+            format!(
+                "{leading_comments}SELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}GROUP BY to_jsonb(sub){eol}HAVING count(*) > 1{eol}ORDER BY duplicate_count DESC"
+            ),
+            leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::TempTableDrop => (
+            format!(
+                "{leading_comments}CREATE TEMP TABLE tmp_result ON COMMIT DROP AS{eol}{trimmed_body}"
+            ),
+            leading_comments.len() + "CREATE TEMP TABLE ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -1029,6 +1088,45 @@ pub fn wrap_statement_in_declare_cursor_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::DeclareCursor)
+}
+
+/// Wrap the active SQL statement in `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainVerboseSettings`].
+pub fn wrap_statement_in_explain_verbose_settings_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainVerboseSettings)
+}
+
+/// Wrap the active query statement in a grouping query that surfaces duplicate rows and counts.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInDuplicateRows`].
+pub fn wrap_statement_in_duplicate_rows_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::DuplicateRows)
+}
+
+/// Wrap the active query statement in `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInTempTableDrop`].
+pub fn wrap_statement_in_temp_table_drop_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::TempTableDrop)
 }
 
 fn transform_statement_keywords_at(
@@ -2367,7 +2465,7 @@ pub fn toggle_statement_for_update_at(
     toggle_statement_row_lock_at(
         sql,
         cursor,
-        "UPDATE",
+        &["UPDATE"],
         "FOR UPDATE SKIP LOCKED",
         StatementOpError::NotForUpdateToggleable,
     )
@@ -2390,16 +2488,39 @@ pub fn toggle_statement_for_share_at(
     toggle_statement_row_lock_at(
         sql,
         cursor,
-        "SHARE",
+        &["SHARE"],
         "FOR SHARE",
         StatementOpError::NotForShareToggleable,
+    )
+}
+
+/// Toggles a `FOR NO KEY UPDATE` row-locking clause on the active `SELECT`, `TABLE`, or read-only `WITH` statement.
+///
+/// Removes an existing simple `FOR NO KEY UPDATE` / `FOR NO KEY UPDATE NOWAIT` /
+/// `FOR NO KEY UPDATE SKIP LOCKED` clause, or appends `FOR NO KEY UPDATE` cleanly.
+/// Refuses non-query statements and other or table-targeted lock clauses.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotForNoKeyUpdateToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_for_no_key_update_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_statement_row_lock_at(
+        sql,
+        cursor,
+        &["NO", "KEY", "UPDATE"],
+        "FOR NO KEY UPDATE",
+        StatementOpError::NotForNoKeyUpdateToggleable,
     )
 }
 
 fn toggle_statement_row_lock_at(
     sql: &str,
     cursor: usize,
-    lock_word: &str,
+    lock_words: &[&str],
     default_clause: &str,
     not_toggleable_err: StatementOpError,
 ) -> Result<StatementEdit, StatementOpError> {
@@ -2441,12 +2562,16 @@ fn toggle_statement_row_lock_at(
             .iter()
             .map(|t| t.word.as_deref())
             .collect();
-        let is_simple_lock = match tail_words.as_slice() {
-            [Some("FOR"), Some(kind)]
-            | [Some("FOR"), Some(kind), Some("NOWAIT")]
-            | [Some("FOR"), Some(kind), Some("SKIP"), Some("LOCKED")] => *kind == lock_word,
-            _ => false,
-        };
+        let matches_lock = tail_words.len() > lock_words.len()
+            && tail_words[1..1 + lock_words.len()]
+                .iter()
+                .zip(lock_words.iter())
+                .all(|(tok, expected)| *tok == Some(*expected));
+        let is_simple_lock = matches_lock
+            && matches!(
+                &tail_words[1 + lock_words.len()..],
+                [] | [Some("NOWAIT")] | [Some("SKIP"), Some("LOCKED")]
+            );
         if !is_simple_lock {
             return Err(StatementOpError::ComplexLockClause);
         }

@@ -1063,3 +1063,118 @@ fn explain_analyze_json_result_checksum_declare_cursor_and_for_share_isolate_sta
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update_isolate_statement_and_validate()
+ {
+    let script = "SELECT 1;\n-- probe query\nSELECT id, name FROM orders WHERE active;\nSELECT 2;";
+    let cursor = script.find("FROM orders").expect("target statement");
+
+    // 1. EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON) isolates middle statement and preserves comment.
+    let exp = wrap_statement_in_explain_verbose_settings_at(script, cursor)
+        .expect("wrap explain verbose settings");
+    let mut exp_buf = script.to_owned();
+    exp_buf.replace_range(exp.range, &exp.replacement);
+    assert_eq!(
+        exp_buf,
+        "SELECT 1;\n-- probe query\nEXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)\nSELECT id, name FROM orders WHERE active;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_explain_verbose_settings_at("EXPLAIN SELECT 1;", 0),
+        Err(StatementOpError::NotWrappableInExplainVerboseSettings)
+    );
+    assert_eq!(
+        wrap_statement_in_explain_verbose_settings_at("DROP TABLE t;", 0),
+        Err(StatementOpError::NotWrappableInExplainVerboseSettings)
+    );
+
+    // 2. Duplicate rows wrapper isolates middle query and refuses DML.
+    let dup = wrap_statement_in_duplicate_rows_at(script, cursor).expect("wrap duplicate rows");
+    let mut dup_buf = script.to_owned();
+    dup_buf.replace_range(dup.range, &dup.replacement);
+    assert_eq!(
+        dup_buf,
+        "SELECT 1;\n-- probe query\nSELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub\nGROUP BY to_jsonb(sub)\nHAVING count(*) > 1\nORDER BY duplicate_count DESC;\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_duplicate_rows_at("DELETE FROM orders;", 0),
+        Err(StatementOpError::NotWrappableInDuplicateRows)
+    );
+
+    // 3. Temp table ON COMMIT DROP isolates middle query, preserves CRLF, and refuses DML.
+    let crlf_sql = "SELECT 1;\r\n-- temp probe\r\nSELECT id FROM orders;\r\nSELECT 2;";
+    let tmp = wrap_statement_in_temp_table_drop_at(crlf_sql, crlf_sql.find("FROM orders").unwrap())
+        .expect("wrap temp table drop");
+    let mut tmp_buf = crlf_sql.to_owned();
+    tmp_buf.replace_range(tmp.range, &tmp.replacement);
+    assert_eq!(
+        tmp_buf,
+        "SELECT 1;\r\n-- temp probe\r\nCREATE TEMP TABLE tmp_result ON COMMIT DROP AS\r\nSELECT id FROM orders;\r\nSELECT 2;"
+    );
+    assert_eq!(
+        wrap_statement_in_temp_table_drop_at("UPDATE t SET a = 1;", 0),
+        Err(StatementOpError::NotWrappableInTempTableDrop)
+    );
+
+    // 4. FOR NO KEY UPDATE toggles cleanly on single-line and CRLF multiline queries and refuses other lock modes / OF.
+    let base = "SELECT id FROM items ORDER BY id;";
+    let added = toggle_statement_for_no_key_update_at(base, 0).expect("add FOR NO KEY UPDATE");
+    let mut lock_buf = base.to_owned();
+    lock_buf.replace_range(added.range, &added.replacement);
+    assert_eq!(
+        lock_buf,
+        "SELECT id FROM items ORDER BY id FOR NO KEY UPDATE;"
+    );
+    let removed =
+        toggle_statement_for_no_key_update_at(&lock_buf, 0).expect("remove FOR NO KEY UPDATE");
+    lock_buf.replace_range(removed.range, &removed.replacement);
+    assert_eq!(lock_buf, base);
+
+    for variant in [
+        "SELECT id FROM items FOR NO KEY UPDATE NOWAIT;",
+        "SELECT id FROM items FOR NO KEY UPDATE SKIP LOCKED;",
+    ] {
+        let strip = toggle_statement_for_no_key_update_at(variant, 0)
+            .expect("strip FOR NO KEY UPDATE variant");
+        let mut out = variant.to_owned();
+        out.replace_range(strip.range, &strip.replacement);
+        assert_eq!(out, "SELECT id FROM items;");
+    }
+
+    let crlf_multi = "SELECT id\r\nFROM items\r\nORDER BY id;";
+    let added_crlf =
+        toggle_statement_for_no_key_update_at(crlf_multi, 0).expect("add crlf FOR NO KEY UPDATE");
+    let mut crlf_buf = crlf_multi.to_owned();
+    crlf_buf.replace_range(added_crlf.range, &added_crlf.replacement);
+    assert_eq!(
+        crlf_buf,
+        "SELECT id\r\nFROM items\r\nORDER BY id\r\nFOR NO KEY UPDATE;"
+    );
+    let rem_crlf =
+        toggle_statement_for_no_key_update_at(&crlf_buf, 0).expect("rem crlf FOR NO KEY UPDATE");
+    crlf_buf.replace_range(rem_crlf.range, &rem_crlf.replacement);
+    assert_eq!(crlf_buf, crlf_multi);
+
+    assert_eq!(
+        toggle_statement_for_no_key_update_at("INSERT INTO t VALUES (1);", 0),
+        Err(StatementOpError::NotForNoKeyUpdateToggleable)
+    );
+    for complex in [
+        "SELECT id FROM items FOR UPDATE;",
+        "SELECT id FROM items FOR SHARE;",
+        "SELECT id FROM items FOR KEY SHARE;",
+        "SELECT id FROM items FOR NO KEY UPDATE OF items;",
+    ] {
+        assert_eq!(
+            toggle_statement_for_no_key_update_at(complex, 0),
+            Err(StatementOpError::ComplexLockClause),
+            "{complex}"
+        );
+    }
+
+    let near_limit = format!("SELECT '{}'", "x".repeat(MAX_STATEMENT_OP_BYTES - 20));
+    assert_eq!(
+        toggle_statement_for_no_key_update_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}
