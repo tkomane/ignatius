@@ -421,6 +421,8 @@ pub enum Action {
     InsertCellIlikeClause,
     /// Draft a negated case-insensitive `WHERE ... NOT ILIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
     InsertCellNotIlikeClause,
+    /// Draft a NULL-safe `WHERE "col" IS NOT DISTINCT FROM ...` predicate for the selected result cell.
+    InsertCellIsNotDistinctClause,
     /// Draft a composite `WHERE` clause over visible columns for the selected result row.
     InsertRowWhereClause,
     /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
@@ -439,6 +441,8 @@ pub enum Action {
     InsertColumnUnnestCte,
     /// Draft a PostgreSQL `WITH vals("col") AS (VALUES ...)` CTE from distinct column values.
     InsertColumnValuesCte,
+    /// Draft a `WHERE "col" BETWEEN ... AND ...` predicate across distinct non-NULL column values.
+    InsertColumnBetweenClause,
     /// Draft a SQL `"col" NOT IN (...)` predicate from distinct column values.
     InsertColumnNotInList,
     /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
@@ -485,12 +489,16 @@ pub enum Action {
     CopyTableValuesCte,
     /// Copy the selected result row as YAML mapping via the opt-in OSC 52 confirmation review.
     CopyRowAsYaml,
+    /// Copy the selected result row as a vertical HTML table via the opt-in OSC 52 confirmation review.
+    CopyRowHtml,
     /// Copy visible retained result rows as a bounded YAML 1.2 sequence via OSC 52 confirmation review.
     CopyTableAsYaml,
     /// Copy visible retained result rows as a compact columnar JSON object via OSC 52 confirmation review.
     CopyTableColumnarJson,
     /// Copy visible retained result rows as an HTML-escaped table via OSC 52 confirmation review.
     CopyTableHtml,
+    /// Copy visible retained result rows as standalone PostgreSQL `VALUES (...), (...)` tuples via OSC 52 review.
+    CopyTableSqlValues,
     /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
     CopyColumnJsonArray,
     /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
@@ -985,6 +993,7 @@ impl Action {
             Self::InsertCellNotEqualClause,
             Self::InsertCellIlikeClause,
             Self::InsertCellNotIlikeClause,
+            Self::InsertCellIsNotDistinctClause,
             Self::InsertRowWhereClause,
             Self::InsertRowJsonbLiteral,
             Self::CopyTableAsNdjson,
@@ -994,6 +1003,7 @@ impl Action {
             Self::InsertColumnNotAnyClause,
             Self::InsertColumnUnnestCte,
             Self::InsertColumnValuesCte,
+            Self::InsertColumnBetweenClause,
             Self::InsertColumnNotInList,
             Self::InsertRowUpdateSql,
             Self::InsertRowDeleteSql,
@@ -1017,9 +1027,11 @@ impl Action {
             Self::CopyColumnStats,
             Self::CopyTableValuesCte,
             Self::CopyRowAsYaml,
+            Self::CopyRowHtml,
             Self::CopyTableAsYaml,
             Self::CopyTableColumnarJson,
             Self::CopyTableHtml,
+            Self::CopyTableSqlValues,
             Self::CopyColumnJsonArray,
             Self::CopyColumnSqlLiterals,
             Self::CopyColumnMarkdownList,

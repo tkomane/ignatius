@@ -26440,3 +26440,155 @@ fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_
     model.selected_column = 0;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn results_is_not_distinct_between_row_html_and_table_sql_values_work_offline() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(
+        vec![
+            "id".to_owned(),
+            "tag".to_owned(),
+            "secret".to_owned(),
+            "score".to_owned(),
+        ],
+        100,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("alpha'1".to_owned()),
+        Cell::Text("hidden_val".to_owned()),
+        Cell::Text("10".to_owned()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("beta".to_owned()),
+        Cell::Text("hidden_val2".to_owned()),
+        Cell::Text("2".to_owned()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".to_owned()),
+        Cell::Null,
+        Cell::Text("hidden_val3".to_owned()),
+        Cell::Null,
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(91),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(4),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 4));
+
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+
+    // 1. InsertCellIsNotDistinctClause handles both non-NULL and NULL cells as single undo.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellIsNotDistinctClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" IS NOT DISTINCT FROM 'alpha''1'"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    model.selected_row = 2;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellIsNotDistinctClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" IS NOT DISTINCT FROM NULL"
+    );
+
+    // 2. InsertColumnBetweenClause computes numeric bounds on score (2..10, not lexicographical 10..2).
+    model.focus = Focus::Results;
+    model.selected_column = 3;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertColumnBetweenClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(model.editor.text(), "WHERE \"score\" BETWEEN '2' AND '10'");
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. CopyRowHtml respects OSC 52 opt-in, omits hidden column 2, and rejects stale row selection.
+    model.focus = Focus::Results;
+    model.selected_row = 0;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyRowHtml)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyRowHtml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowHtml
+    );
+    let row_html_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(row_html_effects.len(), 1);
+    match &row_html_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("secret"));
+            assert!(!text.contains("hidden_val"));
+            assert!(text.contains("<tr><th>Column</th><th>Value</th></tr>"));
+            assert!(text.contains("<tr><th>tag</th><td>alpha&#39;1</td></tr>"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyRowHtml)).is_empty());
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    // 4. CopyTableSqlValues omits hidden column 2 and renders standalone VALUES tuples.
+    assert!(update(&mut model, Message::Action(Action::CopyTableSqlValues)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableSqlValues
+    );
+    let vals_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(vals_effects.len(), 1);
+    match &vals_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_val"));
+            assert_eq!(
+                text,
+                "VALUES ('1', 'alpha''1', '10'),\n       ('2', 'beta', '2'),\n       ('3', NULL, NULL)"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}
