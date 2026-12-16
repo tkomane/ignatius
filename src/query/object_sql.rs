@@ -1076,6 +1076,48 @@ pub fn build_column_empty_vs_null_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_index` audit query listing invalid, unready, or dead indexes for `"schema"."name"`.
+pub fn build_table_invalid_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT i.indexrelid::pg_catalog.regclass::text AS index_name,\n       i.indisvalid,\n       i.indisready,\n       i.indislive,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(i.indexrelid)) AS index_size,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS index_def\nFROM pg_catalog.pg_index i\nWHERE i.indrelid = {regclass}\n  AND (NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive)\nORDER BY 1 ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` HOT update ratio and `reloptions` inspection query for `"schema"."name"`.
+pub fn build_table_hot_updates_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       s.n_tup_upd,\n       s.n_tup_hot_upd,\n       round(100.0 * s.n_tup_hot_upd / NULLIF(s.n_tup_upd, 0), 2) AS hot_update_pct,\n       s.n_live_tup,\n       s.n_dead_tup,\n       c.reloptions\nFROM pg_catalog.pg_stat_user_tables s\nJOIN pg_catalog.pg_class c ON c.oid = s.relid\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` TOAST storage, compression, type alignment, and stats-target query for `"schema"."name"`.
+pub fn build_table_column_storage_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum,\n       a.attname,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       a.attlen,\n       t.typalign,\n       CASE a.attstorage\n           WHEN 'p' THEN 'plain'\n           WHEN 'e' THEN 'external'\n           WHEN 'm' THEN 'main'\n           WHEN 'x' THEN 'extended'\n           ELSE a.attstorage::text\n       END AS storage,\n       CASE a.attcompression\n           WHEN 'p' THEN 'pglz'\n           WHEN 'l' THEN 'lz4'\n           ELSE 'default'\n       END AS compression,\n       a.attstattarget\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_type t ON t.oid = a.atttypid\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a non-ASCII and control-character audit query (`[^ -~]`) for `(schema, name, column)`.
+pub fn build_column_non_ascii_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) FILTER (WHERE {col}::text ~ '[^ -~]') AS non_ascii_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL) AS non_null_rows,\n       count(*) AS total_rows,\n       round(100.0 * count(*) FILTER (WHERE {col}::text ~ '[^ -~]') / NULLIF(count(*) FILTER (WHERE {col} IS NOT NULL), 0), 2) AS non_ascii_pct\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

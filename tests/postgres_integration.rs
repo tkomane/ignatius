@@ -11681,3 +11681,66 @@ fn plan_sample_scan_table_function_group_jumps_and_xml_copy_work_against_live_po
         "{group_xml}"
     );
 }
+
+#[test]
+fn object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_non_ascii_sql, build_table_column_storage_sql, build_table_hot_updates_sql,
+        build_table_invalid_indexes_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Invalid / unready / dead index query executes cleanly on public.orders.
+    let invalid_sql = build_table_invalid_indexes_sql("public", "orders").expect("invalid idx sql");
+    let invalid_res = fx.block_on(fx.session.execute(&invalid_sql, 100, JobId(10111)));
+    assert_eq!(
+        invalid_res.status,
+        ExecutionStatus::Succeeded,
+        "{invalid_res:?}"
+    );
+    let invalid_set = invalid_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(invalid_set.columns[0], "index_name");
+
+    // 2. HOT update ratio and reloptions query returns 1 row for public.orders.
+    let hot_sql = build_table_hot_updates_sql("public", "orders").expect("hot updates sql");
+    let hot_res = fx.block_on(fx.session.execute(&hot_sql, 100, JobId(10112)));
+    assert_eq!(hot_res.status, ExecutionStatus::Succeeded, "{hot_res:?}");
+    let hot_set = hot_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(hot_set.rows.len(), 1);
+    assert_eq!(hot_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(hot_set.rows[0][1], Cell::Text("orders".into()));
+
+    // 3. Column storage, compression, and alignment query returns all 6 columns of public.orders.
+    let storage_sql =
+        build_table_column_storage_sql("public", "orders").expect("column storage sql");
+    let storage_res = fx.block_on(fx.session.execute(&storage_sql, 100, JobId(10113)));
+    assert_eq!(
+        storage_res.status,
+        ExecutionStatus::Succeeded,
+        "{storage_res:?}"
+    );
+    let storage_set = storage_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(storage_set.rows.len(), 6);
+    assert_eq!(storage_set.rows[0][1], Cell::Text("order_id".into()));
+    assert_eq!(storage_set.rows[0][5], Cell::Text("plain".into()));
+    assert_eq!(storage_set.rows[4][1], Cell::Text("note".into()));
+    assert_eq!(storage_set.rows[4][5], Cell::Text("extended".into()));
+
+    // 4. Column non-ASCII check executes cleanly against public.orders(note).
+    let non_ascii_sql =
+        build_column_non_ascii_sql("public", "orders", "note").expect("non-ascii sql");
+    let non_ascii_res = fx.block_on(fx.session.execute(&non_ascii_sql, 100, JobId(10114)));
+    assert_eq!(
+        non_ascii_res.status,
+        ExecutionStatus::Succeeded,
+        "{non_ascii_res:?}"
+    );
+    let non_ascii_set = non_ascii_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(non_ascii_set.rows.len(), 1);
+    assert_eq!(non_ascii_set.rows[0][0], Cell::Text("0".into()));
+    assert_eq!(non_ascii_set.rows[0][1], Cell::Text("2".into()));
+    assert_eq!(non_ascii_set.rows[0][2], Cell::Text("3".into()));
+}

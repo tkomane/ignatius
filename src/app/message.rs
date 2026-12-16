@@ -813,6 +813,14 @@ pub enum Action {
     ObjectTableUnindexedFks,
     /// Draft a NULL vs empty string vs whitespace breakdown query for the selected column.
     ObjectColumnEmptyVsNull,
+    /// Draft an invalid/unready/dead index audit query for the selected relation.
+    ObjectTableInvalidIndexes,
+    /// Draft a HOT update ratio and fillfactor inspection query for the selected table.
+    ObjectTableHotUpdates,
+    /// Draft a TOAST storage, compression, and type alignment query for the selected relation.
+    ObjectTableColumnStorage,
+    /// Draft a non-ASCII and control-character audit query for the selected column.
+    ObjectColumnNonAscii,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1293,6 +1301,10 @@ impl Action {
             Self::ObjectTableDuplicateIndexes,
             Self::ObjectTableUnindexedFks,
             Self::ObjectColumnEmptyVsNull,
+            Self::ObjectTableInvalidIndexes,
+            Self::ObjectTableHotUpdates,
+            Self::ObjectTableColumnStorage,
+            Self::ObjectColumnNonAscii,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

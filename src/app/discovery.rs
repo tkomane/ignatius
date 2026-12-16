@@ -772,6 +772,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectTableDuplicateIndexes,
         Action::ObjectTableUnindexedFks,
         Action::ObjectColumnEmptyVsNull,
+        Action::ObjectTableInvalidIndexes,
+        Action::ObjectTableHotUpdates,
+        Action::ObjectTableColumnStorage,
+        Action::ObjectColumnNonAscii,
         Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
@@ -1458,7 +1462,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectColumnCaseConflicts
         | Action::ObjectColumnCardinality
         | Action::ObjectColumnPatternProfile
-        | Action::ObjectColumnEmptyVsNull => {
+        | Action::ObjectColumnEmptyVsNull
+        | Action::ObjectColumnNonAscii => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1483,6 +1488,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableUnusedIndexes
         | Action::ObjectTableFreezeAge
         | Action::ObjectTableDuplicateIndexes
+        | Action::ObjectTableInvalidIndexes
+        | Action::ObjectTableColumnStorage
         | Action::ObjectVacuumTemplate => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
@@ -1518,7 +1525,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableInheritance
         | Action::ObjectTableReplicaIdentity
         | Action::ObjectTableAutovacuumThresholds
-        | Action::ObjectTableUnindexedFks => {
+        | Action::ObjectTableUnindexedFks
+        | Action::ObjectTableHotUpdates => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -2330,7 +2338,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectColumnCaseConflicts
         | Action::ObjectColumnCardinality
         | Action::ObjectColumnPatternProfile
-        | Action::ObjectColumnEmptyVsNull => {
+        | Action::ObjectColumnEmptyVsNull
+        | Action::ObjectColumnNonAscii => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -2354,6 +2363,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableUnusedIndexes
         | Action::ObjectTableFreezeAge
         | Action::ObjectTableDuplicateIndexes
+        | Action::ObjectTableInvalidIndexes
+        | Action::ObjectTableColumnStorage
         | Action::ObjectVacuumTemplate => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or materialized view".to_owned()
@@ -2389,7 +2400,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableInheritance
         | Action::ObjectTableReplicaIdentity
         | Action::ObjectTableAutovacuumThresholds
-        | Action::ObjectTableUnindexedFks => {
+        | Action::ObjectTableUnindexedFks
+        | Action::ObjectTableHotUpdates => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or partitioned table".to_owned()
             } else if model.phase.is_busy() {
@@ -3071,6 +3083,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectTableDuplicateIndexes
         | Action::ObjectTableUnindexedFks
         | Action::ObjectColumnEmptyVsNull
+        | Action::ObjectTableInvalidIndexes
+        | Action::ObjectTableHotUpdates
+        | Action::ObjectTableColumnStorage
+        | Action::ObjectColumnNonAscii
         | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows

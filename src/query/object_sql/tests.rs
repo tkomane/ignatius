@@ -1078,3 +1078,58 @@ fn table_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_quo
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn table_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_quote_escape_and_bound() {
+    let invalid = build_table_invalid_indexes_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(invalid.contains("FROM pg_catalog.pg_index i"));
+    assert!(invalid.contains("NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive"));
+    assert!(invalid.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let hot = build_table_hot_updates_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(hot.contains("FROM pg_catalog.pg_stat_user_tables s"));
+    assert!(hot.contains("AS hot_update_pct"));
+    assert!(hot.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let storage = build_table_column_storage_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(storage.contains("FROM pg_catalog.pg_attribute a"));
+    assert!(storage.contains("CASE a.attcompression"));
+    assert!(storage.contains("pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type"));
+    assert!(storage.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let non_ascii = build_column_non_ascii_sql("O'Brien", "my\"tbl", "note\"col").unwrap();
+    assert!(non_ascii.contains("WHERE \"note\"\"col\"::text ~ '[^ -~]'"));
+    assert!(non_ascii.contains("AS non_ascii_pct"));
+    assert!(non_ascii.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_invalid_indexes_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_invalid_indexes_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_hot_updates_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_column_storage_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_non_ascii_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_non_ascii_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_non_ascii_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

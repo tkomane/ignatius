@@ -1847,6 +1847,16 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectColumnEmptyVsNull
     ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableInvalidIndexes
+    ));
+    assert!(action_is_available(&model, &Action::ObjectTableHotUpdates));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnStorage
+    ));
+    assert!(action_is_available(&model, &Action::ObjectColumnNonAscii));
     assert_eq!(
         palette_group(&Action::ObjectTableAutovacuumThresholds),
         "Objects"
@@ -1864,6 +1874,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     );
     assert_eq!(palette_group(&Action::ObjectTableUnindexedFks), "Objects");
     assert_eq!(palette_group(&Action::ObjectColumnEmptyVsNull), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableInvalidIndexes), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableHotUpdates), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableColumnStorage), "Objects");
+    assert_eq!(palette_group(&Action::ObjectColumnNonAscii), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -2045,6 +2059,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableDuplicateIndexes,
         Action::ObjectTableUnindexedFks,
         Action::ObjectColumnEmptyVsNull,
+        Action::ObjectTableInvalidIndexes,
+        Action::ObjectTableHotUpdates,
+        Action::ObjectTableColumnStorage,
+        Action::ObjectColumnNonAscii,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

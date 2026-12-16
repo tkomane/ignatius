@@ -672,6 +672,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "object-column-empty-vs-null",
         Action::ObjectColumnEmptyVsNull,
     ),
+    (
+        "object-table-invalid-indexes",
+        Action::ObjectTableInvalidIndexes,
+    ),
+    ("object-table-hot-updates", Action::ObjectTableHotUpdates),
+    (
+        "object-table-column-storage",
+        Action::ObjectTableColumnStorage,
+    ),
+    ("object-column-non-ascii", Action::ObjectColumnNonAscii),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2573,6 +2583,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnEmptyVsNull) {
         return "Draft NULL vs empty string vs whitespace breakdown query for the selected column";
     }
+    if matches!(action, Action::ObjectTableInvalidIndexes) {
+        return "Draft invalid, unready, and dead index audit query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableHotUpdates) {
+        return "Draft HOT update ratio and fillfactor inspection query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableColumnStorage) {
+        return "Draft column TOAST storage, compression, and alignment query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnNonAscii) {
+        return "Draft non-ASCII and control-character audit query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -3033,6 +3055,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableDuplicateIndexes => "Dup indexes",
         Action::ObjectTableUnindexedFks => "Unindexed FKs",
         Action::ObjectColumnEmptyVsNull => "Empty vs NULL",
+        Action::ObjectTableInvalidIndexes => "Invalid indexes",
+        Action::ObjectTableHotUpdates => "HOT updates",
+        Action::ObjectTableColumnStorage => "Column storage",
+        Action::ObjectColumnNonAscii => "Non-ASCII check",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",
