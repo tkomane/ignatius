@@ -12231,3 +12231,105 @@ fn object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_ra
         prev_occ = occ;
     }
 }
+
+#[test]
+fn results_cell_like_not_like_row_ascii_and_table_psql_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_like_clause, build_cell_not_like_clause, build_row_ascii, build_table_psql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let seed = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id ASC",
+        100,
+        JobId(10131),
+    ));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    // 1. Case-sensitive LIKE and NOT LIKE predicates against public.orders(currency).
+    let first_currency = &set.rows[0][1];
+    let first_currency_text = first_currency
+        .raw()
+        .expect("public.orders currency column should be non-null")
+        .to_owned();
+    let expected_match_count = set
+        .rows
+        .iter()
+        .filter(|row| row[1].raw() == Some(first_currency_text.as_str()))
+        .count();
+
+    let like_clause = build_cell_like_clause("currency", first_currency).expect("cell LIKE clause");
+    let like_sql = format!("SELECT order_id, currency FROM public.orders {like_clause}");
+    let like_res = fx.block_on(fx.session.execute(&like_sql, 100, JobId(10132)));
+    assert_eq!(like_res.status, ExecutionStatus::Succeeded, "{like_res:?}");
+    let like_set = like_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(like_set.rows.len(), expected_match_count);
+
+    // Verify case sensitivity when toggled to opposite case.
+    let swapped = if first_currency_text == first_currency_text.to_ascii_lowercase() {
+        first_currency_text.to_ascii_uppercase()
+    } else {
+        first_currency_text.to_ascii_lowercase()
+    };
+    let swapped_like =
+        build_cell_like_clause("currency", &Cell::Text(swapped)).expect("swapped case LIKE");
+    let swapped_sql = format!("SELECT order_id FROM public.orders {swapped_like}");
+    let swapped_res = fx.block_on(fx.session.execute(&swapped_sql, 100, JobId(10133)));
+    assert_eq!(
+        swapped_res.status,
+        ExecutionStatus::Succeeded,
+        "{swapped_res:?}"
+    );
+    assert_eq!(
+        swapped_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        0
+    );
+
+    let not_like_clause =
+        build_cell_not_like_clause("currency", first_currency).expect("cell NOT LIKE clause");
+    let not_like_sql = format!("SELECT order_id, currency FROM public.orders {not_like_clause}");
+    let not_like_res = fx.block_on(fx.session.execute(&not_like_sql, 100, JobId(10134)));
+    assert_eq!(
+        not_like_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_like_res:?}"
+    );
+    let not_like_set = not_like_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        not_like_set.rows.len(),
+        set.rows.len() - expected_match_count
+    );
+
+    let null_row = set
+        .rows
+        .iter()
+        .find(|row| matches!(row[2], Cell::Null))
+        .expect("public.orders fixture has a NULL note row");
+
+    // 2. Single-row vertical ASCII box export preserves NULL.
+    let row_ascii = build_row_ascii(&set.columns, null_row).expect("single-row ASCII box");
+    assert!(row_ascii.starts_with("+---"), "{row_ascii}");
+    assert!(row_ascii.contains("| Column"), "{row_ascii}");
+    assert!(row_ascii.contains("| Value"), "{row_ascii}");
+    assert!(row_ascii.contains("NULL"), "{row_ascii}");
+
+    // 3. Classic psql aligned table formats all 3 live rows with footer.
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (psql_table, count, truncated) =
+        build_table_psql(&set.columns, &row_refs, 200).expect("psql aligned table");
+    assert_eq!(count, 3);
+    assert!(!truncated);
+    assert!(psql_table.contains("order_id |"), "{psql_table}");
+    assert!(psql_table.contains("----+"), "{psql_table}");
+    assert!(psql_table.contains("NULL"), "{psql_table}");
+    assert!(psql_table.ends_with("\n(3 rows)"), "{psql_table}");
+}

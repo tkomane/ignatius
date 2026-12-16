@@ -689,6 +689,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "escaped SQL VALUES tuple",
         ),
         (
+            crate::app::model::CopyKind::RowAscii,
+            "Confirm copy row ASCII box",
+            "vertical ASCII box table",
+        ),
+        (
             crate::app::model::CopyKind::TableSqlValues,
             "Confirm copy table as SQL VALUES",
             "standalone SQL VALUES tuples",
@@ -707,6 +712,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             crate::app::model::CopyKind::TableAscii,
             "Confirm copy table ASCII box",
             "plain ASCII box table",
+        ),
+        (
+            crate::app::model::CopyKind::TablePsql,
+            "Confirm copy table psql",
+            "classic psql aligned table",
         ),
         (
             crate::app::model::CopyKind::ColumnSqlLiterals,
