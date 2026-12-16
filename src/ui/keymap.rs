@@ -525,6 +525,19 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "object-column-case-conflicts",
         Action::ObjectColumnCaseConflicts,
     ),
+    (
+        "object-table-replica-identity",
+        Action::ObjectTableReplicaIdentity,
+    ),
+    (
+        "object-table-column-defaults",
+        Action::ObjectTableColumnDefaults,
+    ),
+    (
+        "object-table-bloat-estimate",
+        Action::ObjectTableBloatEstimate,
+    ),
+    ("object-column-cardinality", Action::ObjectColumnCardinality),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2246,6 +2259,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnCaseConflicts) {
         return "Draft case-only collision check query for the selected column";
     }
+    if matches!(action, Action::ObjectTableReplicaIdentity) {
+        return "Draft replica identity, persistence, and RLS metadata query for the selected table";
+    }
+    if matches!(action, Action::ObjectTableColumnDefaults) {
+        return "Draft column defaults, identity, and generated expression query for the selected relation";
+    }
+    if matches!(action, Action::ObjectTableBloatEstimate) {
+        return "Draft heap bloat, dead-tuple percentage, and vacuum recency query for the selected relation";
+    }
+    if matches!(action, Action::ObjectColumnCardinality) {
+        return "Draft distinct count, selectivity percentage, and duplicate-row audit query for the selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -2646,6 +2671,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableComments => "Table comments",
         Action::ObjectTableReferencingViews => "Ref views",
         Action::ObjectColumnCaseConflicts => "Col case clash",
+        Action::ObjectTableReplicaIdentity => "Replica identity",
+        Action::ObjectTableColumnDefaults => "Col defaults",
+        Action::ObjectTableBloatEstimate => "Table bloat",
+        Action::ObjectColumnCardinality => "Col cardinality",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

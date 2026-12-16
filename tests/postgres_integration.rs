@@ -10254,3 +10254,90 @@ fn plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_against_live_postgr
     let lock_mermaid = lock_doc.render_mermaid().expect("render lock rows mermaid");
     assert!(lock_mermaid.contains("LockRows"), "{lock_mermaid}");
 }
+
+#[test]
+fn object_replica_identity_defaults_bloat_and_column_cardinality_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_cardinality_sql, build_table_bloat_estimate_sql,
+        build_table_column_defaults_sql, build_table_replica_identity_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Replica identity, persistence & RLS metadata on seeded public.orders.
+    let repl_sql =
+        build_table_replica_identity_sql("public", "orders").expect("replica identity sql");
+    let repl_exec = fx.block_on(fx.session.execute(&repl_sql, 20, JobId(10067)));
+    assert_eq!(
+        repl_exec.status,
+        ExecutionStatus::Succeeded,
+        "{repl_exec:?}"
+    );
+    let repl_rs = repl_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(repl_rs.rows.len(), 1);
+    assert!(
+        matches!(&repl_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        repl_rs.rows
+    );
+    assert!(
+        matches!(&repl_rs.rows[0][1], Cell::Text(v) if v == "default"),
+        "{:?}",
+        repl_rs.rows
+    );
+    assert!(
+        matches!(&repl_rs.rows[0][3], Cell::Text(v) if v == "permanent"),
+        "{:?}",
+        repl_rs.rows
+    );
+
+    // 2. Column defaults, nullability & identity definitions on public.orders.
+    let defs_sql =
+        build_table_column_defaults_sql("public", "orders").expect("column defaults sql");
+    let defs_exec = fx.block_on(fx.session.execute(&defs_sql, 50, JobId(10068)));
+    assert_eq!(
+        defs_exec.status,
+        ExecutionStatus::Succeeded,
+        "{defs_exec:?}"
+    );
+    let defs_rs = defs_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(
+        defs_rs
+            .rows
+            .iter()
+            .any(|row| matches!(&row[1], Cell::Text(col) if col == "currency")),
+        "{:?}",
+        defs_rs.rows
+    );
+
+    // 3. Heap size, dead tuples & vacuum/analyze timestamps on public.orders.
+    let bloat_sql = build_table_bloat_estimate_sql("public", "orders").expect("bloat estimate sql");
+    let bloat_exec = fx.block_on(fx.session.execute(&bloat_sql, 20, JobId(10069)));
+    assert_eq!(
+        bloat_exec.status,
+        ExecutionStatus::Succeeded,
+        "{bloat_exec:?}"
+    );
+    let bloat_rs = bloat_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(bloat_rs.rows.len(), 1);
+    assert!(
+        matches!(&bloat_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        bloat_rs.rows
+    );
+
+    // 4. Column cardinality & selectivity audit on public.orders(currency).
+    let card_sql =
+        build_column_cardinality_sql("public", "orders", "currency").expect("cardinality sql");
+    let card_exec = fx.block_on(fx.session.execute(&card_sql, 20, JobId(10070)));
+    assert_eq!(
+        card_exec.status,
+        ExecutionStatus::Succeeded,
+        "{card_exec:?}"
+    );
+    let card_rs = card_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(card_rs.rows.len(), 1);
+    assert_eq!(card_rs.columns.len(), 6);
+}

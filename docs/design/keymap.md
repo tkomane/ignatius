@@ -1037,7 +1037,15 @@ single undoable edit without executing anything against PostgreSQL:
   `object-table-referencing-views` drafts `pg_depend` / `pg_rewrite` views and
   materialized views referencing a selected relation,
   `object-column-case-conflicts` drafts `lower(col::text)` case-collision audit
-  SQL for a selected column,
+  SQL for a selected column, `object-table-replica-identity` drafts
+  `pg_class` / `pg_index` replica identity, persistence, and RLS metadata SQL for
+  a selected table, `object-table-column-defaults` drafts `pg_attribute` /
+  `pg_attrdef` column defaults, `NOT NULL`, identity, and generated-expression
+  SQL for a selected relation, `object-table-bloat-estimate` drafts heap size,
+  dead-tuple percentage, and vacuum/analyze recency SQL for a selected table or
+  materialized view, `object-column-cardinality` drafts total, non-null,
+  distinct, selectivity percentage, uniqueness, and duplicate-row audit SQL for
+  a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1341,7 +1349,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-extended-stats`, `object-table-index-io`,
 `object-column-whitespace-check`, `object-table-inheritance`,
 `object-table-comments`, `object-table-referencing-views`,
-`object-column-case-conflicts`, `object-vacuum-template`,
+`object-column-case-conflicts`, `object-table-replica-identity`,
+`object-table-column-defaults`, `object-table-bloat-estimate`,
+`object-column-cardinality`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

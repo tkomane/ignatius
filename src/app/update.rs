@@ -3750,6 +3750,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectColumnCaseConflicts => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnCaseConflicts)
         }
+        Action::ObjectTableReplicaIdentity => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableReplicaIdentity)
+        }
+        Action::ObjectTableColumnDefaults => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumnDefaults)
+        }
+        Action::ObjectTableBloatEstimate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableBloatEstimate)
+        }
+        Action::ObjectColumnCardinality => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnCardinality)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -11107,6 +11119,10 @@ enum ObjectQuickSqlKind {
     TableComments,
     TableReferencingViews,
     ColumnCaseConflicts,
+    TableReplicaIdentity,
+    TableColumnDefaults,
+    TableBloatEstimate,
+    ColumnCardinality,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -11158,6 +11174,10 @@ impl ObjectQuickSqlKind {
             Self::TableComments => "relation comments query",
             Self::TableReferencingViews => "referencing views query",
             Self::ColumnCaseConflicts => "column case conflicts query",
+            Self::TableReplicaIdentity => "table replica identity query",
+            Self::TableColumnDefaults => "table column defaults query",
+            Self::TableBloatEstimate => "table bloat estimate query",
+            Self::ColumnCardinality => "column cardinality audit query",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -11175,23 +11195,24 @@ impl ObjectQuickSqlKind {
 fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<Effect> {
     use crate::query::object_sql::{
         DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
-        build_column_case_conflicts_sql, build_column_distinct_sql, build_column_distribution_sql,
-        build_column_duplicates_sql, build_column_length_stats_sql, build_column_list_sql,
-        build_column_minmax_sql, build_column_null_check_sql, build_column_percentiles_sql,
-        build_column_stats_sql, build_column_whitespace_check_sql, build_count_sql,
-        build_create_index_template_sql, build_delete_template_sql, build_index_usage_sql,
-        build_insert_template_sql, build_qualified_name_sql, build_relation_size_sql,
-        build_select_latest_sql, build_select_preview_sql, build_table_columns_sql,
+        build_column_cardinality_sql, build_column_case_conflicts_sql, build_column_distinct_sql,
+        build_column_distribution_sql, build_column_duplicates_sql, build_column_length_stats_sql,
+        build_column_list_sql, build_column_minmax_sql, build_column_null_check_sql,
+        build_column_percentiles_sql, build_column_stats_sql, build_column_whitespace_check_sql,
+        build_count_sql, build_create_index_template_sql, build_delete_template_sql,
+        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
+        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
+        build_table_bloat_estimate_sql, build_table_column_defaults_sql, build_table_columns_sql,
         build_table_comments_sql, build_table_constraints_sql, build_table_dependencies_sql,
         build_table_extended_stats_sql, build_table_foreign_keys_sql, build_table_grants_sql,
         build_table_index_io_sql, build_table_indexes_sql, build_table_inheritance_sql,
         build_table_io_stats_sql, build_table_locks_sql, build_table_options_sql,
         build_table_partitions_sql, build_table_policies_sql, build_table_publications_sql,
-        build_table_referencing_views_sql, build_table_rules_sql, build_table_sequences_sql,
-        build_table_stats_sql, build_table_toast_sql, build_table_triggers_sql,
-        build_table_vacuum_status_sql, build_update_template_sql, build_vacuum_template_sql,
-        is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
-        is_trigger_relation,
+        build_table_referencing_views_sql, build_table_replica_identity_sql, build_table_rules_sql,
+        build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
+        build_table_triggers_sql, build_table_vacuum_status_sql, build_update_template_sql,
+        build_vacuum_template_sql, is_insertable_relation, is_queryable_relation,
+        is_sized_relation, is_table_relation, is_trigger_relation,
     };
 
     let label = kind.label();
@@ -11585,6 +11606,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else if let Some(col_name) = selected_col.as_deref() {
                 build_column_case_conflicts_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableReplicaIdentity => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_replica_identity_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumnDefaults => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_column_defaults_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableBloatEstimate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_bloat_estimate_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnCardinality => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_cardinality_sql(&object.schema, &object.name, col_name)
             } else {
                 Err(ObjectSqlError::NoColumns)
             }
@@ -16074,6 +16133,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnCaseConflicts,
             "Draft case-only collision check query for the selected column",
+        ),
+        (
+            Action::ObjectTableReplicaIdentity,
+            "Draft replica identity, persistence, and RLS metadata query for the selected table",
+        ),
+        (
+            Action::ObjectTableColumnDefaults,
+            "Draft column defaults, identity, and generated expression query for the selected relation",
+        ),
+        (
+            Action::ObjectTableBloatEstimate,
+            "Draft heap bloat, dead-tuple percentage, and vacuum recency query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnCardinality,
+            "Draft distinct count, selectivity percentage, and duplicate-row audit query for the selected column",
         ),
         (
             Action::ObjectVacuumTemplate,

@@ -904,3 +904,57 @@ fn table_inheritance_comments_referencing_views_and_column_case_conflicts_quote_
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn table_replica_identity_defaults_bloat_and_column_cardinality_quote_escape_and_bound() {
+    let repl = build_table_replica_identity_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(repl.contains("AS replica_identity"));
+    assert!(repl.contains("LEFT JOIN pg_catalog.pg_index idx"));
+    assert!(repl.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let defs = build_table_column_defaults_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(defs.contains("FROM pg_catalog.pg_attribute a"));
+    assert!(defs.contains("pg_catalog.pg_get_expr(ad.adbin, ad.adrelid)"));
+    assert!(defs.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let bloat = build_table_bloat_estimate_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(bloat.contains("LEFT JOIN pg_catalog.pg_stat_all_tables s"));
+    assert!(bloat.contains("AS dead_pct"));
+    assert!(bloat.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let card = build_column_cardinality_sql("O'Brien", "my\"tbl", "cur\"col").unwrap();
+    assert!(card.contains("count(DISTINCT \"cur\"\"col\") AS distinct_values"));
+    assert!(card.contains("AS selectivity_pct"));
+    assert!(card.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_replica_identity_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_replica_identity_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_column_defaults_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_bloat_estimate_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_cardinality_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_cardinality_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_cardinality_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

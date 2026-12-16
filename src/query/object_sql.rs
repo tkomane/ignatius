@@ -941,6 +941,51 @@ pub fn build_column_case_conflicts_sql(
     ))
 }
 
+/// Builds a replica identity, persistence, RLS, and owner metadata query for `"schema"."name"`.
+pub fn build_table_replica_identity_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       CASE c.relreplident WHEN 'd' THEN 'default' WHEN 'n' THEN 'nothing' WHEN 'f' THEN 'full' WHEN 'i' THEN 'index' ELSE c.relreplident::text END AS replica_identity,\n       ri.relname AS replica_identity_index,\n       CASE c.relpersistence WHEN 'p' THEN 'permanent' WHEN 'u' THEN 'unlogged' WHEN 't' THEN 'temporary' ELSE c.relpersistence::text END AS persistence,\n       c.relrowsecurity AS rls_enabled,\n       c.relforcerowsecurity AS rls_forced,\n       pg_catalog.pg_get_userbyid(c.relowner) AS owner\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_index idx ON idx.indrelid = c.oid AND idx.indisreplident\nLEFT JOIN pg_catalog.pg_class ri ON ri.oid = idx.indexrelid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a column defaults, nullability, identity, and generated-expression query for `"schema"."name"`.
+pub fn build_table_column_defaults_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       a.attnotnull AS not_null,\n       CASE a.attidentity WHEN 'a' THEN 'always' WHEN 'd' THEN 'by default' ELSE '' END AS identity_kind,\n       CASE a.attgenerated WHEN '' THEN '' ELSE a.attgenerated::text END AS generated_kind,\n       pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS default_or_expr\nFROM pg_catalog.pg_attribute a\nLEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a heap size, tuple dead-ratio, and vacuum/analyze recency bloat estimate query for `"schema"."name"`.
+pub fn build_table_bloat_estimate_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       c.relpages,\n       c.reltuples::bigint AS est_tuples,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(c.oid)) AS heap_size,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size,\n       COALESCE(s.n_live_tup, 0) AS live_tuples,\n       COALESCE(s.n_dead_tup, 0) AS dead_tuples,\n       round(100.0 * COALESCE(s.n_dead_tup, 0) / NULLIF(COALESCE(s.n_live_tup, 0) + COALESCE(s.n_dead_tup, 0), 0), 2) AS dead_pct,\n       s.last_vacuum,\n       s.last_autovacuum,\n       s.last_analyze,\n       s.last_autoanalyze\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a column distinctness, selectivity percentage, uniqueness, and duplicate-row audit query for `(schema, name, column)`.
+pub fn build_column_cardinality_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) AS total_rows,\n       count({col}) AS non_null_rows,\n       count(DISTINCT {col}) AS distinct_values,\n       round(100.0 * count(DISTINCT {col}) / NULLIF(count({col}), 0), 2) AS selectivity_pct,\n       (count({col}) = count(DISTINCT {col})) AS is_unique_non_null,\n       count({col}) - count(DISTINCT {col}) AS duplicate_rows\nFROM {target};"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {
