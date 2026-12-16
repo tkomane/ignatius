@@ -710,6 +710,19 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ObjectTableColumnStorage,
     ),
     ("object-column-non-ascii", Action::ObjectColumnNonAscii),
+    (
+        "object-table-not-valid-constraints",
+        Action::ObjectTableNotValidConstraints,
+    ),
+    (
+        "object-table-disabled-triggers",
+        Action::ObjectTableDisabledTriggers,
+    ),
+    (
+        "object-table-seq-vs-idx-scans",
+        Action::ObjectTableSeqVsIdxScans,
+    ),
+    ("object-column-rare-values", Action::ObjectColumnRareValues),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2671,6 +2684,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnNonAscii) {
         return "Draft non-ASCII and control-character audit query for the selected column";
     }
+    if matches!(action, Action::ObjectTableNotValidConstraints) {
+        return "Insert NOT VALID table constraints audit SQL";
+    }
+    if matches!(action, Action::ObjectTableDisabledTriggers) {
+        return "Insert disabled or non-origin table triggers SQL";
+    }
+    if matches!(action, Action::ObjectTableSeqVsIdxScans) {
+        return "Insert table sequential vs index scan ratio SQL";
+    }
+    if matches!(action, Action::ObjectColumnRareValues) {
+        return "Insert rare column values audit SQL";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -3151,6 +3176,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableHotUpdates => "HOT updates",
         Action::ObjectTableColumnStorage => "Column storage",
         Action::ObjectColumnNonAscii => "Non-ASCII check",
+        Action::ObjectTableNotValidConstraints => "Not-valid checks",
+        Action::ObjectTableDisabledTriggers => "Disabled triggers",
+        Action::ObjectTableSeqVsIdxScans => "Seq vs idx scans",
+        Action::ObjectColumnRareValues => "Rare values",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

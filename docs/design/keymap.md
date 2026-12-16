@@ -1095,6 +1095,14 @@ single undoable edit without executing anything against PostgreSQL:
   type alignment SQL for a selected table or materialized view,
   `object-column-non-ascii` drafts non-ASCII and control-character row audit SQL
   for a selected column,
+  `object-table-not-valid-constraints` drafts `NOT VALID` table constraint audit
+  SQL for a selected table,
+  `object-table-disabled-triggers` drafts disabled, replica, and always trigger
+  audit SQL for a selected table,
+  `object-table-seq-vs-idx-scans` drafts sequential vs index scan ratio SQL from
+  `pg_stat_user_tables` for a selected table,
+  `object-column-rare-values` drafts least-frequent column values audit SQL for
+  a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1445,7 +1453,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-duplicate-indexes`, `object-table-unindexed-fks`,
 `object-column-empty-vs-null`, `object-table-invalid-indexes`,
 `object-table-hot-updates`, `object-table-column-storage`,
-`object-column-non-ascii`, `object-vacuum-template`,
+`object-column-non-ascii`, `object-table-not-valid-constraints`,
+`object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
+`object-column-rare-values`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

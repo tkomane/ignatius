@@ -1133,3 +1133,62 @@ fn table_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_quote_e
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_validate_and_escape()
+ {
+    let not_valid = build_table_not_valid_constraints_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(not_valid.contains("FROM pg_catalog.pg_constraint c"));
+    assert!(not_valid.contains("AND NOT c.convalidated"));
+    assert!(not_valid.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let disabled_triggers = build_table_disabled_triggers_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(disabled_triggers.contains("FROM pg_catalog.pg_trigger t"));
+    assert!(disabled_triggers.contains("AND NOT t.tgisinternal"));
+    assert!(disabled_triggers.contains("AND t.tgenabled <> 'O'"));
+    assert!(disabled_triggers.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let scans = build_table_seq_vs_idx_scans_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(scans.contains("FROM pg_catalog.pg_stat_user_tables s"));
+    assert!(scans.contains("AS avg_seq_rows"));
+    assert!(scans.contains("AS idx_scan_pct"));
+    assert!(scans.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let rare = build_column_rare_values_sql("O'Brien", "my\"tbl", "note\"col").unwrap();
+    assert!(rare.contains("SELECT \"note\"\"col\"::text AS value_text"));
+    assert!(rare.contains("WHERE \"note\"\"col\" IS NOT NULL"));
+    assert!(rare.contains("ORDER BY occurrences ASC, value_text ASC"));
+    assert!(rare.contains("LIMIT 50;"));
+    assert!(rare.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_not_valid_constraints_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_not_valid_constraints_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_disabled_triggers_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_seq_vs_idx_scans_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_rare_values_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_rare_values_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_rare_values_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

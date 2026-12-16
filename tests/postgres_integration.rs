@@ -12137,3 +12137,97 @@ fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_against_live_p
     let sub_html = sub_doc.render_html().expect("render SubPlan HTML");
     assert!(sub_html.contains("subplan"), "{sub_html}");
 }
+
+#[test]
+fn object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_rare_values_sql, build_table_disabled_triggers_sql,
+        build_table_not_valid_constraints_sql, build_table_seq_vs_idx_scans_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. NOT VALID table constraint audit executes cleanly on public.orders.
+    let not_valid_sql =
+        build_table_not_valid_constraints_sql("public", "orders").expect("not valid constraints");
+    let not_valid_res = fx.block_on(fx.session.execute(&not_valid_sql, 100, JobId(10127)));
+    assert_eq!(
+        not_valid_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_valid_res:?}"
+    );
+    let not_valid_set = not_valid_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        not_valid_set.columns,
+        vec!["constraint_name", "constraint_type", "definition"]
+    );
+
+    // 2. Disabled/replica/always trigger audit executes cleanly on public.orders.
+    let disabled_sql =
+        build_table_disabled_triggers_sql("public", "orders").expect("disabled triggers");
+    let disabled_res = fx.block_on(fx.session.execute(&disabled_sql, 100, JobId(10128)));
+    assert_eq!(
+        disabled_res.status,
+        ExecutionStatus::Succeeded,
+        "{disabled_res:?}"
+    );
+    let disabled_set = disabled_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        disabled_set.columns,
+        vec!["trigger_name", "state", "definition"]
+    );
+
+    // 3. Seq vs idx scan ratio audit returns 1 row for public.orders.
+    let scans_sql = build_table_seq_vs_idx_scans_sql("public", "orders").expect("seq vs idx scans");
+    let scans_res = fx.block_on(fx.session.execute(&scans_sql, 100, JobId(10129)));
+    assert_eq!(
+        scans_res.status,
+        ExecutionStatus::Succeeded,
+        "{scans_res:?}"
+    );
+    let scans_set = scans_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        scans_set.columns,
+        vec![
+            "schemaname",
+            "relname",
+            "seq_scan",
+            "seq_tup_read",
+            "avg_seq_rows",
+            "idx_scan",
+            "idx_tup_fetch",
+            "idx_scan_pct",
+            "n_live_tup",
+            "table_size",
+        ]
+    );
+    assert_eq!(scans_set.rows.len(), 1);
+    assert_eq!(scans_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(scans_set.rows[0][1], Cell::Text("orders".into()));
+
+    // 4. Column rare values audit executes cleanly against public.orders(currency).
+    let rare_sql =
+        build_column_rare_values_sql("public", "orders", "currency").expect("column rare values");
+    let rare_res = fx.block_on(fx.session.execute(&rare_sql, 100, JobId(10130)));
+    assert_eq!(rare_res.status, ExecutionStatus::Succeeded, "{rare_res:?}");
+    let rare_set = rare_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        rare_set.columns,
+        vec!["value_text", "occurrences", "pct_of_non_null"]
+    );
+    assert!(!rare_set.rows.is_empty());
+    let mut prev_occ = 1_i64;
+    for row in &rare_set.rows {
+        let occ: i64 = match &row[1] {
+            Cell::Text(s) => s.parse().expect("occurrences integer text"),
+            other => panic!("expected text integer occurrence cell, got {other:?}"),
+        };
+        assert!(
+            occ >= prev_occ,
+            "occurrences should be non-decreasing: {occ} < {prev_occ}"
+        );
+        prev_occ = occ;
+    }
+}

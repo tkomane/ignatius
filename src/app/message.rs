@@ -853,6 +853,14 @@ pub enum Action {
     ObjectTableColumnStorage,
     /// Draft a non-ASCII and control-character audit query for the selected column.
     ObjectColumnNonAscii,
+    /// Draft a `NOT VALID` constraints audit query for the selected table.
+    ObjectTableNotValidConstraints,
+    /// Draft a disabled/replica/always trigger audit query for the selected table.
+    ObjectTableDisabledTriggers,
+    /// Draft a sequential vs index scan ratio query for the selected table.
+    ObjectTableSeqVsIdxScans,
+    /// Draft a least-frequent column values audit query for the selected column.
+    ObjectColumnRareValues,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1353,6 +1361,10 @@ impl Action {
             Self::ObjectTableHotUpdates,
             Self::ObjectTableColumnStorage,
             Self::ObjectColumnNonAscii,
+            Self::ObjectTableNotValidConstraints,
+            Self::ObjectTableDisabledTriggers,
+            Self::ObjectTableSeqVsIdxScans,
+            Self::ObjectColumnRareValues,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,
