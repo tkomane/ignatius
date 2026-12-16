@@ -28142,3 +28142,62 @@ fn results_cell_gt_lt_row_sql_values_and_table_ascii_work_cleanly() {
         other => panic!("expected Effect::CopyValue, got {other:?}"),
     }
 }
+
+#[test]
+fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+
+    // 1. Offline EXPLAIN YAML, No Timing, and XML wraps apply cleanly without executing SQL and undo atomically.
+    for (action, expected_prefix) in [
+        (
+            Action::WrapStatementInExplainYaml,
+            "EXPLAIN (FORMAT YAML)\nSELECT 1;",
+        ),
+        (
+            Action::WrapStatementInExplainNoTiming,
+            "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)\nSELECT 1;",
+        ),
+        (
+            Action::WrapStatementInExplainXml,
+            "EXPLAIN (FORMAT XML)\nSELECT 1;",
+        ),
+    ] {
+        model.editor.set_text("SELECT 1;");
+        model.editor.set_cursor(0);
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.editor.text(), expected_prefix, "{action:?}");
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert_eq!(model.editor.text(), "SELECT 1;", "{action:?}");
+    }
+
+    // 2. ToggleStatementNowait toggles NOWAIT on and off on FOR UPDATE cleanly.
+    model.editor.set_text("SELECT 1 FOR UPDATE;");
+    model.editor.set_cursor(0);
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementNowait)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1 FOR UPDATE NOWAIT;");
+    assert!(update(&mut model, Message::Action(Action::ToggleStatementNowait)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1 FOR UPDATE;");
+
+    // 3. Invalid inputs keep editor intact and emit buffer_notice.
+    for (bad_sql, action) in [
+        ("EXPLAIN SELECT 1;", Action::WrapStatementInExplainYaml),
+        (
+            "CREATE TABLE t (id int);",
+            Action::WrapStatementInExplainXml,
+        ),
+        ("SELECT 1;", Action::ToggleStatementNowait),
+        (
+            "SELECT 1 FOR UPDATE SKIP LOCKED;",
+            Action::ToggleStatementNowait,
+        ),
+    ] {
+        model.editor.set_text(bad_sql);
+        model.editor.set_cursor(0);
+        model.buffer_notice = None;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), bad_sql, "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}

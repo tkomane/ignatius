@@ -2410,6 +2410,10 @@ enum StatementTransformKind {
     WrapInExplainWal,
     WrapInFirstRow,
     ToggleUnionAll,
+    WrapInExplainYaml,
+    WrapInExplainNoTiming,
+    WrapInExplainXml,
+    ToggleNowait,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2561,6 +2565,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleUnionAll => {
             crate::query::statement_ops::toggle_statement_union_all_at(source, cursor)
         }
+        StatementTransformKind::WrapInExplainYaml => {
+            crate::query::statement_ops::wrap_statement_in_explain_yaml_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainNoTiming => {
+            crate::query::statement_ops::wrap_statement_in_explain_no_timing_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainXml => {
+            crate::query::statement_ops::wrap_statement_in_explain_xml_at(source, cursor)
+        }
+        StatementTransformKind::ToggleNowait => {
+            crate::query::statement_ops::toggle_statement_nowait_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2618,6 +2634,8 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
     let added_offset = edit.replacement.trim_end().ends_with("OFFSET 100");
     let added_union_all = matches!(kind, StatementTransformKind::ToggleUnionAll)
         && edit.replacement.len() > edit.range.len();
+    let added_nowait = matches!(kind, StatementTransformKind::ToggleNowait)
+        && edit.replacement.ends_with("NOWAIT");
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2824,6 +2842,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                     .to_owned()
             } else {
                 "Switched top-level UNION ALL to UNION in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainYaml => {
+            "Wrapped active statement in EXPLAIN (FORMAT YAML) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainNoTiming => {
+            "Wrapped active statement in EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInExplainXml => {
+            "Wrapped active statement in EXPLAIN (FORMAT XML) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleNowait => {
+            if added_nowait {
+                "Added NOWAIT to row-lock clause in active SQL query (not executed).".to_owned()
+            } else {
+                "Removed NOWAIT from row-lock clause in active SQL query (not executed)."
                     .to_owned()
             }
         }
@@ -4161,6 +4197,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementUnionAll => {
             apply_statement_transform(model, StatementTransformKind::ToggleUnionAll)
+        }
+        Action::WrapStatementInExplainYaml => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainYaml)
+        }
+        Action::WrapStatementInExplainNoTiming => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainNoTiming)
+        }
+        Action::WrapStatementInExplainXml => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainXml)
+        }
+        Action::ToggleStatementNowait => {
+            apply_statement_transform(model, StatementTransformKind::ToggleNowait)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -17314,6 +17362,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementUnionAll,
             "Toggle top-level UNION and UNION ALL on active query",
+        ),
+        (
+            Action::WrapStatementInExplainYaml,
+            "Wrap active statement in EXPLAIN (FORMAT YAML)",
+        ),
+        (
+            Action::WrapStatementInExplainNoTiming,
+            "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)",
+        ),
+        (
+            Action::WrapStatementInExplainXml,
+            "Wrap active statement in EXPLAIN (FORMAT XML)",
+        ),
+        (
+            Action::ToggleStatementNowait,
+            "Toggle NOWAIT on trailing row-lock clause in active query",
         ),
         (
             Action::WrapStatementInTransaction,

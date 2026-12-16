@@ -1120,6 +1120,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInExplainWal,
         Action::WrapStatementInFirstRow,
         Action::ToggleStatementUnionAll,
+        Action::WrapStatementInExplainYaml,
+        Action::WrapStatementInExplainNoTiming,
+        Action::WrapStatementInExplainXml,
+        Action::ToggleStatementNowait,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1290,6 +1294,19 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         &model,
         &Action::ToggleStatementUnionAll
     ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainYaml
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainNoTiming
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainXml
+    ));
+    assert!(!action_is_available(&model, &Action::ToggleStatementNowait));
     assert!(!action_is_available(
         &model,
         &Action::WrapStatementInTransaction

@@ -425,6 +425,14 @@ pub enum Action {
     WrapStatementInFirstRow,
     /// Toggle top-level `UNION` and `UNION ALL` in the active SQL query.
     ToggleStatementUnionAll,
+    /// Wrap the active SQL statement in `EXPLAIN (FORMAT YAML)`.
+    WrapStatementInExplainYaml,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)`.
+    WrapStatementInExplainNoTiming,
+    /// Wrap the active SQL statement in `EXPLAIN (FORMAT XML)`.
+    WrapStatementInExplainXml,
+    /// Toggle `NOWAIT` on a trailing row-locking `FOR` clause in the active SQL query.
+    ToggleStatementNowait,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -1115,6 +1123,10 @@ impl Action {
             Self::WrapStatementInExplainWal,
             Self::WrapStatementInFirstRow,
             Self::ToggleStatementUnionAll,
+            Self::WrapStatementInExplainYaml,
+            Self::WrapStatementInExplainNoTiming,
+            Self::WrapStatementInExplainXml,
+            Self::ToggleStatementNowait,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,

@@ -626,6 +626,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::WrapStatementInExplainWal,
         Action::WrapStatementInFirstRow,
         Action::ToggleStatementUnionAll,
+        Action::WrapStatementInExplainYaml,
+        Action::WrapStatementInExplainNoTiming,
+        Action::WrapStatementInExplainXml,
+        Action::ToggleStatementNowait,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1311,6 +1315,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::WrapStatementInExplainWal
         | Action::WrapStatementInFirstRow
         | Action::ToggleStatementUnionAll
+        | Action::WrapStatementInExplainYaml
+        | Action::WrapStatementInExplainNoTiming
+        | Action::WrapStatementInExplainXml
+        | Action::ToggleStatementNowait
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2591,6 +2599,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::WrapStatementInExplainWal
         | Action::WrapStatementInFirstRow
         | Action::ToggleStatementUnionAll
+        | Action::WrapStatementInExplainYaml
+        | Action::WrapStatementInExplainNoTiming
+        | Action::WrapStatementInExplainXml
+        | Action::ToggleStatementNowait
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments
@@ -2902,6 +2914,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::WrapStatementInExplainWal
         | Action::WrapStatementInFirstRow
         | Action::ToggleStatementUnionAll
+        | Action::WrapStatementInExplainYaml
+        | Action::WrapStatementInExplainNoTiming
+        | Action::WrapStatementInExplainXml
+        | Action::ToggleStatementNowait
         | Action::WrapStatementInTransaction
         | Action::DeleteStatement
         | Action::StripStatementComments

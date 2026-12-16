@@ -1369,3 +1369,88 @@ fn explain_costs_off_explain_wal_first_row_and_union_all_ops_transform_and_refus
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn explain_yaml_no_timing_explain_xml_and_nowait_ops_work_and_refuse_safely() {
+    let comment_sql = "-- keep comment\nSELECT 1;";
+    let yaml = wrap_statement_in_explain_yaml_at(comment_sql, 0).expect("explain yaml");
+    assert_eq!(
+        yaml.replacement,
+        "-- keep comment\nEXPLAIN (FORMAT YAML)\nSELECT 1"
+    );
+
+    let no_timing =
+        wrap_statement_in_explain_no_timing_at(comment_sql, 0).expect("explain no timing");
+    assert_eq!(
+        no_timing.replacement,
+        "-- keep comment\nEXPLAIN (ANALYZE, BUFFERS, TIMING OFF)\nSELECT 1"
+    );
+
+    let xml = wrap_statement_in_explain_xml_at(comment_sql, 0).expect("explain xml");
+    assert_eq!(
+        xml.replacement,
+        "-- keep comment\nEXPLAIN (FORMAT XML)\nSELECT 1"
+    );
+
+    for bad in ["CREATE TABLE t (id int);", "EXPLAIN SELECT 1;"] {
+        assert_eq!(
+            wrap_statement_in_explain_yaml_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainYaml)
+        );
+        assert_eq!(
+            wrap_statement_in_explain_no_timing_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainNoTiming)
+        );
+        assert_eq!(
+            wrap_statement_in_explain_xml_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainXml)
+        );
+    }
+
+    for clause in [
+        "FOR UPDATE",
+        "FOR NO KEY UPDATE",
+        "FOR SHARE",
+        "FOR KEY SHARE",
+    ] {
+        let base = format!("SELECT id FROM orders {clause};");
+        let add = toggle_statement_nowait_at(&base, 0).expect("add NOWAIT");
+        let mut buf = base.clone();
+        buf.replace_range(add.range, &add.replacement);
+        assert_eq!(buf, format!("SELECT id FROM orders {clause} NOWAIT;"));
+
+        let remove = toggle_statement_nowait_at(&buf, 0).expect("remove NOWAIT");
+        buf.replace_range(remove.range, &remove.replacement);
+        assert_eq!(buf, base);
+    }
+
+    assert_eq!(
+        toggle_statement_nowait_at("SELECT 1;", 0),
+        Err(StatementOpError::NotNowaitToggleable)
+    );
+    assert_eq!(
+        toggle_statement_nowait_at("INSERT INTO t VALUES (1);", 0),
+        Err(StatementOpError::NotNowaitToggleable)
+    );
+    assert_eq!(
+        toggle_statement_nowait_at("SELECT 1 FOR UPDATE SKIP LOCKED;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+    assert_eq!(
+        toggle_statement_nowait_at("SELECT 1 FOR UPDATE OF orders;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+    assert_eq!(
+        toggle_statement_nowait_at("SELECT 1 FOR UPDATE /* keep */ NOWAIT;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+
+    let near_limit = format!(
+        "SELECT '{}' FOR UPDATE",
+        "x".repeat(MAX_STATEMENT_OP_BYTES - 24)
+    );
+    assert_eq!(
+        toggle_statement_nowait_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}
