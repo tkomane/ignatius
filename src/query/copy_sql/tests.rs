@@ -799,3 +799,76 @@ fn cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_escape_a
     assert!(build_column_markdown_list(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
     assert!(build_column_markdown_list(&[&oversized_cell], 5).is_err());
 }
+
+#[test]
+fn cell_is_not_distinct_column_between_row_html_and_table_sql_values_work_and_bound() {
+    let text = Cell::Text("O'Reilly".to_owned());
+    assert_eq!(
+        build_cell_is_not_distinct_clause("tag\"name", &text),
+        Ok("WHERE \"tag\"\"name\" IS NOT DISTINCT FROM 'O''Reilly'".to_owned())
+    );
+    assert_eq!(
+        build_cell_is_not_distinct_clause("tag", &Cell::Null),
+        Ok("WHERE \"tag\" IS NOT DISTINCT FROM NULL".to_owned())
+    );
+    assert!(build_cell_is_not_distinct_clause("", &text).is_err());
+    assert!(build_cell_is_not_distinct_clause("bad\0", &text).is_err());
+    assert!(build_cell_is_not_distinct_clause("tag", &Cell::Text("a\0b".to_owned())).is_err());
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1));
+    assert!(build_cell_is_not_distinct_clause("tag", &oversized_cell).is_err());
+
+    let n2 = Cell::Text("2".to_owned());
+    let n10 = Cell::Text("10".to_owned());
+    let n5 = Cell::Text("5".to_owned());
+    let num_cells = [&n10, &Cell::Null, &n2, &n5];
+    let (between_num, num_count, num_trunc) =
+        build_column_between_clause("qty", &num_cells, 2).unwrap();
+    assert_eq!(num_count, 2);
+    assert!(num_trunc);
+    assert_eq!(between_num, "WHERE \"qty\" BETWEEN '2' AND '10'");
+
+    let a = Cell::Text("beta".to_owned());
+    let b = Cell::Text("alpha'1".to_owned());
+    let str_cells = [&a, &b];
+    let (between_str, str_count, str_trunc) =
+        build_column_between_clause("label", &str_cells, 5).unwrap();
+    assert_eq!(str_count, 2);
+    assert!(!str_trunc);
+    assert_eq!(between_str, "WHERE \"label\" BETWEEN 'alpha''1' AND 'beta'");
+    assert!(build_column_between_clause("", &str_cells, 5).is_err());
+    assert!(build_column_between_clause("label", &str_cells, 0).is_err());
+    assert!(build_column_between_clause("label", &[&Cell::Null], 5).is_err());
+    assert!(build_column_between_clause("label", &[&oversized_cell], 5).is_err());
+
+    let cols = vec!["a<b".to_owned(), "note\"1".to_owned()];
+    let row = vec![Cell::Text("<script>&'".to_owned()), Cell::Null];
+    let row_html = build_row_html(&cols, &row).unwrap();
+    assert!(row_html.starts_with("<table>\n<thead><tr><th>Column</th><th>Value</th></tr></thead>"));
+    assert!(
+        row_html.contains("<tr><th>a&lt;b</th><td>&lt;script&gt;&amp;&#39;</td></tr>"),
+        "{row_html}"
+    );
+    assert!(
+        row_html.contains("<tr><th>note&quot;1</th><td><em>NULL</em></td></tr>"),
+        "{row_html}"
+    );
+    assert!(build_row_html(&[], &row).is_err());
+    assert!(build_row_html(&[String::new()], &row).is_err());
+    assert!(build_row_html(&["a".to_owned()], std::slice::from_ref(&oversized_cell)).is_err());
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("O'Reilly".to_owned()),
+    ];
+    let r2 = vec![Cell::Text("2".to_owned()), Cell::Null];
+    let r3 = vec![Cell::Text("3".to_owned()), Cell::Text("skip".to_owned())];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (vals, vals_count, vals_trunc) = build_table_sql_values(&cols, &rows, 2).unwrap();
+    assert_eq!(vals_count, 2);
+    assert!(vals_trunc);
+    assert_eq!(vals, "VALUES ('1', 'O''Reilly'),\n       ('2', NULL)");
+    assert!(build_table_sql_values(&cols, &rows, 0).is_err());
+    assert!(build_table_sql_values(&[], &rows, 5).is_err());
+    assert!(build_table_sql_values(&cols, &[], 5).is_err());
+    assert!(build_table_sql_values(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
+}

@@ -3589,6 +3589,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             begin_copy_retained(model, crate::app::model::CopyKind::TableColumnarJson)
         }
         Action::CopyTableHtml => begin_copy_retained(model, crate::app::model::CopyKind::TableHtml),
+        Action::CopyTableSqlValues => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableSqlValues)
+        }
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
         }
@@ -3599,6 +3602,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnMarkdownList)
         }
         Action::CopyRowAsYaml => begin_copy_retained(model, crate::app::model::CopyKind::RowYaml),
+        Action::CopyRowHtml => begin_copy_retained(model, crate::app::model::CopyKind::RowHtml),
         Action::InsertValuesCte => insert_values_cte(model),
         Action::InsertResultColumnName => insert_result_column_sql(model, false),
         Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
@@ -3618,6 +3622,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertCellNotIlikeClause => {
             insert_cell_where_predicate(model, CellWherePredicate::NotIlike)
+        }
+        Action::InsertCellIsNotDistinctClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::IsNotDistinctFrom)
         }
         Action::InsertRowWhereClause => insert_row_where_clause(model),
         Action::InsertRowJsonbLiteral => insert_row_jsonb_literal(model),
@@ -3642,6 +3649,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertColumnValuesCte => {
             insert_column_collection_sql(model, ColumnCollectionSqlKind::ValuesCte)
+        }
+        Action::InsertColumnBetweenClause => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::BetweenClause)
         }
         Action::InsertColumnNotInList => {
             insert_column_collection_sql(model, ColumnCollectionSqlKind::NotInList)
@@ -9636,6 +9646,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TableYaml
             | crate::app::model::CopyKind::TableColumnarJson
             | crate::app::model::CopyKind::TableHtml
+            | crate::app::model::CopyKind::TableSqlValues
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -9778,6 +9789,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TableYaml
             | crate::app::model::CopyKind::TableColumnarJson
             | crate::app::model::CopyKind::TableHtml
+            | crate::app::model::CopyKind::TableSqlValues
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -9854,6 +9866,13 @@ fn build_retained_copy_text(
                 &row_refs,
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
             ),
+            crate::app::model::CopyKind::TableSqlValues => {
+                crate::query::copy_sql::build_table_sql_values(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
             _ => unreachable!("table copy kind checked above"),
         };
         return built
@@ -9972,7 +9991,9 @@ fn build_retained_copy_text(
         crate::app::model::CopyKind::RowCsv => {
             crate::query::copy_sql::build_row_csv(&set.columns, row)
         }
-        crate::app::model::CopyKind::RowTsv | crate::app::model::CopyKind::RowYaml => {
+        crate::app::model::CopyKind::RowTsv
+        | crate::app::model::CopyKind::RowYaml
+        | crate::app::model::CopyKind::RowHtml => {
             let visible = model.result_grid.visible_columns(set.columns.len());
             if visible.is_empty() {
                 return Err(CopyBuildError::Unavailable);
@@ -9991,6 +10012,8 @@ fn build_retained_copy_text(
                 .collect();
             if kind == crate::app::model::CopyKind::RowYaml {
                 crate::query::copy_sql::build_row_yaml(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowHtml {
+                crate::query::copy_sql::build_row_html(&cols, &cells)
             } else {
                 crate::query::copy_sql::build_row_tsv(&cols, &cells)
             }
@@ -10010,6 +10033,7 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableYaml
         | crate::app::model::CopyKind::TableColumnarJson
         | crate::app::model::CopyKind::TableHtml
+        | crate::app::model::CopyKind::TableSqlValues
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -10199,6 +10223,7 @@ enum CellWherePredicate {
     NotEqual,
     Ilike,
     NotIlike,
+    IsNotDistinctFrom,
 }
 
 impl CellWherePredicate {
@@ -10208,6 +10233,7 @@ impl CellWherePredicate {
             Self::NotEqual => "negated WHERE clause",
             Self::Ilike => "ILIKE WHERE clause",
             Self::NotIlike => "NOT ILIKE WHERE clause",
+            Self::IsNotDistinctFrom => "IS NOT DISTINCT FROM WHERE clause",
         }
     }
 }
@@ -10255,6 +10281,9 @@ fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate)
             }
             CellWherePredicate::NotIlike => {
                 crate::query::copy_sql::build_cell_not_ilike_clause(col_name, cell)
+            }
+            CellWherePredicate::IsNotDistinctFrom => {
+                crate::query::copy_sql::build_cell_is_not_distinct_clause(col_name, cell)
             }
         };
         Some((col_name.clone(), sql_res))
@@ -10555,6 +10584,7 @@ enum ColumnCollectionSqlKind {
     NotAnyClause,
     UnnestCte,
     ValuesCte,
+    BetweenClause,
     NotInList,
 }
 
@@ -10566,6 +10596,7 @@ impl ColumnCollectionSqlKind {
             Self::NotAnyClause => "<> ALL predicate",
             Self::UnnestCte => "unnest CTE",
             Self::ValuesCte => "column VALUES CTE",
+            Self::BetweenClause => "BETWEEN predicate",
             Self::NotInList => "NOT IN list",
         }
     }
@@ -10629,6 +10660,9 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
             }
             ColumnCollectionSqlKind::ValuesCte => {
                 crate::query::copy_sql::build_column_values_cte(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::BetweenClause => {
+                crate::query::copy_sql::build_column_between_clause(col_name, &cells, max_values)
             }
             ColumnCollectionSqlKind::NotInList => {
                 crate::query::copy_sql::build_column_not_in_list(col_name, &cells, max_values)
@@ -12689,7 +12723,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::RowCsv
                 | crate::app::model::CopyKind::RowTsv
                 | crate::app::model::CopyKind::RowMarkdown
-                | crate::app::model::CopyKind::RowYaml) => {
+                | crate::app::model::CopyKind::RowYaml
+                | crate::app::model::CopyKind::RowHtml) => {
                     if model.selected_source_row() != Some(candidate.source_row) {
                         return None;
                     }
@@ -12704,7 +12739,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableValuesCte
                 | crate::app::model::CopyKind::TableYaml
                 | crate::app::model::CopyKind::TableColumnarJson
-                | crate::app::model::CopyKind::TableHtml) => {
+                | crate::app::model::CopyKind::TableHtml
+                | crate::app::model::CopyKind::TableSqlValues) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -15597,6 +15633,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Draft negated case-insensitive NOT ILIKE WHERE clause for selected cell",
         ),
         (
+            Action::InsertCellIsNotDistinctClause,
+            "Draft NULL-safe IS NOT DISTINCT FROM WHERE clause for selected cell",
+        ),
+        (
             Action::InsertRowWhereClause,
             "Draft a composite WHERE clause for the selected result row",
         ),
@@ -15651,6 +15691,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::InsertColumnValuesCte,
             "Draft selected column WITH vals (VALUES ...) CTE query in SQL editor",
+        ),
+        (
+            Action::InsertColumnBetweenClause,
+            "Draft selected column BETWEEN min AND max WHERE predicate in SQL editor",
         ),
         (
             Action::InsertColumnNotInList,
@@ -15725,6 +15769,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Copy selected Results row as YAML mapping via OSC 52",
         ),
         (
+            Action::CopyRowHtml,
+            "Copy selected Results row as a vertical HTML table via OSC 52",
+        ),
+        (
             Action::CopyTableAsYaml,
             "Copy visible Results rows as YAML sequence via OSC 52",
         ),
@@ -15735,6 +15783,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyTableHtml,
             "Copy visible Results rows as an HTML table via OSC 52",
+        ),
+        (
+            Action::CopyTableSqlValues,
+            "Copy visible Results rows as standalone SQL VALUES tuples via OSC 52",
         ),
         (
             Action::CopyColumnJsonArray,

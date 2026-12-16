@@ -10341,3 +10341,111 @@ fn object_replica_identity_defaults_bloat_and_column_cardinality_sql_execute_aga
     assert_eq!(card_rs.rows.len(), 1);
     assert_eq!(card_rs.columns.len(), 6);
 }
+
+#[test]
+fn results_is_not_distinct_between_row_html_and_table_sql_values_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_is_not_distinct_clause, build_column_between_clause, build_row_html,
+        build_table_sql_values,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        20,
+        JobId(10071),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rs.rows.len(), 3);
+
+    // 1. IS NOT DISTINCT FROM (both non-NULL currency and NULL note).
+    let non_null_pred =
+        build_cell_is_not_distinct_clause("currency", &rs.rows[0][1]).expect("non-null distinct");
+    let sql_non_null = format!("SELECT order_id FROM public.orders {non_null_pred}");
+    let exec_non_null = fx.block_on(fx.session.execute(&sql_non_null, 20, JobId(10072)));
+    assert_eq!(
+        exec_non_null.status,
+        ExecutionStatus::Succeeded,
+        "{exec_non_null:?}"
+    );
+    assert_eq!(
+        exec_non_null.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let null_pred = build_cell_is_not_distinct_clause("note", &Cell::Null).expect("null distinct");
+    let sql_null = format!("SELECT order_id FROM public.orders {null_pred}");
+    let exec_null = fx.block_on(fx.session.execute(&sql_null, 20, JobId(10073)));
+    assert_eq!(
+        exec_null.status,
+        ExecutionStatus::Succeeded,
+        "{exec_null:?}"
+    );
+    assert!(
+        !exec_null.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    // 2. Column BETWEEN across numeric order_id values.
+    let id_cells: Vec<&Cell> = rs.rows.iter().map(|r| &r[0]).collect();
+    let (between_pred, id_count, truncated) =
+        build_column_between_clause("order_id", &id_cells, 20).expect("between clause");
+    assert_eq!(id_count, 3);
+    assert!(!truncated);
+    let sql_between = format!("SELECT order_id FROM public.orders {between_pred}");
+    let exec_between = fx.block_on(fx.session.execute(&sql_between, 20, JobId(10074)));
+    assert_eq!(
+        exec_between.status,
+        ExecutionStatus::Succeeded,
+        "{exec_between:?}"
+    );
+    assert_eq!(
+        exec_between.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    // 3. Row HTML on live row 0.
+    let row_html = build_row_html(&rs.columns, &rs.rows[0]).expect("row html");
+    assert!(row_html.starts_with("<table>\n"), "{row_html}");
+    assert!(row_html.contains("<th>order_id</th>"), "{row_html}");
+
+    // 4. Standalone Table SQL VALUES executed in live PostgreSQL.
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (values_sql, vals_count, vals_trunc) =
+        build_table_sql_values(&rs.columns, &row_refs, 20).expect("table sql values");
+    assert_eq!(vals_count, 3);
+    assert!(!vals_trunc);
+    let sql_values = format!("SELECT * FROM ({values_sql}) AS t(order_id, currency, note)");
+    let exec_values = fx.block_on(fx.session.execute(&sql_values, 20, JobId(10075)));
+    assert_eq!(
+        exec_values.status,
+        ExecutionStatus::Succeeded,
+        "{exec_values:?}"
+    );
+    assert_eq!(
+        exec_values.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+}

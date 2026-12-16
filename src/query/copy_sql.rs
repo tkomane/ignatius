@@ -55,12 +55,19 @@ fn escape_sql_literal(raw: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
-fn build_cell_where_clause(
+#[derive(Clone, Copy)]
+enum CellComparisonOp {
+    Equals,
+    NotEquals,
+    IsNotDistinctFrom,
+}
+
+fn build_cell_comparison_clause(
     column: &str,
     cell: &Cell,
-    negated: bool,
+    op: CellComparisonOp,
 ) -> Result<String, &'static str> {
-    if negated && column.is_empty() {
+    if !matches!(op, CellComparisonOp::Equals) && column.is_empty() {
         return Err("column name must not be empty");
     }
     if column.contains('\0') {
@@ -69,19 +76,29 @@ fn build_cell_where_clause(
     let quoted_col = quote_identifier(column);
     let sql = match cell {
         Cell::Null => {
-            let pred = if negated { "IS NOT NULL" } else { "IS NULL" };
+            let pred = match op {
+                CellComparisonOp::Equals => "IS NULL",
+                CellComparisonOp::NotEquals => "IS NOT NULL",
+                CellComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM NULL",
+            };
             format!("WHERE {quoted_col} {pred}")
         }
         Cell::Text(raw) => {
             let literal = escape_sql_literal(raw)?;
-            let op = if negated { "<>" } else { "=" };
-            format!("WHERE {quoted_col} {op} {literal}")
+            let sym = match op {
+                CellComparisonOp::Equals => "=",
+                CellComparisonOp::NotEquals => "<>",
+                CellComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
+            };
+            format!("WHERE {quoted_col} {sym} {literal}")
         }
     };
-    let limit_err = if negated {
-        "generated negated WHERE clause exceeds the 1 MiB limit"
-    } else {
-        "generated WHERE clause exceeds the 1 MiB limit"
+    let limit_err = match op {
+        CellComparisonOp::Equals => "generated WHERE clause exceeds the 1 MiB limit",
+        CellComparisonOp::NotEquals => "generated negated WHERE clause exceeds the 1 MiB limit",
+        CellComparisonOp::IsNotDistinctFrom => {
+            "generated IS NOT DISTINCT FROM clause exceeds the 1 MiB limit"
+        }
     };
     ensure_within_copy_limit(&sql, limit_err)?;
     Ok(sql)
@@ -93,7 +110,7 @@ fn build_cell_where_clause(
 /// strings as `''`) and `WHERE "col" IS NULL` for SQL NULL. Refuses NUL bytes
 /// and payloads exceeding 1 MiB.
 pub fn build_where_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_where_clause(column, cell, false)
+    build_cell_comparison_clause(column, cell, CellComparisonOp::Equals)
 }
 
 /// Builds a query-ready negated `WHERE` clause for one retained result cell.
@@ -102,7 +119,16 @@ pub fn build_where_clause(column: &str, cell: &Cell) -> Result<String, &'static 
 /// strings as `''`) and `WHERE "col" IS NOT NULL` for SQL NULL. Refuses empty
 /// column names, NUL bytes, and payloads exceeding 1 MiB.
 pub fn build_not_where_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_where_clause(column, cell, true)
+    build_cell_comparison_clause(column, cell, CellComparisonOp::NotEquals)
+}
+
+/// Builds a query-ready NULL-safe `WHERE "col" IS NOT DISTINCT FROM ...`
+/// predicate for one retained result cell (emitting `NULL` or an escaped literal).
+pub fn build_cell_is_not_distinct_clause(
+    column: &str,
+    cell: &Cell,
+) -> Result<String, &'static str> {
+    build_cell_comparison_clause(column, cell, CellComparisonOp::IsNotDistinctFrom)
 }
 
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
@@ -1639,6 +1665,163 @@ pub fn build_column_markdown_list(
     }
 
     Ok((lines.join("\n"), lines.len(), truncated))
+}
+
+/// Builds a `WHERE "col" BETWEEN '<min>' AND '<max>'` predicate from up to
+/// `max_values` distinct non-NULL column values (numeric ordering when every
+/// scanned non-NULL value parses as finite `f64`, otherwise lexicographical),
+/// bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_between_clause(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    if max_values == 0 {
+        return Err("BETWEEN limit must be at least 1");
+    }
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut distinct: Vec<&str> = Vec::new();
+    let mut truncated = false;
+    for cell in cells {
+        let Some(raw) = cell.raw() else {
+            continue;
+        };
+        if raw.contains('\0') {
+            return Err("cell value contains a NUL byte");
+        }
+        if !seen.insert(raw) {
+            continue;
+        }
+        if distinct.len() >= max_values {
+            truncated = true;
+            continue;
+        }
+        distinct.push(raw);
+    }
+
+    if distinct.is_empty() {
+        return Err("no non-NULL values are available for a BETWEEN clause");
+    }
+
+    let numeric: Option<Vec<(&str, f64)>> = distinct
+        .iter()
+        .map(|&s| {
+            s.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .map(|n| (s, n))
+        })
+        .collect();
+
+    let (min_raw, max_raw) = if let Some(nums) = numeric {
+        let mut min_pair = nums[0];
+        let mut max_pair = nums[0];
+        for &(s, n) in &nums[1..] {
+            if n < min_pair.1 || (n == min_pair.1 && s < min_pair.0) {
+                min_pair = (s, n);
+            }
+            if n > max_pair.1 || (n == max_pair.1 && s > max_pair.0) {
+                max_pair = (s, n);
+            }
+        }
+        (min_pair.0, max_pair.0)
+    } else {
+        let min_s = *distinct.iter().min().unwrap();
+        let max_s = *distinct.iter().max().unwrap();
+        (min_s, max_s)
+    };
+
+    let min_lit = escape_sql_literal(min_raw)?;
+    let max_lit = escape_sql_literal(max_raw)?;
+    let sql = format!(
+        "WHERE {} BETWEEN {min_lit} AND {max_lit}",
+        quote_identifier(column)
+    );
+    ensure_within_copy_limit(&sql, "generated BETWEEN clause exceeds the 1 MiB limit")?;
+    Ok((sql, distinct.len(), truncated))
+}
+
+/// Formats one retained result row as a vertical HTML-escaped `<table>`
+/// (`Column` / `Value`) preserving `NULL` cells as `<em>NULL</em>`, bounded by
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_html(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for HTML export");
+    }
+    let mut out =
+        String::from("<table>\n<thead><tr><th>Column</th><th>Value</th></tr></thead>\n<tbody>\n");
+    for (col_index, column) in columns.iter().enumerate() {
+        if column.is_empty() {
+            return Err("column name must not be empty");
+        }
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        out.push_str("<tr><th>");
+        out.push_str(&escape_html(column));
+        out.push_str("</th><td>");
+        match row.get(col_index) {
+            Some(Cell::Text(text)) => {
+                if text.contains('\0') {
+                    return Err("cell value contains a NUL byte");
+                }
+                out.push_str(&escape_html(text));
+            }
+            Some(Cell::Null) | None => out.push_str("<em>NULL</em>"),
+        }
+        out.push_str("</td></tr>\n");
+        ensure_within_copy_limit(&out, "row HTML table exceeds the 1 MiB limit")?;
+    }
+    out.push_str("</tbody>\n</table>");
+    ensure_within_copy_limit(&out, "row HTML table exceeds the 1 MiB limit")?;
+    Ok(out)
+}
+
+/// Formats up to `max_rows` visible retained rows as standalone PostgreSQL
+/// `VALUES (...), (...)` tuples, bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_sql_values(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for VALUES export",
+        "VALUES row limit must be at least 1",
+        "no retained rows are available for VALUES export",
+    )?;
+
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut out = String::from("VALUES ");
+    for (row_idx, row) in rows[..included].iter().enumerate() {
+        if row_idx > 0 {
+            out.push_str(",\n       ");
+        }
+        out.push('(');
+        for col_index in 0..columns.len() {
+            if col_index > 0 {
+                out.push_str(", ");
+            }
+            match row.get(col_index) {
+                Some(Cell::Text(text)) => out.push_str(&escape_sql_literal(text)?),
+                Some(Cell::Null) | None => out.push_str("NULL"),
+            }
+        }
+        out.push(')');
+        ensure_within_copy_limit(&out, "table SQL VALUES payload exceeds the 1 MiB limit")?;
+    }
+    Ok((out, included, truncated))
 }
 
 #[cfg(test)]

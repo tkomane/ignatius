@@ -1148,7 +1148,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
-  visible columns), `copy-table-markdown`, `copy-table-csv`,
+  visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
+  cells as `<em>NULL</em>`), `copy-table-markdown`, `copy-table-csv`,
   `copy-table-json`, `copy-table-tsv` (sanitizing embedded tabs, CR, and LF to
   spaces for safe spreadsheet paste), `copy-table-ndjson`,
   `copy-table-insert-sql`, `copy-table-values-cte` (PostgreSQL
@@ -1157,7 +1158,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `copy-table-columnar-json` (bounded columnar JSON object mapping visible
   column names to ordered cell arrays with JSON `null`), `copy-table-html`
   (bounded HTML-escaped `<table>` markup marking NULL cells as
-  `<em>NULL</em>`),
+  `<em>NULL</em>`), `copy-table-sql-values` (standalone bounded PostgreSQL
+  `VALUES (...), (...)` tuple stream),
   `copy-column-values`, `copy-column-distinct-values` (encounter-order
   deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
   JSON array preserving SQL `NULL` as JSON `null`),
@@ -1170,13 +1172,15 @@ ASCII separators when colour or Unicode styling is unavailable.
   `insert-cell-not-equal-clause` (negated cell `WHERE "col" <> ...` or `IS NOT
   NULL`), `insert-cell-ilike-clause` / `insert-cell-not-ilike-clause`
   (wildcard-escaped `WHERE "col" [NOT] ILIKE '%...%' ESCAPE '\'` for non-NULL,
-  non-empty cells),
+  non-empty cells), `insert-cell-is-not-distinct-clause` (NULL-safe
+  `WHERE "col" IS NOT DISTINCT FROM ...` matching escaped literals or `NULL`),
   `insert-row-where-clause`, `insert-row-jsonb-literal`,
   `insert-column-array-literal`, `insert-column-any-clause`,
   `insert-column-not-any-clause`, `insert-column-unnest-cte` (deduplicated
   `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE),
   `insert-column-values-cte` (deduplicated `WITH vals("col") AS (VALUES ...)`
-  CTE),
+  CTE), `insert-column-between-clause` (numeric when finite `f64`, otherwise
+  lexicographical `WHERE "col" BETWEEN '<min>' AND '<max>'`),
   `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and
   `insert-row-upsert-sql` draft composite visible-column `WHERE` predicates,

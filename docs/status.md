@@ -4,6 +4,30 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Cell IS NOT DISTINCT FROM, Column BETWEEN, Row HTML & Table SQL VALUES (`137`, M91) - 16 December 2026
+
+Implemented `137-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values`
+(`M91`) on
+`feat/m91-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values`:
+
+- Implemented `build_cell_is_not_distinct_clause`, `build_column_between_clause`,
+  `build_row_html`, and `build_table_sql_values` in `src/query/copy_sql.rs`,
+  extending `CellComparisonOp` with `IsNotDistinctFrom`, supporting numeric vs
+  lexicographical `BETWEEN` bounds, vertical `Column`/`Value` HTML `<table>`
+  output with `<em>NULL</em>`, and standalone SQL `VALUES` tuples.
+- Wired `Action::{InsertCellIsNotDistinctClause, InsertColumnBetweenClause,
+  CopyRowHtml, CopyTableSqlValues}`, `CopyKind::{RowHtml, TableSqlValues}`,
+  `CellWherePredicate::IsNotDistinctFrom`, and
+  `ColumnCollectionSqlKind::BetweenClause` across `message.rs`, `model.rs`,
+  `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with unit,
+  discovery, review, offline reducer, and live PostgreSQL 18.7 integration
+  coverage.
+- Full `cargo --locked xtask verify` passed (`3,216` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
 ## Object Replica Identity, Column Defaults, Bloat Estimate & Column Cardinality SQL (`136`, M90) - 16 December 2026
 
 Implemented `136-object-replica-identity-defaults-bloat-and-column-cardinality-sql`
