@@ -822,17 +822,18 @@ without executing SQL automatically:
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
 - `copy-row-csv`, `copy-row-tsv`, `copy-row-markdown`, `copy-row-yaml`,
-  `copy-row-html`, `copy-table-markdown`, `copy-table-csv`, `copy-table-json`,
+  `copy-row-html`, `copy-row-toml`, `copy-table-markdown`, `copy-table-csv`, `copy-table-json`,
   `copy-table-tsv`, `copy-table-ndjson`, `copy-table-insert-sql`,
   `copy-table-values-cte`, `copy-table-yaml`, `copy-table-columnar-json`,
-  `copy-table-html`, `copy-table-sql-values`, `copy-column-values`,
+  `copy-table-html`, `copy-table-sql-values`, `copy-table-toml`, `copy-column-values`,
   `copy-column-distinct-values`, `copy-column-in-list`,
   `copy-column-json-array`, `copy-column-sql-literals`, and
   `copy-column-markdown-list` format the
-  selected row (including YAML 1.2 key-value mapping and vertical HTML `<table>`
-  with `<em>NULL</em>`), visible retained table slice (or
+  selected row (including YAML 1.2 key-value mapping, vertical HTML `<table>`
+  with `<em>NULL</em>`, and TOML 1.0 document), visible retained table slice (or
   `WITH sample (VALUES ...)` CTE / standalone `VALUES (...), (...)` tuples / YAML
-  1.2 sequence / columnar JSON object / HTML-escaped `<table>`), visible
+  1.2 sequence / columnar JSON object / HTML-escaped `<table>` / TOML 1.0 `[[rows]]`
+  array of tables), visible
   non-NULL or deduplicated column values, row-ordered JSON
   array (preserving SQL `NULL` as JSON `null`), deduplicated `"col" IN (...)`
   predicate, distinct non-NULL SQL literals, or Markdown bulleted list (capped at
@@ -844,17 +845,18 @@ without executing SQL automatically:
   `insert-column-array-literal`, `insert-column-any-clause`,
   `insert-column-not-any-clause`, `insert-column-unnest-cte`,
   `insert-column-values-cte`, `insert-column-between-clause`,
+  `insert-column-not-between-clause`,
   `insert-column-not-in-list`, `insert-cell-not-equal-clause`,
   `insert-cell-ilike-clause`, `insert-cell-not-ilike-clause`,
-  `insert-cell-is-not-distinct-clause`,
+  `insert-cell-is-not-distinct-clause`, `insert-cell-is-distinct-clause`,
   `insert-row-update-sql`,
   `insert-row-delete-sql`, and `insert-row-upsert-sql` draft a composite
   `WHERE "col1" = ... AND "col2" IS NULL` clause, `'{"col":...}'::jsonb`
   literal, deduplicated `ARRAY[...]` / `= ANY(ARRAY[...])` /
   `<> ALL(ARRAY[...])` / `unnest(ARRAY[...])` CTE / `VALUES (...)` CTE /
-  column `BETWEEN min AND max` / `NOT IN (...)` column
+  column `[NOT] BETWEEN min AND max` / `NOT IN (...)` column
   predicate or query, negated cell `WHERE "col" <> ...` / `IS NOT NULL`,
-  NULL-safe `WHERE "col" IS NOT DISTINCT FROM ...`, or
+  NULL-safe `WHERE "col" IS [NOT] DISTINCT FROM ...`, or
   escaped `WHERE "col" [NOT] ILIKE '%...%' ESCAPE '\'` clause, or keyed `UPDATE` /
   `DELETE` / `ON CONFLICT` upsert statement across visible columns of the
   selected row into the active SQL editor as one undo step without executing
@@ -1320,20 +1322,23 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `show-all-result-columns`, `insert-where-clause`,
 `insert-cell-not-equal-clause`, `insert-cell-ilike-clause`,
 `insert-cell-not-ilike-clause`, `insert-cell-is-not-distinct-clause`,
+`insert-cell-is-distinct-clause`,
 `insert-row-where-clause`, `insert-row-jsonb-literal`, `insert-row-update-sql`,
 `insert-row-delete-sql`, `insert-row-upsert-sql`, `insert-filter-where-clause`,
 `insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,
 `insert-column-array-literal`, `insert-column-any-clause`,
 `insert-column-not-any-clause`, `insert-column-unnest-cte`,
 `insert-column-values-cte`, `insert-column-between-clause`,
+`insert-column-not-between-clause`,
 `insert-column-not-in-list`, `copy-column-in-list`,
 `insert-result-column-name`, `insert-visible-column-list`,
 `copy-row-json`, `insert-row-sql`, `copy-row-csv`, `copy-row-tsv`,
-`copy-row-markdown`, `copy-row-yaml`, `copy-row-html`, `copy-table-markdown`,
+`copy-row-markdown`, `copy-row-yaml`, `copy-row-html`, `copy-row-toml`, `copy-table-markdown`,
 `copy-table-csv`,
 `copy-table-json`, `copy-table-tsv`, `copy-table-ndjson`,
 `copy-table-insert-sql`, `copy-table-values-cte`, `copy-table-yaml`,
 `copy-table-columnar-json`, `copy-table-html`, `copy-table-sql-values`,
+`copy-table-toml`,
 `copy-column-values`,
 `copy-column-distinct-values`, `copy-column-json-array`,
 `copy-column-sql-literals`, `copy-column-markdown-list`, `copy-column-stats`,

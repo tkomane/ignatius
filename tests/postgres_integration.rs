@@ -10785,3 +10785,100 @@ fn object_autovacuum_thresholds_unused_indexes_column_grants_and_column_pattern_
         pattern_rs.rows
     );
 }
+
+#[test]
+fn results_cell_is_distinct_column_not_between_row_toml_and_table_toml_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        build_cell_is_distinct_clause, build_column_not_between_clause, build_row_toml,
+        build_table_toml,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        20,
+        JobId(10087),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rs.rows.len(), 3);
+
+    // 1. IS DISTINCT FROM non-NULL currency and NULL note.
+    let distinct_currency =
+        build_cell_is_distinct_clause("currency", &rs.rows[0][1]).expect("distinct currency");
+    let sql_distinct = format!("SELECT count(*) FROM public.orders {distinct_currency}");
+    let exec_distinct = fx.block_on(fx.session.execute(&sql_distinct, 20, JobId(10088)));
+    assert_eq!(
+        exec_distinct.status,
+        ExecutionStatus::Succeeded,
+        "{exec_distinct:?}"
+    );
+    assert!(
+        matches!(
+            &exec_distinct.statements[0]
+                .result_set
+                .as_ref()
+                .unwrap()
+                .rows[0][0],
+            Cell::Text(v) if v == "0"
+        ),
+        "{:?}",
+        exec_distinct.statements[0].result_set
+    );
+
+    // 2. Column NOT BETWEEN across numeric order_id values.
+    let order_id_cells: Vec<&Cell> = rs.rows.iter().map(|r| &r[0]).collect();
+    let (not_between_pred, id_count, truncated) =
+        build_column_not_between_clause("order_id", &order_id_cells, 100)
+            .expect("not between clause");
+    assert_eq!(id_count, 3);
+    assert!(!truncated);
+    let sql_not_between = format!("SELECT count(*) FROM public.orders {not_between_pred}");
+    let exec_not_between = fx.block_on(fx.session.execute(&sql_not_between, 20, JobId(10089)));
+    assert_eq!(
+        exec_not_between.status,
+        ExecutionStatus::Succeeded,
+        "{exec_not_between:?}"
+    );
+    assert!(
+        matches!(
+            &exec_not_between.statements[0]
+                .result_set
+                .as_ref()
+                .unwrap()
+                .rows[0][0],
+            Cell::Text(v) if v == "0"
+        ),
+        "{:?}",
+        exec_not_between.statements[0].result_set
+    );
+
+    // 3. Row TOML on live row 0.
+    let row_toml = build_row_toml(&rs.columns, &rs.rows[0]).expect("row toml");
+    let parsed_row: toml::Value = toml::from_str(&row_toml).expect("valid live row TOML");
+    assert!(parsed_row.get("order_id").is_some());
+    assert_eq!(
+        parsed_row.get("currency").and_then(|v| v.as_str()),
+        Some("ZAR")
+    );
+
+    // 4. Table TOML across all live rows.
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_toml, toml_count, toml_trunc) =
+        build_table_toml(&rs.columns, &row_refs, 100).expect("table toml");
+    assert_eq!(toml_count, 3);
+    assert!(!toml_trunc);
+    let parsed_table: toml::Value = toml::from_str(&table_toml).expect("valid live table TOML");
+    let rows = parsed_table
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .expect("rows array");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0].get("currency").and_then(|v| v.as_str()),
+        Some("ZAR")
+    );
+}

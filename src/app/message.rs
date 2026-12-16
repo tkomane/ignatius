@@ -439,6 +439,8 @@ pub enum Action {
     InsertCellNotIlikeClause,
     /// Draft a NULL-safe `WHERE "col" IS NOT DISTINCT FROM ...` predicate for the selected result cell.
     InsertCellIsNotDistinctClause,
+    /// Draft a NULL-safe `WHERE "col" IS DISTINCT FROM ...` predicate for the selected result cell.
+    InsertCellIsDistinctClause,
     /// Draft a composite `WHERE` clause over visible columns for the selected result row.
     InsertRowWhereClause,
     /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
@@ -459,6 +461,8 @@ pub enum Action {
     InsertColumnValuesCte,
     /// Draft a `WHERE "col" BETWEEN ... AND ...` predicate across distinct non-NULL column values.
     InsertColumnBetweenClause,
+    /// Draft a negated `WHERE "col" NOT BETWEEN ... AND ...` predicate across distinct non-NULL column values.
+    InsertColumnNotBetweenClause,
     /// Draft a SQL `"col" NOT IN (...)` predicate from distinct column values.
     InsertColumnNotInList,
     /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
@@ -507,6 +511,8 @@ pub enum Action {
     CopyRowAsYaml,
     /// Copy the selected result row as a vertical HTML table via the opt-in OSC 52 confirmation review.
     CopyRowHtml,
+    /// Copy the selected result row as a TOML 1.0 key-value document via the opt-in OSC 52 confirmation review.
+    CopyRowToml,
     /// Copy visible retained result rows as a bounded YAML 1.2 sequence via OSC 52 confirmation review.
     CopyTableAsYaml,
     /// Copy visible retained result rows as a compact columnar JSON object via OSC 52 confirmation review.
@@ -515,6 +521,8 @@ pub enum Action {
     CopyTableHtml,
     /// Copy visible retained result rows as standalone PostgreSQL `VALUES (...), (...)` tuples via OSC 52 review.
     CopyTableSqlValues,
+    /// Copy visible retained result rows as a TOML 1.0 `[[rows]]` array of tables via OSC 52 review.
+    CopyTableToml,
     /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
     CopyColumnJsonArray,
     /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
@@ -1034,6 +1042,7 @@ impl Action {
             Self::InsertCellIlikeClause,
             Self::InsertCellNotIlikeClause,
             Self::InsertCellIsNotDistinctClause,
+            Self::InsertCellIsDistinctClause,
             Self::InsertRowWhereClause,
             Self::InsertRowJsonbLiteral,
             Self::CopyTableAsNdjson,
@@ -1044,6 +1053,7 @@ impl Action {
             Self::InsertColumnUnnestCte,
             Self::InsertColumnValuesCte,
             Self::InsertColumnBetweenClause,
+            Self::InsertColumnNotBetweenClause,
             Self::InsertColumnNotInList,
             Self::InsertRowUpdateSql,
             Self::InsertRowDeleteSql,
@@ -1068,10 +1078,12 @@ impl Action {
             Self::CopyTableValuesCte,
             Self::CopyRowAsYaml,
             Self::CopyRowHtml,
+            Self::CopyRowToml,
             Self::CopyTableAsYaml,
             Self::CopyTableColumnarJson,
             Self::CopyTableHtml,
             Self::CopyTableSqlValues,
+            Self::CopyTableToml,
             Self::CopyColumnJsonArray,
             Self::CopyColumnSqlLiterals,
             Self::CopyColumnMarkdownList,

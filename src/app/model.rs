@@ -3852,6 +3852,8 @@ pub enum CopyKind {
     RowYaml,
     /// A full selected result row serialized as a vertical HTML-escaped `<table>`.
     RowHtml,
+    /// A full selected result row serialized as a TOML 1.0 key-value document.
+    RowToml,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
     /// Visible retained result rows serialized as RFC 4180 CSV.
@@ -3874,6 +3876,8 @@ pub enum CopyKind {
     TableHtml,
     /// Visible retained result rows serialized as standalone PostgreSQL `VALUES` tuples.
     TableSqlValues,
+    /// Visible retained result rows serialized as a TOML 1.0 `[[rows]]` array of tables.
+    TableToml,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.

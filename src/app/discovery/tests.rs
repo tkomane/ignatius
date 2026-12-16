@@ -2083,13 +2083,17 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyTableColumnarJson,
         Action::CopyTableHtml,
         Action::CopyTableSqlValues,
+        Action::CopyTableToml,
         Action::CopyColumnJsonArray,
         Action::CopyColumnSqlLiterals,
         Action::CopyColumnMarkdownList,
         Action::CopyRowAsYaml,
         Action::CopyRowHtml,
+        Action::CopyRowToml,
         Action::InsertCellIsNotDistinctClause,
+        Action::InsertCellIsDistinctClause,
         Action::InsertColumnBetweenClause,
+        Action::InsertColumnNotBetweenClause,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -2121,13 +2125,17 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyTableColumnarJson,
         Action::CopyTableHtml,
         Action::CopyTableSqlValues,
+        Action::CopyTableToml,
         Action::CopyColumnJsonArray,
         Action::CopyColumnSqlLiterals,
         Action::CopyColumnMarkdownList,
         Action::CopyRowAsYaml,
         Action::CopyRowHtml,
+        Action::CopyRowToml,
         Action::InsertCellIsNotDistinctClause,
+        Action::InsertCellIsDistinctClause,
         Action::InsertColumnBetweenClause,
+        Action::InsertColumnNotBetweenClause,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
     }
