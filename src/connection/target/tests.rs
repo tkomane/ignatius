@@ -2685,3 +2685,122 @@ fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_validate_boun
         );
     }
 }
+
+#[test]
+fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_validate_bounds_and_reset()
+{
+    assert_eq!(
+        SessionPlannerGuc::JitExpressions.guc_name(),
+        "jit_expressions"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.guc_name(),
+        "jit_tuple_deforming"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.guc_name(),
+        "geqo_selection_bias"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.guc_name(), "geqo_seed");
+
+    assert_eq!(SessionPlannerGuc::JitExpressions.label(), "jit_expressions");
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.label(),
+        "jit_tuple_deforming"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.label(),
+        "geqo_selection_bias"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.label(), "geqo_seed");
+
+    assert_eq!(
+        SessionPlannerGuc::JitExpressions.prompt_label(),
+        "JIT expressions: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.prompt_label(),
+        "JIT tuple deform: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.prompt_label(),
+        "GEQO selection bias: "
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.prompt_label(), "GEQO seed: ");
+
+    assert_eq!(
+        SessionPlannerGuc::JitExpressions.prompt_title(),
+        "Set jit_expressions"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.prompt_title(),
+        "Set jit_tuple_deforming"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.prompt_title(),
+        "Set geqo_selection_bias"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.prompt_title(), "Set geqo_seed");
+
+    for kind in [
+        SessionPlannerGuc::JitExpressions,
+        SessionPlannerGuc::JitTupleDeforming,
+        SessionPlannerGuc::GeqoSelectionBias,
+        SessionPlannerGuc::GeqoSeed,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("   "), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    for kind in [
+        SessionPlannerGuc::JitExpressions,
+        SessionPlannerGuc::JitTupleDeforming,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        for bad in ["maybe", "2", "off\n", "on\0"] {
+            assert!(
+                kind.parse_input(bad).is_err(),
+                "{kind:?} should reject {bad:?}"
+            );
+        }
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.parse_input("1.5"),
+        Ok(Some("1.5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.parse_input(" 2.0 "),
+        Ok(Some("2".to_owned()))
+    );
+    for bad in ["1.49", "2.01", "NaN", "inf", "abc", "1.5\n", "1.5\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoSelectionBias
+                .parse_input(bad)
+                .is_err(),
+            "geqo_selection_bias should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::GeqoSeed.parse_input("-0.0"),
+        Ok(Some("0".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSeed.parse_input("0.250"),
+        Ok(Some("0.25".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSeed.parse_input("1.0"),
+        Ok(Some("1".to_owned()))
+    );
+    for bad in ["-0.1", "1.01", "NaN", "inf", "abc", "0.5\n", "0.5\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoSeed.parse_input(bad).is_err(),
+            "geqo_seed should reject {bad:?}"
+        );
+    }
+}

@@ -954,6 +954,18 @@ pub const MIN_GEQO_EFFORT: u32 = 1;
 /// Maximum allowed PostgreSQL `geqo_effort` for interactive tuning.
 pub const MAX_GEQO_EFFORT: u32 = 10;
 
+/// Minimum allowed PostgreSQL `geqo_selection_bias` for interactive tuning.
+pub const MIN_GEQO_SELECTION_BIAS: f64 = 1.5;
+
+/// Maximum allowed PostgreSQL `geqo_selection_bias` for interactive tuning.
+pub const MAX_GEQO_SELECTION_BIAS: f64 = 2.0;
+
+/// Minimum allowed PostgreSQL `geqo_seed` for interactive tuning.
+pub const MIN_GEQO_SEED: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `geqo_seed` for interactive tuning.
+pub const MAX_GEQO_SEED: f64 = 1.0;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -1051,6 +1063,14 @@ pub enum SessionPlannerGuc {
     CursorTupleFraction,
     /// Session `geqo_effort` (`1..=10`).
     GeqoEffort,
+    /// Session `jit_expressions` (`on`/`off`).
+    JitExpressions,
+    /// Session `jit_tuple_deforming` (`on`/`off`).
+    JitTupleDeforming,
+    /// Session `geqo_selection_bias` (`1.5..=2.0`).
+    GeqoSelectionBias,
+    /// Session `geqo_seed` (`0.0..=1.0`).
+    GeqoSeed,
 }
 
 impl SessionPlannerGuc {
@@ -1105,6 +1125,10 @@ impl SessionPlannerGuc {
             Self::MinParallelIndexScanSize => "min_parallel_index_scan_size",
             Self::CursorTupleFraction => "cursor_tuple_fraction",
             Self::GeqoEffort => "geqo_effort",
+            Self::JitExpressions => "jit_expressions",
+            Self::JitTupleDeforming => "jit_tuple_deforming",
+            Self::GeqoSelectionBias => "geqo_selection_bias",
+            Self::GeqoSeed => "geqo_seed",
         }
     }
 
@@ -1159,6 +1183,10 @@ impl SessionPlannerGuc {
             Self::MinParallelIndexScanSize => "min_parallel_index_scan_size",
             Self::CursorTupleFraction => "cursor_tuple_fraction",
             Self::GeqoEffort => "geqo_effort",
+            Self::JitExpressions => "jit_expressions",
+            Self::JitTupleDeforming => "jit_tuple_deforming",
+            Self::GeqoSelectionBias => "geqo_selection_bias",
+            Self::GeqoSeed => "geqo_seed",
         }
     }
 
@@ -1213,6 +1241,10 @@ impl SessionPlannerGuc {
             Self::MinParallelIndexScanSize => "Min par index scan: ",
             Self::CursorTupleFraction => "Cursor tuple fraction: ",
             Self::GeqoEffort => "GEQO effort: ",
+            Self::JitExpressions => "JIT expressions: ",
+            Self::JitTupleDeforming => "JIT tuple deform: ",
+            Self::GeqoSelectionBias => "GEQO selection bias: ",
+            Self::GeqoSeed => "GEQO seed: ",
         }
     }
 
@@ -1267,6 +1299,10 @@ impl SessionPlannerGuc {
             Self::MinParallelIndexScanSize => "Set min_parallel_index_scan_size",
             Self::CursorTupleFraction => "Set cursor_tuple_fraction",
             Self::GeqoEffort => "Set geqo_effort",
+            Self::JitExpressions => "Set jit_expressions",
+            Self::JitTupleDeforming => "Set jit_tuple_deforming",
+            Self::GeqoSelectionBias => "Set geqo_selection_bias",
+            Self::GeqoSeed => "Set geqo_seed",
         }
     }
 
@@ -1295,7 +1331,9 @@ impl SessionPlannerGuc {
             | Self::EnableTidscan
             | Self::EnableAsyncAppend
             | Self::Geqo
-            | Self::ParallelLeaderParticipation => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::ParallelLeaderParticipation
+            | Self::JitExpressions
+            | Self::JitTupleDeforming => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
@@ -1320,6 +1358,8 @@ impl SessionPlannerGuc {
             Self::MinParallelIndexScanSize => parse_min_parallel_index_scan_size_input(raw),
             Self::CursorTupleFraction => parse_cursor_tuple_fraction_input(raw),
             Self::GeqoEffort => parse_geqo_effort_input(raw),
+            Self::GeqoSelectionBias => parse_geqo_selection_bias_input(raw),
+            Self::GeqoSeed => parse_geqo_seed_input(raw),
         }
     }
 }
@@ -1797,6 +1837,21 @@ pub fn parse_cursor_tuple_fraction_input(raw: &str) -> Result<Option<String>, St
 /// Parses `geqo_effort` (`1..=10`, or empty/`default`/`reset` for `RESET`).
 pub fn parse_geqo_effort_input(raw: &str) -> Result<Option<String>, String> {
     parse_pg_uint_guc_input(raw, "geqo_effort", MIN_GEQO_EFFORT, MAX_GEQO_EFFORT)
+}
+
+/// Parses `geqo_selection_bias` (`1.5..=2.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_selection_bias_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "geqo_selection_bias",
+        MIN_GEQO_SELECTION_BIAS,
+        MAX_GEQO_SELECTION_BIAS,
+    )
+}
+
+/// Parses `geqo_seed` (`0.0..=1.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_seed_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(raw, "geqo_seed", MIN_GEQO_SEED, MAX_GEQO_SEED)
 }
 
 impl ConnectionTarget {

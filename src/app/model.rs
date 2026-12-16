@@ -3547,6 +3547,21 @@ impl NamePrompt {
                 "Enter 1..=10 for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
+            crate::connection::SessionPlannerGuc::JitExpressions
+            | crate::connection::SessionPlannerGuc::JitTupleDeforming => {
+                format!(
+                    "Enter on/off for {} (or empty/default to RESET).",
+                    kind.guc_name()
+                )
+            }
+            crate::connection::SessionPlannerGuc::GeqoSelectionBias => format!(
+                "Enter 1.5..=2.0 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::GeqoSeed => format!(
+                "Enter 0.0..=1.0 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
         };
         Self {
             typed: current.unwrap_or("").to_owned(),
@@ -4967,6 +4982,14 @@ pub struct Model {
     pub session_cursor_tuple_fraction: Option<String>,
     /// Server-confirmed session `geqo_effort` when updated via session controls.
     pub session_geqo_effort: Option<String>,
+    /// Server-confirmed session `jit_expressions` when updated via session controls.
+    pub session_jit_expressions: Option<String>,
+    /// Server-confirmed session `jit_tuple_deforming` when updated via session controls.
+    pub session_jit_tuple_deforming: Option<String>,
+    /// Server-confirmed session `geqo_selection_bias` when updated via session controls.
+    pub session_geqo_selection_bias: Option<String>,
+    /// Server-confirmed session `geqo_seed` when updated via session controls.
+    pub session_geqo_seed: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

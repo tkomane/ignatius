@@ -28201,3 +28201,96 @@ fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly() {
         assert!(model.buffer_notice.is_some(), "{action:?}");
     }
 }
+
+#[test]
+fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 26;
+
+    for (action, kind, val) in [
+        (
+            Action::SetJitExpressions,
+            SessionPlannerGuc::JitExpressions,
+            "off",
+        ),
+        (
+            Action::SetJitTupleDeforming,
+            SessionPlannerGuc::JitTupleDeforming,
+            "off",
+        ),
+        (
+            Action::SetGeqoSelectionBias,
+            SessionPlannerGuc::GeqoSelectionBias,
+            "1.75",
+        ),
+        (Action::SetGeqoSeed, SessionPlannerGuc::GeqoSeed, "0.25"),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 26,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 26,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_jit_expressions.as_deref(), Some("off"));
+    assert_eq!(model.session_jit_tuple_deforming.as_deref(), Some("off"));
+    assert_eq!(model.session_geqo_selection_bias.as_deref(), Some("1.75"));
+    assert_eq!(model.session_geqo_seed.as_deref(), Some("0.25"));
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 25,
+            kind: SessionPlannerGuc::GeqoSeed,
+            result: Box::new(Ok("0.9".to_owned())),
+        },
+    );
+    assert_eq!(model.session_geqo_seed.as_deref(), Some("0.25"));
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetGeqoSelectionBias)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "1.75");
+    model.name_prompt.as_mut().unwrap().typed = "1.4".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("geqo_selection_bias"))
+    );
+    assert_eq!(model.session_geqo_selection_bias.as_deref(), Some("1.75"));
+
+    // Empty submit resets jit_expressions; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetJitExpressions)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 26,
+            kind: SessionPlannerGuc::JitExpressions,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_jit_expressions, None);
+    assert_eq!(model.session_jit_tuple_deforming, None);
+    assert_eq!(model.session_geqo_selection_bias, None);
+    assert_eq!(model.session_geqo_seed, None);
+}

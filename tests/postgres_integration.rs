@@ -11938,3 +11938,88 @@ fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_execute_against_l
         3
     );
 }
+
+#[test]
+fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitExpressions, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitExpressions, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitTupleDeforming, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitTupleDeforming, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSelectionBias, Some("1.75"))
+        ),
+        Ok("1.75".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSelectionBias, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSeed, Some("0.5"))
+        ),
+        Ok("0.5".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSeed, None)
+        )
+        .is_ok()
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::JitExpressions, "maybe"),
+        (SessionPlannerGuc::GeqoSelectionBias, "1.4"),
+        (SessionPlannerGuc::GeqoSeed, "1.2"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

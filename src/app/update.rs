@@ -124,6 +124,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_min_parallel_index_scan_size = None;
     model.session_cursor_tuple_fraction = None;
     model.session_geqo_effort = None;
+    model.session_jit_expressions = None;
+    model.session_jit_tuple_deforming = None;
+    model.session_geqo_selection_bias = None;
+    model.session_geqo_seed = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2065,6 +2069,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::GeqoEffort => {
                             model.session_geqo_effort = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitExpressions => {
+                            model.session_jit_expressions = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitTupleDeforming => {
+                            model.session_jit_tuple_deforming = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoSelectionBias => {
+                            model.session_geqo_selection_bias = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoSeed => {
+                            model.session_geqo_seed = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4516,6 +4532,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         ),
         Action::SetGeqoEffort => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoEffort)
+        }
+        Action::SetJitExpressions => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::JitExpressions)
+        }
+        Action::SetJitTupleDeforming => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JitTupleDeforming,
+        ),
+        Action::SetGeqoSelectionBias => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::GeqoSelectionBias,
+        ),
+        Action::SetGeqoSeed => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoSeed)
         }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
@@ -15906,6 +15936,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_min_parallel_index_scan_size = None;
     model.session_cursor_tuple_fraction = None;
     model.session_geqo_effort = None;
+    model.session_jit_expressions = None;
+    model.session_jit_tuple_deforming = None;
+    model.session_geqo_selection_bias = None;
+    model.session_geqo_seed = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -16861,6 +16895,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetGeqoEffort,
             "Set or reset PostgreSQL session geqo_effort (1..=10)",
+        ),
+        (
+            Action::SetJitExpressions,
+            "Set or reset PostgreSQL session jit_expressions (on/off)",
+        ),
+        (
+            Action::SetJitTupleDeforming,
+            "Set or reset PostgreSQL session jit_tuple_deforming (on/off)",
+        ),
+        (
+            Action::SetGeqoSelectionBias,
+            "Set or reset PostgreSQL session geqo_selection_bias (1.5..=2.0)",
+        ),
+        (
+            Action::SetGeqoSeed,
+            "Set or reset PostgreSQL session geqo_seed (0.0..=1.0)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -18600,6 +18650,16 @@ fn begin_set_planner_guc(
             model.session_cursor_tuple_fraction.as_deref()
         }
         crate::connection::SessionPlannerGuc::GeqoEffort => model.session_geqo_effort.as_deref(),
+        crate::connection::SessionPlannerGuc::JitExpressions => {
+            model.session_jit_expressions.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitTupleDeforming => {
+            model.session_jit_tuple_deforming.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoSelectionBias => {
+            model.session_geqo_selection_bias.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoSeed => model.session_geqo_seed.as_deref(),
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
         kind, current,

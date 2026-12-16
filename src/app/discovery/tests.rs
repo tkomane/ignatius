@@ -1043,6 +1043,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetMinParallelIndexScanSize,
         Action::SetCursorTupleFraction,
         Action::SetGeqoEffort,
+        Action::SetJitExpressions,
+        Action::SetJitTupleDeforming,
+        Action::SetGeqoSelectionBias,
+        Action::SetGeqoSeed,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));
