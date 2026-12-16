@@ -872,3 +872,108 @@ fn cell_is_not_distinct_column_between_row_html_and_table_sql_values_work_and_bo
     assert!(build_table_sql_values(&cols, &[], 5).is_err());
     assert!(build_table_sql_values(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
 }
+
+#[test]
+fn cell_is_distinct_column_not_between_row_toml_and_table_toml_work_and_bound() {
+    let text = Cell::Text("O'Reilly".to_owned());
+    assert_eq!(
+        build_cell_is_distinct_clause("tag\"name", &text),
+        Ok("WHERE \"tag\"\"name\" IS DISTINCT FROM 'O''Reilly'".to_owned())
+    );
+    assert_eq!(
+        build_cell_is_distinct_clause("tag", &Cell::Null),
+        Ok("WHERE \"tag\" IS DISTINCT FROM NULL".to_owned())
+    );
+    assert!(build_cell_is_distinct_clause("", &text).is_err());
+    assert!(build_cell_is_distinct_clause("bad\0", &text).is_err());
+    assert!(build_cell_is_distinct_clause("tag", &Cell::Text("a\0b".to_owned())).is_err());
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1));
+    assert!(build_cell_is_distinct_clause("tag", &oversized_cell).is_err());
+
+    let n2 = Cell::Text("2".to_owned());
+    let n10 = Cell::Text("10".to_owned());
+    let n5 = Cell::Text("5".to_owned());
+    let num_cells = [&n10, &Cell::Null, &n2, &n5];
+    let (not_between_num, num_count, num_trunc) =
+        build_column_not_between_clause("qty", &num_cells, 2).unwrap();
+    assert_eq!(num_count, 2);
+    assert!(num_trunc);
+    assert_eq!(not_between_num, "WHERE \"qty\" NOT BETWEEN '2' AND '10'");
+
+    let a = Cell::Text("beta".to_owned());
+    let b = Cell::Text("alpha'1".to_owned());
+    let str_cells = [&a, &b];
+    let (not_between_str, str_count, str_trunc) =
+        build_column_not_between_clause("label", &str_cells, 5).unwrap();
+    assert_eq!(str_count, 2);
+    assert!(!str_trunc);
+    assert_eq!(
+        not_between_str,
+        "WHERE \"label\" NOT BETWEEN 'alpha''1' AND 'beta'"
+    );
+    assert!(build_column_not_between_clause("", &str_cells, 5).is_err());
+    assert!(build_column_not_between_clause("label", &str_cells, 0).is_err());
+    assert!(build_column_not_between_clause("label", &[&Cell::Null], 5).is_err());
+    assert!(build_column_not_between_clause("label", &[&oversized_cell], 5).is_err());
+
+    let cols = vec![
+        "order_id".to_owned(),
+        "customer name".to_owned(),
+        "note".to_owned(),
+    ];
+    let row = vec![
+        Cell::Text("42".to_owned()),
+        Cell::Text("a\"b\\c\nline\t\x08\x0c\r\x1f".to_owned()),
+        Cell::Null,
+    ];
+    let row_toml = build_row_toml(&cols, &row).unwrap();
+    assert!(row_toml.contains("# note = null"), "{row_toml}");
+    let parsed_row: toml::Value = toml::from_str(&row_toml).expect("valid row TOML");
+    assert_eq!(
+        parsed_row.get("order_id").and_then(|v| v.as_str()),
+        Some("42")
+    );
+    assert_eq!(
+        parsed_row.get("customer name").and_then(|v| v.as_str()),
+        Some("a\"b\\c\nline\t\x08\x0c\r\x1f")
+    );
+    assert!(parsed_row.get("note").is_none());
+    assert!(build_row_toml(&[], &row).is_err());
+    assert!(build_row_toml(&[String::new()], &row).is_err());
+    assert!(build_row_toml(&["a".to_owned()], std::slice::from_ref(&oversized_cell)).is_err());
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let r2 = vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("Bob\n".to_owned()),
+        Cell::Null,
+    ];
+    let r3 = vec![
+        Cell::Text("3".to_owned()),
+        Cell::Text("Skip".to_owned()),
+        Cell::Text("x".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (table_toml, toml_count, toml_trunc) = build_table_toml(&cols, &rows, 2).unwrap();
+    assert_eq!(toml_count, 2);
+    assert!(toml_trunc);
+    assert!(table_toml.contains("# note = null"), "{table_toml}");
+    let parsed_table: toml::Value = toml::from_str(&table_toml).expect("valid table TOML");
+    let array = parsed_table
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .expect("rows array");
+    assert_eq!(array.len(), 2);
+    assert_eq!(
+        array[1].get("customer name").and_then(|v| v.as_str()),
+        Some("Bob\n")
+    );
+    assert!(build_table_toml(&cols, &rows, 0).is_err());
+    assert!(build_table_toml(&[], &rows, 5).is_err());
+    assert!(build_table_toml(&cols, &[], 5).is_err());
+    assert!(build_table_toml(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
+}

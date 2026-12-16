@@ -4,6 +4,15 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Cell IS DISTINCT FROM, Column NOT BETWEEN, Row TOML & Table TOML (`142`, M96) - 16 December 2026
+
+Implemented `142-results-cell-is-distinct-column-not-between-row-toml-and-table-toml` (`M96`) on
+`feat/m96-results-cell-is-distinct-column-not-between-row-toml-and-table-toml`:
+
+- Extended `CellComparisonOp` with `IsDistinctFrom` (`build_cell_is_distinct_clause`), shared range-clause helper `build_column_range_clause` across `build_column_between_clause` and `build_column_not_between_clause`, and added TOML 1.0 formatters (`format_toml_basic_string`, `format_toml_key`, `build_row_toml`, `build_table_toml`) in `src/query/copy_sql.rs`, verified with `toml::from_str` round-trips in `src/query/copy_sql/tests.rs`.
+- Wired `Action::{InsertCellIsDistinctClause, InsertColumnNotBetweenClause, CopyRowToml, CopyTableToml}` (`insert-cell-is-distinct-clause`, `insert-column-not-between-clause`, `copy-row-toml`, `copy-table-toml`) and `CopyKind::{RowToml, TableToml}` across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with discovery, keymap, review, reducer, and live PostgreSQL 18.7 integration tests.
+- Full `cargo --locked xtask verify` passed (`3,233` tests across `54` non-empty executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7 over plain TCP and TLS; Unix socket skipped cleanly with `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
 ## Object Autovacuum Thresholds, Unused Indexes, Column Grants & Pattern Profile SQL (`141`, M95) - 16 December 2026
 
 Implemented `141-object-autovacuum-thresholds-unused-indexes-column-grants-and-column-pattern-profile-sql` (`M95`) on

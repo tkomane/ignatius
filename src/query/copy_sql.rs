@@ -60,6 +60,7 @@ enum CellComparisonOp {
     Equals,
     NotEquals,
     IsNotDistinctFrom,
+    IsDistinctFrom,
 }
 
 fn build_cell_comparison_clause(
@@ -80,6 +81,7 @@ fn build_cell_comparison_clause(
                 CellComparisonOp::Equals => "IS NULL",
                 CellComparisonOp::NotEquals => "IS NOT NULL",
                 CellComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM NULL",
+                CellComparisonOp::IsDistinctFrom => "IS DISTINCT FROM NULL",
             };
             format!("WHERE {quoted_col} {pred}")
         }
@@ -89,6 +91,7 @@ fn build_cell_comparison_clause(
                 CellComparisonOp::Equals => "=",
                 CellComparisonOp::NotEquals => "<>",
                 CellComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
+                CellComparisonOp::IsDistinctFrom => "IS DISTINCT FROM",
             };
             format!("WHERE {quoted_col} {sym} {literal}")
         }
@@ -98,6 +101,9 @@ fn build_cell_comparison_clause(
         CellComparisonOp::NotEquals => "generated negated WHERE clause exceeds the 1 MiB limit",
         CellComparisonOp::IsNotDistinctFrom => {
             "generated IS NOT DISTINCT FROM clause exceeds the 1 MiB limit"
+        }
+        CellComparisonOp::IsDistinctFrom => {
+            "generated IS DISTINCT FROM clause exceeds the 1 MiB limit"
         }
     };
     ensure_within_copy_limit(&sql, limit_err)?;
@@ -129,6 +135,12 @@ pub fn build_cell_is_not_distinct_clause(
     cell: &Cell,
 ) -> Result<String, &'static str> {
     build_cell_comparison_clause(column, cell, CellComparisonOp::IsNotDistinctFrom)
+}
+
+/// Builds a query-ready NULL-safe `WHERE "col" IS DISTINCT FROM ...`
+/// predicate for one retained result cell (emitting `NULL` or an escaped literal).
+pub fn build_cell_is_distinct_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_comparison_clause(column, cell, CellComparisonOp::IsDistinctFrom)
 }
 
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
@@ -1667,14 +1679,11 @@ pub fn build_column_markdown_list(
     Ok((lines.join("\n"), lines.len(), truncated))
 }
 
-/// Builds a `WHERE "col" BETWEEN '<min>' AND '<max>'` predicate from up to
-/// `max_values` distinct non-NULL column values (numeric ordering when every
-/// scanned non-NULL value parses as finite `f64`, otherwise lexicographical),
-/// bounded by [`MAX_COPY_SQL_BYTES`].
-pub fn build_column_between_clause(
+fn build_column_range_clause(
     column: &str,
     cells: &[&Cell],
     max_values: usize,
+    negated: bool,
 ) -> Result<(String, usize, bool), &'static str> {
     if column.is_empty() {
         return Err("column name must not be empty");
@@ -1683,7 +1692,11 @@ pub fn build_column_between_clause(
         return Err("column name contains a NUL byte");
     }
     if max_values == 0 {
-        return Err("BETWEEN limit must be at least 1");
+        return Err(if negated {
+            "NOT BETWEEN limit must be at least 1"
+        } else {
+            "BETWEEN limit must be at least 1"
+        });
     }
 
     let mut seen: HashSet<&str> = HashSet::new();
@@ -1707,7 +1720,11 @@ pub fn build_column_between_clause(
     }
 
     if distinct.is_empty() {
-        return Err("no non-NULL values are available for a BETWEEN clause");
+        return Err(if negated {
+            "no non-NULL values are available for a NOT BETWEEN clause"
+        } else {
+            "no non-NULL values are available for a BETWEEN clause"
+        });
     }
 
     let numeric: Option<Vec<(&str, f64)>> = distinct
@@ -1741,12 +1758,44 @@ pub fn build_column_between_clause(
 
     let min_lit = escape_sql_literal(min_raw)?;
     let max_lit = escape_sql_literal(max_raw)?;
+    let op = if negated { "NOT BETWEEN" } else { "BETWEEN" };
     let sql = format!(
-        "WHERE {} BETWEEN {min_lit} AND {max_lit}",
+        "WHERE {} {op} {min_lit} AND {max_lit}",
         quote_identifier(column)
     );
-    ensure_within_copy_limit(&sql, "generated BETWEEN clause exceeds the 1 MiB limit")?;
+    ensure_within_copy_limit(
+        &sql,
+        if negated {
+            "generated NOT BETWEEN clause exceeds the 1 MiB limit"
+        } else {
+            "generated BETWEEN clause exceeds the 1 MiB limit"
+        },
+    )?;
     Ok((sql, distinct.len(), truncated))
+}
+
+/// Builds a `WHERE "col" BETWEEN '<min>' AND '<max>'` predicate from up to
+/// `max_values` distinct non-NULL column values (numeric ordering when every
+/// scanned non-NULL value parses as finite `f64`, otherwise lexicographical),
+/// bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_between_clause(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    build_column_range_clause(column, cells, max_values, false)
+}
+
+/// Builds a negated `WHERE "col" NOT BETWEEN '<min>' AND '<max>'` predicate from
+/// up to `max_values` distinct non-NULL column values (numeric ordering when
+/// every scanned non-NULL value parses as finite `f64`, otherwise
+/// lexicographical), bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_column_not_between_clause(
+    column: &str,
+    cells: &[&Cell],
+    max_values: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    build_column_range_clause(column, cells, max_values, true)
 }
 
 /// Formats one retained result row as a vertical HTML-escaped `<table>`
@@ -1820,6 +1869,127 @@ pub fn build_table_sql_values(
         }
         out.push(')');
         ensure_within_copy_limit(&out, "table SQL VALUES payload exceeds the 1 MiB limit")?;
+    }
+    Ok((out, included, truncated))
+}
+
+fn format_toml_basic_string(raw: &str, nul_err: &'static str) -> Result<String, &'static str> {
+    use std::fmt::Write as _;
+
+    if raw.contains('\0') {
+        return Err(nul_err);
+    }
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\x08' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\x0c' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 || c == '\x7f' => {
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    Ok(out)
+}
+
+fn format_toml_key(column: &str) -> Result<String, &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    if column
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        Ok(column.to_owned())
+    } else {
+        format_toml_basic_string(column, "column name contains a NUL byte")
+    }
+}
+
+fn append_toml_row_fields(
+    out: &mut String,
+    keys: &[String],
+    row: &[Cell],
+) -> Result<(), &'static str> {
+    for (col_index, key) in keys.iter().enumerate() {
+        if col_index > 0 || (!out.is_empty() && !out.ends_with('\n')) {
+            out.push('\n');
+        }
+        match row.get(col_index) {
+            Some(Cell::Text(text)) => {
+                let quoted = format_toml_basic_string(text, "cell value contains a NUL byte")?;
+                out.push_str(key);
+                out.push_str(" = ");
+                out.push_str(&quoted);
+            }
+            Some(Cell::Null) | None => {
+                out.push_str("# ");
+                out.push_str(key);
+                out.push_str(" = null");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Formats one retained result row as a TOML 1.0 key-value document (preserving
+/// SQL `NULL` fields as explicit `# key = null` comments), bounded by
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_toml(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for TOML export");
+    }
+    let keys = columns
+        .iter()
+        .map(|column| format_toml_key(column))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut out = String::new();
+    append_toml_row_fields(&mut out, &keys, row)?;
+    ensure_within_copy_limit(&out, "row TOML exceeds the 1 MiB limit")?;
+    Ok(out)
+}
+
+/// Formats up to `max_rows` visible retained rows as a TOML 1.0 `[[rows]]`
+/// array of tables (with SQL `NULL` fields emitted as `# key = null` comments),
+/// bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_toml(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for TOML export",
+        "TOML export row limit must be at least 1",
+        "no retained rows are available for TOML export",
+    )?;
+    let keys = columns
+        .iter()
+        .map(|column| format_toml_key(column))
+        .collect::<Result<Vec<_>, _>>()?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut out = String::new();
+    for (row_idx, row) in rows[..included].iter().enumerate() {
+        if row_idx > 0 {
+            out.push_str("\n\n");
+        }
+        out.push_str("[[rows]]\n");
+        append_toml_row_fields(&mut out, &keys, row)?;
+        ensure_within_copy_limit(&out, "table TOML exceeds the 1 MiB limit")?;
     }
     Ok((out, included, truncated))
 }

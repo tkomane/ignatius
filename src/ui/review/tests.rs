@@ -674,9 +674,19 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "vertical HTML table",
         ),
         (
+            crate::app::model::CopyKind::RowToml,
+            "Confirm copy row as TOML",
+            "TOML document",
+        ),
+        (
             crate::app::model::CopyKind::TableSqlValues,
             "Confirm copy table as SQL VALUES",
             "standalone SQL VALUES tuples",
+        ),
+        (
+            crate::app::model::CopyKind::TableToml,
+            "Confirm copy table as TOML",
+            "TOML array of tables",
         ),
         (
             crate::app::model::CopyKind::ColumnSqlLiterals,

@@ -26992,3 +26992,152 @@ fn results_is_not_distinct_between_row_html_and_table_sql_values_work_offline() 
         other => panic!("expected Effect::CopyValue, got {other:?}"),
     }
 }
+
+#[test]
+fn results_cell_is_distinct_column_not_between_row_toml_and_table_toml_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(
+        vec!["id".into(), "tag".into(), "secret".into(), "score".into()],
+        100,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("alpha'1".into()),
+        Cell::Text("hidden_val".into()),
+        Cell::Text("10".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("beta".into()),
+        Cell::Text("hidden_two".into()),
+        Cell::Text("2".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Null,
+        Cell::Text("hidden_three".into()),
+        Cell::Null,
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(96),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(4),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 4));
+
+    model.selected_column = 1;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    model.focus = Focus::Results;
+
+    // 1. InsertCellIsDistinctClause handles both non-NULL and NULL cells as single undo.
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellIsDistinctClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" IS DISTINCT FROM 'alpha''1'"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    model.selected_row = 2;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertCellIsDistinctClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "WHERE \"tag\" IS DISTINCT FROM NULL");
+
+    // 2. InsertColumnNotBetweenClause computes numeric bounds on score (2..10, not lexicographical 10..2).
+    model.focus = Focus::Results;
+    model.selected_column = 3;
+    model.selected_row = 0;
+    model.editor.set_text("");
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::InsertColumnNotBetweenClause)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.focus, Focus::Editor);
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"score\" NOT BETWEEN '2' AND '10'"
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 3. CopyRowToml respects OSC 52 opt-in, omits hidden column 2, and rejects stale row selection.
+    model.focus = Focus::Results;
+    model.selected_row = 0;
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyRowToml)).is_empty());
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyRowToml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowToml
+    );
+    let row_toml_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(row_toml_effects.len(), 1);
+    match &row_toml_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("secret"));
+            assert!(!text.contains("hidden_val"));
+            let parsed: toml::Value = toml::from_str(&text).expect("valid row TOML");
+            assert_eq!(parsed.get("tag").and_then(|v| v.as_str()), Some("alpha'1"));
+            assert_eq!(parsed.get("score").and_then(|v| v.as_str()), Some("10"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyRowToml)).is_empty());
+    model.selected_row = 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    // 4. CopyTableToml omits hidden column 2 and renders valid TOML array of tables.
+    assert!(update(&mut model, Message::Action(Action::CopyTableToml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableToml
+    );
+    let table_toml_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(table_toml_effects.len(), 1);
+    match &table_toml_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_val"));
+            assert!(text.contains("# tag = null"), "{text}");
+            let parsed: toml::Value = toml::from_str(&text).expect("valid table TOML");
+            let rows = parsed.get("rows").and_then(|v| v.as_array()).unwrap();
+            assert_eq!(rows.len(), 3);
+            assert_eq!(rows[0].get("id").and_then(|v| v.as_str()), Some("1"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}
