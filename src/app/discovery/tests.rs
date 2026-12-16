@@ -261,6 +261,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpValuesScan,
         Action::PlanJumpUnique,
         Action::PlanJumpResult,
+        Action::PlanJumpProjectSet,
+        Action::PlanJumpRecursiveUnion,
+        Action::PlanJumpWorkTableScan,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -275,6 +278,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanNdjson,
         Action::CopyPlanMermaid,
         Action::CopyPlanDot,
+        Action::CopyPlanToml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -432,6 +436,23 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpUnique));
     assert!(action_is_available(&model, &Action::PlanJumpResult));
     assert!(action_is_available(&model, &Action::CopyPlanDot));
+    assert!(action_is_available(&model, &Action::CopyPlanToml));
+
+    let project_set_recursive_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Recursive Union","Total Cost":30.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"ProjectSet","Total Cost":5.0,"Plan Rows":3},"#,
+        r#"{"Node Type":"WorkTable Scan","Relation Name":"r","Total Cost":12.0,"Plan Rows":7}"#,
+        r#"]}}]"#,
+    );
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(project_set_recursive_json, false).expect("plan"),
+    );
+    assert!(action_is_available(&model, &Action::PlanJumpProjectSet));
+    assert!(action_is_available(&model, &Action::PlanJumpRecursiveUnion));
+    assert!(action_is_available(&model, &Action::PlanJumpWorkTableScan));
+    assert!(action_is_available(&model, &Action::CopyPlanToml));
 }
 
 #[test]

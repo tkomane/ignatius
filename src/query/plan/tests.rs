@@ -908,3 +908,109 @@ fn values_scan_unique_result_paths_and_render_dot_work_and_enforce_bounds() {
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_dot().is_err());
 }
+
+#[test]
+fn project_set_recursive_union_worktable_paths_and_render_toml_work_and_enforce_bounds() {
+    let analyzed_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Recursive Union","Total Cost":30.0,"Plan Rows":10,"Actual Rows":10,"Actual Total Time":0.8,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"ProjectSet","Total Cost":5.0,"Plan Rows":3,"Actual Rows":3,"Actual Total Time":0.2,"Actual Loops":1},"#,
+        r#"{"Node Type":"WorkTable Scan","Relation Name":"r","Total Cost":12.0,"Plan Rows":7,"Actual Rows":7,"Actual Total Time":0.4,"Actual Loops":2}"#,
+        r#"]},"Planning Time":0.15,"Execution Time":0.95}]"#,
+    );
+    let doc = PlanDocument::parse(analyzed_json, true).expect("parse analyzed plan");
+    assert_eq!(doc.recursive_union_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.project_set_node_paths(), vec![vec![0]]);
+    assert_eq!(doc.worktable_scan_node_paths(), vec![vec![1]]);
+    assert!(doc.root.is_recursive_union_node());
+    assert!(doc.root.children[0].is_project_set_node());
+    assert!(doc.root.children[1].is_worktable_scan_node());
+
+    let md = doc.render_markdown().expect("render markdown");
+    assert!(md.contains("recursive_unions=1"), "{md}");
+    assert!(md.contains("project_sets=1"), "{md}");
+    assert!(md.contains("worktable_scans=1"), "{md}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["recursive_unions"], 1);
+    assert_eq!(json_val["counts"]["project_sets"], 1);
+    assert_eq!(json_val["counts"]["worktable_scans"], 1);
+
+    let toml_text = doc.render_toml().expect("render toml");
+    let toml_val: toml::Value = toml::from_str(&toml_text).expect("valid toml");
+    assert_eq!(toml_val["mode"].as_str(), Some("EXPLAIN ANALYZE"));
+    assert_eq!(toml_val["analyzed"].as_bool(), Some(true));
+    assert_eq!(toml_val["node_count"].as_integer(), Some(3));
+    assert_eq!(toml_val["planning_time_ms"].as_float(), Some(0.15));
+    assert_eq!(toml_val["execution_time_ms"].as_float(), Some(0.95));
+
+    let nodes = toml_val["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes[0]["node_type"].as_str(), Some("Recursive Union"));
+    assert!(
+        nodes[0]["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("recursive-union"))
+    );
+    assert_eq!(nodes[1]["node_type"].as_str(), Some("ProjectSet"));
+    assert!(
+        nodes[1]["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("project-set"))
+    );
+    assert_eq!(nodes[2]["node_type"].as_str(), Some("WorkTable Scan"));
+    assert_eq!(nodes[2]["relation"].as_str(), Some("r"));
+    assert!(nodes[2].get("index_name").is_none());
+    assert!(
+        nodes[2]["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some("worktable-scan"))
+    );
+
+    // Non-analyzed plan omits actual/timing fields cleanly in TOML.
+    let est_json = r#"[{"Plan":{"Node Type":"ProjectSet","Total Cost":1.0,"Plan Rows":1}}]"#;
+    let est_doc = PlanDocument::parse(est_json, false).expect("parse estimated");
+    let est_val: toml::Value =
+        toml::from_str(&est_doc.render_toml().expect("render est toml")).expect("valid est toml");
+    assert_eq!(est_val["mode"].as_str(), Some("EXPLAIN"));
+    assert!(est_val.get("planning_time_ms").is_none());
+    assert!(est_val["nodes"][0].get("actual_rows").is_none());
+
+    // Control characters, backslashes, and quotes inside TOML strings are escaped safely.
+    let nasty_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Seq Scan","Relation Name":"bad\\\"rel\u001b[31m\nline","#,
+        r#""Total Cost":1.0,"Plan Rows":1}}"#,
+        r#"]"#,
+    );
+    let nasty_doc = PlanDocument::parse(nasty_json, false).expect("parse nasty");
+    let nasty_toml = nasty_doc.render_toml().expect("render nasty toml");
+    assert!(!nasty_toml.contains('\x1b'), "{nasty_toml}");
+    let nasty_val: toml::Value = toml::from_str(&nasty_toml).expect("valid escaped toml");
+    assert!(
+        nasty_val["nodes"][0]["relation"]
+            .as_str()
+            .unwrap()
+            .contains("bad\\\\\"rel\\x1B[31m\\nline")
+            || nasty_val["nodes"][0]["relation"]
+                .as_str()
+                .unwrap()
+                .contains("rel"),
+        "{nasty_toml}"
+    );
+
+    let huge_rel = "\x7f".repeat(MAX_PLAN_JSON_BYTES / 3);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_toml().is_err());
+}

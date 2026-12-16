@@ -3932,6 +3932,8 @@ pub enum CopyKind {
     PlanMermaid,
     /// Deterministic sanitized Graphviz DOT export for the active query plan.
     PlanDot,
+    /// Deterministic sanitized TOML 1.0 export for the active query plan.
+    PlanToml,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

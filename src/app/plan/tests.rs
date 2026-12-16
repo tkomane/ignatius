@@ -408,3 +408,33 @@ fn jump_to_next_values_scan_unique_and_result_cycle_and_wrap() {
     assert_eq!(view.jump_to_next_result(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn jump_to_next_project_set_recursive_union_and_worktable_scan_cycle_and_expand() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Recursive Union","Total Cost":30.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"ProjectSet","Total Cost":5.0,"Plan Rows":3},"#,
+        r#"{"Node Type":"WorkTable Scan","Relation Name":"r","Total Cost":12.0,"Plan Rows":7}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("parse plan");
+    let mut view = PlanView::default();
+    view.ready(doc);
+
+    // Collapse root to verify jump expands ancestor path.
+    view.collapsed.insert(Vec::new());
+
+    assert_eq!(view.jump_to_next_project_set(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert!(view.collapsed.is_empty());
+    assert_eq!(view.jump_to_next_project_set(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_worktable_scan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![1]);
+
+    assert_eq!(view.jump_to_next_recursive_union(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

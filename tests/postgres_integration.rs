@@ -11083,3 +11083,80 @@ fn live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_t
         );
     }
 }
+
+#[test]
+fn plan_project_set_recursive_union_worktable_jumps_and_toml_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live ProjectSet plan + TOML export.
+    let ps_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT generate_series(1, 3)",
+        10,
+        JobId(10094),
+    ));
+    assert_eq!(ps_exec.status, ExecutionStatus::Succeeded, "{ps_exec:?}");
+    let Cell::Text(ps_json) = &ps_exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let ps_doc = PlanDocument::parse(ps_json, false).expect("parse ProjectSet plan");
+    assert!(!ps_doc.project_set_node_paths().is_empty(), "{ps_json}");
+    let mut ps_view = PlanView::default();
+    ps_view.ready(ps_doc.clone());
+    assert!(ps_view.jump_to_next_project_set().is_some());
+    assert!(ps_view.selected_node().unwrap().is_project_set_node());
+    let ps_toml = ps_doc.render_toml().expect("render ProjectSet toml");
+    let ps_val: toml::Value = toml::from_str(&ps_toml).expect("valid ProjectSet toml");
+    let ps_nodes = ps_val["nodes"].as_array().expect("nodes array");
+    assert!(
+        ps_nodes
+            .iter()
+            .any(|node| node["node_type"].as_str() == Some("ProjectSet")),
+        "{ps_toml}"
+    );
+
+    // 2. Live Recursive Union + WorkTable Scan plan + TOML export.
+    let rec_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r",
+        10,
+        JobId(10095),
+    ));
+    assert_eq!(rec_exec.status, ExecutionStatus::Succeeded, "{rec_exec:?}");
+    let Cell::Text(rec_json) = &rec_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let rec_doc = PlanDocument::parse(rec_json, false).expect("parse recursive CTE plan");
+    assert!(
+        !rec_doc.recursive_union_node_paths().is_empty(),
+        "{rec_json}"
+    );
+    assert!(
+        !rec_doc.worktable_scan_node_paths().is_empty(),
+        "{rec_json}"
+    );
+    let mut rec_view = PlanView::default();
+    rec_view.ready(rec_doc.clone());
+    assert!(rec_view.jump_to_next_recursive_union().is_some());
+    assert!(rec_view.selected_node().unwrap().is_recursive_union_node());
+    assert!(rec_view.jump_to_next_worktable_scan().is_some());
+    assert!(rec_view.selected_node().unwrap().is_worktable_scan_node());
+    let rec_toml = rec_doc.render_toml().expect("render recursive toml");
+    let rec_val: toml::Value = toml::from_str(&rec_toml).expect("valid recursive toml");
+    let rec_nodes = rec_val["nodes"].as_array().expect("nodes array");
+    assert!(
+        rec_nodes
+            .iter()
+            .any(|node| node["node_type"].as_str() == Some("Recursive Union")),
+        "{rec_toml}"
+    );
+    assert!(
+        rec_nodes
+            .iter()
+            .any(|node| node["node_type"].as_str() == Some("WorkTable Scan")),
+        "{rec_toml}"
+    );
+}

@@ -26575,6 +26575,114 @@ fn plan_values_scan_unique_result_jumps_and_dot_copy_work_end_to_end() {
 }
 
 #[test]
+fn plan_project_set_recursive_union_worktable_jumps_and_toml_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpProjectSet,
+        Action::PlanJumpRecursiveUnion,
+        Action::PlanJumpWorkTableScan,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanToml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpProjectSet, "No ProjectSet"),
+        (Action::PlanJumpRecursiveUnion, "No Recursive Union"),
+        (Action::PlanJumpWorkTableScan, "No WorkTable Scan"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Recursive Union","Total Cost":30.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"ProjectSet","Total Cost":5.0,"Plan Rows":3},"#,
+        r#"{"Node Type":"WorkTable Scan","Relation Name":"r","Total Cost":12.0,"Plan Rows":7}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpProjectSet)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("ProjectSet 1/1: ProjectSet.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpWorkTableScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![1]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("WorkTable Scan 1/1: WorkTable Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpRecursiveUnion)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Recursive Union 1/1: Recursive Union.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanToml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanToml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanToml
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert_eq!(text, doc.render_toml().unwrap());
+            let parsed: toml::Value = toml::from_str(&text).expect("valid TOML clipboard");
+            assert_eq!(parsed["node_count"].as_integer(), Some(3));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanToml)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn object_inheritance_comments_referencing_views_and_column_case_conflicts_work_cleanly() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};

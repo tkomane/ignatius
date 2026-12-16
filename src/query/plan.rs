@@ -388,6 +388,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_result_node)
     }
 
+    /// Depth-first paths of every retained `ProjectSet` node.
+    #[must_use]
+    pub fn project_set_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_project_set_node)
+    }
+
+    /// Depth-first paths of every retained `Recursive Union` node.
+    #[must_use]
+    pub fn recursive_union_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_recursive_union_node)
+    }
+
+    /// Depth-first paths of every retained `WorkTable Scan` node.
+    #[must_use]
+    pub fn worktable_scan_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_worktable_scan_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -576,6 +594,9 @@ impl PlanDocument {
             ("values_scans", self.values_scan_paths().len()),
             ("unique_nodes", self.unique_node_paths().len()),
             ("result_nodes", self.result_node_paths().len()),
+            ("project_sets", self.project_set_node_paths().len()),
+            ("recursive_unions", self.recursive_union_node_paths().len()),
+            ("worktable_scans", self.worktable_scan_node_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -638,6 +659,9 @@ impl PlanDocument {
                 "values_scans": self.values_scan_paths().len(),
                 "unique_nodes": self.unique_node_paths().len(),
                 "result_nodes": self.result_node_paths().len(),
+                "project_sets": self.project_set_node_paths().len(),
+                "recursive_unions": self.recursive_union_node_paths().len(),
+                "worktable_scans": self.worktable_scan_node_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -758,6 +782,113 @@ impl PlanDocument {
         }
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) TOML 1.0
+    /// document of all retained nodes in depth-first preorder.
+    pub fn render_toml(&self) -> Result<String, &'static str> {
+        let mode = if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        };
+        let mut out = format!(
+            "mode = {}\nanalyzed = {}\ntruncated = {}\nnode_count = {}",
+            format_plan_toml_str(mode),
+            self.analyzed,
+            self.truncated,
+            self.node_count,
+        );
+        append_optional_toml_float(&mut out, "planning_time_ms", self.planning_time_ms, 2);
+        append_optional_toml_float(&mut out, "execution_time_ms", self.execution_time_ms, 2);
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan TOML exceeds the 1 MiB limit");
+        }
+        let mut row_num = 0usize;
+        append_node_toml(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        Ok(out)
+    }
+}
+
+fn format_plan_toml_str(raw: &str) -> String {
+    let cleaned = crate::query::value::sanitize_for_display(raw);
+    let mut out = String::with_capacity(cleaned.len() + 2);
+    out.push('"');
+    for ch in cleaned.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\u{:04X}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn append_optional_toml_float(out: &mut String, key: &str, value: Option<f64>, decimals: usize) {
+    if let Some(v) = value.filter(|v| v.is_finite()) {
+        out.push_str(&format!("\n{key} = {v:.decimals$}"));
+    }
+}
+
+fn append_node_toml(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *row_num += 1;
+    out.push_str(&format!(
+        "\n\n[[nodes]]\nindex = {}\ndepth = {}\nnode_type = {}",
+        *row_num,
+        path.len(),
+        format_plan_toml_str(&node.node_type),
+    ));
+    if let Some(relation) = node.relation.as_deref() {
+        out.push_str(&format!("\nrelation = {}", format_plan_toml_str(relation)));
+    }
+    if let Some(index_name) = node.index.as_deref() {
+        out.push_str(&format!(
+            "\nindex_name = {}",
+            format_plan_toml_str(index_name)
+        ));
+    }
+    append_optional_toml_float(out, "total_cost", node.total_cost, 2);
+    append_optional_toml_float(out, "self_cost", node.exclusive_cost(), 2);
+    append_optional_toml_float(out, "plan_rows", node.plan_rows, 0);
+    append_optional_toml_float(out, "actual_rows", node.actual_rows, 0);
+    append_optional_toml_float(out, "actual_loops", node.actual_loops, 0);
+    append_optional_toml_float(out, "actual_total_time_ms", node.actual_total_time, 3);
+    append_optional_toml_float(out, "self_time_ms", node.exclusive_time_ms(), 3);
+    append_optional_toml_float(
+        out,
+        "share_pct",
+        node.share_of_root(&doc.root, doc.analyzed)
+            .map(|s| s * 100.0),
+        1,
+    );
+    let flags = node_flags(doc, node, path);
+    let flags_toml = flags
+        .iter()
+        .map(|flag| format_plan_toml_str(flag))
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("\nflags = [{flags_toml}]"));
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan TOML exceeds the 1 MiB limit");
+    }
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        append_node_toml(doc, child, path, row_num, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn sanitize_mermaid_label(raw: &str) -> String {
@@ -1036,6 +1167,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_result_node() {
         flags.push("result");
+    }
+    if node.is_project_set_node() {
+        flags.push("project-set");
+    }
+    if node.is_recursive_union_node() {
+        flags.push("recursive-union");
+    }
+    if node.is_worktable_scan_node() {
+        flags.push("worktable-scan");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -1686,6 +1826,24 @@ impl PlanNode {
     #[must_use]
     pub fn is_result_node(&self) -> bool {
         self.node_type.eq_ignore_ascii_case("Result")
+    }
+
+    /// Whether this node is a PostgreSQL `ProjectSet` node.
+    #[must_use]
+    pub fn is_project_set_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("ProjectSet")
+    }
+
+    /// Whether this node is a PostgreSQL `Recursive Union` node.
+    #[must_use]
+    pub fn is_recursive_union_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Recursive Union")
+    }
+
+    /// Whether this node is a PostgreSQL `WorkTable Scan` node.
+    #[must_use]
+    pub fn is_worktable_scan_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("WorkTable Scan")
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

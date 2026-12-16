@@ -919,6 +919,7 @@ navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-tid-scan`, `plan-jump-window`, `plan-jump-multi-loop`,
 `plan-jump-subquery-scan`, `plan-jump-setop`, `plan-jump-lock-rows`,
 `plan-jump-values-scan`, `plan-jump-unique`, `plan-jump-result`,
+`plan-jump-project-set`, `plan-jump-recursive-union`, `plan-jump-worktable-scan`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
@@ -928,12 +929,12 @@ history entry. `DISPLAY_FACTS` retains `Shared Read Blocks`, `Local Read Blocks`
 `Operation`, `Conflict Resolution`, `Command`, `One-Time Filter`, `Run Condition`, and `TID Cond` alongside planner conditions.
 `copy-plan-summary`, `copy-plan-node`, `copy-plan-markdown`, `copy-plan-json`,
 `copy-plan-csv`, `copy-plan-tsv`, `copy-plan-yaml`, `copy-plan-ndjson`,
-`copy-plan-mermaid`, and `copy-plan-dot` format deterministic,
+`copy-plan-mermaid`, `copy-plan-dot`, and `copy-plan-toml` format deterministic,
 control-char sanitized plain-text outlines, node details, GitHub-flavored
 Markdown plan tables, structured JSON plan reports, RFC 4180 CSV tables,
 tab-escaped TSV tables, YAML 1.2 documents, NDJSON node lines, Mermaid
-`flowchart TD` diagrams, or Graphviz DOT `digraph plan` graphs (bounded to
-`MAX_PLAN_JSON_BYTES = 1 MiB`)
+`flowchart TD` diagrams, Graphviz DOT `digraph plan` graphs, or TOML 1.0
+documents (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`)
 and route strictly through the value-free opt-in `[clipboard] osc52 = true`
 confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.
