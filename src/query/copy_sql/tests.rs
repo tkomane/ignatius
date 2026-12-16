@@ -977,3 +977,81 @@ fn cell_is_distinct_column_not_between_row_toml_and_table_toml_work_and_bound() 
     assert!(build_table_toml(&cols, &[], 5).is_err());
     assert!(build_table_toml(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
 }
+
+#[test]
+fn cell_gte_lte_row_xml_and_table_xml_validate_escape_and_bound() {
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1));
+
+    assert_eq!(
+        build_cell_gte_clause("o\"id", &Cell::Text("42'a".to_owned())).unwrap(),
+        "WHERE \"o\"\"id\" >= '42''a'"
+    );
+    assert_eq!(
+        build_cell_lte_clause("o\"id", &Cell::Text("99'z".to_owned())).unwrap(),
+        "WHERE \"o\"\"id\" <= '99''z'"
+    );
+    assert!(build_cell_gte_clause("", &Cell::Text("1".to_owned())).is_err());
+    assert!(build_cell_lte_clause("a\0b", &Cell::Text("1".to_owned())).is_err());
+    assert!(build_cell_gte_clause("o\"id", &Cell::Null).is_err());
+    assert!(build_cell_lte_clause("o\"id", &Cell::Null).is_err());
+    assert!(build_cell_gte_clause("o\"id", &Cell::Text("bad\0val".to_owned())).is_err());
+    assert!(build_cell_lte_clause("o\"id", &oversized_cell).is_err());
+
+    let cols = vec!["a&b".to_owned(), "quote'col".to_owned(), "note".to_owned()];
+    let row = vec![
+        Cell::Text("<tag val=\"x&y\">'hi'</tag>".to_owned()),
+        Cell::Text("\x1b[31mred".to_owned()),
+        Cell::Null,
+    ];
+    let row_xml = build_row_xml(&cols, &row).unwrap();
+    assert!(row_xml.starts_with("<row>\n"), "{row_xml}");
+    assert!(row_xml.ends_with("\n</row>"), "{row_xml}");
+    assert!(
+        row_xml.contains(
+            "<column name=\"a&amp;b\">&lt;tag val=&quot;x&amp;y&quot;&gt;&apos;hi&apos;&lt;/tag&gt;</column>"
+        ),
+        "{row_xml}"
+    );
+    assert!(row_xml.contains("name=\"quote&apos;col\""), "{row_xml}");
+    assert!(!row_xml.contains('\x1b'), "{row_xml}");
+    assert!(
+        row_xml.contains("<column name=\"note\" null=\"true\"/>"),
+        "{row_xml}"
+    );
+    assert!(build_row_xml(&[], &row).is_err());
+    assert!(build_row_xml(&[String::new()], &row).is_err());
+    assert!(build_row_xml(&["a\0b".to_owned()], &row).is_err());
+    assert!(build_row_xml(&["a".to_owned()], &[Cell::Text("a\0b".to_owned())]).is_err());
+    assert!(build_row_xml(&["a".to_owned()], std::slice::from_ref(&oversized_cell)).is_err());
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let r2 = vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("Bob".to_owned()),
+        Cell::Null,
+    ];
+    let r3 = vec![
+        Cell::Text("3".to_owned()),
+        Cell::Text("Skip".to_owned()),
+        Cell::Text("x".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (table_xml, xml_count, xml_trunc) = build_table_xml(&cols, &rows, 2).unwrap();
+    assert_eq!(xml_count, 2);
+    assert!(xml_trunc);
+    assert!(table_xml.starts_with("<table>\n  <row>\n"), "{table_xml}");
+    assert!(table_xml.ends_with("\n  </row>\n</table>"), "{table_xml}");
+    assert!(
+        table_xml.contains("<column name=\"note\" null=\"true\"/>"),
+        "{table_xml}"
+    );
+    assert!(!table_xml.contains("Skip"), "{table_xml}");
+    assert!(build_table_xml(&cols, &rows, 0).is_err());
+    assert!(build_table_xml(&[], &rows, 5).is_err());
+    assert!(build_table_xml(&cols, &[], 5).is_err());
+    assert!(build_table_xml(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
+}

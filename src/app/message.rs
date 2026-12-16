@@ -457,6 +457,10 @@ pub enum Action {
     InsertCellIsNotDistinctClause,
     /// Draft a NULL-safe `WHERE "col" IS DISTINCT FROM ...` predicate for the selected result cell.
     InsertCellIsDistinctClause,
+    /// Draft a lower-bound `WHERE "col" >= 'escaped'` predicate for the selected non-NULL result cell.
+    InsertCellGteClause,
+    /// Draft an upper-bound `WHERE "col" <= 'escaped'` predicate for the selected non-NULL result cell.
+    InsertCellLteClause,
     /// Draft a composite `WHERE` clause over visible columns for the selected result row.
     InsertRowWhereClause,
     /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
@@ -529,6 +533,8 @@ pub enum Action {
     CopyRowHtml,
     /// Copy the selected result row as a TOML 1.0 key-value document via the opt-in OSC 52 confirmation review.
     CopyRowToml,
+    /// Copy the selected result row as an XML `<row>` element via the opt-in OSC 52 confirmation review.
+    CopyRowXml,
     /// Copy visible retained result rows as a bounded YAML 1.2 sequence via OSC 52 confirmation review.
     CopyTableAsYaml,
     /// Copy visible retained result rows as a compact columnar JSON object via OSC 52 confirmation review.
@@ -539,6 +545,8 @@ pub enum Action {
     CopyTableSqlValues,
     /// Copy visible retained result rows as a TOML 1.0 `[[rows]]` array of tables via OSC 52 review.
     CopyTableToml,
+    /// Copy visible retained result rows as a bounded XML `<table>` document via OSC 52 review.
+    CopyTableXml,
     /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
     CopyColumnJsonArray,
     /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
@@ -1083,6 +1091,8 @@ impl Action {
             Self::InsertCellNotIlikeClause,
             Self::InsertCellIsNotDistinctClause,
             Self::InsertCellIsDistinctClause,
+            Self::InsertCellGteClause,
+            Self::InsertCellLteClause,
             Self::InsertRowWhereClause,
             Self::InsertRowJsonbLiteral,
             Self::CopyTableAsNdjson,
@@ -1119,11 +1129,13 @@ impl Action {
             Self::CopyRowAsYaml,
             Self::CopyRowHtml,
             Self::CopyRowToml,
+            Self::CopyRowXml,
             Self::CopyTableAsYaml,
             Self::CopyTableColumnarJson,
             Self::CopyTableHtml,
             Self::CopyTableSqlValues,
             Self::CopyTableToml,
+            Self::CopyTableXml,
             Self::CopyColumnJsonArray,
             Self::CopyColumnSqlLiterals,
             Self::CopyColumnMarkdownList,

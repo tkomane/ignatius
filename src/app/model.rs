@@ -3870,6 +3870,8 @@ pub enum CopyKind {
     RowHtml,
     /// A full selected result row serialized as a TOML 1.0 key-value document.
     RowToml,
+    /// A full selected result row serialized as an XML `<row>` element.
+    RowXml,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
     /// Visible retained result rows serialized as RFC 4180 CSV.
@@ -3894,6 +3896,8 @@ pub enum CopyKind {
     TableSqlValues,
     /// Visible retained result rows serialized as a TOML 1.0 `[[rows]]` array of tables.
     TableToml,
+    /// Visible retained result rows serialized as an XML `<table>` document.
+    TableXml,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.

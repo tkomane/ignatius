@@ -350,6 +350,26 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         Token::Text,
                     );
                 }
+                crate::app::model::CopyKind::RowXml => {
+                    doc.title = "Confirm copy row as XML";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as an XML element through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
                 crate::app::model::CopyKind::TableMarkdown => {
                     doc.title = "Confirm copy table Markdown";
                     let total_visible = model.displayed_rows().len();
@@ -606,6 +626,28 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     push(
                         &mut rows,
                         "Send visible retained rows as a TOML array of tables through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableXml => {
+                    doc.title = "Confirm copy table as XML";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as an XML table through the terminal?",
                         Token::Warning,
                     );
                     let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {

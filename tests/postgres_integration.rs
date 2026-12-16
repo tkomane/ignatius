@@ -11222,3 +11222,75 @@ fn object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_sq
         empty_rs.rows
     );
 }
+
+#[test]
+fn results_cell_gte_lte_row_xml_and_table_xml_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_gte_clause, build_cell_lte_clause, build_row_xml, build_table_xml,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        50,
+        JobId(10100),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert!(rs.rows.len() >= 2, "{:?}", rs.rows);
+
+    let gte_where = build_cell_gte_clause("order_id", &rs.rows[0][0]).expect("build >= WHERE");
+    let gte_sql = format!("SELECT order_id FROM public.orders {gte_where} ORDER BY order_id");
+    let gte_exec = fx.block_on(fx.session.execute(&gte_sql, 50, JobId(10101)));
+    assert_eq!(gte_exec.status, ExecutionStatus::Succeeded, "{gte_exec:?}");
+    assert_eq!(
+        gte_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        rs.rows.len()
+    );
+
+    let lte_where = build_cell_lte_clause("order_id", &rs.rows[0][0]).expect("build <= WHERE");
+    let lte_sql = format!("SELECT order_id FROM public.orders {lte_where} ORDER BY order_id");
+    let lte_exec = fx.block_on(fx.session.execute(&lte_sql, 50, JobId(10102)));
+    assert_eq!(lte_exec.status, ExecutionStatus::Succeeded, "{lte_exec:?}");
+    assert_eq!(
+        lte_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+
+    let null_note_row = rs
+        .rows
+        .iter()
+        .find(|row| matches!(row.get(2), Some(Cell::Null)))
+        .expect("expected one order row with NULL note");
+    let row_xml = build_row_xml(&rs.columns, null_note_row).expect("build row XML");
+    assert!(row_xml.starts_with("<row>\n"), "{row_xml}");
+    assert!(row_xml.ends_with("\n</row>"), "{row_xml}");
+    assert!(
+        row_xml.contains("<column name=\"note\" null=\"true\"/>"),
+        "{row_xml}"
+    );
+
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_xml, count, truncated) =
+        build_table_xml(&rs.columns, &row_refs, 50).expect("build table XML");
+    assert_eq!(count, rs.rows.len());
+    assert!(!truncated);
+    assert!(table_xml.starts_with("<table>\n  <row>\n"), "{table_xml}");
+    assert!(table_xml.ends_with("\n  </row>\n</table>"), "{table_xml}");
+    assert!(
+        table_xml.contains("<column name=\"note\" null=\"true\"/>"),
+        "{table_xml}"
+    );
+}

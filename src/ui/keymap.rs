@@ -327,6 +327,8 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "insert-cell-is-distinct-clause",
         Action::InsertCellIsDistinctClause,
     ),
+    ("insert-cell-gte-clause", Action::InsertCellGteClause),
+    ("insert-cell-lte-clause", Action::InsertCellLteClause),
     ("insert-row-where-clause", Action::InsertRowWhereClause),
     ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
     ("copy-table-ndjson", Action::CopyTableAsNdjson),
@@ -377,11 +379,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-yaml", Action::CopyRowAsYaml),
     ("copy-row-html", Action::CopyRowHtml),
     ("copy-row-toml", Action::CopyRowToml),
+    ("copy-row-xml", Action::CopyRowXml),
     ("copy-table-yaml", Action::CopyTableAsYaml),
     ("copy-table-columnar-json", Action::CopyTableColumnarJson),
     ("copy-table-html", Action::CopyTableHtml),
     ("copy-table-sql-values", Action::CopyTableSqlValues),
     ("copy-table-toml", Action::CopyTableToml),
+    ("copy-table-xml", Action::CopyTableXml),
     ("copy-column-json-array", Action::CopyColumnJsonArray),
     ("copy-column-sql-literals", Action::CopyColumnSqlLiterals),
     ("copy-column-markdown-list", Action::CopyColumnMarkdownList),
@@ -1840,6 +1844,12 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellIsDistinctClause) {
         return "Insert NULL-safe WHERE IS DISTINCT FROM clause for selected Results cell";
     }
+    if matches!(action, Action::InsertCellGteClause) {
+        return "Insert a WHERE >= clause from the selected result cell into the editor";
+    }
+    if matches!(action, Action::InsertCellLteClause) {
+        return "Insert a WHERE <= clause from the selected result cell into the editor";
+    }
     if matches!(action, Action::InsertRowWhereClause) {
         return "Draft a composite WHERE clause for the selected result row";
     }
@@ -1888,6 +1898,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyRowToml) {
         return "Copy selected Results row as TOML document via OSC 52";
     }
+    if matches!(action, Action::CopyRowXml) {
+        return "Copy the selected retained result row as XML via OSC 52";
+    }
     if matches!(action, Action::CopyTableAsYaml) {
         return "Copy visible Results rows as YAML sequence via OSC 52";
     }
@@ -1902,6 +1915,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyTableToml) {
         return "Copy visible Results rows as TOML array of tables via OSC 52";
+    }
+    if matches!(action, Action::CopyTableXml) {
+        return "Copy visible retained result rows as an XML table via OSC 52";
     }
     if matches!(action, Action::CopyColumnJsonArray) {
         return "Copy visible Results column values as JSON array via OSC 52";
@@ -2773,6 +2789,8 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertCellNotIlikeClause => "NOT ILIKE",
         Action::InsertCellIsNotDistinctClause => "IS NOT DISTINCT",
         Action::InsertCellIsDistinctClause => "IS DISTINCT",
+        Action::InsertCellGteClause => "Insert >=",
+        Action::InsertCellLteClause => "Insert <=",
         Action::InsertRowWhereClause => "Row WHERE",
         Action::InsertRowJsonbLiteral => "Row JSONB",
         Action::CopyTableAsNdjson => "Table NDJSON",
@@ -2789,11 +2807,13 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyRowAsYaml => "Copy row YAML",
         Action::CopyRowHtml => "Row HTML",
         Action::CopyRowToml => "Row TOML",
+        Action::CopyRowXml => "Copy row XML",
         Action::CopyTableAsYaml => "Copy table YAML",
         Action::CopyTableColumnarJson => "Columnar JSON",
         Action::CopyTableHtml => "Table HTML",
         Action::CopyTableSqlValues => "Table VALUES",
         Action::CopyTableToml => "Table TOML",
+        Action::CopyTableXml => "Copy table XML",
         Action::CopyColumnJsonArray => "Copy col JSON",
         Action::CopyColumnSqlLiterals => "Copy literals",
         Action::CopyColumnMarkdownList => "Col MD list",
