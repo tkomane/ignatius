@@ -1190,7 +1190,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
   visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
   cells as `<em>NULL</em>`), `copy-row-toml` (single-row TOML 1.0 key-value
-  document commenting NULL fields as `# key = null`), `copy-table-markdown`, `copy-table-csv`,
+  document commenting NULL fields as `# key = null`), `copy-row-xml` (XML
+  `<row>` element with entity-escaped values and `null="true"` attributes),
+  `copy-table-markdown`, `copy-table-csv`,
   `copy-table-json`, `copy-table-tsv` (sanitizing embedded tabs, CR, and LF to
   spaces for safe spreadsheet paste), `copy-table-ndjson`,
   `copy-table-insert-sql`, `copy-table-values-cte` (PostgreSQL
@@ -1202,6 +1204,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `<em>NULL</em>`), `copy-table-sql-values` (standalone bounded PostgreSQL
   `VALUES (...), (...)` tuple stream), `copy-table-toml` (bounded TOML 1.0
   `[[rows]]` array of tables commenting NULL fields as `# key = null`),
+  `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
+  `null="true"`),
   `copy-column-values`, `copy-column-distinct-values` (encounter-order
   deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
   JSON array preserving SQL `NULL` as JSON `null`),
@@ -1217,6 +1221,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   non-empty cells), `insert-cell-is-not-distinct-clause` /
   `insert-cell-is-distinct-clause` (NULL-safe
   `WHERE "col" IS [NOT] DISTINCT FROM ...` matching escaped literals or `NULL`),
+  `insert-cell-gte-clause` / `insert-cell-lte-clause` (cell lower/upper bounds
+  `WHERE "col" >= ...` / `<= ...`, refusing NULL cells cleanly),
   `insert-row-where-clause`, `insert-row-jsonb-literal`,
   `insert-column-array-literal`, `insert-column-any-clause`,
   `insert-column-not-any-clause`, `insert-column-unnest-cte` (deduplicated

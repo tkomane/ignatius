@@ -3706,6 +3706,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             begin_copy_retained(model, crate::app::model::CopyKind::TableSqlValues)
         }
         Action::CopyTableToml => begin_copy_retained(model, crate::app::model::CopyKind::TableToml),
+        Action::CopyTableXml => begin_copy_retained(model, crate::app::model::CopyKind::TableXml),
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
         }
@@ -3718,6 +3719,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyRowAsYaml => begin_copy_retained(model, crate::app::model::CopyKind::RowYaml),
         Action::CopyRowHtml => begin_copy_retained(model, crate::app::model::CopyKind::RowHtml),
         Action::CopyRowToml => begin_copy_retained(model, crate::app::model::CopyKind::RowToml),
+        Action::CopyRowXml => begin_copy_retained(model, crate::app::model::CopyKind::RowXml),
         Action::InsertValuesCte => insert_values_cte(model),
         Action::InsertResultColumnName => insert_result_column_sql(model, false),
         Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
@@ -3743,6 +3745,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertCellIsDistinctClause => {
             insert_cell_where_predicate(model, CellWherePredicate::IsDistinctFrom)
+        }
+        Action::InsertCellGteClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::GreaterThanOrEqual)
+        }
+        Action::InsertCellLteClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::LessThanOrEqual)
         }
         Action::InsertRowWhereClause => insert_row_where_clause(model),
         Action::InsertRowJsonbLiteral => insert_row_jsonb_literal(model),
@@ -9846,6 +9854,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TableHtml
             | crate::app::model::CopyKind::TableSqlValues
             | crate::app::model::CopyKind::TableToml
+            | crate::app::model::CopyKind::TableXml
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -9990,6 +9999,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TableHtml
             | crate::app::model::CopyKind::TableSqlValues
             | crate::app::model::CopyKind::TableToml
+            | crate::app::model::CopyKind::TableXml
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -10074,6 +10084,11 @@ fn build_retained_copy_text(
                 )
             }
             crate::app::model::CopyKind::TableToml => crate::query::copy_sql::build_table_toml(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableXml => crate::query::copy_sql::build_table_xml(
                 &cols,
                 &row_refs,
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
@@ -10199,7 +10214,8 @@ fn build_retained_copy_text(
         crate::app::model::CopyKind::RowTsv
         | crate::app::model::CopyKind::RowYaml
         | crate::app::model::CopyKind::RowHtml
-        | crate::app::model::CopyKind::RowToml => {
+        | crate::app::model::CopyKind::RowToml
+        | crate::app::model::CopyKind::RowXml => {
             let visible = model.result_grid.visible_columns(set.columns.len());
             if visible.is_empty() {
                 return Err(CopyBuildError::Unavailable);
@@ -10222,6 +10238,8 @@ fn build_retained_copy_text(
                 crate::query::copy_sql::build_row_html(&cols, &cells)
             } else if kind == crate::app::model::CopyKind::RowToml {
                 crate::query::copy_sql::build_row_toml(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowXml {
+                crate::query::copy_sql::build_row_xml(&cols, &cells)
             } else {
                 crate::query::copy_sql::build_row_tsv(&cols, &cells)
             }
@@ -10243,6 +10261,7 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableHtml
         | crate::app::model::CopyKind::TableSqlValues
         | crate::app::model::CopyKind::TableToml
+        | crate::app::model::CopyKind::TableXml
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -10436,6 +10455,8 @@ enum CellWherePredicate {
     NotIlike,
     IsNotDistinctFrom,
     IsDistinctFrom,
+    GreaterThanOrEqual,
+    LessThanOrEqual,
 }
 
 impl CellWherePredicate {
@@ -10447,6 +10468,8 @@ impl CellWherePredicate {
             Self::NotIlike => "NOT ILIKE WHERE clause",
             Self::IsNotDistinctFrom => "IS NOT DISTINCT FROM WHERE clause",
             Self::IsDistinctFrom => "IS DISTINCT FROM WHERE clause",
+            Self::GreaterThanOrEqual => ">= WHERE clause",
+            Self::LessThanOrEqual => "<= WHERE clause",
         }
     }
 }
@@ -10500,6 +10523,12 @@ fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate)
             }
             CellWherePredicate::IsDistinctFrom => {
                 crate::query::copy_sql::build_cell_is_distinct_clause(col_name, cell)
+            }
+            CellWherePredicate::GreaterThanOrEqual => {
+                crate::query::copy_sql::build_cell_gte_clause(col_name, cell)
+            }
+            CellWherePredicate::LessThanOrEqual => {
+                crate::query::copy_sql::build_cell_lte_clause(col_name, cell)
             }
         };
         Some((col_name.clone(), sql_res))
@@ -13150,7 +13179,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::RowMarkdown
                 | crate::app::model::CopyKind::RowYaml
                 | crate::app::model::CopyKind::RowHtml
-                | crate::app::model::CopyKind::RowToml) => {
+                | crate::app::model::CopyKind::RowToml
+                | crate::app::model::CopyKind::RowXml) => {
                     if model.selected_source_row() != Some(candidate.source_row) {
                         return None;
                     }
@@ -13167,7 +13197,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableColumnarJson
                 | crate::app::model::CopyKind::TableHtml
                 | crate::app::model::CopyKind::TableSqlValues
-                | crate::app::model::CopyKind::TableToml) => {
+                | crate::app::model::CopyKind::TableToml
+                | crate::app::model::CopyKind::TableXml) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -16110,6 +16141,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert NULL-safe WHERE IS DISTINCT FROM clause for selected Results cell",
         ),
         (
+            Action::InsertCellGteClause,
+            "Insert a WHERE >= clause from the selected result cell into the editor",
+        ),
+        (
+            Action::InsertCellLteClause,
+            "Insert a WHERE <= clause from the selected result cell into the editor",
+        ),
+        (
             Action::InsertRowWhereClause,
             "Draft a composite WHERE clause for the selected result row",
         ),
@@ -16254,6 +16293,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Copy selected Results row as TOML document via OSC 52",
         ),
         (
+            Action::CopyRowXml,
+            "Copy the selected retained result row as XML via OSC 52",
+        ),
+        (
             Action::CopyTableAsYaml,
             "Copy visible Results rows as YAML sequence via OSC 52",
         ),
@@ -16272,6 +16315,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyTableToml,
             "Copy visible Results rows as TOML array of tables via OSC 52",
+        ),
+        (
+            Action::CopyTableXml,
+            "Copy visible retained result rows as an XML table via OSC 52",
         ),
         (
             Action::CopyColumnJsonArray,

@@ -61,6 +61,8 @@ enum CellComparisonOp {
     NotEquals,
     IsNotDistinctFrom,
     IsDistinctFrom,
+    GreaterThanOrEqual,
+    LessThanOrEqual,
 }
 
 fn build_cell_comparison_clause(
@@ -82,6 +84,12 @@ fn build_cell_comparison_clause(
                 CellComparisonOp::NotEquals => "IS NOT NULL",
                 CellComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM NULL",
                 CellComparisonOp::IsDistinctFrom => "IS DISTINCT FROM NULL",
+                CellComparisonOp::GreaterThanOrEqual => {
+                    return Err("cannot build >= clause from a NULL cell");
+                }
+                CellComparisonOp::LessThanOrEqual => {
+                    return Err("cannot build <= clause from a NULL cell");
+                }
             };
             format!("WHERE {quoted_col} {pred}")
         }
@@ -92,6 +100,8 @@ fn build_cell_comparison_clause(
                 CellComparisonOp::NotEquals => "<>",
                 CellComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
                 CellComparisonOp::IsDistinctFrom => "IS DISTINCT FROM",
+                CellComparisonOp::GreaterThanOrEqual => ">=",
+                CellComparisonOp::LessThanOrEqual => "<=",
             };
             format!("WHERE {quoted_col} {sym} {literal}")
         }
@@ -105,6 +115,8 @@ fn build_cell_comparison_clause(
         CellComparisonOp::IsDistinctFrom => {
             "generated IS DISTINCT FROM clause exceeds the 1 MiB limit"
         }
+        CellComparisonOp::GreaterThanOrEqual => "generated >= clause exceeds the 1 MiB limit",
+        CellComparisonOp::LessThanOrEqual => "generated <= clause exceeds the 1 MiB limit",
     };
     ensure_within_copy_limit(&sql, limit_err)?;
     Ok(sql)
@@ -141,6 +153,20 @@ pub fn build_cell_is_not_distinct_clause(
 /// predicate for one retained result cell (emitting `NULL` or an escaped literal).
 pub fn build_cell_is_distinct_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
     build_cell_comparison_clause(column, cell, CellComparisonOp::IsDistinctFrom)
+}
+
+/// Builds a query-ready lower-bound `WHERE "col" >= 'escaped'` predicate for
+/// one non-NULL retained result cell, refusing NULL cells, NUL bytes, and
+/// payloads exceeding 1 MiB.
+pub fn build_cell_gte_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_comparison_clause(column, cell, CellComparisonOp::GreaterThanOrEqual)
+}
+
+/// Builds a query-ready upper-bound `WHERE "col" <= 'escaped'` predicate for
+/// one non-NULL retained result cell, refusing NULL cells, NUL bytes, and
+/// payloads exceeding 1 MiB.
+pub fn build_cell_lte_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_comparison_clause(column, cell, CellComparisonOp::LessThanOrEqual)
 }
 
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
@@ -1556,7 +1582,7 @@ pub fn build_column_values_cte(
     Ok((sql, count, truncated))
 }
 
-fn escape_html(raw: &str) -> String {
+fn escape_markup(raw: &str, apos: &str) -> String {
     let cleaned = crate::query::value::sanitize_for_display(raw);
     let mut out = String::with_capacity(cleaned.len());
     for ch in cleaned.chars() {
@@ -1565,11 +1591,19 @@ fn escape_html(raw: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
+            '\'' => out.push_str(apos),
             other => out.push(other),
         }
     }
     out
+}
+
+fn escape_html(raw: &str) -> String {
+    escape_markup(raw, "&#39;")
+}
+
+fn escape_xml(raw: &str) -> String {
+    escape_markup(raw, "&apos;")
 }
 
 /// Formats visible retained result rows as an HTML `<table>` preserving `NULL`
@@ -1991,6 +2025,102 @@ pub fn build_table_toml(
         append_toml_row_fields(&mut out, &keys, row)?;
         ensure_within_copy_limit(&out, "table TOML exceeds the 1 MiB limit")?;
     }
+    Ok((out, included, truncated))
+}
+
+fn append_xml_row(
+    out: &mut String,
+    columns: &[String],
+    row: &[Cell],
+    row_indent: &str,
+    limit_err: &'static str,
+) -> Result<(), &'static str> {
+    out.push_str(row_indent);
+    out.push_str("<row>\n");
+    for (col_index, column) in columns.iter().enumerate() {
+        if column.is_empty() {
+            return Err("column name must not be empty");
+        }
+        if column.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        let col_name = escape_xml(column);
+        out.push_str(row_indent);
+        out.push_str("  <column name=\"");
+        out.push_str(&col_name);
+        match row.get(col_index) {
+            Some(Cell::Text(text)) => {
+                if text.contains('\0') {
+                    return Err("cell value contains a NUL byte");
+                }
+                out.push_str("\">");
+                out.push_str(&escape_xml(text));
+                out.push_str("</column>\n");
+            }
+            Some(Cell::Null) | None => {
+                out.push_str("\" null=\"true\"/>\n");
+            }
+        }
+        ensure_within_copy_limit(out, limit_err)?;
+    }
+    out.push_str(row_indent);
+    out.push_str("</row>\n");
+    ensure_within_copy_limit(out, limit_err)?;
+    Ok(())
+}
+
+/// Formats one retained result row as an XML `<row>` element with entity-escaped
+/// names/values and explicit `null="true"` attributes for SQL NULLs, bounded by
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_xml(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for XML export");
+    }
+    let mut out = String::new();
+    append_xml_row(
+        &mut out,
+        columns,
+        row,
+        "",
+        "row XML exceeds the 1 MiB limit",
+    )?;
+    if out.ends_with('\n') {
+        out.pop();
+    }
+    ensure_within_copy_limit(&out, "row XML exceeds the 1 MiB limit")?;
+    Ok(out)
+}
+
+/// Formats up to `max_rows` visible retained rows as an XML `<table>` document
+/// with entity-escaped `<column name="...">` elements and `null="true"` for SQL
+/// NULLs, bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_xml(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for XML export",
+        "XML export row limit must be at least 1",
+        "no retained rows are available for XML export",
+    )?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut out = String::from("<table>\n");
+    for row in &rows[..included] {
+        append_xml_row(
+            &mut out,
+            columns,
+            row,
+            "  ",
+            "table XML exceeds the 1 MiB limit",
+        )?;
+    }
+    out.push_str("</table>");
+    ensure_within_copy_limit(&out, "table XML exceeds the 1 MiB limit")?;
     Ok((out, included, truncated))
 }
 
