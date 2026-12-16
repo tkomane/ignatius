@@ -28788,3 +28788,110 @@ fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_end_to_end() {
     model.connection_generation += 1;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpIndexOnlyScan,
+        Action::PlanJumpGather,
+        Action::PlanJumpMergeAppend,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanAscii)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpIndexOnlyScan, "No Index Only Scan"),
+        (Action::PlanJumpGather, "No Gather or Gather Merge"),
+        (Action::PlanJumpMergeAppend, "No Merge Append"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Merge Append","Total Cost":25.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Gather","Total Cost":15.0,"Plan Rows":5,"Plans":[{"Node Type":"Index Only Scan","Relation Name":"orders","Index Name":"orders_pk","Total Cost":5.0,"Plan Rows":5}]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpIndexOnlyScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Index Only Scan 1/1: Index Only Scan.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpGather)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(model.buffer_notice.as_deref(), Some("Gather 1/1: Gather."));
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpMergeAppend)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Merge Append 1/1: Merge Append.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanAscii)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanAscii)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanAscii
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert_eq!(text, doc.render_ascii().unwrap());
+            assert!(text.contains("+---"), "{text}");
+            assert!(text.contains("Index Only Scan"), "{text}");
+            assert!(text.contains("merge-append"), "{text}");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanAscii)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

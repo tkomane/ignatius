@@ -270,6 +270,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpMemoize,
         Action::PlanJumpIncrementalSort,
         Action::PlanJumpSubplan,
+        Action::PlanJumpIndexOnlyScan,
+        Action::PlanJumpGather,
+        Action::PlanJumpMergeAppend,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -287,6 +290,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanToml,
         Action::CopyPlanXml,
         Action::CopyPlanHtml,
+        Action::CopyPlanAscii,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -496,6 +500,21 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     ));
     assert!(action_is_available(&model, &Action::PlanJumpSubplan));
     assert!(action_is_available(&model, &Action::CopyPlanHtml));
+
+    let ios_gather_merge_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Merge Append","Total Cost":25.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Gather","Total Cost":15.0,"Plan Rows":5,"Plans":[{"Node Type":"Index Only Scan","Total Cost":5.0,"Plan Rows":5}]}"#,
+        r#"]}}]"#,
+    );
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(ios_gather_merge_json, false).expect("plan"),
+    );
+    assert!(action_is_available(&model, &Action::PlanJumpIndexOnlyScan));
+    assert!(action_is_available(&model, &Action::PlanJumpGather));
+    assert!(action_is_available(&model, &Action::PlanJumpMergeAppend));
+    assert!(action_is_available(&model, &Action::CopyPlanAscii));
 }
 
 #[test]
