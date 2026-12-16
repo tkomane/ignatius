@@ -2350,6 +2350,10 @@ enum StatementTransformKind {
     WrapInResultChecksum,
     WrapInDeclareCursor,
     ToggleForShare,
+    WrapInExplainVerboseSettings,
+    WrapInDuplicateRows,
+    WrapInTempTableDrop,
+    ToggleForNoKeyUpdate,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2460,6 +2464,20 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::ToggleForShare => {
             crate::query::statement_ops::toggle_statement_for_share_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainVerboseSettings => {
+            crate::query::statement_ops::wrap_statement_in_explain_verbose_settings_at(
+                source, cursor,
+            )
+        }
+        StatementTransformKind::WrapInDuplicateRows => {
+            crate::query::statement_ops::wrap_statement_in_duplicate_rows_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTempTableDrop => {
+            crate::query::statement_ops::wrap_statement_in_temp_table_drop_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForNoKeyUpdate => {
+            crate::query::statement_ops::toggle_statement_for_no_key_update_at(source, cursor)
         }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
@@ -2667,6 +2685,25 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added FOR SHARE to active SQL query (not executed).".to_owned()
             } else {
                 "Removed trailing FOR SHARE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainVerboseSettings => {
+            "Wrapped active SQL statement in EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInDuplicateRows => {
+            "Wrapped active SQL query to surface duplicate rows (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInTempTableDrop => {
+            "Wrapped active SQL query in CREATE TEMP TABLE tmp_result ON COMMIT DROP AS (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::ToggleForNoKeyUpdate => {
+            if replacement.contains("FOR NO KEY UPDATE") {
+                "Added FOR NO KEY UPDATE to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR NO KEY UPDATE clause from active SQL query (not executed)."
                     .to_owned()
             }
         }
@@ -3892,6 +3929,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementForShare => {
             apply_statement_transform(model, StatementTransformKind::ToggleForShare)
+        }
+        Action::WrapStatementInExplainVerboseSettings => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainVerboseSettings)
+        }
+        Action::WrapStatementInDuplicateRows => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDuplicateRows)
+        }
+        Action::WrapStatementInTempTableDrop => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTempTableDrop)
+        }
+        Action::ToggleStatementForNoKeyUpdate => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForNoKeyUpdate)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -16369,6 +16418,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementForShare,
             "Toggle FOR SHARE on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainVerboseSettings,
+            "Wrap active SQL statement in EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)",
+        ),
+        (
+            Action::WrapStatementInDuplicateRows,
+            "Wrap active SQL query to surface duplicate rows and counts",
+        ),
+        (
+            Action::WrapStatementInTempTableDrop,
+            "Wrap active SQL query in CREATE TEMP TABLE tmp_result ON COMMIT DROP AS",
+        ),
+        (
+            Action::ToggleStatementForNoKeyUpdate,
+            "Toggle FOR NO KEY UPDATE on active SQL query",
         ),
         (
             Action::WrapStatementInTransaction,

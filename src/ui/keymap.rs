@@ -260,6 +260,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementForShare,
     ),
     (
+        "wrap-statement-in-explain-verbose-settings",
+        Action::WrapStatementInExplainVerboseSettings,
+    ),
+    (
+        "wrap-statement-in-duplicate-rows",
+        Action::WrapStatementInDuplicateRows,
+    ),
+    (
+        "wrap-statement-in-temp-table-drop",
+        Action::WrapStatementInTempTableDrop,
+    ),
+    (
+        "toggle-statement-for-no-key-update",
+        Action::ToggleStatementForNoKeyUpdate,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2122,6 +2138,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementForShare) {
         return "Toggle FOR SHARE on active SQL query";
     }
+    if matches!(action, Action::WrapStatementInExplainVerboseSettings) {
+        return "Wrap active SQL statement in EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)";
+    }
+    if matches!(action, Action::WrapStatementInDuplicateRows) {
+        return "Wrap active SQL query to surface duplicate rows and counts";
+    }
+    if matches!(action, Action::WrapStatementInTempTableDrop) {
+        return "Wrap active SQL query in CREATE TEMP TABLE tmp_result ON COMMIT DROP AS";
+    }
+    if matches!(action, Action::ToggleStatementForNoKeyUpdate) {
+        return "Toggle FOR NO KEY UPDATE on active SQL query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2535,6 +2563,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInResultChecksum => "Result MD5",
         Action::WrapStatementInDeclareCursor => "Declare cursor",
         Action::ToggleStatementForShare => "Toggle FOR SHARE",
+        Action::WrapStatementInExplainVerboseSettings => "EXPLAIN VERBOSE",
+        Action::WrapStatementInDuplicateRows => "Duplicate rows",
+        Action::WrapStatementInTempTableDrop => "Temp table drop",
+        Action::ToggleStatementForNoKeyUpdate => "Toggle NO KEY UPD",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

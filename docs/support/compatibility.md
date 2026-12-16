@@ -529,6 +529,14 @@ literal search/replace with zero disk I/O and zero database calls:
   transactional `BEGIN; DECLARE ignatius_cur CURSOR FOR ...; FETCH ALL; CLOSE;
   ROLLBACK;` script), `toggle-statement-for-share` (toggling trailing `FOR SHARE`
   on eligible `SELECT` statements without conflicting row locks or `FETCH`),
+  `wrap-statement-in-explain-verbose-settings` (wrapping eligible statements in
+  `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`), `wrap-statement-in-duplicate-rows`
+  (wrapping read queries in `SELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count ... HAVING count(*) > 1`),
+  `wrap-statement-in-temp-table-drop` (wrapping read queries in
+  `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`),
+  `toggle-statement-for-no-key-update` (toggling trailing `FOR NO KEY UPDATE`
+  on eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing
+  conflicting or table-targeted row locks),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
