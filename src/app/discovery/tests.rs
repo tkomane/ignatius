@@ -258,6 +258,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpSubqueryScan,
         Action::PlanJumpSetOp,
         Action::PlanJumpLockRows,
+        Action::PlanJumpValuesScan,
+        Action::PlanJumpUnique,
+        Action::PlanJumpResult,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -271,6 +274,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanYaml,
         Action::CopyPlanNdjson,
         Action::CopyPlanMermaid,
+        Action::CopyPlanDot,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -410,6 +414,24 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpSetOp));
     assert!(action_is_available(&model, &Action::PlanJumpLockRows));
     assert!(action_is_available(&model, &Action::CopyPlanMermaid));
+    assert!(action_is_available(&model, &Action::CopyPlanDot));
+
+    let values_unique_result_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Result","Total Cost":20.0,"Plan Rows":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Unique","Total Cost":15.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Values Scan","Relation Name":"*VALUES*","Total Cost":5.0,"Plan Rows":2}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(values_unique_result_json, false).expect("plan"),
+    );
+    assert!(action_is_available(&model, &Action::PlanJumpValuesScan));
+    assert!(action_is_available(&model, &Action::PlanJumpUnique));
+    assert!(action_is_available(&model, &Action::PlanJumpResult));
+    assert!(action_is_available(&model, &Action::CopyPlanDot));
 }
 
 #[test]

@@ -3910,6 +3910,8 @@ pub enum CopyKind {
     PlanNdjson,
     /// Deterministic sanitized Mermaid flowchart export for the active query plan.
     PlanMermaid,
+    /// Deterministic sanitized Graphviz DOT export for the active query plan.
+    PlanDot,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

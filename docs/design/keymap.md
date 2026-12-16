@@ -1102,17 +1102,21 @@ cycles across `Function Scan` / `Values Scan` / `Table Function Scan` /
 `plan-jump-multi-loop` cycles across multi-loop (`Actual Loops > 1`) nodes,
 `plan-jump-subquery-scan` cycles across `Subquery Scan` nodes,
 `plan-jump-setop` cycles across `SetOp` nodes, `plan-jump-lock-rows` cycles
-across `LockRows` nodes,
+across `LockRows` nodes, `plan-jump-values-scan` cycles across `Values Scan`
+nodes, `plan-jump-unique` cycles across `Unique` nodes, `plan-jump-result`
+cycles across `Result` nodes,
 `plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
 `plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
 `copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` / `copy-plan-csv` /
-`copy-plan-tsv` / `copy-plan-yaml` / `copy-plan-ndjson` / `copy-plan-mermaid`
+`copy-plan-tsv` / `copy-plan-yaml` / `copy-plan-ndjson` / `copy-plan-mermaid` /
+`copy-plan-dot`
 stage the sanitized plain-text outline,
 selected node detail block, GitHub-flavored Markdown plan table, structured
 JSON plan report, RFC 4180 CSV table, sanitized TSV table, YAML 1.2 plan
-document, NDJSON node stream, or Mermaid `flowchart TD` diagram through the
+document, NDJSON node stream, Mermaid `flowchart TD` diagram, or Graphviz
+DOT `digraph plan` graph through the
 opt-in OSC 52 confirmation review
 (`[clipboard] osc52 = true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
@@ -1301,10 +1305,11 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
 `plan-jump-tid-scan`, `plan-jump-window`, `plan-jump-multi-loop`,
 `plan-jump-subquery-scan`, `plan-jump-setop`, `plan-jump-lock-rows`,
+`plan-jump-values-scan`, `plan-jump-unique`, `plan-jump-result`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
 `copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`, `copy-plan-tsv`,
-`copy-plan-yaml`, `copy-plan-ndjson`, `copy-plan-mermaid`,
+`copy-plan-yaml`, `copy-plan-ndjson`, `copy-plan-mermaid`, `copy-plan-dot`,
 `show-all-result-columns`, `insert-where-clause`,
 `insert-cell-not-equal-clause`, `insert-cell-ilike-clause`,
 `insert-cell-not-ilike-clause`, `insert-cell-is-not-distinct-clause`,

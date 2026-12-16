@@ -10633,3 +10633,84 @@ fn live_session_cpu_tuple_parallel_costs_and_jit_above_cost_controls_round_trip_
         );
     }
 }
+
+#[test]
+fn plan_values_scan_unique_result_jumps_and_dot_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Values Scan plan + Graphviz DOT export.
+    let val_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, label) WHERE v.id > 1",
+        10,
+        JobId(10080),
+    ));
+    assert_eq!(val_exec.status, ExecutionStatus::Succeeded, "{val_exec:?}");
+    let Cell::Text(val_json) = &val_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let val_doc = PlanDocument::parse(val_json, false).expect("parse values scan plan");
+    assert!(!val_doc.values_scan_paths().is_empty(), "{val_json}");
+    let mut val_view = PlanView::default();
+    val_view.ready(val_doc.clone());
+    assert!(val_view.jump_to_next_values_scan().is_some());
+    assert!(val_view.selected_node().unwrap().is_values_scan());
+    let val_dot = val_doc.render_dot().expect("render values scan dot");
+    assert!(val_dot.starts_with("digraph plan {\n"), "{val_dot}");
+    assert!(val_dot.contains("Values Scan"), "{val_dot}");
+
+    // 2. Live Unique plan + DOT edges.
+    let uniq_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT DISTINCT ON (order_id) order_id FROM orders ORDER BY order_id",
+        10,
+        JobId(10081),
+    ));
+    assert_eq!(
+        uniq_exec.status,
+        ExecutionStatus::Succeeded,
+        "{uniq_exec:?}"
+    );
+    let Cell::Text(uniq_json) = &uniq_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let uniq_doc = PlanDocument::parse(uniq_json, false).expect("parse unique plan");
+    assert!(!uniq_doc.unique_node_paths().is_empty(), "{uniq_json}");
+    let mut uniq_view = PlanView::default();
+    uniq_view.ready(uniq_doc.clone());
+    assert!(uniq_view.jump_to_next_unique().is_some());
+    assert!(uniq_view.selected_node().unwrap().is_unique_node());
+    let uniq_dot = uniq_doc.render_dot().expect("render unique dot");
+    assert!(uniq_dot.contains("Unique"), "{uniq_dot}");
+    assert!(uniq_dot.contains("->"), "{uniq_dot}");
+
+    // 3. Live Result plan (retaining One-Time Filter fact) + DOT export.
+    let res_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT order_id FROM orders WHERE false",
+        10,
+        JobId(10082),
+    ));
+    assert_eq!(res_exec.status, ExecutionStatus::Succeeded, "{res_exec:?}");
+    let Cell::Text(res_json) = &res_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let res_doc = PlanDocument::parse(res_json, false).expect("parse result plan");
+    assert!(!res_doc.result_node_paths().is_empty(), "{res_json}");
+    let mut res_view = PlanView::default();
+    res_view.ready(res_doc.clone());
+    assert!(res_view.jump_to_next_result().is_some());
+    let res_node = res_view.selected_node().unwrap();
+    assert!(res_node.is_result_node());
+    assert!(
+        res_node.facts.iter().any(|f| f.label == "One-Time Filter"),
+        "{:?}",
+        res_node.facts
+    );
+    let res_dot = res_doc.render_dot().expect("render result dot");
+    assert!(res_dot.contains("Result"), "{res_dot}");
+}

@@ -47,6 +47,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Local Read Blocks",
     "Lossy Heap Blocks",
     "Merge Cond",
+    "One-Time Filter",
     "Operation",
     "Output",
     "Parallel Aware",
@@ -369,6 +370,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_lock_rows_node)
     }
 
+    /// Depth-first paths of every retained `Values Scan` node.
+    #[must_use]
+    pub fn values_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_values_scan)
+    }
+
+    /// Depth-first paths of every retained `Unique` node.
+    #[must_use]
+    pub fn unique_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_unique_node)
+    }
+
+    /// Depth-first paths of every retained `Result` node.
+    #[must_use]
+    pub fn result_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_result_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -554,6 +573,9 @@ impl PlanDocument {
             ("subquery_scans", self.subquery_scan_paths().len()),
             ("setops", self.setop_node_paths().len()),
             ("lock_rows", self.lock_rows_paths().len()),
+            ("values_scans", self.values_scan_paths().len()),
+            ("unique_nodes", self.unique_node_paths().len()),
+            ("result_nodes", self.result_node_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -613,6 +635,9 @@ impl PlanDocument {
                 "subquery_scans": self.subquery_scan_paths().len(),
                 "setops": self.setop_node_paths().len(),
                 "lock_rows": self.lock_rows_paths().len(),
+                "values_scans": self.values_scan_paths().len(),
+                "unique_nodes": self.unique_node_paths().len(),
+                "result_nodes": self.result_node_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -720,6 +745,19 @@ impl PlanDocument {
         append_node_mermaid(self, &self.root, None, &mut next_id, &mut out)?;
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) Graphviz DOT
+    /// `digraph plan` graph of all retained nodes and parent-child edges.
+    pub fn render_dot(&self) -> Result<String, &'static str> {
+        let mut out = String::from("digraph plan {\n    rankdir=TB;");
+        let mut next_id = 0usize;
+        append_node_dot(self, &self.root, None, &mut next_id, &mut out)?;
+        out.push_str("\n}");
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan DOT exceeds the 1 MiB limit");
+        }
+        Ok(out)
+    }
 }
 
 fn sanitize_mermaid_label(raw: &str) -> String {
@@ -728,23 +766,26 @@ fn sanitize_mermaid_label(raw: &str) -> String {
         .replace('"', "'")
 }
 
-fn append_node_mermaid(
+fn sanitize_dot_label(raw: &str) -> String {
+    crate::query::value::sanitize_for_display(raw)
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], " ")
+}
+
+fn format_node_graph_label(
     doc: &PlanDocument,
     node: &PlanNode,
-    parent_id: Option<usize>,
-    next_id: &mut usize,
-    out: &mut String,
-) -> Result<(), &'static str> {
-    *next_id += 1;
-    let id = *next_id;
-    let mut label = sanitize_mermaid_label(&node.node_type);
+    sanitize: fn(&str) -> String,
+) -> String {
+    let mut label = sanitize(&node.node_type);
     if let Some(relation) = &node.relation {
         label.push_str(" on ");
-        label.push_str(&sanitize_mermaid_label(relation));
+        label.push_str(&sanitize(relation));
     }
     if let Some(index) = &node.index {
         label.push_str(" using ");
-        label.push_str(&sanitize_mermaid_label(index));
+        label.push_str(&sanitize(index));
     }
     if let Some(cost) = node.total_cost.filter(|c| c.is_finite()) {
         label.push_str(&format!(" | cost={cost:.2}"));
@@ -762,6 +803,19 @@ fn append_node_mermaid(
     {
         label.push_str(&format!(" | loops={loops:.0}"));
     }
+    label
+}
+
+fn append_node_mermaid(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    parent_id: Option<usize>,
+    next_id: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *next_id += 1;
+    let id = *next_id;
+    let label = format_node_graph_label(doc, node, sanitize_mermaid_label);
     out.push_str(&format!("\n    n{id}[\"{label}\"]"));
     if let Some(parent) = parent_id {
         out.push_str(&format!("\n    n{parent} --> n{id}"));
@@ -771,6 +825,29 @@ fn append_node_mermaid(
     }
     for child in &node.children {
         append_node_mermaid(doc, child, Some(id), next_id, out)?;
+    }
+    Ok(())
+}
+
+fn append_node_dot(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    parent_id: Option<usize>,
+    next_id: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *next_id += 1;
+    let id = *next_id;
+    let label = format_node_graph_label(doc, node, sanitize_dot_label);
+    out.push_str(&format!("\n    n{id} [label=\"{label}\"];"));
+    if let Some(parent) = parent_id {
+        out.push_str(&format!("\n    n{parent} -> n{id};"));
+    }
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan DOT exceeds the 1 MiB limit");
+    }
+    for child in &node.children {
+        append_node_dot(doc, child, Some(id), next_id, out)?;
     }
     Ok(())
 }
@@ -950,6 +1027,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_lock_rows_node() {
         flags.push("lock-rows");
+    }
+    if node.is_values_scan() {
+        flags.push("values-scan");
+    }
+    if node.is_unique_node() {
+        flags.push("unique");
+    }
+    if node.is_result_node() {
+        flags.push("result");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -1582,6 +1668,24 @@ impl PlanNode {
     #[must_use]
     pub fn is_lock_rows_node(&self) -> bool {
         self.node_type.eq_ignore_ascii_case("LockRows")
+    }
+
+    /// Whether this node is a PostgreSQL `Values Scan` node.
+    #[must_use]
+    pub fn is_values_scan(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Values Scan")
+    }
+
+    /// Whether this node is a PostgreSQL `Unique` node.
+    #[must_use]
+    pub fn is_unique_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Unique")
+    }
+
+    /// Whether this node is a PostgreSQL `Result` node.
+    #[must_use]
+    pub fn is_result_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Result")
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

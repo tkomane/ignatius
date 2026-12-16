@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Values Scan, Unique & Result Jumps + Graphviz DOT Copy (`140`, M94) - 16 December 2026
+
+Implemented `140-plan-values-scan-unique-result-jumps-and-dot-copy` (`M94`) on
+`feat/m94-plan-values-scan-unique-result-jumps-and-dot-copy`:
+
+- Retained `One-Time Filter` in `DISPLAY_FACTS`, implemented
+  `PlanNode::{is_values_scan, is_unique_node, is_result_node}`,
+  `PlanDocument::{values_scan_paths, unique_node_paths, result_node_paths,
+  render_dot}` (sharing `format_node_graph_label` with Mermaid export and
+  escaping quotes/backslashes/controls), markdown/JSON summary counts, and
+  `PlanView::jump_to_next_{values_scan,unique,result}` in `src/query/plan.rs`
+  and `src/app/plan.rs`.
+- Wired `Action::{PlanJumpValuesScan, PlanJumpUnique, PlanJumpResult,
+  CopyPlanDot}` (`plan-jump-values-scan`, `plan-jump-unique`,
+  `plan-jump-result`, `copy-plan-dot`) and `CopyKind::PlanDot` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` with
+  unit, discovery, keymap, review, offline reducer, and live PostgreSQL 18.7
+  integration coverage.
+- Full `cargo --locked xtask verify` passed (`3,227` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
 ## Live Session CPU Tuple Cost, Parallel Setup/Tuple Costs & JIT Above Cost Controls (`139`, M93) - 16 December 2026
 
 Implemented `139-live-session-cpu-tuple-parallel-costs-and-jit-above-cost-controls`

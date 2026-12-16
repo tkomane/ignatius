@@ -348,6 +348,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Values Scan` node.
+    pub fn jump_to_next_values_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.values_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Unique` node.
+    pub fn jump_to_next_unique(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.unique_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Result` node.
+    pub fn jump_to_next_result(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.result_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

@@ -26283,6 +26283,106 @@ fn plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_end_to_end() {
 }
 
 #[test]
+fn plan_values_scan_unique_result_jumps_and_dot_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpValuesScan,
+        Action::PlanJumpUnique,
+        Action::PlanJumpResult,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanDot)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpValuesScan, "No Values Scan"),
+        (Action::PlanJumpUnique, "No Unique"),
+        (Action::PlanJumpResult, "No Result"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Result","One-Time Filter":"false","Total Cost":20.0,"Plan Rows":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Unique","Total Cost":15.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Values Scan","Relation Name":"*VALUES*","Total Cost":5.0,"Plan Rows":2}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpValuesScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Values Scan 1/1: Values Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpUnique)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(model.buffer_notice.as_deref(), Some("Unique 1/1: Unique."));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpResult)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(model.buffer_notice.as_deref(), Some("Result 1/1: Result."));
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanDot)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanDot)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanDot
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), doc.render_dot().unwrap());
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanDot)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn object_inheritance_comments_referencing_views_and_column_case_conflicts_work_cleanly() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};
