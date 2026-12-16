@@ -968,6 +968,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetConstraintExclusion,
         Action::SetParallelLeaderParticipation,
         Action::SetHashMemMultiplier,
+        Action::SetCpuTupleCost,
+        Action::SetParallelSetupCost,
+        Action::SetParallelTupleCost,
+        Action::SetJitAboveCost,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

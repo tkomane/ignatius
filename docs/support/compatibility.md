@@ -250,6 +250,8 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
 `set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
 `set-parallel-leader-participation`, `set-hash-mem-multiplier`,
+`set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` validate boolean aliases
 (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
@@ -262,9 +264,14 @@ and `set-random-page-cost` validate boolean aliases
 `MIN_DEFAULT_STATISTICS_TARGET..=MAX_DEFAULT_STATISTICS_TARGET`), PostgreSQL memory sizes
 (`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
 `effective_cache_size`, normalized across `kB`/`MB`/`GB`), or finite
-`seq_page_cost` / `random_page_cost` (`0.1..=100.0`) and `hash_mem_multiplier`
-(`1.0..=1000.0` via `MIN_HASH_MEM_MULTIPLIER..=MAX_HASH_MEM_MULTIPLIER`, plus
-empty/`default`/`reset` to `RESET`), execute parameterized
+`seq_page_cost` / `random_page_cost` (`0.1..=100.0`), `hash_mem_multiplier`
+(`1.0..=1000.0` via `MIN_HASH_MEM_MULTIPLIER..=MAX_HASH_MEM_MULTIPLIER`),
+`cpu_tuple_cost` (`0.0..=100.0` via `MIN_CPU_TUPLE_COST..=MAX_CPU_TUPLE_COST`),
+`parallel_setup_cost` (`0.0..=1000000.0` via
+`MIN_PARALLEL_SETUP_COST..=MAX_PARALLEL_SETUP_COST`), `parallel_tuple_cost`
+(`0.0..=100.0` via `MIN_PARALLEL_TUPLE_COST..=MAX_PARALLEL_TUPLE_COST`), and
+`jit_above_cost` (`-1` or `0.0..=10000000.0` via
+`MIN_JIT_ABOVE_COST..=MAX_JIT_ABOVE_COST`, plus empty/`default`/`reset` to `RESET`), execute parameterized
 `pg_catalog.set_config` with `SHOW` read-back under `user_sql_gate`, and surface
 `JIT`, `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`,
 `Hash join`, `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`,
@@ -272,6 +279,7 @@ empty/`default`/`reset` to `RESET`), execute parameterized
 `Partition pruning`, `Parallel append`, `Partitionwise join`,
 `Partitionwise agg`, `TID scan`, `Async append`, `GEQO`, `Stats target`,
 `Plan cache mode`, `Constraint excl`, `Parallel leader`, `Hash mem mult`,
+`CPU tuple cost`, `Par setup cost`, `Par tuple cost`, `JIT above cost`,
 `Parallel workers`, `Join collapse`, `From collapse`,
 `GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
 `Seq page cost` rows in **Connection details** (highlighted with
@@ -280,7 +288,9 @@ empty/`default`/`reset` to `RESET`), execute parameterized
 partitionwise defaults are `on`, workers are `0`, join/FROM collapse limit is
 non-`8`, GEQO threshold is non-`12`, default statistics target is non-`100`,
 `plan_cache_mode` is non-`auto`, `constraint_exclusion` is non-`partition`,
-`hash_mem_multiplier` is outside PostgreSQL defaults `1`/`2`, random page cost
+`hash_mem_multiplier` is outside PostgreSQL defaults `1`/`2`, `cpu_tuple_cost` is
+non-`0.01`, `parallel_setup_cost` is non-`1000`, `parallel_tuple_cost` is
+non-`0.1`, `jit_above_cost` is non-`100000`, random page cost
 is non-`4`, or seq page cost is non-`1`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to

@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 66), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 72), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2274,6 +2274,54 @@ pub(crate) fn render_connection_details(
                 "Hash mem mult",
                 sanitize_for_display(mult),
                 theme.style(if mult == "1" || mult == "2" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_cpu_tuple_cost {
+            push_detail(
+                &mut lines,
+                "CPU tuple cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "0.01" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_parallel_setup_cost {
+            push_detail(
+                &mut lines,
+                "Par setup cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "1000" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_parallel_tuple_cost {
+            push_detail(
+                &mut lines,
+                "Par tuple cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "0.1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_jit_above_cost {
+            push_detail(
+                &mut lines,
+                "JIT above cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "100000" {
                     Token::Text
                 } else {
                     Token::Warning

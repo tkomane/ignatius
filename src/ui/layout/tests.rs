@@ -5647,8 +5647,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_constraint_exclusion = Some("on".to_owned());
     model.session_parallel_leader_participation = Some("off".to_owned());
     model.session_hash_mem_multiplier = Some("4.5".to_owned());
+    model.session_cpu_tuple_cost = Some("0.05".to_owned());
+    model.session_parallel_setup_cost = Some("250".to_owned());
+    model.session_parallel_tuple_cost = Some("0.25".to_owned());
+    model.session_jit_above_cost = Some("-1".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 68);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 76);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5705,6 +5709,13 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "Parallel leader",
         "Hash mem mult",
         "4.5",
+        "CPU tuple cost",
+        "0.05",
+        "Par setup cost",
+        "Par tuple cost",
+        "0.25",
+        "JIT above cost",
+        "-1",
         "off",
         "on",
         "0",

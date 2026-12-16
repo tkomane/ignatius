@@ -2252,3 +2252,156 @@ fn plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_gucs_validate_an
         );
     }
 }
+
+#[test]
+fn session_cpu_tuple_parallel_costs_and_jit_above_cost_validate_bounds_and_reset() {
+    assert_eq!(SessionPlannerGuc::CpuTupleCost.guc_name(), "cpu_tuple_cost");
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.guc_name(),
+        "parallel_setup_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.guc_name(),
+        "parallel_tuple_cost"
+    );
+    assert_eq!(SessionPlannerGuc::JitAboveCost.guc_name(), "jit_above_cost");
+
+    assert_eq!(SessionPlannerGuc::CpuTupleCost.label(), "cpu_tuple_cost");
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.label(),
+        "parallel_setup_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.label(),
+        "parallel_tuple_cost"
+    );
+    assert_eq!(SessionPlannerGuc::JitAboveCost.label(), "jit_above_cost");
+
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.prompt_label(),
+        "CPU tuple cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.prompt_label(),
+        "Parallel setup cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.prompt_label(),
+        "Parallel tuple cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.prompt_label(),
+        "JIT above cost: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.prompt_title(),
+        "Set cpu_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.prompt_title(),
+        "Set parallel_setup_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.prompt_title(),
+        "Set parallel_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.prompt_title(),
+        "Set jit_above_cost"
+    );
+
+    for kind in [
+        SessionPlannerGuc::CpuTupleCost,
+        SessionPlannerGuc::ParallelSetupCost,
+        SessionPlannerGuc::ParallelTupleCost,
+        SessionPlannerGuc::JitAboveCost,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input(" default "), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert_eq!(kind.parse_input("-0"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0.0000"), Ok(Some("0".to_owned())));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.parse_input("0.0500"),
+        Ok(Some("0.05".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::CpuTupleCost.parse_input(bad).is_err(),
+            "cpu_tuple_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.parse_input("250"),
+        Ok(Some("250".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.parse_input("1000000"),
+        Ok(Some("1000000".to_owned()))
+    );
+    for bad in ["-0.1", "1000000.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::ParallelSetupCost
+                .parse_input(bad)
+                .is_err(),
+            "parallel_setup_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.parse_input("0.2500"),
+        Ok(Some("0.25".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::ParallelTupleCost
+                .parse_input(bad)
+                .is_err(),
+            "parallel_tuple_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input("-1"),
+        Ok(Some("-1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input(" -1.0 "),
+        Ok(Some("-1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input("500000"),
+        Ok(Some("500000".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input("10000000"),
+        Ok(Some("10000000".to_owned()))
+    );
+    for bad in [
+        "-0.5",
+        "-2",
+        "10000000.1",
+        "NaN",
+        "inf",
+        "abc",
+        "1\n",
+        "1\0",
+    ] {
+        assert!(
+            SessionPlannerGuc::JitAboveCost.parse_input(bad).is_err(),
+            "jit_above_cost should reject {bad:?}"
+        );
+    }
+}
