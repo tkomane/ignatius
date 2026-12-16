@@ -11439,3 +11439,125 @@ fn statement_explain_costs_off_explain_wal_first_row_and_union_all_ops_execute_a
         ]
     );
 }
+
+#[test]
+fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelTableScanSize, Some("0"))
+        )
+        .expect("set min_parallel_table_scan_size 0"),
+        "0"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelTableScanSize, Some("1024kB"))
+        )
+        .expect("set min_parallel_table_scan_size 1MB"),
+        "1MB"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelTableScanSize, None)
+        )
+        .expect("reset min_parallel_table_scan_size"),
+        "8MB"
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelIndexScanSize, Some("0"))
+        )
+        .expect("set min_parallel_index_scan_size 0"),
+        "0"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelIndexScanSize, Some("64kB"))
+        )
+        .expect("set min_parallel_index_scan_size 64kB"),
+        "64kB"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelIndexScanSize, None)
+        )
+        .expect("reset min_parallel_index_scan_size"),
+        "512kB"
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CursorTupleFraction, Some("0.5"))
+        )
+        .expect("set cursor_tuple_fraction 0.5"),
+        "0.5"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CursorTupleFraction, Some("-0.0"))
+        )
+        .expect("set cursor_tuple_fraction 0"),
+        "0"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CursorTupleFraction, None)
+        )
+        .expect("reset cursor_tuple_fraction"),
+        "0.1"
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoEffort, Some("8"))
+        )
+        .expect("set geqo_effort 8"),
+        "8"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoEffort, None)
+        )
+        .expect("reset geqo_effort"),
+        "5"
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::MinParallelTableScanSize, "4kB"),
+        (SessionPlannerGuc::MinParallelTableScanSize, "65GB"),
+        (SessionPlannerGuc::MinParallelIndexScanSize, "7"),
+        (SessionPlannerGuc::MinParallelIndexScanSize, "1MB\0"),
+        (SessionPlannerGuc::CursorTupleFraction, "-0.1"),
+        (SessionPlannerGuc::CursorTupleFraction, "1.01"),
+        (SessionPlannerGuc::GeqoEffort, "0"),
+        (SessionPlannerGuc::GeqoEffort, "11"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

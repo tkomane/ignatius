@@ -481,6 +481,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "set-jit-optimize-above-cost",
         Action::SetJitOptimizeAboveCost,
     ),
+    (
+        "set-min-parallel-table-scan-size",
+        Action::SetMinParallelTableScanSize,
+    ),
+    (
+        "set-min-parallel-index-scan-size",
+        Action::SetMinParallelIndexScanSize,
+    ),
+    ("set-cursor-tuple-fraction", Action::SetCursorTupleFraction),
+    ("set-geqo-effort", Action::SetGeqoEffort),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -2184,6 +2194,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetJitOptimizeAboveCost) {
         return "Set or reset PostgreSQL session jit_optimize_above_cost (-1 or 0..=10000000)";
     }
+    if matches!(action, Action::SetMinParallelTableScanSize) {
+        return "Set or reset PostgreSQL session min_parallel_table_scan_size (0 or 8kB..=64GB)";
+    }
+    if matches!(action, Action::SetMinParallelIndexScanSize) {
+        return "Set or reset PostgreSQL session min_parallel_index_scan_size (0 or 8kB..=64GB)";
+    }
+    if matches!(action, Action::SetCursorTupleFraction) {
+        return "Set or reset PostgreSQL session cursor_tuple_fraction (0..=1)";
+    }
+    if matches!(action, Action::SetGeqoEffort) {
+        return "Set or reset PostgreSQL session geqo_effort (1..=10)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -2921,6 +2943,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetCpuOperatorCost => "CPU op cost",
         Action::SetJitInlineAboveCost => "JIT inline",
         Action::SetJitOptimizeAboveCost => "JIT optimize",
+        Action::SetMinParallelTableScanSize => "Min par table",
+        Action::SetMinParallelIndexScanSize => "Min par index",
+        Action::SetCursorTupleFraction => "Cursor fraction",
+        Action::SetGeqoEffort => "GEQO effort",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

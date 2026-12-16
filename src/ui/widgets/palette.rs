@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 76), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 80), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2370,6 +2370,54 @@ pub(crate) fn render_connection_details(
                 "JIT opt cost",
                 sanitize_for_display(cost),
                 theme.style(if cost == "500000" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(size) = &model.session_min_parallel_table_scan_size {
+            push_detail(
+                &mut lines,
+                "Min par table",
+                sanitize_for_display(size),
+                theme.style(if size == "8MB" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(size) = &model.session_min_parallel_index_scan_size {
+            push_detail(
+                &mut lines,
+                "Min par index",
+                sanitize_for_display(size),
+                theme.style(if size == "512kB" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(fraction) = &model.session_cursor_tuple_fraction {
+            push_detail(
+                &mut lines,
+                "Cursor fraction",
+                sanitize_for_display(fraction),
+                theme.style(if fraction == "0.1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(effort) = &model.session_geqo_effort {
+            push_detail(
+                &mut lines,
+                "GEQO effort",
+                sanitize_for_display(effort),
+                theme.style(if effort == "5" {
                     Token::Text
                 } else {
                     Token::Warning

@@ -2549,3 +2549,139 @@ fn session_cpu_index_operator_and_jit_inline_optimize_costs_validate_bounds_and_
         }
     }
 }
+
+#[test]
+fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_validate_bounds_and_reset() {
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.guc_name(),
+        "min_parallel_table_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.guc_name(),
+        "min_parallel_index_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.guc_name(),
+        "cursor_tuple_fraction"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoEffort.guc_name(), "geqo_effort");
+
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.label(),
+        "min_parallel_table_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.label(),
+        "min_parallel_index_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.label(),
+        "cursor_tuple_fraction"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoEffort.label(), "geqo_effort");
+
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.prompt_label(),
+        "Min par table scan: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.prompt_label(),
+        "Min par index scan: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.prompt_label(),
+        "Cursor tuple fraction: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.prompt_label(),
+        "GEQO effort: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.prompt_title(),
+        "Set min_parallel_table_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.prompt_title(),
+        "Set min_parallel_index_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.prompt_title(),
+        "Set cursor_tuple_fraction"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.prompt_title(),
+        "Set geqo_effort"
+    );
+
+    for kind in [
+        SessionPlannerGuc::MinParallelTableScanSize,
+        SessionPlannerGuc::MinParallelIndexScanSize,
+        SessionPlannerGuc::CursorTupleFraction,
+        SessionPlannerGuc::GeqoEffort,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input(" default "), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    for kind in [
+        SessionPlannerGuc::MinParallelTableScanSize,
+        SessionPlannerGuc::MinParallelIndexScanSize,
+    ] {
+        assert_eq!(kind.parse_input("0"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0kB"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0MB"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0GB"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("8kB"), Ok(Some("8kB".to_owned())));
+        assert_eq!(kind.parse_input("1024kB"), Ok(Some("1MB".to_owned())));
+        assert_eq!(kind.parse_input("8MB"), Ok(Some("8MB".to_owned())));
+        assert_eq!(kind.parse_input("64GB"), Ok(Some("64GB".to_owned())));
+        for bad in ["-1", "4kB", "7", "65GB", "8TB", "abc", "1MB\n", "1MB\0"] {
+            assert!(
+                kind.parse_input(bad).is_err(),
+                "{kind:?} should reject {bad:?}"
+            );
+        }
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.parse_input("-0.0"),
+        Ok(Some("0".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.parse_input("0.1000"),
+        Ok(Some("0.1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.parse_input("1.0"),
+        Ok(Some("1".to_owned()))
+    );
+    for bad in ["-0.1", "1.01", "NaN", "inf", "abc", "0.5\n", "0.5\0"] {
+        assert!(
+            SessionPlannerGuc::CursorTupleFraction
+                .parse_input(bad)
+                .is_err(),
+            "cursor_tuple_fraction should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.parse_input(" 5 "),
+        Ok(Some("5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.parse_input("10"),
+        Ok(Some("10".to_owned()))
+    );
+    for bad in ["0", "-1", "11", "5.5", "abc", "5\n", "5\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoEffort.parse_input(bad).is_err(),
+            "geqo_effort should reject {bad:?}"
+        );
+    }
+}

@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session Min Parallel Scan Sizes, Cursor Fraction & GEQO Effort Controls (`149`, M103) - 16 December 2026
+
+Milestone M103 (`149`) extends live PostgreSQL session planner tuning with `min_parallel_table_scan_size` (`set-min-parallel-table-scan-size`, `0` or `8kB..=64GB`), `min_parallel_index_scan_size` (`set-min-parallel-index-scan-size`, `0` or `8kB..=64GB`), `cursor_tuple_fraction` (`set-cursor-tuple-fraction`, `0.0..=1.0`), and `geqo_effort` (`set-geqo-effort`, `1..=10`) across bounds parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
+
+- **Implementation**: Added `SessionPlannerGuc::{MinParallelTableScanSize, MinParallelIndexScanSize, CursorTupleFraction, GeqoEffort}`, bounds constants, shared `parse_pg_zero_or_memory_guc_input`, and parsers in `src/connection/target.rs` (re-exported from `src/connection/mod.rs`); wired `Action::{SetMinParallelTableScanSize, SetMinParallelIndexScanSize, SetCursorTupleFraction, SetGeqoEffort}` and `Model` state/hints across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs` with conditional **Connection details** rows (`Min par table`, `Min par index`, `Cursor fraction`, `GEQO effort`) and disconnect cleanup.
+- **Verification**:
+  - Focused: `connection::target::tests` (`47 passed`), `ui::layout::tests` (`150 passed`), `app::discovery::tests` (`passed`), `ui::keymap::tests` (`passed`), `session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `SET`, `SHOW`, `RESET`, `-0.0` normalization, and `DiagnosticKind::Usage` refusal of invalid values.
+  - Full suite (`cargo --locked xtask verify`): `3,255` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Statement EXPLAIN COSTS OFF, EXPLAIN WAL, First Row & UNION ALL Ops (`148`, M102) - 16 December 2026
 
 Milestone M102 (`148`) adds four single-statement offline SQL transforms without automatic execution: `EXPLAIN (COSTS OFF)` (`wrap-statement-in-explain-costs-off`), `EXPLAIN (ANALYZE, BUFFERS, WAL)` (`wrap-statement-in-explain-wal`), first-row `SELECT * FROM (...) AS sub LIMIT 1` wrapping (`wrap-statement-in-first-row`), and top-level `UNION` / `UNION ALL` toggling (`toggle-statement-union-all`).
