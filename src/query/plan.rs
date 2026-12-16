@@ -32,6 +32,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Cache Key",
     "Cache Misses",
     "Cache Mode",
+    "Cache Overflows",
     "Command",
     "Conflict Resolution",
     "Exact Heap Blocks",
@@ -51,6 +52,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Operation",
     "Output",
     "Parallel Aware",
+    "Presorted Key",
     "Recheck Cond",
     "Relation Name",
     "Rows Removed by Filter",
@@ -426,6 +428,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_group_node)
     }
 
+    /// Depth-first paths of every retained `Memoize` node.
+    #[must_use]
+    pub fn memoize_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_memoize_node)
+    }
+
+    /// Depth-first paths of every retained `Incremental Sort` node.
+    #[must_use]
+    pub fn incremental_sort_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_incremental_sort_node)
+    }
+
+    /// Depth-first paths of every retained correlated `SubPlan` or uncorrelated `InitPlan` node.
+    #[must_use]
+    pub fn subplan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_subplan_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -565,27 +585,8 @@ impl PlanDocument {
         Ok(out)
     }
 
-    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) Markdown report
-    /// with summary diagnostics and a preorder plan table.
-    pub fn render_markdown(&self) -> Result<String, &'static str> {
-        let mut out = String::from(if self.analyzed {
-            "## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n"
-        } else {
-            "## PostgreSQL Query Plan (EXPLAIN)\n"
-        });
-
-        let mut summary_parts = vec![format!(
-            "nodes={}{}",
-            self.node_count,
-            if self.truncated { " [truncated]" } else { "" }
-        )];
-        if let Some(planning) = self.planning_time_ms {
-            summary_parts.push(format!("planning={planning:.2}ms"));
-        }
-        if let Some(execution) = self.execution_time_ms {
-            summary_parts.push(format!("execution={execution:.2}ms"));
-        }
-        for (label, count) in [
+    fn count_metrics(&self) -> [(&'static str, usize); 37] {
+        [
             ("seq_scans", self.seq_scan_paths().len()),
             ("index_scans", self.index_scan_paths().len()),
             ("nested_loops", self.nested_loop_paths().len()),
@@ -620,7 +621,33 @@ impl PlanDocument {
             ("sample_scans", self.sample_scan_paths().len()),
             ("table_functions", self.table_function_scan_paths().len()),
             ("group_nodes", self.group_node_paths().len()),
-        ] {
+            ("memoize_nodes", self.memoize_paths().len()),
+            ("incremental_sorts", self.incremental_sort_paths().len()),
+            ("subplans", self.subplan_paths().len()),
+        ]
+    }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) Markdown report
+    /// with summary diagnostics and a preorder plan table.
+    pub fn render_markdown(&self) -> Result<String, &'static str> {
+        let mut out = String::from(if self.analyzed {
+            "## PostgreSQL Query Plan (EXPLAIN ANALYZE)\n"
+        } else {
+            "## PostgreSQL Query Plan (EXPLAIN)\n"
+        });
+
+        let mut summary_parts = vec![format!(
+            "nodes={}{}",
+            self.node_count,
+            if self.truncated { " [truncated]" } else { "" }
+        )];
+        if let Some(planning) = self.planning_time_ms {
+            summary_parts.push(format!("planning={planning:.2}ms"));
+        }
+        if let Some(execution) = self.execution_time_ms {
+            summary_parts.push(format!("execution={execution:.2}ms"));
+        }
+        for (label, count) in self.count_metrics() {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
             }
@@ -645,6 +672,10 @@ impl PlanDocument {
     pub fn render_json(&self) -> Result<String, &'static str> {
         let mut nodes = Vec::new();
         append_node_json(self, &self.root, &mut Vec::new(), &mut nodes);
+        let mut counts = serde_json::Map::new();
+        for (label, count) in self.count_metrics() {
+            counts.insert(label.to_owned(), Value::from(count));
+        }
         let payload = serde_json::json!({
             "mode": if self.analyzed {
                 "EXPLAIN ANALYZE"
@@ -656,42 +687,7 @@ impl PlanDocument {
             "node_count": self.node_count,
             "planning_time_ms": self.planning_time_ms.filter(|ms| ms.is_finite()),
             "execution_time_ms": self.execution_time_ms.filter(|ms| ms.is_finite()),
-            "counts": {
-                "seq_scans": self.seq_scan_paths().len(),
-                "index_scans": self.index_scan_paths().len(),
-                "nested_loops": self.nested_loop_paths().len(),
-                "parallel": self.parallel_node_paths().len(),
-                "sorts": self.sort_node_paths().len(),
-                "hashes": self.hash_node_paths().len(),
-                "buffer_reads": self.buffer_read_paths().len(),
-                "ctes": self.cte_node_paths().len(),
-                "bitmap_scans": self.bitmap_scan_paths().len(),
-                "aggregates": self.aggregate_node_paths().len(),
-                "merge_joins": self.merge_join_paths().len(),
-                "materializations": self.materialize_node_paths().len(),
-                "appends": self.append_node_paths().len(),
-                "limits": self.limit_node_paths().len(),
-                "modify_tables": self.modify_table_paths().len(),
-                "function_scans": self.function_scan_paths().len(),
-                "tid_scans": self.tid_scan_paths().len(),
-                "windows": self.window_node_paths().len(),
-                "multi_loops": self.multi_loop_paths().len(),
-                "subquery_scans": self.subquery_scan_paths().len(),
-                "setops": self.setop_node_paths().len(),
-                "lock_rows": self.lock_rows_paths().len(),
-                "values_scans": self.values_scan_paths().len(),
-                "unique_nodes": self.unique_node_paths().len(),
-                "result_nodes": self.result_node_paths().len(),
-                "project_sets": self.project_set_node_paths().len(),
-                "recursive_unions": self.recursive_union_node_paths().len(),
-                "worktable_scans": self.worktable_scan_node_paths().len(),
-                "sample_scans": self.sample_scan_paths().len(),
-                "table_functions": self.table_function_scan_paths().len(),
-                "group_nodes": self.group_node_paths().len(),
-                "disk_spills": self.disk_spill_paths().len(),
-                "filter_discards": self.filter_discard_paths().len(),
-                "estimate_mismatches": self.estimate_mismatch_paths().len(),
-            },
+            "counts": Value::Object(counts),
             "nodes": nodes,
         });
         let out =
@@ -863,6 +859,113 @@ impl PlanDocument {
         }
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) HTML
+    /// `<table>` document of all retained nodes in depth-first preorder.
+    pub fn render_html(&self) -> Result<String, &'static str> {
+        let mode = if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        };
+        let mut caption_parts = vec![
+            mode.to_owned(),
+            format!(
+                "{} node{}",
+                self.node_count,
+                if self.node_count == 1 { "" } else { "s" }
+            ),
+        ];
+        if self.truncated {
+            caption_parts.push("truncated".to_owned());
+        }
+        if let Some(planning) = self.planning_time_ms.filter(|ms| ms.is_finite()) {
+            caption_parts.push(format!("planning={planning:.2}ms"));
+        }
+        if let Some(execution) = self.execution_time_ms.filter(|ms| ms.is_finite()) {
+            caption_parts.push(format!("execution={execution:.2}ms"));
+        }
+        let mut out = format!(
+            "<table>\n  <caption>{}</caption>\n  \
+             <thead><tr><th>#</th><th>Depth</th><th>Operation</th><th>Relation</th><th>Index</th>\
+             <th>Total Cost</th><th>Self Cost</th><th>Est Rows</th><th>Act Rows</th><th>Loops</th>\
+             <th>Time ms</th><th>Self ms</th><th>Share %</th><th>Flags</th></tr></thead>\n  <tbody>",
+            escape_plan_html(&caption_parts.join(" | "))
+        );
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan HTML exceeds the 1 MiB limit");
+        }
+        let mut row_num = 0usize;
+        append_node_html(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        out.push_str("\n  </tbody>\n</table>");
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan HTML exceeds the 1 MiB limit");
+        }
+        Ok(out)
+    }
+}
+
+fn escape_plan_html(raw: &str) -> String {
+    let cleaned = crate::query::value::sanitize_for_display(raw);
+    let mut out = String::with_capacity(cleaned.len());
+    for ch in cleaned.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn format_optional_html_float(value: Option<f64>, decimals: usize) -> String {
+    value
+        .filter(|v| v.is_finite())
+        .map(|v| format!("{v:.decimals$}"))
+        .unwrap_or_default()
+}
+
+fn append_node_html(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *row_num += 1;
+    let flags = node_flags(doc, node, path).join(",");
+    out.push_str(&format!(
+        "\n    <tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+        *row_num,
+        path.len(),
+        escape_plan_html(&node.node_type),
+        escape_plan_html(node.relation.as_deref().unwrap_or("")),
+        escape_plan_html(node.index.as_deref().unwrap_or("")),
+        format_optional_html_float(node.total_cost, 2),
+        format_optional_html_float(node.exclusive_cost(), 2),
+        format_optional_html_float(node.plan_rows, 0),
+        format_optional_html_float(node.actual_rows, 0),
+        format_optional_html_float(node.actual_loops, 0),
+        format_optional_html_float(node.actual_total_time, 3),
+        format_optional_html_float(node.exclusive_time_ms(), 3),
+        format_optional_html_float(
+            node.share_of_root(&doc.root, doc.analyzed).map(|s| s * 100.0),
+            1
+        ),
+        escape_plan_html(&flags),
+    ));
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan HTML exceeds the 1 MiB limit");
+    }
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        append_node_html(doc, child, path, row_num, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn escape_plan_xml_attr(raw: &str) -> String {
@@ -1319,6 +1422,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_group_node() {
         flags.push("group");
+    }
+    if node.is_memoize_node() {
+        flags.push("memoize");
+    }
+    if node.is_incremental_sort_node() {
+        flags.push("incremental-sort");
+    }
+    if node.is_subplan_node() {
+        flags.push("subplan");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -2005,6 +2117,31 @@ impl PlanNode {
     #[must_use]
     pub fn is_group_node(&self) -> bool {
         self.node_type.eq_ignore_ascii_case("Group")
+    }
+
+    /// Whether this node is a PostgreSQL `Memoize` node.
+    #[must_use]
+    pub fn is_memoize_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Memoize")
+    }
+
+    /// Whether this node is a PostgreSQL `Incremental Sort` node.
+    #[must_use]
+    pub fn is_incremental_sort_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Incremental Sort")
+    }
+
+    /// Whether this node executes as a correlated `SubPlan` or uncorrelated `InitPlan`
+    /// (excluding `CTE` subplan definitions).
+    #[must_use]
+    pub fn is_subplan_node(&self) -> bool {
+        self.facts.iter().any(|fact| {
+            if fact.label != "Subplan Name" {
+                return false;
+            }
+            let lower = fact.value.trim().to_ascii_lowercase();
+            lower.starts_with("subplan") || lower.starts_with("initplan")
+        })
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

@@ -1095,3 +1095,57 @@ fn sample_scan_table_function_group_paths_and_render_xml_work_and_enforce_bounds
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_xml().is_err());
 }
+
+#[test]
+fn memoize_incremental_sort_subplan_and_render_html_work_and_escape_cleanly() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Incremental Sort","Sort Key":["id","total"],"Presorted Key":["id"],"Total Cost":15.0,"Plan Rows":5,"Actual Total Time":2.5,"Actual Rows":5,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Memoize","Cache Key":"id","Cache Mode":"logical","Cache Hits":10,"Cache Misses":2,"Cache Overflows":1,"Total Cost":8.0,"Plan Rows":5,"Actual Total Time":1.2,"Actual Rows":5,"Actual Loops":1},"#,
+        r#"{"Node Type":"Aggregate","Subplan Name":"SubPlan 1","Total Cost":4.0,"Plan Rows":1,"Actual Total Time":0.8,"Actual Rows":1,"Actual Loops":1},"#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"cte_tbl","Subplan Name":"CTE helper","Total Cost":1.0,"Plan Rows":1}"#,
+        r#"]},"Planning Time":0.5,"Execution Time":3.0}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse plan");
+    assert_eq!(doc.incremental_sort_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.memoize_paths(), vec![vec![0]]);
+    assert_eq!(doc.subplan_paths(), vec![vec![1]]);
+
+    let root_detail = doc.render_node_detail(&[]).expect("root detail");
+    assert!(root_detail.contains("Presorted Key"), "{root_detail}");
+    let memo_detail = doc.render_node_detail(&[0]).expect("memo detail");
+    assert!(memo_detail.contains("Cache Overflows"), "{memo_detail}");
+
+    let md = doc.render_markdown().expect("md");
+    assert!(md.contains("incremental_sorts=1"), "{md}");
+    assert!(md.contains("memoize_nodes=1"), "{md}");
+    assert!(md.contains("subplans=1"), "{md}");
+
+    let html = doc.render_html().expect("html");
+    assert!(html.starts_with("<table>\n  <caption>EXPLAIN ANALYZE | 4 nodes | planning=0.50ms | execution=3.00ms</caption>"), "{html}");
+    assert!(html.ends_with("\n  </tbody>\n</table>"), "{html}");
+    assert!(html.contains("<td>Memoize</td>"), "{html}");
+    assert!(html.contains("incremental-sort"), "{html}");
+    assert!(html.contains("memoize"), "{html}");
+    assert!(html.contains("subplan"), "{html}");
+
+    let nasty_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Memoize","Relation Name":"<script>a&b'\"</script>\u001b[31m","Total Cost":1.0,"Plan Rows":1}}]"#,
+    );
+    let nasty_doc = PlanDocument::parse(nasty_json, false).expect("nasty parse");
+    let nasty_html = nasty_doc.render_html().expect("nasty html");
+    assert!(!nasty_html.contains('\x1b'), "{nasty_html}");
+    assert!(
+        nasty_html.contains("<td>&lt;script&gt;a&amp;b&#39;&quot;&lt;/script&gt;"),
+        "{nasty_html}"
+    );
+
+    let huge_rel = "<".repeat(MAX_PLAN_JSON_BYTES / 3);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_html().is_err());
+}

@@ -28294,3 +28294,114 @@ fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls
     assert_eq!(model.session_geqo_selection_bias, None);
     assert_eq!(model.session_geqo_seed, None);
 }
+
+#[test]
+fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpMemoize,
+        Action::PlanJumpIncrementalSort,
+        Action::PlanJumpSubplan,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanHtml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpMemoize, "No Memoize"),
+        (Action::PlanJumpIncrementalSort, "No Incremental Sort"),
+        (Action::PlanJumpSubplan, "No SubPlan or InitPlan"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Incremental Sort","Total Cost":15.0,"Plan Rows":5,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Memoize","Total Cost":8.0,"Plan Rows":5},"#,
+        r#"{"Node Type":"Aggregate","Subplan Name":"SubPlan 1","Total Cost":4.0,"Plan Rows":1}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpMemoize)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Memoize 1/1: Memoize.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSubplan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![1]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("SubPlan 1/1: Aggregate.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpIncrementalSort)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Incremental Sort 1/1: Incremental Sort.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanHtml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanHtml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanHtml
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert_eq!(text, doc.render_html().unwrap());
+            assert!(text.starts_with("<table>\n"), "{text}");
+            assert!(text.contains("<td>Memoize</td>"), "{text}");
+            assert!(text.ends_with("\n  </tbody>\n</table>"), "{text}");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanHtml)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
