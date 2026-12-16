@@ -761,6 +761,14 @@ pub enum Action {
     SetIntervalStyle,
     /// Open a prompt to update or reset PostgreSQL session `extra_float_digits` (`-15..=3`) live.
     SetExtraFloatDigits,
+    /// Open a prompt to update or reset PostgreSQL session `client_min_messages` (`debug5`..`debug1`/`log`/`notice`/`warning`/`error`) live.
+    SetClientMinMessages,
+    /// Open a prompt to toggle or reset PostgreSQL session `quote_all_identifiers` (`on`/`off`) live.
+    SetQuoteAllIdentifiers,
+    /// Open a prompt to toggle or reset PostgreSQL session `check_function_bodies` (`on`/`off`) live.
+    SetCheckFunctionBodies,
+    /// Open a prompt to toggle or reset PostgreSQL session `row_security` (`on`/`off`) live.
+    SetRowSecurity,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1371,6 +1379,10 @@ impl Action {
             Self::SetByteaOutput,
             Self::SetIntervalStyle,
             Self::SetExtraFloatDigits,
+            Self::SetClientMinMessages,
+            Self::SetQuoteAllIdentifiers,
+            Self::SetCheckFunctionBodies,
+            Self::SetRowSecurity,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

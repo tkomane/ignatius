@@ -5667,8 +5667,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_bytea_output = Some("escape".to_owned());
     model.session_intervalstyle = Some("iso_8601".to_owned());
     model.session_extra_float_digits = Some("-2".to_owned());
+    model.session_client_min_messages = Some("warning".to_owned());
+    model.session_quote_all_identifiers = Some("on".to_owned());
+    model.session_check_function_bodies = Some("off".to_owned());
+    model.session_row_security = Some("off".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 90);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 96);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5762,6 +5766,11 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "iso_8601",
         "Float digits",
         "-2",
+        "Client msgs",
+        "warning",
+        "Quote idents",
+        "Check fn bodies",
+        "Row security",
         "off",
         "on",
         "0",

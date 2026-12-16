@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 86), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 92), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2514,6 +2514,54 @@ pub(crate) fn render_connection_details(
                 "Float digits",
                 sanitize_for_display(float_digits),
                 theme.style(if float_digits == "1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(client_min_messages) = &model.session_client_min_messages {
+            push_detail(
+                &mut lines,
+                "Client msgs",
+                sanitize_for_display(client_min_messages),
+                theme.style(if client_min_messages == "notice" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(quote_idents) = &model.session_quote_all_identifiers {
+            push_detail(
+                &mut lines,
+                "Quote idents",
+                sanitize_for_display(quote_idents),
+                theme.style(if quote_idents == "off" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(check_fn_bodies) = &model.session_check_function_bodies {
+            push_detail(
+                &mut lines,
+                "Check fn bodies",
+                sanitize_for_display(check_fn_bodies),
+                theme.style(if check_fn_bodies == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(row_security) = &model.session_row_security {
+            push_detail(
+                &mut lines,
+                "Row security",
+                sanitize_for_display(row_security),
+                theme.style(if row_security == "on" {
                     Token::Text
                 } else {
                     Token::Warning

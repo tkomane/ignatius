@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session Client Messages, Quote Identifiers, Check Function Bodies & Row Security Controls (`164`, M118) - 17 December 2026
+
+Milestone M118 (`164`) adds live PostgreSQL session `client_min_messages` (`set-client-min-messages`), `quote_all_identifiers` (`set-quote-all-identifiers`), `check_function_bodies` (`set-check-function-bodies`), and `row_security` (`set-row-security`) controls with enum/boolean validation, `RESET` semantics, palette prefill, conditional **Connection details** rows, and disconnect reset.
+
+- **Implementation**: Added `SessionPlannerGuc::{ClientMinMessages, QuoteAllIdentifiers, CheckFunctionBodies, RowSecurity}` and `parse_client_min_messages_input` in `src/connection/target.rs` (re-exported via `src/connection/mod.rs`); wired `Action::{SetClientMinMessages, SetQuoteAllIdentifiers, SetCheckFunctionBodies, SetRowSecurity}`, `NamePrompt::for_planner_guc`, disconnect cleanup, conditional **Connection details** rows (`Client msgs`, `Quote idents`, `Check fn bodies`, `Row security`), and `(96, 92)` modal height across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `connection::target::tests` (`50 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), round-tripping and resetting all four USERSET GUCs and rejecting invalid inputs via `DiagnosticKind::Usage`.
+  - Full suite (`cargo --locked xtask verify`): `3,303` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Statement EXPLAIN Buffers, Column NULL Profile, INTERSECT ALL & EXCEPT ALL (`163`, M117) - 17 December 2026
 
 Milestone M117 (`163`) adds single-statement offline `EXPLAIN (BUFFERS)` wrapping (`wrap-statement-in-explain-buffers`), `jsonb_each(to_jsonb(sub))` per-column `NULL` profile wrapping (`wrap-statement-in-column-nulls`), top-level `INTERSECT` / `INTERSECT ALL` toggling (`toggle-statement-intersect-all`), and top-level `EXCEPT` / `EXCEPT ALL` toggling (`toggle-statement-except-all`).

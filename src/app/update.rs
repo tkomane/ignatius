@@ -132,6 +132,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_bytea_output = None;
     model.session_intervalstyle = None;
     model.session_extra_float_digits = None;
+    model.session_client_min_messages = None;
+    model.session_quote_all_identifiers = None;
+    model.session_check_function_bodies = None;
+    model.session_row_security = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2097,6 +2101,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::ExtraFloatDigits => {
                             model.session_extra_float_digits = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ClientMinMessages => {
+                            model.session_client_min_messages = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::QuoteAllIdentifiers => {
+                            model.session_quote_all_identifiers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CheckFunctionBodies => {
+                            model.session_check_function_bodies = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::RowSecurity => {
+                            model.session_row_security = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4733,6 +4749,21 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model,
             crate::connection::SessionPlannerGuc::ExtraFloatDigits,
         ),
+        Action::SetClientMinMessages => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ClientMinMessages,
+        ),
+        Action::SetQuoteAllIdentifiers => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::QuoteAllIdentifiers,
+        ),
+        Action::SetCheckFunctionBodies => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::CheckFunctionBodies,
+        ),
+        Action::SetRowSecurity => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RowSecurity)
+        }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -16382,6 +16413,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_bytea_output = None;
     model.session_intervalstyle = None;
     model.session_extra_float_digits = None;
+    model.session_client_min_messages = None;
+    model.session_quote_all_identifiers = None;
+    model.session_check_function_bodies = None;
+    model.session_row_security = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -17433,6 +17468,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetExtraFloatDigits,
             "Set session extra_float_digits (-15..=3)",
+        ),
+        (
+            Action::SetClientMinMessages,
+            "Set session client_min_messages (debug5..debug1, log, notice, warning, error)",
+        ),
+        (
+            Action::SetQuoteAllIdentifiers,
+            "Set session quote_all_identifiers (on or off)",
+        ),
+        (
+            Action::SetCheckFunctionBodies,
+            "Set session check_function_bodies (on or off)",
+        ),
+        (
+            Action::SetRowSecurity,
+            "Set session row_security (on or off)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -19256,6 +19307,16 @@ fn begin_set_planner_guc(
         crate::connection::SessionPlannerGuc::ExtraFloatDigits => {
             model.session_extra_float_digits.as_deref()
         }
+        crate::connection::SessionPlannerGuc::ClientMinMessages => {
+            model.session_client_min_messages.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::QuoteAllIdentifiers => {
+            model.session_quote_all_identifiers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CheckFunctionBodies => {
+            model.session_check_function_bodies.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::RowSecurity => model.session_row_security.as_deref(),
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
         kind, current,

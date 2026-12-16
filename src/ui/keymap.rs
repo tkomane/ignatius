@@ -559,6 +559,10 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-bytea-output", Action::SetByteaOutput),
     ("set-intervalstyle", Action::SetIntervalStyle),
     ("set-extra-float-digits", Action::SetExtraFloatDigits),
+    ("set-client-min-messages", Action::SetClientMinMessages),
+    ("set-quote-all-identifiers", Action::SetQuoteAllIdentifiers),
+    ("set-check-function-bodies", Action::SetCheckFunctionBodies),
+    ("set-row-security", Action::SetRowSecurity),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -2418,6 +2422,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetExtraFloatDigits) {
         return "Set session extra_float_digits (-15..=3)";
     }
+    if matches!(action, Action::SetClientMinMessages) {
+        return "Set session client_min_messages (debug5..debug1, log, notice, warning, error)";
+    }
+    if matches!(action, Action::SetQuoteAllIdentifiers) {
+        return "Set session quote_all_identifiers (on or off)";
+    }
+    if matches!(action, Action::SetCheckFunctionBodies) {
+        return "Set session check_function_bodies (on or off)";
+    }
+    if matches!(action, Action::SetRowSecurity) {
+        return "Set session row_security (on or off)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -3275,6 +3291,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetByteaOutput => "Bytea output",
         Action::SetIntervalStyle => "Interval style",
         Action::SetExtraFloatDigits => "Float digits",
+        Action::SetClientMinMessages => "Client msgs",
+        Action::SetQuoteAllIdentifiers => "Quote idents",
+        Action::SetCheckFunctionBodies => "Check fn bodies",
+        Action::SetRowSecurity => "Row security",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

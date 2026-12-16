@@ -2937,3 +2937,109 @@ fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_
         );
     }
 }
+
+#[test]
+fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_validate_and_reset() {
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.guc_name(),
+        "client_min_messages"
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.guc_name(),
+        "quote_all_identifiers"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.guc_name(),
+        "check_function_bodies"
+    );
+    assert_eq!(SessionPlannerGuc::RowSecurity.guc_name(), "row_security");
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.label(),
+        "client_min_messages"
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.label(),
+        "quote_all_identifiers"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.label(),
+        "check_function_bodies"
+    );
+    assert_eq!(SessionPlannerGuc::RowSecurity.label(), "row_security");
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.prompt_label(),
+        "Client msgs: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.prompt_label(),
+        "Quote idents: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.prompt_label(),
+        "Check fn bodies: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::RowSecurity.prompt_label(),
+        "Row security: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.prompt_title(),
+        "Set client_min_messages"
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.prompt_title(),
+        "Set quote_all_identifiers"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.prompt_title(),
+        "Set check_function_bodies"
+    );
+    assert_eq!(
+        SessionPlannerGuc::RowSecurity.prompt_title(),
+        "Set row_security"
+    );
+
+    for kind in [
+        SessionPlannerGuc::ClientMinMessages,
+        SessionPlannerGuc::QuoteAllIdentifiers,
+        SessionPlannerGuc::CheckFunctionBodies,
+        SessionPlannerGuc::RowSecurity,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("   "), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.parse_input("WARNING"),
+        Ok(Some("warning".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.parse_input(" debug3 "),
+        Ok(Some("debug3".to_owned()))
+    );
+    for bad in ["fatal", "panic", "info", "notice\n", "error\0"] {
+        assert!(
+            SessionPlannerGuc::ClientMinMessages
+                .parse_input(bad)
+                .is_err()
+        );
+    }
+
+    for kind in [
+        SessionPlannerGuc::QuoteAllIdentifiers,
+        SessionPlannerGuc::CheckFunctionBodies,
+        SessionPlannerGuc::RowSecurity,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("yes"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input(" Off "), Ok(Some("off".to_owned())));
+        for bad in ["maybe", "bogus", "2", "on\n", "off\0"] {
+            assert!(kind.parse_input(bad).is_err(), "{kind:?} rejected {bad:?}");
+        }
+    }
+}

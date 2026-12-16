@@ -258,7 +258,8 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
   `set-cursor-tuple-fraction`, `set-geqo-effort`, `set-jit-expressions`,
   `set-jit-tuple-deforming`, `set-geqo-selection-bias`, `set-geqo-seed`,
   `set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`,
-  `set-extra-float-digits`,
+  `set-extra-float-digits`, `set-client-min-messages`,
+  `set-quote-all-identifiers`, `set-check-function-bodies`, `set-row-security`,
   `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
   and `set-random-page-cost` validate boolean aliases
   (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
@@ -266,7 +267,9 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
   `constraint_exclusion`: `partition`/`on`/`off`; `synchronous_commit`:
   `on`/`off`/`local`/`remote_write`/`remote_apply`; `bytea_output`:
   `hex`/`escape`; `intervalstyle`:
-  `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`), integer bounds
+  `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`;
+  `client_min_messages`:
+  `debug5`/`debug4`/`debug3`/`debug2`/`debug1`/`log`/`notice`/`warning`/`error`), integer bounds
   (`-15..=3` via `MIN_EXTRA_FLOAT_DIGITS..=MAX_EXTRA_FLOAT_DIGITS`, `0..=64` via
   `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
   `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and

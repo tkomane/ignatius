@@ -728,6 +728,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetByteaOutput,
         Action::SetIntervalStyle,
         Action::SetExtraFloatDigits,
+        Action::SetClientMinMessages,
+        Action::SetQuoteAllIdentifiers,
+        Action::SetCheckFunctionBodies,
+        Action::SetRowSecurity,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1792,7 +1796,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetSynchronousCommit
         | Action::SetByteaOutput
         | Action::SetIntervalStyle
-        | Action::SetExtraFloatDigits => {
+        | Action::SetExtraFloatDigits
+        | Action::SetClientMinMessages
+        | Action::SetQuoteAllIdentifiers
+        | Action::SetCheckFunctionBodies
+        | Action::SetRowSecurity => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -2881,7 +2889,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetSynchronousCommit
         | Action::SetByteaOutput
         | Action::SetIntervalStyle
-        | Action::SetExtraFloatDigits => {
+        | Action::SetExtraFloatDigits
+        | Action::SetClientMinMessages
+        | Action::SetQuoteAllIdentifiers
+        | Action::SetCheckFunctionBodies
+        | Action::SetRowSecurity => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -3456,6 +3468,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetByteaOutput
         | Action::SetIntervalStyle
         | Action::SetExtraFloatDigits
+        | Action::SetClientMinMessages
+        | Action::SetQuoteAllIdentifiers
+        | Action::SetCheckFunctionBodies
+        | Action::SetRowSecurity
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

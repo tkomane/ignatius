@@ -28885,6 +28885,112 @@ fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_
 }
 
 #[test]
+fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 28;
+
+    for (action, kind, val) in [
+        (
+            Action::SetClientMinMessages,
+            SessionPlannerGuc::ClientMinMessages,
+            "warning",
+        ),
+        (
+            Action::SetQuoteAllIdentifiers,
+            SessionPlannerGuc::QuoteAllIdentifiers,
+            "on",
+        ),
+        (
+            Action::SetCheckFunctionBodies,
+            SessionPlannerGuc::CheckFunctionBodies,
+            "off",
+        ),
+        (
+            Action::SetRowSecurity,
+            SessionPlannerGuc::RowSecurity,
+            "off",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 28,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 28,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(
+        model.session_client_min_messages.as_deref(),
+        Some("warning")
+    );
+    assert_eq!(model.session_quote_all_identifiers.as_deref(), Some("on"));
+    assert_eq!(model.session_check_function_bodies.as_deref(), Some("off"));
+    assert_eq!(model.session_row_security.as_deref(), Some("off"));
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 27,
+            kind: SessionPlannerGuc::ClientMinMessages,
+            result: Box::new(Ok("error".to_owned())),
+        },
+    );
+    assert_eq!(
+        model.session_client_min_messages.as_deref(),
+        Some("warning")
+    );
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetClientMinMessages)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "warning");
+    model.name_prompt.as_mut().unwrap().typed = "fatal".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("client_min_messages"))
+    );
+    assert_eq!(
+        model.session_client_min_messages.as_deref(),
+        Some("warning")
+    );
+
+    // Empty submit resets row_security; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 28,
+            kind: SessionPlannerGuc::RowSecurity,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_client_min_messages, None);
+    assert_eq!(model.session_quote_all_identifiers, None);
+    assert_eq!(model.session_check_function_bodies, None);
+    assert_eq!(model.session_row_security, None);
+}
+
+#[test]
 fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_end_to_end() {
     let mut model = connected();
     for action in [
