@@ -264,6 +264,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpProjectSet,
         Action::PlanJumpRecursiveUnion,
         Action::PlanJumpWorkTableScan,
+        Action::PlanJumpSampleScan,
+        Action::PlanJumpTableFunction,
+        Action::PlanJumpGroup,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -279,6 +282,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanMermaid,
         Action::CopyPlanDot,
         Action::CopyPlanToml,
+        Action::CopyPlanXml,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -453,6 +457,22 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpRecursiveUnion));
     assert!(action_is_available(&model, &Action::PlanJumpWorkTableScan));
     assert!(action_is_available(&model, &Action::CopyPlanToml));
+
+    let sample_tbl_group_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Group","Total Cost":12.0,"Plan Rows":5,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Sample Scan","Relation Name":"orders","Sampling Method":"system","Total Cost":4.0,"Plan Rows":3},"#,
+        r#"{"Node Type":"Table Function Scan","Table Function Name":"xmltable","Total Cost":2.0,"Plan Rows":2}"#,
+        r#"]}}]"#,
+    );
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(sample_tbl_group_json, false).expect("plan"),
+    );
+    assert!(action_is_available(&model, &Action::PlanJumpSampleScan));
+    assert!(action_is_available(&model, &Action::PlanJumpTableFunction));
+    assert!(action_is_available(&model, &Action::PlanJumpGroup));
+    assert!(action_is_available(&model, &Action::CopyPlanXml));
 }
 
 #[test]

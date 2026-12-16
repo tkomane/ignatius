@@ -56,6 +56,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Rows Removed by Filter",
     "Rows Removed by Index Recheck",
     "Run Condition",
+    "Sampling Method",
     "Schema",
     "Shared Read Blocks",
     "Sort Key",
@@ -66,6 +67,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Subplan Name",
     "Subplans Removed",
     "TID Cond",
+    "Table Function Name",
     "Temp Read Blocks",
     "Temp Written Blocks",
     "Workers Launched",
@@ -406,6 +408,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_worktable_scan_node)
     }
 
+    /// Depth-first paths of every retained `Sample Scan` node.
+    #[must_use]
+    pub fn sample_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_sample_scan_node)
+    }
+
+    /// Depth-first paths of every retained `Table Function Scan` node.
+    #[must_use]
+    pub fn table_function_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_table_function_scan)
+    }
+
+    /// Depth-first paths of every retained `Group` node.
+    #[must_use]
+    pub fn group_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_group_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -597,6 +617,9 @@ impl PlanDocument {
             ("project_sets", self.project_set_node_paths().len()),
             ("recursive_unions", self.recursive_union_node_paths().len()),
             ("worktable_scans", self.worktable_scan_node_paths().len()),
+            ("sample_scans", self.sample_scan_paths().len()),
+            ("table_functions", self.table_function_scan_paths().len()),
+            ("group_nodes", self.group_node_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -662,6 +685,9 @@ impl PlanDocument {
                 "project_sets": self.project_set_node_paths().len(),
                 "recursive_unions": self.recursive_union_node_paths().len(),
                 "worktable_scans": self.worktable_scan_node_paths().len(),
+                "sample_scans": self.sample_scan_paths().len(),
+                "table_functions": self.table_function_scan_paths().len(),
+                "group_nodes": self.group_node_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -807,6 +833,114 @@ impl PlanDocument {
         append_node_toml(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) XML
+    /// document of all retained nodes in depth-first preorder.
+    pub fn render_xml(&self) -> Result<String, &'static str> {
+        let mode = if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        };
+        let mut out = format!(
+            "<plan mode=\"{}\" analyzed=\"{}\" truncated=\"{}\" node_count=\"{}\"",
+            escape_plan_xml_attr(mode),
+            self.analyzed,
+            self.truncated,
+            self.node_count,
+        );
+        append_optional_xml_float(&mut out, "planning_time_ms", self.planning_time_ms, 2);
+        append_optional_xml_float(&mut out, "execution_time_ms", self.execution_time_ms, 2);
+        out.push_str(">\n  <nodes>");
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan XML exceeds the 1 MiB limit");
+        }
+        let mut row_num = 0usize;
+        append_node_xml(self, &self.root, &mut Vec::new(), &mut row_num, &mut out)?;
+        out.push_str("\n  </nodes>\n</plan>");
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("plan XML exceeds the 1 MiB limit");
+        }
+        Ok(out)
+    }
+}
+
+fn escape_plan_xml_attr(raw: &str) -> String {
+    let cleaned = crate::query::value::sanitize_for_display(raw);
+    let mut out = String::with_capacity(cleaned.len());
+    for ch in cleaned.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn append_optional_xml_float(out: &mut String, key: &str, value: Option<f64>, decimals: usize) {
+    if let Some(v) = value.filter(|v| v.is_finite()) {
+        out.push_str(&format!(" {key}=\"{v:.decimals$}\""));
+    }
+}
+
+fn append_node_xml(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    row_num: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *row_num += 1;
+    out.push_str(&format!(
+        "\n    <node index=\"{}\" depth=\"{}\" node_type=\"{}\"",
+        *row_num,
+        path.len(),
+        escape_plan_xml_attr(&node.node_type),
+    ));
+    if let Some(relation) = node.relation.as_deref() {
+        out.push_str(&format!(" relation=\"{}\"", escape_plan_xml_attr(relation)));
+    }
+    if let Some(index_name) = node.index.as_deref() {
+        out.push_str(&format!(
+            " index_name=\"{}\"",
+            escape_plan_xml_attr(index_name)
+        ));
+    }
+    append_optional_xml_float(out, "total_cost", node.total_cost, 2);
+    append_optional_xml_float(out, "self_cost", node.exclusive_cost(), 2);
+    append_optional_xml_float(out, "plan_rows", node.plan_rows, 0);
+    append_optional_xml_float(out, "actual_rows", node.actual_rows, 0);
+    append_optional_xml_float(out, "actual_loops", node.actual_loops, 0);
+    append_optional_xml_float(out, "actual_total_time_ms", node.actual_total_time, 3);
+    append_optional_xml_float(out, "self_time_ms", node.exclusive_time_ms(), 3);
+    append_optional_xml_float(
+        out,
+        "share_pct",
+        node.share_of_root(&doc.root, doc.analyzed)
+            .map(|s| s * 100.0),
+        1,
+    );
+    let flags = node_flags(doc, node, path);
+    if !flags.is_empty() {
+        out.push_str(&format!(
+            " flags=\"{}\"",
+            escape_plan_xml_attr(&flags.join(","))
+        ));
+    }
+    out.push_str("/>");
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan XML exceeds the 1 MiB limit");
+    }
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        append_node_xml(doc, child, path, row_num, out)?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn format_plan_toml_str(raw: &str) -> String {
@@ -1176,6 +1310,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_worktable_scan_node() {
         flags.push("worktable-scan");
+    }
+    if node.is_sample_scan_node() {
+        flags.push("sample-scan");
+    }
+    if node.is_table_function_scan() {
+        flags.push("table-function");
+    }
+    if node.is_group_node() {
+        flags.push("group");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -1844,6 +1987,24 @@ impl PlanNode {
     #[must_use]
     pub fn is_worktable_scan_node(&self) -> bool {
         self.node_type.eq_ignore_ascii_case("WorkTable Scan")
+    }
+
+    /// Whether this node is a PostgreSQL `Sample Scan` node.
+    #[must_use]
+    pub fn is_sample_scan_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Sample Scan")
+    }
+
+    /// Whether this node is a PostgreSQL `Table Function Scan` node.
+    #[must_use]
+    pub fn is_table_function_scan(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Table Function Scan")
+    }
+
+    /// Whether this node is a PostgreSQL `Group` node.
+    #[must_use]
+    pub fn is_group_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Group")
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

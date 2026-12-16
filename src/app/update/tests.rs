@@ -27830,3 +27830,109 @@ fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_roun
     assert_eq!(model.session_cursor_tuple_fraction, None);
     assert_eq!(model.session_geqo_effort, None);
 }
+
+#[test]
+fn plan_sample_scan_table_function_group_jumps_and_xml_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpSampleScan,
+        Action::PlanJumpTableFunction,
+        Action::PlanJumpGroup,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanXml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpSampleScan, "No Sample Scan"),
+        (Action::PlanJumpTableFunction, "No Table Function Scan"),
+        (Action::PlanJumpGroup, "No Group"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Group","Total Cost":12.0,"Plan Rows":5,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Sample Scan","Relation Name":"orders","Sampling Method":"system","Total Cost":4.0,"Plan Rows":3},"#,
+        r#"{"Node Type":"Table Function Scan","Table Function Name":"xmltable","Total Cost":2.0,"Plan Rows":2}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSampleScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Sample Scan 1/1: Sample Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpTableFunction)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![1]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Table Function Scan 1/1: Table Function Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpGroup)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(model.buffer_notice.as_deref(), Some("Group 1/1: Group."));
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanXml)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanXml)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanXml
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert_eq!(text, doc.render_xml().unwrap());
+            assert!(text.contains("<plan mode=\"EXPLAIN\""), "{text}");
+            assert!(text.contains("node_count=\"3\""), "{text}");
+            assert!(text.ends_with("</plan>"), "{text}");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanXml)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

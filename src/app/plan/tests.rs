@@ -438,3 +438,32 @@ fn jump_to_next_project_set_recursive_union_and_worktable_scan_cycle_and_expand(
     assert_eq!(view.jump_to_next_recursive_union(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn jump_to_next_sample_scan_table_function_and_group_cycle_and_expand() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Group","Total Cost":12.0,"Plan Rows":5,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Sample Scan","Relation Name":"orders","Sampling Method":"system","Total Cost":4.0,"Plan Rows":3},"#,
+        r#"{"Node Type":"Table Function Scan","Table Function Name":"xmltable","Total Cost":2.0,"Plan Rows":2}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("parse plan");
+    let mut view = PlanView::default();
+    view.ready(doc);
+
+    view.collapsed.insert(Vec::new());
+
+    assert_eq!(view.jump_to_next_sample_scan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert!(view.collapsed.is_empty());
+    assert_eq!(view.jump_to_next_sample_scan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_table_function(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![1]);
+
+    assert_eq!(view.jump_to_next_group(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

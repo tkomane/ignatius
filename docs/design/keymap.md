@@ -1133,18 +1133,21 @@ nodes, `plan-jump-unique` cycles across `Unique` nodes, `plan-jump-result`
 cycles across `Result` nodes, `plan-jump-project-set` cycles across
 `ProjectSet` nodes, `plan-jump-recursive-union` cycles across `Recursive Union`
 nodes, `plan-jump-worktable-scan` cycles across `WorkTable Scan` nodes,
+`plan-jump-sample-scan` cycles across `Sample Scan` nodes,
+`plan-jump-table-function` cycles across `Table Function Scan` nodes,
+`plan-jump-group` cycles across `Group` nodes,
 `plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
 `plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
 `copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` / `copy-plan-csv` /
 `copy-plan-tsv` / `copy-plan-yaml` / `copy-plan-ndjson` / `copy-plan-mermaid` /
-`copy-plan-dot` / `copy-plan-toml`
+`copy-plan-dot` / `copy-plan-toml` / `copy-plan-xml`
 stage the sanitized plain-text outline,
 selected node detail block, GitHub-flavored Markdown plan table, structured
 JSON plan report, RFC 4180 CSV table, sanitized TSV table, YAML 1.2 plan
 document, NDJSON node stream, Mermaid `flowchart TD` diagram, Graphviz DOT
-`digraph plan` graph, or TOML 1.0 document through the
+`digraph plan` graph, TOML 1.0 document, or entity-escaped XML `<plan>` document through the
 opt-in OSC 52 confirmation review
 (`[clipboard] osc52 = true`). The plan
 actions are chords so `l` and `a` remain ordinary printable editor input
@@ -1339,10 +1342,12 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `plan-jump-subquery-scan`, `plan-jump-setop`, `plan-jump-lock-rows`,
 `plan-jump-values-scan`, `plan-jump-unique`, `plan-jump-result`,
 `plan-jump-project-set`, `plan-jump-recursive-union`, `plan-jump-worktable-scan`,
+`plan-jump-sample-scan`, `plan-jump-table-function`, `plan-jump-group`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
 `copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`, `copy-plan-tsv`,
 `copy-plan-yaml`, `copy-plan-ndjson`, `copy-plan-mermaid`, `copy-plan-dot`, `copy-plan-toml`,
+`copy-plan-xml`,
 `show-all-result-columns`, `insert-where-clause`,
 `insert-cell-not-equal-clause`, `insert-cell-ilike-clause`,
 `insert-cell-not-ilike-clause`, `insert-cell-is-not-distinct-clause`,
