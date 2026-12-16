@@ -517,6 +517,10 @@ pub enum Action {
     InsertCellLikeClause,
     /// Draft a case-sensitive negated `WHERE "col" NOT LIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
     InsertCellNotLikeClause,
+    /// Draft a case-sensitive prefix `WHERE "col" LIKE '...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellPrefixClause,
+    /// Draft a case-sensitive suffix `WHERE "col" LIKE '%...' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellSuffixClause,
     /// Draft a composite `WHERE` clause over visible columns for the selected result row.
     InsertRowWhereClause,
     /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
@@ -595,6 +599,8 @@ pub enum Action {
     CopyRowSqlValues,
     /// Copy the selected result row as a vertical 2-column ASCII box table via the opt-in OSC 52 confirmation review.
     CopyRowAscii,
+    /// Copy the selected result row as PostgreSQL `psql \x` expanded output via the opt-in OSC 52 review.
+    CopyRowPsqlExpanded,
     /// Copy visible retained result rows as a bounded YAML 1.2 sequence via OSC 52 confirmation review.
     CopyTableAsYaml,
     /// Copy visible retained result rows as a compact columnar JSON object via OSC 52 confirmation review.
@@ -611,6 +617,8 @@ pub enum Action {
     CopyTableAscii,
     /// Copy visible retained result rows as a classic aligned `psql` table via OSC 52 review.
     CopyTablePsql,
+    /// Copy visible retained result rows as PostgreSQL `psql \x` expanded records via OSC 52 review.
+    CopyTablePsqlExpanded,
     /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
     CopyColumnJsonArray,
     /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
@@ -1233,6 +1241,8 @@ impl Action {
             Self::InsertCellLtClause,
             Self::InsertCellLikeClause,
             Self::InsertCellNotLikeClause,
+            Self::InsertCellPrefixClause,
+            Self::InsertCellSuffixClause,
             Self::InsertRowWhereClause,
             Self::InsertRowJsonbLiteral,
             Self::CopyTableAsNdjson,
@@ -1272,6 +1282,7 @@ impl Action {
             Self::CopyRowXml,
             Self::CopyRowSqlValues,
             Self::CopyRowAscii,
+            Self::CopyRowPsqlExpanded,
             Self::CopyTableAsYaml,
             Self::CopyTableColumnarJson,
             Self::CopyTableHtml,
@@ -1280,6 +1291,7 @@ impl Action {
             Self::CopyTableXml,
             Self::CopyTableAscii,
             Self::CopyTablePsql,
+            Self::CopyTablePsqlExpanded,
             Self::CopyColumnJsonArray,
             Self::CopyColumnSqlLiterals,
             Self::CopyColumnMarkdownList,

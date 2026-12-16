@@ -12744,3 +12744,76 @@ fn object_check_constraints_dml_activity_column_collations_and_column_top_length
     assert!(len_cols.contains(&"octet_len"), "{len_cols:?}");
     assert!(len_cols.contains(&"occurrences"), "{len_cols:?}");
 }
+
+#[test]
+fn results_cell_prefix_suffix_and_psql_expanded_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_prefix_clause, build_cell_suffix_clause, build_row_psql_expanded,
+        build_table_psql_expanded,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id ASC LIMIT 3;",
+        10,
+        JobId(10147),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert!(!rs.rows.is_empty());
+
+    let prefix_sql =
+        build_cell_prefix_clause("currency", &Cell::Text("ZA".to_owned())).expect("prefix SQL");
+    let suffix_sql =
+        build_cell_suffix_clause("currency", &Cell::Text("AR".to_owned())).expect("suffix SQL");
+
+    let prefix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {prefix_sql};"),
+        10,
+        JobId(10148),
+    ));
+    assert_eq!(
+        prefix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{prefix_exec:?}"
+    );
+    let Cell::Text(prefix_count) =
+        &prefix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(prefix_count.parse::<i64>().unwrap() >= 1, "{prefix_count}");
+
+    let suffix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {suffix_sql};"),
+        10,
+        JobId(10149),
+    ));
+    assert_eq!(
+        suffix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{suffix_exec:?}"
+    );
+    let Cell::Text(suffix_count) =
+        &suffix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(suffix_count.parse::<i64>().unwrap() >= 1, "{suffix_count}");
+
+    let row_exp = build_row_psql_expanded(&rs.columns, &rs.rows[0]).expect("row psql expanded");
+    assert!(row_exp.starts_with("-[ RECORD 1 ]"), "{row_exp}");
+    assert!(row_exp.contains("currency      | ZAR"), "{row_exp}");
+
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_exp, included, truncated) =
+        build_table_psql_expanded(&rs.columns, &row_refs, 10).expect("table psql expanded");
+    assert_eq!(included, rs.rows.len());
+    assert!(!truncated);
+    assert!(table_exp.contains("-[ RECORD 1 ]"), "{table_exp}");
+    if rs.rows.len() > 1 {
+        assert!(table_exp.contains("-[ RECORD 2 ]"), "{table_exp}");
+    }
+}

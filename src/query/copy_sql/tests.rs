@@ -1210,3 +1210,67 @@ fn cell_like_not_like_row_ascii_and_table_psql_validate_escape_and_bound() {
     assert!(build_table_psql(&[String::new()], &[&[Cell::Null]], 5).is_err());
     assert!(build_table_psql(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
 }
+
+#[test]
+fn cell_prefix_suffix_and_psql_expanded_render_align_and_enforce_bounds() {
+    let cols = vec!["id".to_owned(), "customer".to_owned(), "note".to_owned()];
+
+    let prefix = build_cell_prefix_clause("tag\"x", &Cell::Text("100%\\_a'b".to_owned())).unwrap();
+    assert_eq!(
+        prefix,
+        "WHERE \"tag\"\"x\" LIKE '100\\%\\\\\\_a''b%' ESCAPE '\\'"
+    );
+    let suffix = build_cell_suffix_clause("tag", &Cell::Text("_end%".to_owned())).unwrap();
+    assert_eq!(suffix, "WHERE \"tag\" LIKE '%\\_end\\%' ESCAPE '\\'");
+    assert!(build_cell_prefix_clause("tag", &Cell::Null).is_err());
+    assert!(build_cell_suffix_clause("tag", &Cell::Text(String::new())).is_err());
+    assert!(build_cell_prefix_clause("", &Cell::Text("a".to_owned())).is_err());
+    assert!(build_cell_suffix_clause("tag", &Cell::Text("bad\0".to_owned())).is_err());
+
+    let row = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice\n\x1b[31m".to_owned()),
+        Cell::Null,
+    ];
+    let row_exp = build_row_psql_expanded(&cols, &row).unwrap();
+    assert_eq!(
+        row_exp,
+        "-[ RECORD 1 ]-+----------------\nid            | 1\ncustomer      | Alice\\n\\x1B[31m\nnote          | NULL"
+    );
+    assert!(!row_exp.contains('\x1b'));
+    assert!(build_row_psql_expanded(&[], &row).is_err());
+    assert!(build_row_psql_expanded(&[String::new()], &[Cell::Null]).is_err());
+    assert!(build_row_psql_expanded(&["a".to_owned()], &[Cell::Text("bad\0".to_owned())]).is_err());
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("Bob".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let r3 = vec![
+        Cell::Text("3".to_owned()),
+        Cell::Text("Skip".to_owned()),
+        Cell::Text("z".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (exp_two, count, trunc) = build_table_psql_expanded(&cols, &rows, 2).unwrap();
+    assert_eq!(count, 2);
+    assert!(trunc);
+    assert_eq!(
+        exp_two,
+        "-[ RECORD 1 ]-+------\nid            | 1\ncustomer      | Alice\nnote          | NULL\n-[ RECORD 2 ]-+------\nid            | 2\ncustomer      | Bob\nnote          | ok"
+    );
+    assert!(!exp_two.contains("Skip"));
+
+    let oversized = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES));
+    assert!(build_row_psql_expanded(&["a".to_owned()], std::slice::from_ref(&oversized)).is_err());
+    assert!(build_table_psql_expanded(&["a".to_owned()], &[&[oversized]], 5).is_err());
+    assert!(build_table_psql_expanded(&cols, &rows, 0).is_err());
+    assert!(build_table_psql_expanded(&[], &rows, 5).is_err());
+    assert!(build_table_psql_expanded(&cols, &[], 5).is_err());
+}

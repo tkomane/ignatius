@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Cell Prefix & Suffix LIKE and psql Expanded Export (`162`, M116) - 16 December 2026
+
+Milestone M116 (`162`) adds case-sensitive prefix (`insert-cell-prefix-clause`) and suffix (`insert-cell-suffix-clause`) cell `LIKE` predicate drafts, opt-in OSC 52 single-row `psql \x` expanded export (`copy-row-psql-expanded`), and bounded multi-row `psql \x` expanded export (`copy-table-psql-expanded`).
+
+- **Implementation**: Generalized `build_cell_pattern_predicate` and added `build_cell_prefix_clause`, `build_cell_suffix_clause`, `render_psql_expanded_rows`, `build_row_psql_expanded`, and `build_table_psql_expanded` in `src/query/copy_sql.rs`; wired `Action::{InsertCellPrefixClause, InsertCellSuffixClause, CopyRowPsqlExpanded, CopyTablePsqlExpanded}`, `CopyKind::{RowPsqlExpanded, TablePsqlExpanded}`, and `CellWherePredicate::{Prefix, Suffix}` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with hidden-column projection, control-character sanitization, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`26 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_prefix_suffix_and_psql_expanded_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_prefix_suffix_and_psql_expanded_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live case-sensitive prefix/suffix `LIKE` queries on `public.orders(currency)` and aligned `psql \x` `-[ RECORD i ]` output.
+  - Full suite (`cargo --locked xtask verify`): `3,297` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Object Check Constraints, DML Activity, Column Collations & Column Top Lengths SQL (`161`, M115) - 16 December 2026
 
 Milestone M115 (`161`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 schema and data quality audits: table `CHECK` constraints (`object-table-check-constraints`), insert/update/delete DML write shares & maintenance counters (`object-table-dml-activity`), per-column collation provider & determinism metadata (`object-table-column-collations`), and longest non-null column values by character and octet length (`object-column-top-lengths`).

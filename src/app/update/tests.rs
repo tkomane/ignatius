@@ -28446,6 +28446,126 @@ fn results_cell_like_not_like_row_ascii_and_table_psql_work_cleanly() {
 }
 
 #[test]
+fn results_cell_prefix_suffix_and_psql_expanded_work_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(
+        vec!["id".into(), "tag".into(), "secret".into(), "score".into()],
+        100,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("alpha'1".into()),
+        Cell::Text("hidden_val".into()),
+        Cell::Text("10".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("Bob\nLine".into()),
+        Cell::Text("hidden_two".into()),
+        Cell::Text("2".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Null,
+        Cell::Text("hidden_three".into()),
+        Cell::Text("5".into()),
+    ]));
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(913),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 4));
+    model.focus = Focus::Results;
+    model.selected_row = 0;
+    model.selected_column = 1;
+    model.editor.set_text("");
+    model.clipboard_osc52 = true;
+
+    assert!(update(&mut model, Message::Action(Action::InsertCellPrefixClause)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" LIKE 'alpha''1%' ESCAPE '\\'"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    model.focus = Focus::Results;
+    assert!(update(&mut model, Message::Action(Action::InsertCellSuffixClause)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" LIKE '%alpha''1' ESCAPE '\\'"
+    );
+
+    model.focus = Focus::Results;
+    model.selected_row = 2;
+    assert!(update(&mut model, Message::Action(Action::InsertCellPrefixClause)).is_empty());
+    assert!(model.buffer_notice.is_some());
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyRowPsqlExpanded)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyRowPsqlExpanded)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowPsqlExpanded
+    );
+    let row_exp_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(row_exp_effects.len(), 1);
+    match &row_exp_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_three"));
+            assert_eq!(
+                text,
+                "-[ RECORD 1 ]-+-----\nid            | 3\ntag           | NULL\nscore         | 5"
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyRowPsqlExpanded)).is_empty());
+    model.selected_row = 0;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+
+    assert!(update(&mut model, Message::Action(Action::CopyTablePsqlExpanded)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TablePsqlExpanded
+    );
+    let table_exp_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(table_exp_effects.len(), 1);
+    match &table_exp_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_val"));
+            assert!(text.contains("-[ RECORD 1 ]-+----------"));
+            assert!(text.contains("-[ RECORD 2 ]-+----------"));
+            assert!(text.contains("-[ RECORD 3 ]-+----------"));
+            assert!(text.contains("tag           | Bob\\nLine"));
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}
+
+#[test]
 fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly() {
     let mut model = connected();
     model.focus = Focus::Editor;

@@ -3923,6 +3923,8 @@ pub enum CopyKind {
     RowSqlValues,
     /// A full selected result row serialized as a vertical 2-column ASCII box table.
     RowAscii,
+    /// A full selected result row formatted as PostgreSQL `psql \x` expanded output.
+    RowPsqlExpanded,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
     /// Visible retained result rows serialized as RFC 4180 CSV.
@@ -3953,6 +3955,8 @@ pub enum CopyKind {
     TableAscii,
     /// Visible retained result rows formatted as a classic aligned `psql` table.
     TablePsql,
+    /// Visible retained result rows formatted as PostgreSQL `psql \x` expanded records.
+    TablePsqlExpanded,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
