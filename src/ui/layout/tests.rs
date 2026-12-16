@@ -5643,6 +5643,10 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_enable_async_append = Some("off".to_owned());
     model.session_geqo = Some("off".to_owned());
     model.session_default_statistics_target = Some("250".to_owned());
+    model.session_plan_cache_mode = Some("force_custom_plan".to_owned());
+    model.session_constraint_exclusion = Some("on".to_owned());
+    model.session_parallel_leader_participation = Some("off".to_owned());
+    model.session_hash_mem_multiplier = Some("4.5".to_owned());
     model.connection_details = true;
     let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 68);
     for expected in [
@@ -5695,6 +5699,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "6",
         "Stats target",
         "250",
+        "Plan cache mode",
+        "force_custom_plan",
+        "Constraint excl",
+        "Parallel leader",
+        "Hash mem mult",
+        "4.5",
         "off",
         "on",
         "0",

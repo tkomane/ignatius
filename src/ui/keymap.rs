@@ -391,6 +391,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-random-page-cost", Action::SetRandomPageCost),
     ("set-maintenance-work-mem", Action::SetMaintenanceWorkMem),
     ("set-effective-cache-size", Action::SetEffectiveCacheSize),
+    ("set-plan-cache-mode", Action::SetPlanCacheMode),
+    ("set-constraint-exclusion", Action::SetConstraintExclusion),
+    (
+        "set-parallel-leader-participation",
+        Action::SetParallelLeaderParticipation,
+    ),
+    ("set-hash-mem-multiplier", Action::SetHashMemMultiplier),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -1932,6 +1939,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetEffectiveCacheSize) {
         return "Set or reset PostgreSQL session effective_cache_size live";
     }
+    if matches!(action, Action::SetPlanCacheMode) {
+        return "Set or reset PostgreSQL session plan_cache_mode (auto/force_generic_plan/force_custom_plan)";
+    }
+    if matches!(action, Action::SetConstraintExclusion) {
+        return "Set or reset PostgreSQL session constraint_exclusion (partition/on/off)";
+    }
+    if matches!(action, Action::SetParallelLeaderParticipation) {
+        return "Set or reset PostgreSQL session parallel_leader_participation (on/off)";
+    }
+    if matches!(action, Action::SetHashMemMultiplier) {
+        return "Set or reset PostgreSQL session hash_mem_multiplier (1..=1000)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -2549,6 +2568,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetRandomPageCost => "Random page cost",
         Action::SetMaintenanceWorkMem => "Maint work_mem",
         Action::SetEffectiveCacheSize => "Effective cache",
+        Action::SetPlanCacheMode => "Plan cache mode",
+        Action::SetConstraintExclusion => "Constraint excl",
+        Action::SetParallelLeaderParticipation => "Parallel leader",
+        Action::SetHashMemMultiplier => "Hash mem mult",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

@@ -25782,6 +25782,108 @@ fn session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_a
 }
 
 #[test]
+fn live_session_plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_work() {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 23;
+
+    for (action, kind, val) in [
+        (
+            Action::SetPlanCacheMode,
+            SessionPlannerGuc::PlanCacheMode,
+            "force_custom_plan",
+        ),
+        (
+            Action::SetConstraintExclusion,
+            SessionPlannerGuc::ConstraintExclusion,
+            "on",
+        ),
+        (
+            Action::SetParallelLeaderParticipation,
+            SessionPlannerGuc::ParallelLeaderParticipation,
+            "off",
+        ),
+        (
+            Action::SetHashMemMultiplier,
+            SessionPlannerGuc::HashMemMultiplier,
+            "4.5",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = val.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 23,
+                kind,
+                value: Some(val.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 23,
+                kind,
+                result: Box::new(Ok(val.to_owned())),
+            },
+        );
+    }
+    assert_eq!(
+        model.session_plan_cache_mode.as_deref(),
+        Some("force_custom_plan")
+    );
+    assert_eq!(model.session_constraint_exclusion.as_deref(), Some("on"));
+    assert_eq!(
+        model.session_parallel_leader_participation.as_deref(),
+        Some("off")
+    );
+    assert_eq!(model.session_hash_mem_multiplier.as_deref(), Some("4.5"));
+
+    // Stale generation update does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 22,
+            kind: SessionPlannerGuc::HashMemMultiplier,
+            result: Box::new(Ok("99".to_owned())),
+        },
+    );
+    assert_eq!(model.session_hash_mem_multiplier.as_deref(), Some("4.5"));
+
+    // Reopening prefills confirmed value; invalid input refuses cleanly without SQL effects.
+    assert!(update(&mut model, Message::Action(Action::SetHashMemMultiplier)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "4.5");
+    model.name_prompt.as_mut().unwrap().typed = "1000.5".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("hash_mem_multiplier"))
+    );
+    assert_eq!(model.session_hash_mem_multiplier.as_deref(), Some("4.5"));
+
+    // Empty submit resets hash_mem_multiplier; ConnectionLost clears cached overrides.
+    assert!(update(&mut model, Message::Action(Action::SetHashMemMultiplier)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 23,
+            kind: SessionPlannerGuc::HashMemMultiplier,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_plan_cache_mode, None);
+    assert_eq!(model.session_constraint_exclusion, None);
+    assert_eq!(model.session_parallel_leader_participation, None);
+    assert_eq!(model.session_hash_mem_multiplier, None);
+}
+
+#[test]
 fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end() {
     let mut model = connected();
     for action in [

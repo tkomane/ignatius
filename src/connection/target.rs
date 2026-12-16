@@ -876,6 +876,12 @@ pub const MIN_DEFAULT_STATISTICS_TARGET: u32 = 1;
 /// Maximum allowed PostgreSQL `default_statistics_target` for interactive tuning.
 pub const MAX_DEFAULT_STATISTICS_TARGET: u32 = 10_000;
 
+/// Minimum allowed PostgreSQL `hash_mem_multiplier` for interactive tuning.
+pub const MIN_HASH_MEM_MULTIPLIER: f64 = 1.0;
+
+/// Maximum allowed PostgreSQL `hash_mem_multiplier` for interactive tuning.
+pub const MAX_HASH_MEM_MULTIPLIER: f64 = 1000.0;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -941,6 +947,14 @@ pub enum SessionPlannerGuc {
     MaintenanceWorkMem,
     /// Session `effective_cache_size` (`1MB..=1024GB`).
     EffectiveCacheSize,
+    /// Session `plan_cache_mode` (`auto`/`force_generic_plan`/`force_custom_plan`).
+    PlanCacheMode,
+    /// Session `constraint_exclusion` (`partition`/`on`/`off`).
+    ConstraintExclusion,
+    /// Session `parallel_leader_participation` (`on`/`off`).
+    ParallelLeaderParticipation,
+    /// Session `hash_mem_multiplier` (`1.0..=1000.0`).
+    HashMemMultiplier,
 }
 
 impl SessionPlannerGuc {
@@ -979,6 +993,10 @@ impl SessionPlannerGuc {
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
             Self::EffectiveCacheSize => "effective_cache_size",
+            Self::PlanCacheMode => "plan_cache_mode",
+            Self::ConstraintExclusion => "constraint_exclusion",
+            Self::ParallelLeaderParticipation => "parallel_leader_participation",
+            Self::HashMemMultiplier => "hash_mem_multiplier",
         }
     }
 
@@ -1017,6 +1035,10 @@ impl SessionPlannerGuc {
             Self::RandomPageCost => "random_page_cost",
             Self::MaintenanceWorkMem => "maintenance_work_mem",
             Self::EffectiveCacheSize => "effective_cache_size",
+            Self::PlanCacheMode => "plan_cache_mode",
+            Self::ConstraintExclusion => "constraint_exclusion",
+            Self::ParallelLeaderParticipation => "parallel_leader_participation",
+            Self::HashMemMultiplier => "hash_mem_multiplier",
         }
     }
 
@@ -1055,6 +1077,10 @@ impl SessionPlannerGuc {
             Self::RandomPageCost => "Random page cost: ",
             Self::MaintenanceWorkMem => "Maint work_mem: ",
             Self::EffectiveCacheSize => "Effective cache: ",
+            Self::PlanCacheMode => "Plan cache mode: ",
+            Self::ConstraintExclusion => "Constraint exclusion: ",
+            Self::ParallelLeaderParticipation => "Parallel leader: ",
+            Self::HashMemMultiplier => "Hash mem mult: ",
         }
     }
 
@@ -1093,6 +1119,10 @@ impl SessionPlannerGuc {
             Self::RandomPageCost => "Set random_page_cost",
             Self::MaintenanceWorkMem => "Set maintenance_work_mem",
             Self::EffectiveCacheSize => "Set effective_cache_size",
+            Self::PlanCacheMode => "Set plan_cache_mode",
+            Self::ConstraintExclusion => "Set constraint_exclusion",
+            Self::ParallelLeaderParticipation => "Set parallel_leader_participation",
+            Self::HashMemMultiplier => "Set hash_mem_multiplier",
         }
     }
 
@@ -1120,7 +1150,8 @@ impl SessionPlannerGuc {
             | Self::EnablePartitionwiseAggregate
             | Self::EnableTidscan
             | Self::EnableAsyncAppend
-            | Self::Geqo => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::Geqo
+            | Self::ParallelLeaderParticipation => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
@@ -1130,6 +1161,9 @@ impl SessionPlannerGuc {
             Self::RandomPageCost => parse_random_page_cost_input(raw),
             Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
             Self::EffectiveCacheSize => parse_effective_cache_size_input(raw),
+            Self::PlanCacheMode => parse_plan_cache_mode_input(raw),
+            Self::ConstraintExclusion => parse_constraint_exclusion_input(raw),
+            Self::HashMemMultiplier => parse_hash_mem_multiplier_input(raw),
         }
     }
 }
@@ -1376,6 +1410,57 @@ pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String>
         "random_page_cost",
         MIN_RANDOM_PAGE_COST,
         MAX_RANDOM_PAGE_COST,
+    )
+}
+
+fn parse_pg_enum_guc_input(
+    raw: &str,
+    guc_name: &str,
+    allowed: &[&str],
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if let Some(&canonical) = allowed
+        .iter()
+        .find(|&&option| trimmed.eq_ignore_ascii_case(option))
+    {
+        return Ok(Some(canonical.to_owned()));
+    }
+    Err(format!(
+        "Invalid {guc_name}: use {} or empty/default to RESET",
+        allowed.join(", ")
+    ))
+}
+
+/// Parses `plan_cache_mode` (`auto`, `force_generic_plan`, `force_custom_plan`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_plan_cache_mode_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "plan_cache_mode",
+        &["auto", "force_generic_plan", "force_custom_plan"],
+    )
+}
+
+/// Parses `constraint_exclusion` (`partition`, `on`, `off`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_constraint_exclusion_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(raw, "constraint_exclusion", &["partition", "on", "off"])
+}
+
+/// Parses `hash_mem_multiplier` (`1.0..=1000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_hash_mem_multiplier_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "hash_mem_multiplier",
+        MIN_HASH_MEM_MULTIPLIER,
+        MAX_HASH_MEM_MULTIPLIER,
     )
 }
 

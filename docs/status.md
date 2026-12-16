@@ -1,8 +1,43 @@
 # Status
 
-**Updated: 2026-12-15.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-16.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Live Session Plan Cache Mode, Constraint Exclusion, Parallel Leader & Hash Mem Controls (`134`, M88) - 16 December 2026
+
+Implemented `134-live-session-plan-cache-hash-mem-parallel-leader-and-constraint-exclusion-controls`
+(`M88`) on
+`feat/m88-live-session-plan-cache-hash-mem-parallel-leader-and-constraint-exclusion-controls`:
+
+- Extended `SessionPlannerGuc` in `src/connection/target.rs` and `src/connection/mod.rs`
+  with `PlanCacheMode`, `ConstraintExclusion`, `ParallelLeaderParticipation`, and
+  `HashMemMultiplier`, adding `MIN_HASH_MEM_MULTIPLIER` (`1.0`),
+  `MAX_HASH_MEM_MULTIPLIER` (`1000.0`), `parse_plan_cache_mode_input`,
+  `parse_constraint_exclusion_input`, and `parse_hash_mem_multiplier_input`.
+- Wired `Action::{SetPlanCacheMode, SetConstraintExclusion,
+  SetParallelLeaderParticipation, SetHashMemMultiplier}` (`set-plan-cache-mode`,
+  `set-constraint-exclusion`, `set-parallel-leader-participation`,
+  `set-hash-mem-multiplier`), `Model` fields, disconnect cleanup, **Connection
+  details** rows, and prompt/confirm flows across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/widgets/palette.rs`, and `src/app/update.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `connection::target::tests` (44 passed),
+  `app::discovery::tests` (36 passed), `ui::keymap::tests` (38 passed),
+  `ui::layout::tests` (150 passed),
+  `live_session_plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_work`
+  (1 passed), and live PostgreSQL 18.7 integration test
+  `live_session_plan_cache_hash_mem_parallel_leader_and_constraint_exclusion_controls_round_trip_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,206` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed (`26/26`); `cargo --locked xtask
+  security` passed `7/8` gates (`cargo-deny` skipped because it is not on
+  `PATH`).
 
 ## Statement EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON), Result Checksum, Cursor & FOR SHARE Ops (`133`, M87) - 15 December 2026
 

@@ -248,10 +248,13 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-enable-partitionwise-aggregate`, `set-parallel-workers`,
 `set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
 `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
-`set-default-statistics-target`,
+`set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
+`set-parallel-leader-participation`, `set-hash-mem-multiplier`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` validate boolean aliases
-(`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), integer bounds (`0..=64` via
+(`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
+(`plan_cache_mode`: `auto`/`force_generic_plan`/`force_custom_plan`;
+`constraint_exclusion`: `partition`/`on`/`off`), integer bounds (`0..=64` via
 `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
 `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and
 `MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, `2..=1000` via
@@ -259,7 +262,8 @@ and `set-random-page-cost` validate boolean aliases
 `MIN_DEFAULT_STATISTICS_TARGET..=MAX_DEFAULT_STATISTICS_TARGET`), PostgreSQL memory sizes
 (`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
 `effective_cache_size`, normalized across `kB`/`MB`/`GB`), or finite
-`seq_page_cost` / `random_page_cost` values (`0.1..=100.0`, plus
+`seq_page_cost` / `random_page_cost` (`0.1..=100.0`) and `hash_mem_multiplier`
+(`1.0..=1000.0` via `MIN_HASH_MEM_MULTIPLIER..=MAX_HASH_MEM_MULTIPLIER`, plus
 empty/`default`/`reset` to `RESET`), execute parameterized
 `pg_catalog.set_config` with `SHOW` read-back under `user_sql_gate`, and surface
 `JIT`, `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`,
@@ -267,13 +271,17 @@ empty/`default`/`reset` to `RESET`), execute parameterized
 `Memoize`, `Incremental sort`, `Gather merge`, `Parallel hash`,
 `Partition pruning`, `Parallel append`, `Partitionwise join`,
 `Partitionwise agg`, `TID scan`, `Async append`, `GEQO`, `Stats target`,
+`Plan cache mode`, `Constraint excl`, `Parallel leader`, `Hash mem mult`,
 `Parallel workers`, `Join collapse`, `From collapse`,
 `GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
 `Seq page cost` rows in **Connection details** (highlighted with
 `Token::Warning` when default-on booleans including `enable_tidscan`,
-`enable_async_append`, and `geqo` are `off`, partitionwise defaults are
-`on`, workers are `0`, join/FROM collapse limit is non-`8`, GEQO threshold is
-non-`12`, default statistics target is non-`100`, random page cost is non-`4`, or seq page cost is non-`1`).
+`enable_async_append`, `geqo`, and `parallel_leader_participation` are `off`,
+partitionwise defaults are `on`, workers are `0`, join/FROM collapse limit is
+non-`8`, GEQO threshold is non-`12`, default statistics target is non-`100`,
+`plan_cache_mode` is non-`auto`, `constraint_exclusion` is non-`partition`,
+`hash_mem_multiplier` is outside PostgreSQL defaults `1`/`2`, random page cost
+is non-`4`, or seq page cost is non-`1`).
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and

@@ -108,6 +108,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_enable_async_append = None;
     model.session_geqo = None;
     model.session_default_statistics_target = None;
+    model.session_plan_cache_mode = None;
+    model.session_constraint_exclusion = None;
+    model.session_parallel_leader_participation = None;
+    model.session_hash_mem_multiplier = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2001,6 +2005,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::EffectiveCacheSize => {
                             model.session_effective_cache_size = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::PlanCacheMode => {
+                            model.session_plan_cache_mode = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ConstraintExclusion => {
+                            model.session_constraint_exclusion = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelLeaderParticipation => {
+                            model.session_parallel_leader_participation = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::HashMemMultiplier => {
+                            model.session_hash_mem_multiplier = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4098,6 +4114,21 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetEffectiveCacheSize => begin_set_planner_guc(
             model,
             crate::connection::SessionPlannerGuc::EffectiveCacheSize,
+        ),
+        Action::SetPlanCacheMode => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::PlanCacheMode)
+        }
+        Action::SetConstraintExclusion => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ConstraintExclusion,
+        ),
+        Action::SetParallelLeaderParticipation => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelLeaderParticipation,
+        ),
+        Action::SetHashMemMultiplier => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::HashMemMultiplier,
         ),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
@@ -14964,6 +14995,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_enable_async_append = None;
     model.session_geqo = None;
     model.session_default_statistics_target = None;
+    model.session_plan_cache_mode = None;
+    model.session_constraint_exclusion = None;
+    model.session_parallel_leader_participation = None;
+    model.session_hash_mem_multiplier = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -15727,6 +15762,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetRandomPageCost,
             "Set or reset PostgreSQL session random_page_cost live",
+        ),
+        (
+            Action::SetPlanCacheMode,
+            "Set or reset PostgreSQL session plan_cache_mode (auto/force_generic_plan/force_custom_plan)",
+        ),
+        (
+            Action::SetConstraintExclusion,
+            "Set or reset PostgreSQL session constraint_exclusion (partition/on/off)",
+        ),
+        (
+            Action::SetParallelLeaderParticipation,
+            "Set or reset PostgreSQL session parallel_leader_participation (on/off)",
+        ),
+        (
+            Action::SetHashMemMultiplier,
+            "Set or reset PostgreSQL session hash_mem_multiplier (1..=1000)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -17291,6 +17342,18 @@ fn begin_set_planner_guc(
         }
         crate::connection::SessionPlannerGuc::EffectiveCacheSize => {
             model.session_effective_cache_size.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::PlanCacheMode => {
+            model.session_plan_cache_mode.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ConstraintExclusion => {
+            model.session_constraint_exclusion.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelLeaderParticipation => {
+            model.session_parallel_leader_participation.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::HashMemMultiplier => {
+            model.session_hash_mem_multiplier.as_deref()
         }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
