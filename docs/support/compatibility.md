@@ -880,19 +880,21 @@ navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-merge-join`, `plan-jump-materialize`, `plan-jump-append`,
 `plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
 `plan-jump-tid-scan`, `plan-jump-window`, `plan-jump-multi-loop`,
+`plan-jump-subquery-scan`, `plan-jump-setop`, `plan-jump-lock-rows`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
 history entry. `DISPLAY_FACTS` retains `Shared Read Blocks`, `Local Read Blocks`,
 `Temp Read Blocks`, `Exact Heap Blocks`, `Lossy Heap Blocks`, `Cache Key`,
 `Cache Mode`, `Cache Hits`, `Cache Misses`, `Cache Evictions`, `Subplans Removed`,
-`Operation`, `Conflict Resolution`, `Run Condition`, and `TID Cond` alongside planner conditions.
+`Operation`, `Conflict Resolution`, `Command`, `Run Condition`, and `TID Cond` alongside planner conditions.
 `copy-plan-summary`, `copy-plan-node`, `copy-plan-markdown`, `copy-plan-json`,
-`copy-plan-csv`, `copy-plan-tsv`, `copy-plan-yaml`, and `copy-plan-ndjson` format deterministic,
+`copy-plan-csv`, `copy-plan-tsv`, `copy-plan-yaml`, `copy-plan-ndjson`, and
+`copy-plan-mermaid` format deterministic,
 control-char sanitized plain-text outlines, node details, GitHub-flavored
 Markdown plan tables, structured JSON plan reports, RFC 4180 CSV tables,
-tab-escaped TSV tables, YAML 1.2 documents, or NDJSON node lines (bounded to `MAX_PLAN_JSON_BYTES
-= 1 MiB`)
+tab-escaped TSV tables, YAML 1.2 documents, NDJSON node lines, or Mermaid
+`flowchart TD` diagrams (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`)
 and route strictly through the value-free opt-in `[clipboard] osc52 = true`
 confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.

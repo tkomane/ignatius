@@ -352,3 +352,32 @@ fn plan_view_jumps_cycle_across_tid_scan_window_and_multi_loop_nodes() {
     assert_eq!(view.jump_to_next_window(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn jump_to_next_subquery_scan_setop_and_lock_rows_cycle_and_wrap() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"LockRows","Total Cost":30.0,"Plan Rows":2,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"SetOp","Command":"Except","Total Cost":25.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Subquery Scan","Total Cost":12.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":10.0,"Plan Rows":2}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("parse plan");
+    let mut view = PlanView::default();
+    view.ready(doc);
+
+    assert_eq!(view.jump_to_next_subquery_scan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+    assert_eq!(view.jump_to_next_subquery_scan(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0, 0]);
+
+    assert_eq!(view.jump_to_next_setop(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+
+    assert_eq!(view.jump_to_next_lock_rows(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+}

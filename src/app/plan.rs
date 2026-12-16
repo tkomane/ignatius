@@ -330,6 +330,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `Subquery Scan` node.
+    pub fn jump_to_next_subquery_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.subquery_scan_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `SetOp` node.
+    pub fn jump_to_next_setop(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.setop_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `LockRows` node.
+    pub fn jump_to_next_lock_rows(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.lock_rows_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

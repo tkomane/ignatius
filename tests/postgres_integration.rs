@@ -10169,3 +10169,88 @@ fn live_session_plan_cache_hash_mem_parallel_leader_and_constraint_exclusion_con
         );
     }
 }
+
+#[test]
+fn plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Subquery Scan plan + Mermaid export.
+    let sub_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT * FROM (SELECT order_id FROM orders LIMIT 5) s WHERE s.order_id > 0",
+        10,
+        JobId(10064),
+    ));
+    assert_eq!(sub_exec.status, ExecutionStatus::Succeeded, "{sub_exec:?}");
+    let Cell::Text(sub_json) = &sub_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sub_doc = PlanDocument::parse(sub_json, false).expect("parse subquery scan plan");
+    assert!(!sub_doc.subquery_scan_paths().is_empty(), "{sub_json}");
+    let mut sub_view = PlanView::default();
+    sub_view.ready(sub_doc.clone());
+    assert!(sub_view.jump_to_next_subquery_scan().is_some());
+    assert!(sub_view.selected_node().unwrap().is_subquery_scan());
+    let sub_mermaid = sub_doc.render_mermaid().expect("render subquery mermaid");
+    assert!(sub_mermaid.starts_with("flowchart TD\n"), "{sub_mermaid}");
+    assert!(sub_mermaid.contains("Subquery Scan"), "{sub_mermaid}");
+
+    // 2. Live SetOp plan (retaining Command fact) + Mermaid edges.
+    let setop_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT order_id FROM orders EXCEPT SELECT order_id FROM orders WHERE order_id < 0",
+        10,
+        JobId(10065),
+    ));
+    assert_eq!(
+        setop_exec.status,
+        ExecutionStatus::Succeeded,
+        "{setop_exec:?}"
+    );
+    let Cell::Text(setop_json) = &setop_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let setop_doc = PlanDocument::parse(setop_json, false).expect("parse setop plan");
+    assert!(!setop_doc.setop_node_paths().is_empty(), "{setop_json}");
+    let mut setop_view = PlanView::default();
+    setop_view.ready(setop_doc.clone());
+    assert!(setop_view.jump_to_next_setop().is_some());
+    let setop_node = setop_view.selected_node().unwrap();
+    assert!(setop_node.is_setop_node());
+    assert!(
+        setop_node.facts.iter().any(|f| f.label == "Command"),
+        "{:?}",
+        setop_node.facts
+    );
+    let setop_mermaid = setop_doc.render_mermaid().expect("render setop mermaid");
+    assert!(setop_mermaid.contains("SetOp"), "{setop_mermaid}");
+    assert!(setop_mermaid.contains("-->"), "{setop_mermaid}");
+
+    // 3. Live LockRows plan + jump + Mermaid export.
+    let lock_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT order_id FROM orders LIMIT 1 FOR SHARE",
+        10,
+        JobId(10066),
+    ));
+    assert_eq!(
+        lock_exec.status,
+        ExecutionStatus::Succeeded,
+        "{lock_exec:?}"
+    );
+    let Cell::Text(lock_json) = &lock_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let lock_doc = PlanDocument::parse(lock_json, false).expect("parse lock rows plan");
+    assert!(!lock_doc.lock_rows_paths().is_empty(), "{lock_json}");
+    let mut lock_view = PlanView::default();
+    lock_view.ready(lock_doc.clone());
+    assert!(lock_view.jump_to_next_lock_rows().is_some());
+    assert!(lock_view.selected_node().unwrap().is_lock_rows_node());
+    let lock_mermaid = lock_doc.render_mermaid().expect("render lock rows mermaid");
+    assert!(lock_mermaid.contains("LockRows"), "{lock_mermaid}");
+}

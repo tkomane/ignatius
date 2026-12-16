@@ -746,3 +746,83 @@ fn tid_scan_window_multi_loop_paths_and_render_ndjson_work_and_enforce_bounds() 
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_ndjson().is_err());
 }
+
+#[test]
+fn subquery_scan_setop_lock_rows_paths_and_render_mermaid_work_and_enforce_bounds() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"LockRows","#,
+        r#""Total Cost":30.0,"Plan Rows":2,"Actual Total Time":1.25,"Actual Rows":2,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"SetOp","Command":"Except","Total Cost":25.0,"Plan Rows":2,"Actual Total Time":1.0,"Actual Rows":2,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Subquery Scan","Alias":"sub\"1\u001b[31m","Total Cost":12.0,"Plan Rows":2,"Actual Total Time":0.6,"Actual Rows":2,"Actual Loops":2,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":10.0,"Plan Rows":2,"Actual Total Time":0.4,"Actual Rows":2,"Actual Loops":1}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse plan");
+    assert_eq!(doc.lock_rows_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.setop_node_paths(), vec![vec![0]]);
+    assert_eq!(doc.subquery_scan_paths(), vec![vec![0, 0]]);
+    assert!(doc.root.is_lock_rows_node());
+    assert!(doc.root.children[0].is_setop_node());
+    assert!(
+        doc.root.children[0]
+            .facts
+            .iter()
+            .any(|f| f.label == "Command" && f.value == "Except")
+    );
+    assert!(doc.root.children[0].children[0].is_subquery_scan());
+
+    let md = doc.render_markdown().expect("render md");
+    assert!(md.contains("subquery_scans=1"), "{md}");
+    assert!(md.contains("setops=1"), "{md}");
+    assert!(md.contains("lock_rows=1"), "{md}");
+
+    let yaml = doc.render_yaml().expect("render yaml");
+    assert!(yaml.contains("lock-rows"), "{yaml}");
+    assert!(yaml.contains("setop"), "{yaml}");
+    assert!(yaml.contains("subquery-scan"), "{yaml}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["subquery_scans"], 1);
+    assert_eq!(json_val["counts"]["setops"], 1);
+    assert_eq!(json_val["counts"]["lock_rows"], 1);
+
+    let mermaid = doc.render_mermaid().expect("render mermaid");
+    assert!(mermaid.starts_with("flowchart TD\n"), "{mermaid}");
+    assert!(mermaid.contains("n1[\"LockRows | cost=30.00"), "{mermaid}");
+    assert!(mermaid.contains("n1 --> n2"), "{mermaid}");
+    assert!(mermaid.contains("n2[\"SetOp | cost=25.00"), "{mermaid}");
+    assert!(mermaid.contains("n2 --> n3"), "{mermaid}");
+    assert!(
+        mermaid.contains("n3[\"Subquery Scan | cost=12.00 | rows=2 | actual=0.600ms | loops=2\"]"),
+        "{mermaid}"
+    );
+    assert!(mermaid.contains("n3 --> n4"), "{mermaid}");
+    assert!(mermaid.contains("Seq Scan on orders"), "{mermaid}");
+
+    // Control characters and double quotes inside Mermaid labels are neutralized cleanly.
+    let nasty_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Seq Scan","Relation Name":"bad\"rel\u001b[31m\nline","#,
+        r#""Total Cost":1.0,"Plan Rows":1}}"#,
+        r#"]"#,
+    );
+    let nasty_doc = PlanDocument::parse(nasty_json, false).expect("parse nasty");
+    let nasty_mermaid = nasty_doc.render_mermaid().expect("render nasty mermaid");
+    assert!(!nasty_mermaid.contains('\x1b'), "{nasty_mermaid}");
+    assert!(
+        nasty_mermaid.contains("bad'rel\\x1B[31m"),
+        "{nasty_mermaid}"
+    );
+
+    let huge_rel = "\x7f".repeat(MAX_PLAN_JSON_BYTES / 3);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_mermaid().is_err());
+}

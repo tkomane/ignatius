@@ -67,6 +67,12 @@ pub enum Action {
     PlanJumpWindow,
     /// Cycle depth-first to the next multi-loop node (`Actual Loops > 1`) in the active query plan.
     PlanJumpMultiLoop,
+    /// Cycle depth-first to the next `Subquery Scan` node in the active query plan.
+    PlanJumpSubqueryScan,
+    /// Cycle depth-first to the next `SetOp` node in the active query plan.
+    PlanJumpSetOp,
+    /// Cycle depth-first to the next `LockRows` node in the active query plan.
+    PlanJumpLockRows,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -91,6 +97,8 @@ pub enum Action {
     CopyPlanYaml,
     /// Copy the sanitized active query plan as NDJSON via opt-in OSC 52 review.
     CopyPlanNdjson,
+    /// Copy the sanitized active query plan as a Mermaid flowchart via opt-in OSC 52 review.
+    CopyPlanMermaid,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -787,6 +795,9 @@ impl Action {
             Self::PlanJumpTidScan,
             Self::PlanJumpWindow,
             Self::PlanJumpMultiLoop,
+            Self::PlanJumpSubqueryScan,
+            Self::PlanJumpSetOp,
+            Self::PlanJumpLockRows,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -799,6 +810,7 @@ impl Action {
             Self::CopyPlanTsv,
             Self::CopyPlanYaml,
             Self::CopyPlanNdjson,
+            Self::CopyPlanMermaid,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

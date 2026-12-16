@@ -255,6 +255,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpTidScan,
         Action::PlanJumpWindow,
         Action::PlanJumpMultiLoop,
+        Action::PlanJumpSubqueryScan,
+        Action::PlanJumpSetOp,
+        Action::PlanJumpLockRows,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -267,6 +270,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanTsv,
         Action::CopyPlanYaml,
         Action::CopyPlanNdjson,
+        Action::CopyPlanMermaid,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -387,6 +391,25 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpWindow));
     assert!(action_is_available(&model, &Action::PlanJumpMultiLoop));
     assert!(action_is_available(&model, &Action::CopyPlanNdjson));
+
+    let sub_setop_lock_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"LockRows","Total Cost":30.0,"Plan Rows":2,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"SetOp","Command":"Except","Total Cost":25.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Subquery Scan","Total Cost":12.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":10.0,"Plan Rows":2}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(sub_setop_lock_json, false).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpSubqueryScan));
+    assert!(action_is_available(&model, &Action::PlanJumpSetOp));
+    assert!(action_is_available(&model, &Action::PlanJumpLockRows));
+    assert!(action_is_available(&model, &Action::CopyPlanMermaid));
 }
 
 #[test]
