@@ -1347,7 +1347,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-hot-updates`, `object-table-column-storage`,
   `object-column-non-ascii`, `object-table-not-valid-constraints`,
   `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
-  `object-column-rare-values`, `object-vacuum-template`,
+  `object-column-rare-values`, `object-table-check-constraints`,
+  `object-table-dml-activity`, `object-table-column-collations`,
+  `object-column-top-lengths`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
@@ -1359,8 +1361,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-column-length-stats`, `object-column-percentiles`,
   `object-column-whitespace-check`, `object-column-case-conflicts`,
   `object-column-cardinality`, `object-column-pattern-profile`,
-  `object-column-empty-vs-null`, `object-column-non-ascii`, and
-  `object-column-rare-values` operate on a
+  `object-column-empty-vs-null`, `object-column-non-ascii`,
+  `object-column-rare-values`, and `object-column-top-lengths` operate on a
   selected column row (using its parent object), `object-table-size`,
   `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
@@ -1383,8 +1385,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-unindexed-fks`,
   `object-table-hot-updates`,
   `object-table-not-valid-constraints`,
-  `object-table-disabled-triggers`, and
-  `object-table-seq-vs-idx-scans` operate on tables
+  `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
+  `object-table-check-constraints`, `object-table-dml-activity`, and
+  `object-table-column-collations` operate on tables
   and partitioned tables, and `object-table-triggers`, `object-table-grants`,
   `object-table-columns`, `object-table-rules`, `object-table-dependencies`,
   `object-table-comments`, `object-table-referencing-views`,

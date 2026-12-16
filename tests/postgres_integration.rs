@@ -12681,3 +12681,66 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_li
     assert!(ma_ascii.contains("Merge Append"), "{ma_ascii}");
     assert!(ma_ascii.contains("merge-append"), "{ma_ascii}");
 }
+
+#[test]
+fn object_check_constraints_dml_activity_column_collations_and_column_top_lengths_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_top_lengths_sql, build_table_check_constraints_sql,
+        build_table_column_collations_sql, build_table_dml_activity_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let checks_sql =
+        build_table_check_constraints_sql("public", "orders").expect("build check constraints SQL");
+    let dml_sql = build_table_dml_activity_sql("public", "orders").expect("build dml activity SQL");
+    let collations_sql =
+        build_table_column_collations_sql("public", "orders").expect("build collations SQL");
+    let top_lengths_sql = build_column_top_lengths_sql("public", "orders", "currency")
+        .expect("build column top lengths SQL");
+
+    let checks_exec = fx.block_on(fx.session.execute(&checks_sql, 50, JobId(10143)));
+    assert_eq!(
+        checks_exec.status,
+        ExecutionStatus::Succeeded,
+        "{checks_exec:?}"
+    );
+    let checks_rs = checks_exec.statements[0].result_set.as_ref().unwrap();
+    let checks_cols: Vec<&str> = checks_rs.columns.iter().map(String::as_str).collect();
+    assert!(checks_cols.contains(&"constraint_name"), "{checks_cols:?}");
+    assert!(checks_cols.contains(&"is_validated"), "{checks_cols:?}");
+    assert!(checks_cols.contains(&"definition"), "{checks_cols:?}");
+
+    let dml_exec = fx.block_on(fx.session.execute(&dml_sql, 50, JobId(10144)));
+    assert_eq!(dml_exec.status, ExecutionStatus::Succeeded, "{dml_exec:?}");
+    let dml_rs = dml_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(dml_rs.rows.len(), 1);
+    let dml_cols: Vec<&str> = dml_rs.columns.iter().map(String::as_str).collect();
+    assert!(dml_cols.contains(&"total_writes"), "{dml_cols:?}");
+    assert!(dml_cols.contains(&"n_mod_since_analyze"), "{dml_cols:?}");
+    assert!(dml_cols.contains(&"n_ins_since_vacuum"), "{dml_cols:?}");
+
+    let coll_exec = fx.block_on(fx.session.execute(&collations_sql, 50, JobId(10145)));
+    assert_eq!(
+        coll_exec.status,
+        ExecutionStatus::Succeeded,
+        "{coll_exec:?}"
+    );
+    let coll_rs = coll_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(!coll_rs.rows.is_empty());
+    let coll_cols: Vec<&str> = coll_rs.columns.iter().map(String::as_str).collect();
+    assert!(coll_cols.contains(&"collation_name"), "{coll_cols:?}");
+    assert!(coll_cols.contains(&"provider"), "{coll_cols:?}");
+    assert!(coll_cols.contains(&"is_deterministic"), "{coll_cols:?}");
+
+    let len_exec = fx.block_on(fx.session.execute(&top_lengths_sql, 50, JobId(10146)));
+    assert_eq!(len_exec.status, ExecutionStatus::Succeeded, "{len_exec:?}");
+    let len_rs = len_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(!len_rs.rows.is_empty());
+    let len_cols: Vec<&str> = len_rs.columns.iter().map(String::as_str).collect();
+    assert!(len_cols.contains(&"char_len"), "{len_cols:?}");
+    assert!(len_cols.contains(&"octet_len"), "{len_cols:?}");
+    assert!(len_cols.contains(&"occurrences"), "{len_cols:?}");
+}

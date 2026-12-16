@@ -1113,6 +1113,14 @@ single undoable edit without executing anything against PostgreSQL:
   `pg_stat_user_tables` for a selected table,
   `object-column-rare-values` drafts least-frequent column values audit SQL for
   a selected column,
+  `object-table-check-constraints` drafts `CHECK` constraints audit SQL from
+  `pg_catalog.pg_constraint` for a selected table,
+  `object-table-dml-activity` drafts insert/update/delete write shares and
+  maintenance change counters from `pg_stat_user_tables` for a selected table,
+  `object-table-column-collations` drafts per-column collation provider and
+  determinism metadata SQL for a selected table,
+  `object-column-top-lengths` drafts longest non-null values audit SQL by
+  character and octet length for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1475,7 +1483,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-hot-updates`, `object-table-column-storage`,
 `object-column-non-ascii`, `object-table-not-valid-constraints`,
 `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
-`object-column-rare-values`, `object-vacuum-template`,
+`object-column-rare-values`, `object-table-check-constraints`,
+`object-table-dml-activity`, `object-table-column-collations`,
+`object-column-top-lengths`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 
