@@ -5651,8 +5651,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_parallel_setup_cost = Some("250".to_owned());
     model.session_parallel_tuple_cost = Some("0.25".to_owned());
     model.session_jit_above_cost = Some("-1".to_owned());
+    model.session_cpu_index_tuple_cost = Some("0.02".to_owned());
+    model.session_cpu_operator_cost = Some("0.01".to_owned());
+    model.session_jit_inline_above_cost = Some("250000".to_owned());
+    model.session_jit_optimize_above_cost = Some("750000".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 76);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 80);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5716,6 +5720,14 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "0.25",
         "JIT above cost",
         "-1",
+        "CPU idx cost",
+        "0.02",
+        "CPU op cost",
+        "0.01",
+        "JIT inline cost",
+        "250000",
+        "JIT opt cost",
+        "750000",
         "off",
         "on",
         "0",

@@ -906,6 +906,30 @@ pub const MIN_JIT_ABOVE_COST: f64 = -1.0;
 /// Maximum allowed PostgreSQL `jit_above_cost` for interactive tuning.
 pub const MAX_JIT_ABOVE_COST: f64 = 10_000_000.0;
 
+/// Minimum allowed PostgreSQL `cpu_index_tuple_cost` for interactive tuning.
+pub const MIN_CPU_INDEX_TUPLE_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cpu_index_tuple_cost` for interactive tuning.
+pub const MAX_CPU_INDEX_TUPLE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `cpu_operator_cost` for interactive tuning.
+pub const MIN_CPU_OPERATOR_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cpu_operator_cost` for interactive tuning.
+pub const MAX_CPU_OPERATOR_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `jit_inline_above_cost` (`-1` disables JIT inlining).
+pub const MIN_JIT_INLINE_ABOVE_COST: f64 = -1.0;
+
+/// Maximum allowed PostgreSQL `jit_inline_above_cost` for interactive tuning.
+pub const MAX_JIT_INLINE_ABOVE_COST: f64 = 10_000_000.0;
+
+/// Minimum allowed PostgreSQL `jit_optimize_above_cost` (`-1` disables JIT optimization).
+pub const MIN_JIT_OPTIMIZE_ABOVE_COST: f64 = -1.0;
+
+/// Maximum allowed PostgreSQL `jit_optimize_above_cost` for interactive tuning.
+pub const MAX_JIT_OPTIMIZE_ABOVE_COST: f64 = 10_000_000.0;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -987,6 +1011,14 @@ pub enum SessionPlannerGuc {
     ParallelTupleCost,
     /// Session `jit_above_cost` (`-1` or `0.0..=10000000.0`).
     JitAboveCost,
+    /// Session `cpu_index_tuple_cost` (`0.0..=100.0`).
+    CpuIndexTupleCost,
+    /// Session `cpu_operator_cost` (`0.0..=100.0`).
+    CpuOperatorCost,
+    /// Session `jit_inline_above_cost` (`-1` or `0.0..=10000000.0`).
+    JitInlineAboveCost,
+    /// Session `jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`).
+    JitOptimizeAboveCost,
 }
 
 impl SessionPlannerGuc {
@@ -1033,6 +1065,10 @@ impl SessionPlannerGuc {
             Self::ParallelSetupCost => "parallel_setup_cost",
             Self::ParallelTupleCost => "parallel_tuple_cost",
             Self::JitAboveCost => "jit_above_cost",
+            Self::CpuIndexTupleCost => "cpu_index_tuple_cost",
+            Self::CpuOperatorCost => "cpu_operator_cost",
+            Self::JitInlineAboveCost => "jit_inline_above_cost",
+            Self::JitOptimizeAboveCost => "jit_optimize_above_cost",
         }
     }
 
@@ -1079,6 +1115,10 @@ impl SessionPlannerGuc {
             Self::ParallelSetupCost => "parallel_setup_cost",
             Self::ParallelTupleCost => "parallel_tuple_cost",
             Self::JitAboveCost => "jit_above_cost",
+            Self::CpuIndexTupleCost => "cpu_index_tuple_cost",
+            Self::CpuOperatorCost => "cpu_operator_cost",
+            Self::JitInlineAboveCost => "jit_inline_above_cost",
+            Self::JitOptimizeAboveCost => "jit_optimize_above_cost",
         }
     }
 
@@ -1125,6 +1165,10 @@ impl SessionPlannerGuc {
             Self::ParallelSetupCost => "Parallel setup cost: ",
             Self::ParallelTupleCost => "Parallel tuple cost: ",
             Self::JitAboveCost => "JIT above cost: ",
+            Self::CpuIndexTupleCost => "CPU index tuple cost: ",
+            Self::CpuOperatorCost => "CPU operator cost: ",
+            Self::JitInlineAboveCost => "JIT inline above cost: ",
+            Self::JitOptimizeAboveCost => "JIT optimize above cost: ",
         }
     }
 
@@ -1171,6 +1215,10 @@ impl SessionPlannerGuc {
             Self::ParallelSetupCost => "Set parallel_setup_cost",
             Self::ParallelTupleCost => "Set parallel_tuple_cost",
             Self::JitAboveCost => "Set jit_above_cost",
+            Self::CpuIndexTupleCost => "Set cpu_index_tuple_cost",
+            Self::CpuOperatorCost => "Set cpu_operator_cost",
+            Self::JitInlineAboveCost => "Set jit_inline_above_cost",
+            Self::JitOptimizeAboveCost => "Set jit_optimize_above_cost",
         }
     }
 
@@ -1216,6 +1264,10 @@ impl SessionPlannerGuc {
             Self::ParallelSetupCost => parse_parallel_setup_cost_input(raw),
             Self::ParallelTupleCost => parse_parallel_tuple_cost_input(raw),
             Self::JitAboveCost => parse_jit_above_cost_input(raw),
+            Self::CpuIndexTupleCost => parse_cpu_index_tuple_cost_input(raw),
+            Self::CpuOperatorCost => parse_cpu_operator_cost_input(raw),
+            Self::JitInlineAboveCost => parse_jit_inline_above_cost_input(raw),
+            Self::JitOptimizeAboveCost => parse_jit_optimize_above_cost_input(raw),
         }
     }
 }
@@ -1547,10 +1599,13 @@ pub fn parse_parallel_tuple_cost_input(raw: &str) -> Result<Option<String>, Stri
     )
 }
 
-/// Parses `jit_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
-pub fn parse_jit_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+fn parse_pg_jit_threshold_guc_input(
+    raw: &str,
+    guc_name: &str,
+    max: f64,
+) -> Result<Option<String>, String> {
     if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
-        return Err("jit_above_cost must not contain control characters".to_owned());
+        return Err(format!("{guc_name} must not contain control characters"));
     }
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -1560,21 +1615,19 @@ pub fn parse_jit_above_cost_input(raw: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let parsed: f64 = trimmed.parse().map_err(|_| {
-        format!(
-            "Invalid jit_above_cost: use -1 or 0..={MAX_JIT_ABOVE_COST} or empty/default to RESET"
-        )
+        format!("Invalid {guc_name}: use -1 or 0..={max} or empty/default to RESET")
     })?;
     if !parsed.is_finite() {
         return Err(format!(
-            "Invalid jit_above_cost: use -1 or 0..={MAX_JIT_ABOVE_COST} or empty/default to RESET"
+            "Invalid {guc_name}: use -1 or 0..={max} or empty/default to RESET"
         ));
     }
     if parsed == -1.0 {
         return Ok(Some("-1".to_owned()));
     }
-    if !(0.0..=MAX_JIT_ABOVE_COST).contains(&parsed) {
+    if !(0.0..=max).contains(&parsed) {
         return Err(format!(
-            "Invalid jit_above_cost: use -1 or 0..={MAX_JIT_ABOVE_COST} or empty/default to RESET"
+            "Invalid {guc_name}: use -1 or 0..={max} or empty/default to RESET"
         ));
     }
     let parsed = if parsed == 0.0 { 0.0 } else { parsed };
@@ -1584,6 +1637,41 @@ pub fn parse_jit_above_cost_input(raw: &str) -> Result<Option<String>, String> {
         .trim_end_matches('.')
         .to_owned();
     Ok(Some(normalized))
+}
+
+/// Parses `jit_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_jit_threshold_guc_input(raw, "jit_above_cost", MAX_JIT_ABOVE_COST)
+}
+
+/// Parses `cpu_index_tuple_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cpu_index_tuple_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cpu_index_tuple_cost",
+        MIN_CPU_INDEX_TUPLE_COST,
+        MAX_CPU_INDEX_TUPLE_COST,
+    )
+}
+
+/// Parses `cpu_operator_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cpu_operator_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cpu_operator_cost",
+        MIN_CPU_OPERATOR_COST,
+        MAX_CPU_OPERATOR_COST,
+    )
+}
+
+/// Parses `jit_inline_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_inline_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_jit_threshold_guc_input(raw, "jit_inline_above_cost", MAX_JIT_INLINE_ABOVE_COST)
+}
+
+/// Parses `jit_optimize_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_optimize_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_jit_threshold_guc_input(raw, "jit_optimize_above_cost", MAX_JIT_OPTIMIZE_ABOVE_COST)
 }
 
 impl ConnectionTarget {

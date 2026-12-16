@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Live Session CPU Index Tuple Cost, CPU Operator Cost, JIT Inline & JIT Optimize Cost Controls (`144`, M98) - 16 December 2026
+
+Milestone M98 (`144`) extends live PostgreSQL session planner tuning with `cpu_index_tuple_cost` (`set-cpu-index-tuple-cost`), `cpu_operator_cost` (`set-cpu-operator-cost`), `jit_inline_above_cost` (`set-jit-inline-above-cost`), and `jit_optimize_above_cost` (`set-jit-optimize-above-cost`) across the planner GUC parser/validator layer, keymap/discovery/palette UI (plus conditional **Connection details** rows), disconnect cleanup, and live PostgreSQL testing.
+
+- **Implementation**: Extended `SessionPlannerGuc` in `src/connection/target.rs` (re-exported in `src/connection/mod.rs`) with `CpuIndexTupleCost`, `CpuOperatorCost`, `JitInlineAboveCost`, and `JitOptimizeAboveCost`, finite bounds constants (`MIN_CPU_INDEX_TUPLE_COST..=MAX_CPU_INDEX_TUPLE_COST`, `MIN_CPU_OPERATOR_COST..=MAX_CPU_OPERATOR_COST`, `MIN_JIT_INLINE_ABOVE_COST..=MAX_JIT_INLINE_ABOVE_COST`, `MIN_JIT_OPTIMIZE_ABOVE_COST..=MAX_JIT_OPTIMIZE_ABOVE_COST`), and shared `parse_pg_jit_threshold_guc_input` helper; wired `Action::{SetCpuIndexTupleCost, SetCpuOperatorCost, SetJitInlineAboveCost, SetJitOptimizeAboveCost}`, `Model::session_*` state, prompt prefill, disconnect resets, keymap/discovery metadata, and conditional **Connection details** rows (`CPU idx cost`, `CPU op cost`, `JIT inline cost`, `JIT opt cost`) across `src/app/` and `src/ui/`.
+- **Verification**:
+  - Focused: `connection::target::tests` (`46 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_against_live_postgresql` passed (`1 passed; 0 failed`), proving live `SET`/`RESET`/`SHOW` round-trips and `DiagnosticKind::Usage` boundary refusals.
+  - Full suite (`cargo --locked xtask verify`): `3,239` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Statement EXPLAIN ANALYZE VERBOSE, Sample Rows, Distinct Rows & FOR KEY SHARE Ops (`143`, M97) - 16 December 2026
 
 Implemented `143-statement-explain-analyze-verbose-sample-rows-distinct-rows-and-for-key-share-ops` (`M97`) on

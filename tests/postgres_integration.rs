@@ -10973,3 +10973,113 @@ fn statement_explain_analyze_verbose_sample_rows_distinct_rows_and_for_key_share
     stripped.replace_range(lock_rem.range, &lock_rem.replacement);
     assert_eq!(stripped, base);
 }
+
+#[test]
+fn live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let cpu_idx = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuIndexTupleCost, Some("0.02")),
+        )
+        .expect("set cpu_index_tuple_cost 0.02");
+    assert_eq!(cpu_idx, "0.02");
+    let cpu_idx_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuIndexTupleCost, None),
+        )
+        .expect("reset cpu_index_tuple_cost");
+    assert_eq!(cpu_idx_reset, "0.005");
+
+    let cpu_op = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuOperatorCost, Some("0.01")),
+        )
+        .expect("set cpu_operator_cost 0.01");
+    assert_eq!(cpu_op, "0.01");
+    let cpu_op_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuOperatorCost, None),
+        )
+        .expect("reset cpu_operator_cost");
+    assert_eq!(cpu_op_reset, "0.0025");
+
+    let jit_inline_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitInlineAboveCost, Some("-1")),
+        )
+        .expect("set jit_inline_above_cost -1");
+    assert_eq!(jit_inline_off, "-1");
+    let jit_inline_custom = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitInlineAboveCost, Some("250000")),
+        )
+        .expect("set jit_inline_above_cost 250000");
+    assert_eq!(jit_inline_custom, "250000");
+    let jit_inline_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitInlineAboveCost, None),
+        )
+        .expect("reset jit_inline_above_cost");
+    assert_eq!(jit_inline_reset, "500000");
+
+    let jit_optimize_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitOptimizeAboveCost, Some("-1")),
+        )
+        .expect("set jit_optimize_above_cost -1");
+    assert_eq!(jit_optimize_off, "-1");
+    let jit_optimize_custom = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitOptimizeAboveCost, Some("750000")),
+        )
+        .expect("set jit_optimize_above_cost 750000");
+    assert_eq!(jit_optimize_custom, "750000");
+    let jit_optimize_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitOptimizeAboveCost, None),
+        )
+        .expect("reset jit_optimize_above_cost");
+    assert_eq!(jit_optimize_reset, "500000");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::CpuIndexTupleCost, "-0.1"),
+        (SessionPlannerGuc::CpuIndexTupleCost, "100.1"),
+        (SessionPlannerGuc::CpuOperatorCost, "-0.5"),
+        (SessionPlannerGuc::CpuOperatorCost, "100.1"),
+        (SessionPlannerGuc::JitInlineAboveCost, "-0.5"),
+        (SessionPlannerGuc::JitInlineAboveCost, "-2"),
+        (SessionPlannerGuc::JitInlineAboveCost, "10000001"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "-0.5"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "-2"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "10000001"),
+        (SessionPlannerGuc::CpuIndexTupleCost, "abc"),
+        (SessionPlannerGuc::CpuOperatorCost, "1\n"),
+        (SessionPlannerGuc::JitInlineAboveCost, "1\0"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "nan"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}

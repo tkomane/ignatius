@@ -250,8 +250,10 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
 `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
 `set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
 `set-parallel-leader-participation`, `set-hash-mem-multiplier`,
-`set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`,
-`set-jit-above-cost`,
+`set-cpu-tuple-cost`, `set-cpu-index-tuple-cost`, `set-cpu-operator-cost`,
+`set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`, `set-jit-inline-above-cost`,
+`set-jit-optimize-above-cost`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` validate boolean aliases
 (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
@@ -267,11 +269,18 @@ and `set-random-page-cost` validate boolean aliases
 `seq_page_cost` / `random_page_cost` (`0.1..=100.0`), `hash_mem_multiplier`
 (`1.0..=1000.0` via `MIN_HASH_MEM_MULTIPLIER..=MAX_HASH_MEM_MULTIPLIER`),
 `cpu_tuple_cost` (`0.0..=100.0` via `MIN_CPU_TUPLE_COST..=MAX_CPU_TUPLE_COST`),
+`cpu_index_tuple_cost` (`0.0..=100.0` via
+`MIN_CPU_INDEX_TUPLE_COST..=MAX_CPU_INDEX_TUPLE_COST`), `cpu_operator_cost`
+(`0.0..=100.0` via `MIN_CPU_OPERATOR_COST..=MAX_CPU_OPERATOR_COST`),
 `parallel_setup_cost` (`0.0..=1000000.0` via
 `MIN_PARALLEL_SETUP_COST..=MAX_PARALLEL_SETUP_COST`), `parallel_tuple_cost`
-(`0.0..=100.0` via `MIN_PARALLEL_TUPLE_COST..=MAX_PARALLEL_TUPLE_COST`), and
+(`0.0..=100.0` via `MIN_PARALLEL_TUPLE_COST..=MAX_PARALLEL_TUPLE_COST`),
 `jit_above_cost` (`-1` or `0.0..=10000000.0` via
-`MIN_JIT_ABOVE_COST..=MAX_JIT_ABOVE_COST`, plus empty/`default`/`reset` to `RESET`), execute parameterized
+`MIN_JIT_ABOVE_COST..=MAX_JIT_ABOVE_COST`), `jit_inline_above_cost` (`-1` or
+`0.0..=10000000.0` via
+`MIN_JIT_INLINE_ABOVE_COST..=MAX_JIT_INLINE_ABOVE_COST`), and
+`jit_optimize_above_cost` (`-1` or `0.0..=10000000.0` via
+`MIN_JIT_OPTIMIZE_ABOVE_COST..=MAX_JIT_OPTIMIZE_ABOVE_COST`, plus empty/`default`/`reset` to `RESET`), execute parameterized
 `pg_catalog.set_config` with `SHOW` read-back under `user_sql_gate`, and surface
 `JIT`, `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`,
 `Hash join`, `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`,
@@ -279,7 +288,8 @@ and `set-random-page-cost` validate boolean aliases
 `Partition pruning`, `Parallel append`, `Partitionwise join`,
 `Partitionwise agg`, `TID scan`, `Async append`, `GEQO`, `Stats target`,
 `Plan cache mode`, `Constraint excl`, `Parallel leader`, `Hash mem mult`,
-`CPU tuple cost`, `Par setup cost`, `Par tuple cost`, `JIT above cost`,
+`CPU tuple cost`, `CPU idx cost`, `CPU op cost`, `Par setup cost`,
+`Par tuple cost`, `JIT above cost`, `JIT inline cost`, `JIT opt cost`,
 `Parallel workers`, `Join collapse`, `From collapse`,
 `GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
 `Seq page cost` rows in **Connection details** (highlighted with

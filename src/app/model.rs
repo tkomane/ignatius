@@ -3515,6 +3515,22 @@ impl NamePrompt {
                 "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
+            crate::connection::SessionPlannerGuc::CpuIndexTupleCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::CpuOperatorCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitInlineAboveCost => format!(
+                "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => format!(
+                "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
         };
         Self {
             typed: current.unwrap_or("").to_owned(),
@@ -4907,6 +4923,14 @@ pub struct Model {
     pub session_parallel_tuple_cost: Option<String>,
     /// Server-confirmed session `jit_above_cost` when updated via session controls.
     pub session_jit_above_cost: Option<String>,
+    /// Server-confirmed session `cpu_index_tuple_cost` when updated via session controls.
+    pub session_cpu_index_tuple_cost: Option<String>,
+    /// Server-confirmed session `cpu_operator_cost` when updated via session controls.
+    pub session_cpu_operator_cost: Option<String>,
+    /// Server-confirmed session `jit_inline_above_cost` when updated via session controls.
+    pub session_jit_inline_above_cost: Option<String>,
+    /// Server-confirmed session `jit_optimize_above_cost` when updated via session controls.
+    pub session_jit_optimize_above_cost: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.
