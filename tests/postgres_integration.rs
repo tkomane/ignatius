@@ -12817,3 +12817,157 @@ fn results_cell_prefix_suffix_and_psql_expanded_work_against_live_postgresql() {
         assert!(table_exp.contains("-[ RECORD 2 ]"), "{table_exp}");
     }
 }
+
+#[test]
+fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execute_against_live_postgresql()
+ {
+    use ignatius::query::statement_ops::{
+        toggle_statement_except_all_at, toggle_statement_intersect_all_at,
+        wrap_statement_in_column_nulls_at, wrap_statement_in_explain_buffers_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. EXPLAIN (BUFFERS) executes cleanly and includes planner cost output.
+    let base_sql = "SELECT order_id FROM public.orders ORDER BY order_id";
+    let buffers_edit = wrap_statement_in_explain_buffers_at(base_sql, 0).expect("explain buffers");
+    let buffers_res = fx.block_on(
+        fx.session
+            .execute(&buffers_edit.replacement, 100, JobId(10150)),
+    );
+    assert_eq!(
+        buffers_res.status,
+        ExecutionStatus::Succeeded,
+        "{buffers_res:?}"
+    );
+    let buffers_text = buffers_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(buffers_text.contains("cost="), "{buffers_text}");
+
+    // 2. Column NULL profile executes cleanly and counts NULL vs non-NULL values per column.
+    let profile_base = "SELECT 1 AS a, NULL::text AS b UNION ALL SELECT 2, 'ok'";
+    let nulls_edit = wrap_statement_in_column_nulls_at(profile_base, 0).expect("column nulls");
+    let nulls_res = fx.block_on(
+        fx.session
+            .execute(&nulls_edit.replacement, 100, JobId(10151)),
+    );
+    assert_eq!(
+        nulls_res.status,
+        ExecutionStatus::Succeeded,
+        "{nulls_res:?}"
+    );
+    let nulls_rows = &nulls_res.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(nulls_rows.len(), 2, "{nulls_rows:?}");
+    assert_eq!(
+        nulls_rows[0],
+        vec![
+            Cell::Text("b".to_owned()),
+            Cell::Text("2".to_owned()),
+            Cell::Text("1".to_owned()),
+            Cell::Text("1".to_owned()),
+        ]
+    );
+    assert_eq!(
+        nulls_rows[1],
+        vec![
+            Cell::Text("a".to_owned()),
+            Cell::Text("2".to_owned()),
+            Cell::Text("0".to_owned()),
+            Cell::Text("2".to_owned()),
+        ]
+    );
+
+    // 3. INTERSECT <-> INTERSECT ALL toggles multiplicity cleanly on live PG.
+    let intersect_base = "VALUES (1), (1), (2) INTERSECT VALUES (1), (1), (3)";
+    let intersect_res = fx.block_on(fx.session.execute(intersect_base, 100, JobId(10152)));
+    assert_eq!(
+        intersect_res.status,
+        ExecutionStatus::Succeeded,
+        "{intersect_res:?}"
+    );
+    assert_eq!(
+        intersect_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+
+    let add_intersect =
+        toggle_statement_intersect_all_at(intersect_base, 0).expect("add INTERSECT ALL");
+    let mut intersect_all_sql = intersect_base.to_owned();
+    intersect_all_sql.replace_range(add_intersect.range, &add_intersect.replacement);
+    let intersect_all_res = fx.block_on(fx.session.execute(&intersect_all_sql, 100, JobId(10153)));
+    assert_eq!(
+        intersect_all_res.status,
+        ExecutionStatus::Succeeded,
+        "{intersect_all_res:?}"
+    );
+    assert_eq!(
+        intersect_all_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let remove_intersect =
+        toggle_statement_intersect_all_at(&intersect_all_sql, 0).expect("remove INTERSECT ALL");
+    intersect_all_sql.replace_range(remove_intersect.range, &remove_intersect.replacement);
+    assert_eq!(intersect_all_sql, intersect_base);
+
+    // 4. EXCEPT <-> EXCEPT ALL toggles multiplicity cleanly on live PG.
+    let except_base = "VALUES (1), (1), (2) EXCEPT VALUES (1), (3)";
+    let except_res = fx.block_on(fx.session.execute(except_base, 100, JobId(10154)));
+    assert_eq!(
+        except_res.status,
+        ExecutionStatus::Succeeded,
+        "{except_res:?}"
+    );
+    assert_eq!(
+        except_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+
+    let add_except = toggle_statement_except_all_at(except_base, 0).expect("add EXCEPT ALL");
+    let mut except_all_sql = except_base.to_owned();
+    except_all_sql.replace_range(add_except.range, &add_except.replacement);
+    let except_all_res = fx.block_on(fx.session.execute(&except_all_sql, 100, JobId(10155)));
+    assert_eq!(
+        except_all_res.status,
+        ExecutionStatus::Succeeded,
+        "{except_all_res:?}"
+    );
+    assert_eq!(
+        except_all_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let remove_except =
+        toggle_statement_except_all_at(&except_all_sql, 0).expect("remove EXCEPT ALL");
+    except_all_sql.replace_range(remove_except.range, &remove_except.replacement);
+    assert_eq!(except_all_sql, except_base);
+}

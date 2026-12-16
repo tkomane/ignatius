@@ -337,6 +337,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementSkipLocked,
     ),
     (
+        "wrap-statement-in-explain-buffers",
+        Action::WrapStatementInExplainBuffers,
+    ),
+    (
+        "wrap-statement-in-column-nulls",
+        Action::WrapStatementInColumnNulls,
+    ),
+    (
+        "toggle-statement-intersect-all",
+        Action::ToggleStatementIntersectAll,
+    ),
+    (
+        "toggle-statement-except-all",
+        Action::ToggleStatementExceptAll,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2582,6 +2598,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementSkipLocked) {
         return "Toggle SKIP LOCKED on the active row-lock clause";
     }
+    if matches!(action, Action::WrapStatementInExplainBuffers) {
+        return "Wrap active statement in EXPLAIN (BUFFERS)";
+    }
+    if matches!(action, Action::WrapStatementInColumnNulls) {
+        return "Wrap active query in per-column NULL profile";
+    }
+    if matches!(action, Action::ToggleStatementIntersectAll) {
+        return "Toggle top-level INTERSECT and INTERSECT ALL in active query";
+    }
+    if matches!(action, Action::ToggleStatementExceptAll) {
+        return "Toggle top-level EXCEPT and EXCEPT ALL in active query";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -3095,6 +3123,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInExplainSettings => "EXPLAIN SETTINGS",
         Action::WrapStatementInExplainVerbose => "EXPLAIN VERBOSE",
         Action::ToggleStatementSkipLocked => "SKIP LOCKED",
+        Action::WrapStatementInExplainBuffers => "EXPLAIN BUFFERS",
+        Action::WrapStatementInColumnNulls => "Column NULLs",
+        Action::ToggleStatementIntersectAll => "INTERSECT ALL",
+        Action::ToggleStatementExceptAll => "EXCEPT ALL",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

@@ -1554,3 +1554,147 @@ fn explain_summary_settings_verbose_and_skip_locked_work_and_refuse_safely() {
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn explain_buffers_column_nulls_intersect_all_and_except_all_work_and_refuse_safely() {
+    let comment_sql = "-- keep comment\r\nSELECT 1;";
+    let buffers = wrap_statement_in_explain_buffers_at(comment_sql, 0).expect("explain buffers");
+    assert_eq!(
+        buffers.replacement,
+        "-- keep comment\r\nEXPLAIN (BUFFERS)\r\nSELECT 1"
+    );
+
+    let nulls = wrap_statement_in_column_nulls_at(comment_sql, 0).expect("column nulls");
+    assert_eq!(
+        nulls.replacement,
+        "-- keep comment\r\nSELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) = 'null') AS null_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) <> 'null') AS non_null_rows\r\nFROM (\r\n  SELECT 1\r\n) AS sub\r\nCROSS JOIN LATERAL jsonb_each(to_jsonb(sub)) AS kv(key, value)\r\nGROUP BY kv.key\r\nORDER BY null_rows DESC, kv.key"
+    );
+    for ok in [
+        "VALUES (1, NULL);",
+        "WITH cte AS (SELECT 1 AS a) SELECT * FROM cte;",
+        "TABLE orders;",
+    ] {
+        assert!(wrap_statement_in_column_nulls_at(ok, 0).is_ok(), "{ok}");
+    }
+
+    for bad in ["CREATE TABLE t (id int);", "EXPLAIN SELECT 1;"] {
+        assert_eq!(
+            wrap_statement_in_explain_buffers_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainBuffers)
+        );
+        assert_eq!(
+            wrap_statement_in_column_nulls_at(bad, 0),
+            Err(StatementOpError::NotWrappableInColumnNulls)
+        );
+    }
+    assert_eq!(
+        wrap_statement_in_column_nulls_at("DELETE FROM orders WHERE id = 1;", 0),
+        Err(StatementOpError::NotWrappableInColumnNulls)
+    );
+
+    let intersect_chain = "VALUES (1), (1) INTERSECT VALUES (1) INTERSECT VALUES (1);";
+    let add_intersect =
+        toggle_statement_intersect_all_at(intersect_chain, 0).expect("add INTERSECT ALL");
+    let mut intersect_buf = intersect_chain.to_owned();
+    intersect_buf.replace_range(add_intersect.range, &add_intersect.replacement);
+    assert_eq!(
+        intersect_buf,
+        "VALUES (1), (1) INTERSECT ALL VALUES (1) INTERSECT ALL VALUES (1);"
+    );
+    let remove_intersect =
+        toggle_statement_intersect_all_at(&intersect_buf, 0).expect("remove INTERSECT ALL");
+    intersect_buf.replace_range(remove_intersect.range, &remove_intersect.replacement);
+    assert_eq!(intersect_buf, intersect_chain);
+
+    let except_chain = "VALUES (1), (1) EXCEPT VALUES (1) EXCEPT VALUES (2);";
+    let add_except = toggle_statement_except_all_at(except_chain, 0).expect("add EXCEPT ALL");
+    let mut except_buf = except_chain.to_owned();
+    except_buf.replace_range(add_except.range, &add_except.replacement);
+    assert_eq!(
+        except_buf,
+        "VALUES (1), (1) EXCEPT ALL VALUES (1) EXCEPT ALL VALUES (2);"
+    );
+    let remove_except = toggle_statement_except_all_at(&except_buf, 0).expect("remove EXCEPT ALL");
+    except_buf.replace_range(remove_except.range, &remove_except.replacement);
+    assert_eq!(except_buf, except_chain);
+
+    let multi = concat!(
+        "SELECT 1 UNION SELECT 2;\n",
+        "SELECT * FROM (SELECT 1 INTERSECT SELECT 1) sub INTERSECT SELECT 1;\n",
+        "SELECT 3 EXCEPT SELECT 4;",
+    );
+    let cursor = multi.find("sub INTERSECT").unwrap();
+    let edit_multi =
+        toggle_statement_intersect_all_at(multi, cursor).expect("middle INTERSECT toggle");
+    let mut multi_out = multi.to_owned();
+    multi_out.replace_range(edit_multi.range, &edit_multi.replacement);
+    assert_eq!(
+        multi_out,
+        concat!(
+            "SELECT 1 UNION SELECT 2;\n",
+            "SELECT * FROM (SELECT 1 INTERSECT SELECT 1) sub INTERSECT ALL SELECT 1;\n",
+            "SELECT 3 EXCEPT SELECT 4;",
+        )
+    );
+
+    assert_eq!(
+        toggle_statement_intersect_all_at("SELECT 1 UNION SELECT 2;", 0),
+        Err(StatementOpError::NotIntersectAllToggleable)
+    );
+    assert_eq!(
+        toggle_statement_intersect_all_at("INSERT INTO t VALUES (1);", 0),
+        Err(StatementOpError::NotIntersectAllToggleable)
+    );
+    assert_eq!(
+        toggle_statement_except_all_at("SELECT 1 INTERSECT SELECT 2;", 0),
+        Err(StatementOpError::NotExceptAllToggleable)
+    );
+    assert_eq!(
+        toggle_statement_except_all_at(
+            "WITH w AS (SELECT 1 EXCEPT SELECT 2) DELETE FROM t USING w;",
+            0
+        ),
+        Err(StatementOpError::NotExceptAllToggleable)
+    );
+
+    for bad_intersect in [
+        "SELECT 1 INTERSECT DISTINCT SELECT 1;",
+        "SELECT 1 INTERSECT SELECT 1 INTERSECT ALL SELECT 1;",
+        "SELECT 1 INTERSECT /* keep */ ALL SELECT 1;",
+    ] {
+        assert_eq!(
+            toggle_statement_intersect_all_at(bad_intersect, 0),
+            Err(StatementOpError::ComplexIntersectClause),
+            "{bad_intersect}"
+        );
+    }
+
+    for bad_except in [
+        "SELECT 1 EXCEPT DISTINCT SELECT 1;",
+        "SELECT 1 EXCEPT SELECT 1 EXCEPT ALL SELECT 1;",
+        "SELECT 1 EXCEPT /* keep */ ALL SELECT 1;",
+    ] {
+        assert_eq!(
+            toggle_statement_except_all_at(bad_except, 0),
+            Err(StatementOpError::ComplexExceptClause),
+            "{bad_except}"
+        );
+    }
+
+    let near_limit = format!(
+        "SELECT '{}' INTERSECT SELECT 'y'",
+        "x".repeat(MAX_STATEMENT_OP_BYTES - 32)
+    );
+    assert_eq!(
+        toggle_statement_intersect_all_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+    let near_limit_except = format!(
+        "SELECT '{}' EXCEPT SELECT 'y'",
+        "x".repeat(MAX_STATEMENT_OP_BYTES - 29)
+    );
+    assert_eq!(
+        toggle_statement_except_all_at(&near_limit_except, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}

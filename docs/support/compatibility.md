@@ -605,6 +605,14 @@ literal search/replace with zero disk I/O and zero database calls:
   `EXPLAIN (VERBOSE)`), `toggle-statement-skip-locked` (toggling `SKIP LOCKED`
   on a trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR
   KEY SHARE` row lock while refusing `NOWAIT` or table-targeted lock clauses),
+  `wrap-statement-in-explain-buffers` (wrapping eligible statements in
+  `EXPLAIN (BUFFERS)`), `wrap-statement-in-column-nulls` (wrapping eligible
+  read queries in a `jsonb_each(to_jsonb(sub))` per-column `NULL` profile),
+  `toggle-statement-intersect-all` (toggling top-level `INTERSECT` and
+  `INTERSECT ALL` on eligible set queries while refusing `INTERSECT DISTINCT` or
+  mixed operators), `toggle-statement-except-all` (toggling top-level `EXCEPT`
+  and `EXCEPT ALL` on eligible set queries while refusing `EXCEPT DISTINCT` or
+  mixed operators),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),

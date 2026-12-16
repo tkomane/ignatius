@@ -1,0 +1,5 @@
+# Implementation Plan: Statement EXPLAIN BUFFERS, Column NULL Profile, INTERSECT ALL & EXCEPT ALL (`163`)
+
+1. Add `StatementOpError::{NotWrappableInExplainBuffers, NotWrappableInColumnNulls, NotIntersectAllToggleable, ComplexIntersectClause, NotExceptAllToggleable, ComplexExceptClause}`, `WrapKind::{ExplainBuffers, ColumnNulls}`, `wrap_statement_in_explain_buffers_at`, `wrap_statement_in_column_nulls_at`, and generalized `toggle_set_op_all_at` powering `toggle_statement_union_all_at`, `toggle_statement_intersect_all_at`, and `toggle_statement_except_all_at` in `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`).
+2. Wire TEA actions across `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, `src/app/discovery/tests.rs`, `src/app/update.rs`, and `src/app/update/tests.rs`.
+3. Add live PostgreSQL integration coverage in `tests/postgres_integration.rs` (`JobId(10150)..=JobId(10155)`), update governed docs with zero em/en dashes, run `xtask verify` and `xtask security`, push branch, open PR, wait for green CI/CodeQL, and squash-merge into `main`.

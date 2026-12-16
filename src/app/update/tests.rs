@@ -29101,3 +29101,138 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_end_to_end
     model.connection_generation += 1;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_cleanly() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+
+    model.editor.set_text("SELECT 1;\nSELECT 2;");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInExplainBuffers)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "EXPLAIN (BUFFERS)\nSELECT 1;\nSELECT 2;"
+    );
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Wrapped active SQL statement in EXPLAIN (BUFFERS) (not executed).")
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1;\nSELECT 2;");
+
+    model.editor.set_text("SELECT 1 AS a;\nSELECT 2;");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::WrapStatementInColumnNulls)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) = 'null') AS null_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) <> 'null') AS non_null_rows\nFROM (\n  SELECT 1 AS a\n) AS sub\nCROSS JOIN LATERAL jsonb_each(to_jsonb(sub)) AS kv(key, value)\nGROUP BY kv.key\nORDER BY null_rows DESC, kv.key;\nSELECT 2;"
+    );
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Wrapped active SQL query in per-column NULL profile (not executed).")
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1 AS a;\nSELECT 2;");
+
+    model
+        .editor
+        .set_text("SELECT 1 INTERSECT SELECT 1;\nSELECT 2;");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementIntersectAll)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1 INTERSECT ALL SELECT 1;\nSELECT 2;"
+    );
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Switched top-level INTERSECT to INTERSECT ALL in active SQL query (not executed).")
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementIntersectAll)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1 INTERSECT SELECT 1;\nSELECT 2;"
+    );
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Switched top-level INTERSECT ALL to INTERSECT in active SQL query (not executed).")
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "SELECT 1 INTERSECT ALL SELECT 1;\nSELECT 2;"
+    );
+
+    model.editor.set_text("SELECT 1 EXCEPT SELECT 2;");
+    model.editor.set_cursor(0);
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementExceptAll)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "SELECT 1 EXCEPT ALL SELECT 2;");
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Switched top-level EXCEPT to EXCEPT ALL in active SQL query (not executed).")
+    );
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ToggleStatementExceptAll)
+        )
+        .is_empty()
+    );
+    assert_eq!(model.editor.text(), "SELECT 1 EXCEPT SELECT 2;");
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Switched top-level EXCEPT ALL to EXCEPT in active SQL query (not executed).")
+    );
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert_eq!(model.editor.text(), "SELECT 1 EXCEPT ALL SELECT 2;");
+
+    for (bad_sql, action) in [
+        ("EXPLAIN SELECT 1;", Action::WrapStatementInExplainBuffers),
+        ("DELETE FROM items;", Action::WrapStatementInColumnNulls),
+        (
+            "SELECT 1 UNION SELECT 2;",
+            Action::ToggleStatementIntersectAll,
+        ),
+        (
+            "SELECT 1 EXCEPT DISTINCT SELECT 2;",
+            Action::ToggleStatementExceptAll,
+        ),
+    ] {
+        model.editor.set_text(bad_sql);
+        model.editor.set_cursor(0);
+        model.buffer_notice = None;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), bad_sql, "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}

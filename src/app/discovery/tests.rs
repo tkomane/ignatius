@@ -1178,6 +1178,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInExplainSettings,
         Action::WrapStatementInExplainVerbose,
         Action::ToggleStatementSkipLocked,
+        Action::WrapStatementInExplainBuffers,
+        Action::WrapStatementInColumnNulls,
+        Action::ToggleStatementIntersectAll,
+        Action::ToggleStatementExceptAll,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1376,6 +1380,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::ToggleStatementSkipLocked
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInExplainBuffers
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::WrapStatementInColumnNulls
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementIntersectAll
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementExceptAll
     ));
     assert!(!action_is_available(
         &model,

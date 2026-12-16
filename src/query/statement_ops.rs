@@ -174,6 +174,18 @@ pub enum StatementOpError {
     NotWrappableInExplainVerbose,
     /// Statement does not support toggling `SKIP LOCKED` on a simple row-locking `FOR` clause.
     NotSkipLockedToggleable,
+    /// Statement head cannot be wrapped in `EXPLAIN (BUFFERS)`.
+    NotWrappableInExplainBuffers,
+    /// Query head cannot be wrapped in a per-column NULL profile query.
+    NotWrappableInColumnNulls,
+    /// Statement does not contain a toggleable top-level `INTERSECT` / `INTERSECT ALL` clause.
+    NotIntersectAllToggleable,
+    /// Top-level `INTERSECT` uses `DISTINCT`, mixed `ALL`, or intervening comments.
+    ComplexIntersectClause,
+    /// Statement does not contain a toggleable top-level `EXCEPT` / `EXCEPT ALL` clause.
+    NotExceptAllToggleable,
+    /// Top-level `EXCEPT` uses `DISTINCT`, mixed `ALL`, or intervening comments.
+    ComplexExceptClause,
 }
 
 impl StatementOpError {
@@ -409,6 +421,30 @@ impl StatementOpError {
             }
             Self::NotSkipLockedToggleable => {
                 "Toggle SKIP LOCKED requires a SELECT, TABLE, or read-only WITH query with a trailing FOR row-locking clause."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainBuffers => {
+                "Wrap in EXPLAIN (BUFFERS) supports SELECT, VALUES, WITH, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInColumnNulls => {
+                "Wrap in column NULL profile supports SELECT, VALUES, WITH, or TABLE queries."
+                    .to_owned()
+            }
+            Self::NotIntersectAllToggleable => {
+                "Toggle INTERSECT ALL supports SELECT, VALUES, TABLE, or read-only WITH queries containing a top-level INTERSECT."
+                    .to_owned()
+            }
+            Self::ComplexIntersectClause => {
+                "Statement uses INTERSECT DISTINCT, mixed INTERSECT/INTERSECT ALL, or comments between INTERSECT and ALL; edit it directly."
+                    .to_owned()
+            }
+            Self::NotExceptAllToggleable => {
+                "Toggle EXCEPT ALL supports SELECT, VALUES, TABLE, or read-only WITH queries containing a top-level EXCEPT."
+                    .to_owned()
+            }
+            Self::ComplexExceptClause => {
+                "Statement uses EXCEPT DISTINCT, mixed EXCEPT/EXCEPT ALL, or comments between EXCEPT and ALL; edit it directly."
                     .to_owned()
             }
         }
@@ -668,6 +704,8 @@ enum WrapKind {
     ExplainSummary,
     ExplainSettings,
     ExplainVerbose,
+    ExplainBuffers,
+    ColumnNulls,
 }
 
 fn ensure_post_edit_within_limit(
@@ -746,6 +784,8 @@ fn wrap_query_statement_at(
             WrapKind::ExplainSummary => StatementOpError::NotWrappableInExplainSummary,
             WrapKind::ExplainSettings => StatementOpError::NotWrappableInExplainSettings,
             WrapKind::ExplainVerbose => StatementOpError::NotWrappableInExplainVerbose,
+            WrapKind::ExplainBuffers => StatementOpError::NotWrappableInExplainBuffers,
+            WrapKind::ColumnNulls => StatementOpError::NotWrappableInColumnNulls,
         });
     };
     let is_select_or_values =
@@ -867,6 +907,12 @@ fn wrap_query_statement_at(
         }
         WrapKind::ExplainVerbose if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainVerbose);
+        }
+        WrapKind::ExplainBuffers if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainBuffers);
+        }
+        WrapKind::ColumnNulls if !(is_select_or_values || is_with || is_table) => {
+            return Err(StatementOpError::NotWrappableInColumnNulls);
         }
         _ => {}
     }
@@ -1062,6 +1108,16 @@ fn wrap_query_statement_at(
         WrapKind::ExplainVerbose => (
             format!("{leading_comments}EXPLAIN (VERBOSE){eol}{trimmed_body}"),
             leading_comments.len() + "EXPLAIN (VERBOSE)".len(),
+        ),
+        WrapKind::ExplainBuffers => (
+            format!("{leading_comments}EXPLAIN (BUFFERS){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (BUFFERS)".len(),
+        ),
+        WrapKind::ColumnNulls => (
+            format!(
+                "{leading_comments}SELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) = 'null') AS null_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) <> 'null') AS non_null_rows{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}CROSS JOIN LATERAL jsonb_each(to_jsonb(sub)) AS kv(key, value){eol}GROUP BY kv.key{eol}ORDER BY null_rows DESC, kv.key"
+            ),
+            leading_comments.len() + "SELECT ".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -1504,6 +1560,32 @@ pub fn wrap_statement_in_explain_verbose_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::ExplainVerbose)
+}
+
+/// Wrap the active statement in `EXPLAIN (BUFFERS)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainBuffers`].
+pub fn wrap_statement_in_explain_buffers_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainBuffers)
+}
+
+/// Wrap the active query statement in a per-column NULL profile using `jsonb_each(to_jsonb(sub))`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInColumnNulls`].
+pub fn wrap_statement_in_column_nulls_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ColumnNulls)
 }
 
 fn transform_statement_keywords_at(
@@ -3390,23 +3472,38 @@ pub fn toggle_statement_offset_at(
     })
 }
 
-/// Toggles top-level `UNION` and `UNION ALL` keywords in the active query statement.
-///
-/// Ignores nested `UNION` operators inside parenthesized subqueries, CTEs, strings,
-/// and comments. Refuses `UNION DISTINCT`, mixed `UNION` / `UNION ALL` chains, or
-/// comments situated directly between `UNION` and `ALL`.
-///
-/// # Errors
-///
-/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
-/// [`StatementOpError::NotUnionAllToggleable`], or [`StatementOpError::ComplexUnionClause`].
-pub fn toggle_statement_union_all_at(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SetOpKind {
+    Union,
+    Intersect,
+    Except,
+}
+
+fn toggle_set_op_all_at(
     sql: &str,
     cursor: usize,
+    op: SetOpKind,
 ) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
     }
+    let (keyword, not_toggleable_err, complex_err) = match op {
+        SetOpKind::Union => (
+            "UNION",
+            StatementOpError::NotUnionAllToggleable,
+            StatementOpError::ComplexUnionClause,
+        ),
+        SetOpKind::Intersect => (
+            "INTERSECT",
+            StatementOpError::NotIntersectAllToggleable,
+            StatementOpError::ComplexIntersectClause,
+        ),
+        SetOpKind::Except => (
+            "EXCEPT",
+            StatementOpError::NotExceptAllToggleable,
+            StatementOpError::ComplexExceptClause,
+        ),
+    };
     let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
     if stmt.text.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
@@ -3433,57 +3530,108 @@ pub fn toggle_statement_union_all_at(
         _ => false,
     };
     if !is_supported_query {
-        return Err(StatementOpError::NotUnionAllToggleable);
+        return Err(not_toggleable_err);
     }
 
-    let mut union_ops: Vec<(usize, Option<usize>, usize)> = Vec::new();
+    let mut set_ops: Vec<(usize, Option<usize>, usize)> = Vec::new();
     for (idx, tok) in top_tokens.iter().enumerate() {
-        if tok.word.as_deref() != Some("UNION") {
+        if tok.word.as_deref() != Some(keyword) {
             continue;
         }
         let next = top_tokens.get(idx + 1);
         match next.and_then(|n| n.word.as_deref()) {
-            Some("DISTINCT") => return Err(StatementOpError::ComplexUnionClause),
+            Some("DISTINCT") => return Err(complex_err),
             Some("ALL") => {
                 let all_tok = next.expect("checked Some");
                 let gap = &slice[tok.end..all_tok.start];
                 if !gap.bytes().all(|b| b.is_ascii_whitespace()) {
-                    return Err(StatementOpError::ComplexUnionClause);
+                    return Err(complex_err);
                 }
-                union_ops.push((tok.start, Some(all_tok.end), tok.end));
+                set_ops.push((tok.start, Some(all_tok.end), tok.end));
             }
-            _ => union_ops.push((tok.start, None, tok.end)),
+            _ => set_ops.push((tok.start, None, tok.end)),
         }
     }
-    if union_ops.is_empty() {
-        return Err(StatementOpError::NotUnionAllToggleable);
+    if set_ops.is_empty() {
+        return Err(not_toggleable_err);
     }
-    let first_is_all = union_ops[0].1.is_some();
-    if union_ops
+    let first_is_all = set_ops[0].1.is_some();
+    if set_ops
         .iter()
         .any(|(_, all_end, _)| all_end.is_some() != first_is_all)
     {
-        return Err(StatementOpError::ComplexUnionClause);
+        return Err(complex_err);
     }
 
     let mut replacement = slice.to_owned();
-    for &(_union_start, all_end, union_end) in union_ops.iter().rev() {
+    for &(_op_start, all_end, op_end) in set_ops.iter().rev() {
         if let Some(end) = all_end {
-            replacement.replace_range(union_end..end, "");
+            replacement.replace_range(op_end..end, "");
         } else {
-            replacement.insert_str(union_end, " ALL");
+            replacement.insert_str(op_end, " ALL");
         }
     }
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let first_union_start = union_ops[0].0.min(replacement.len());
+    let first_op_start = set_ops[0].0.min(replacement.len());
     Ok(StatementEdit {
         range: stmt.start..stmt.end,
         replacement,
-        cursor: stmt.start + first_union_start,
+        cursor: stmt.start + first_op_start,
         changed,
     })
+}
+
+/// Toggles top-level `UNION` and `UNION ALL` keywords in the active query statement.
+///
+/// Ignores nested `UNION` operators inside parenthesized subqueries, CTEs, strings,
+/// and comments. Refuses `UNION DISTINCT`, mixed `UNION` / `UNION ALL` chains, or
+/// comments situated directly between `UNION` and `ALL`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotUnionAllToggleable`], or [`StatementOpError::ComplexUnionClause`].
+pub fn toggle_statement_union_all_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_set_op_all_at(sql, cursor, SetOpKind::Union)
+}
+
+/// Toggles top-level `INTERSECT` and `INTERSECT ALL` keywords in the active query statement.
+///
+/// Ignores nested `INTERSECT` operators inside parenthesized subqueries, CTEs, strings,
+/// and comments. Refuses `INTERSECT DISTINCT`, mixed `INTERSECT` / `INTERSECT ALL` chains, or
+/// comments situated directly between `INTERSECT` and `ALL`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotIntersectAllToggleable`], or [`StatementOpError::ComplexIntersectClause`].
+pub fn toggle_statement_intersect_all_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_set_op_all_at(sql, cursor, SetOpKind::Intersect)
+}
+
+/// Toggles top-level `EXCEPT` and `EXCEPT ALL` keywords in the active query statement.
+///
+/// Ignores nested `EXCEPT` operators inside parenthesized subqueries, CTEs, strings,
+/// and comments. Refuses `EXCEPT DISTINCT`, mixed `EXCEPT` / `EXCEPT ALL` chains, or
+/// comments situated directly between `EXCEPT` and `ALL`.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotExceptAllToggleable`], or [`StatementOpError::ComplexExceptClause`].
+pub fn toggle_statement_except_all_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    toggle_set_op_all_at(sql, cursor, SetOpKind::Except)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

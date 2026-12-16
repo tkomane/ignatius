@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN Buffers, Column NULL Profile, INTERSECT ALL & EXCEPT ALL (`163`, M117) - 17 December 2026
+
+Milestone M117 (`163`) adds single-statement offline `EXPLAIN (BUFFERS)` wrapping (`wrap-statement-in-explain-buffers`), `jsonb_each(to_jsonb(sub))` per-column `NULL` profile wrapping (`wrap-statement-in-column-nulls`), top-level `INTERSECT` / `INTERSECT ALL` toggling (`toggle-statement-intersect-all`), and top-level `EXCEPT` / `EXCEPT ALL` toggling (`toggle-statement-except-all`).
+
+- **Implementation**: Added `StatementOpError::{NotWrappableInExplainBuffers, NotWrappableInColumnNulls, NotIntersectAllToggleable, ComplexIntersectClause, NotExceptAllToggleable, ComplexExceptClause}`, `WrapKind::{ExplainBuffers, ColumnNulls}`, `wrap_statement_in_explain_buffers_at`, `wrap_statement_in_column_nulls_at`, and generalized `toggle_set_op_all_at` powering `toggle_statement_union_all_at`, `toggle_statement_intersect_all_at`, and `toggle_statement_except_all_at` in `src/query/statement_ops.rs` (`src/query/statement_ops/tests.rs`); wired `Action::{WrapStatementInExplainBuffers, WrapStatementInColumnNulls, ToggleStatementIntersectAll, ToggleStatementExceptAll}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with atomic single-undo editor mutation and zero automatic execution.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`25 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying `EXPLAIN (BUFFERS)` on `public.orders`, per-column `NULL` profiling, and `INTERSECT` / `INTERSECT ALL` plus `EXCEPT` / `EXCEPT ALL` row-multiplicity changes across PG 18.7 (`JobId(10150)..=JobId(10155)`).
+  - Full suite (`cargo --locked xtask verify`): `3,300` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Results Cell Prefix & Suffix LIKE and psql Expanded Export (`162`, M116) - 16 December 2026
 
 Milestone M116 (`162`) adds case-sensitive prefix (`insert-cell-prefix-clause`) and suffix (`insert-cell-suffix-clause`) cell `LIKE` predicate drafts, opt-in OSC 52 single-row `psql \x` expanded export (`copy-row-psql-expanded`), and bounded multi-row `psql \x` expanded export (`copy-table-psql-expanded`).

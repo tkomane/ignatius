@@ -2450,6 +2450,10 @@ enum StatementTransformKind {
     WrapInExplainSettings,
     WrapInExplainVerbose,
     ToggleSkipLocked,
+    WrapInExplainBuffers,
+    WrapInColumnNulls,
+    ToggleIntersectAll,
+    ToggleExceptAll,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2625,6 +2629,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleSkipLocked => {
             crate::query::statement_ops::toggle_statement_skip_locked_at(source, cursor)
         }
+        StatementTransformKind::WrapInExplainBuffers => {
+            crate::query::statement_ops::wrap_statement_in_explain_buffers_at(source, cursor)
+        }
+        StatementTransformKind::WrapInColumnNulls => {
+            crate::query::statement_ops::wrap_statement_in_column_nulls_at(source, cursor)
+        }
+        StatementTransformKind::ToggleIntersectAll => {
+            crate::query::statement_ops::toggle_statement_intersect_all_at(source, cursor)
+        }
+        StatementTransformKind::ToggleExceptAll => {
+            crate::query::statement_ops::toggle_statement_except_all_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2686,6 +2702,10 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         && edit.replacement.ends_with("NOWAIT");
     let added_skip_locked = matches!(kind, StatementTransformKind::ToggleSkipLocked)
         && edit.replacement.ends_with("SKIP LOCKED");
+    let added_intersect_all = matches!(kind, StatementTransformKind::ToggleIntersectAll)
+        && edit.replacement.len() > edit.range.len();
+    let added_except_all = matches!(kind, StatementTransformKind::ToggleExceptAll)
+        && edit.replacement.len() > edit.range.len();
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2928,6 +2948,30 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                     .to_owned()
             } else {
                 "Removed SKIP LOCKED from row-lock clause in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainBuffers => {
+            "Wrapped active SQL statement in EXPLAIN (BUFFERS) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInColumnNulls => {
+            "Wrapped active SQL query in per-column NULL profile (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleIntersectAll => {
+            if added_intersect_all {
+                "Switched top-level INTERSECT to INTERSECT ALL in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Switched top-level INTERSECT ALL to INTERSECT in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::ToggleExceptAll => {
+            if added_except_all {
+                "Switched top-level EXCEPT to EXCEPT ALL in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Switched top-level EXCEPT ALL to EXCEPT in active SQL query (not executed)."
                     .to_owned()
             }
         }
@@ -4341,6 +4385,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementSkipLocked => {
             apply_statement_transform(model, StatementTransformKind::ToggleSkipLocked)
+        }
+        Action::WrapStatementInExplainBuffers => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainBuffers)
+        }
+        Action::WrapStatementInColumnNulls => {
+            apply_statement_transform(model, StatementTransformKind::WrapInColumnNulls)
+        }
+        Action::ToggleStatementIntersectAll => {
+            apply_statement_transform(model, StatementTransformKind::ToggleIntersectAll)
+        }
+        Action::ToggleStatementExceptAll => {
+            apply_statement_transform(model, StatementTransformKind::ToggleExceptAll)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -17942,6 +17998,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementSkipLocked,
             "Toggle SKIP LOCKED on the active row-lock clause",
+        ),
+        (
+            Action::WrapStatementInExplainBuffers,
+            "Wrap active statement in EXPLAIN (BUFFERS)",
+        ),
+        (
+            Action::WrapStatementInColumnNulls,
+            "Wrap active query in per-column NULL profile",
+        ),
+        (
+            Action::ToggleStatementIntersectAll,
+            "Toggle top-level INTERSECT and INTERSECT ALL in active query",
+        ),
+        (
+            Action::ToggleStatementExceptAll,
+            "Toggle top-level EXCEPT and EXCEPT ALL in active query",
         ),
         (
             Action::WrapStatementInTransaction,
