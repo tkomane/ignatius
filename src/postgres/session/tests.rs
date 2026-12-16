@@ -1229,3 +1229,37 @@ async fn connect_reported_sequential_failover_reports_all_closed_local_candidate
     assert!(!rendered.contains("hunter2-secret"), "{rendered}");
     assert_eq!(resolved.sslmode, SslMode::VerifyFull);
 }
+
+#[test]
+fn select_preferred_connect_diagnostic_keeps_tls_and_auth_over_trailing_connection_refused() {
+    let conn1 = Diagnostic::new(
+        DiagnosticKind::Connection,
+        "connection refused (1)",
+        "connecting",
+    );
+    let conn2 = Diagnostic::new(
+        DiagnosticKind::Connection,
+        "connection refused (2)",
+        "connecting",
+    );
+    let tls = Diagnostic::new(DiagnosticKind::Tls, "untrusted issuer", "connecting");
+    let auth = Diagnostic::new(
+        DiagnosticKind::Authentication,
+        "password authentication failed",
+        "connecting",
+    );
+
+    let chosen_tls_first = select_preferred_connect_diagnostic(Some(tls.clone()), conn2.clone());
+    assert_eq!(chosen_tls_first.kind, DiagnosticKind::Tls);
+    assert_eq!(chosen_tls_first.headline, "untrusted issuer");
+
+    let chosen_tls_second = select_preferred_connect_diagnostic(Some(conn1.clone()), tls);
+    assert_eq!(chosen_tls_second.kind, DiagnosticKind::Tls);
+
+    let chosen_auth_first = select_preferred_connect_diagnostic(Some(auth.clone()), conn2.clone());
+    assert_eq!(chosen_auth_first.kind, DiagnosticKind::Authentication);
+
+    let chosen_conn_chain = select_preferred_connect_diagnostic(Some(conn1), conn2);
+    assert_eq!(chosen_conn_chain.kind, DiagnosticKind::Connection);
+    assert_eq!(chosen_conn_chain.headline, "connection refused (2)");
+}
