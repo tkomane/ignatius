@@ -1070,6 +1070,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetJitTupleDeforming,
         Action::SetGeqoSelectionBias,
         Action::SetGeqoSeed,
+        Action::SetSynchronousCommit,
+        Action::SetByteaOutput,
+        Action::SetIntervalStyle,
+        Action::SetExtraFloatDigits,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

@@ -729,6 +729,14 @@ pub enum Action {
     SetGeqoSelectionBias,
     /// Open a prompt to update or reset PostgreSQL session `geqo_seed` (`0.0..=1.0`) live.
     SetGeqoSeed,
+    /// Open a prompt to update or reset PostgreSQL session `synchronous_commit` (`on`/`off`/`local`/`remote_write`/`remote_apply`) live.
+    SetSynchronousCommit,
+    /// Open a prompt to update or reset PostgreSQL session `bytea_output` (`hex`/`escape`) live.
+    SetByteaOutput,
+    /// Open a prompt to update or reset PostgreSQL session `intervalstyle` (`postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`) live.
+    SetIntervalStyle,
+    /// Open a prompt to update or reset PostgreSQL session `extra_float_digits` (`-15..=3`) live.
+    SetExtraFloatDigits,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1315,6 +1323,10 @@ impl Action {
             Self::SetJitTupleDeforming,
             Self::SetGeqoSelectionBias,
             Self::SetGeqoSeed,
+            Self::SetSynchronousCommit,
+            Self::SetByteaOutput,
+            Self::SetIntervalStyle,
+            Self::SetExtraFloatDigits,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

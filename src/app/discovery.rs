@@ -712,6 +712,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetJitTupleDeforming,
         Action::SetGeqoSelectionBias,
         Action::SetGeqoSeed,
+        Action::SetSynchronousCommit,
+        Action::SetByteaOutput,
+        Action::SetIntervalStyle,
+        Action::SetExtraFloatDigits,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1743,7 +1747,11 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetJitExpressions
         | Action::SetJitTupleDeforming
         | Action::SetGeqoSelectionBias
-        | Action::SetGeqoSeed => {
+        | Action::SetGeqoSeed
+        | Action::SetSynchronousCommit
+        | Action::SetByteaOutput
+        | Action::SetIntervalStyle
+        | Action::SetExtraFloatDigits => {
             model.connection.is_usable()
                 && !model.is_tx_or_query_busy()
                 && model.transaction != TransactionState::Failed
@@ -2794,7 +2802,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetJitExpressions
         | Action::SetJitTupleDeforming
         | Action::SetGeqoSelectionBias
-        | Action::SetGeqoSeed => {
+        | Action::SetGeqoSeed
+        | Action::SetSynchronousCommit
+        | Action::SetByteaOutput
+        | Action::SetIntervalStyle
+        | Action::SetExtraFloatDigits => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
@@ -3349,6 +3361,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetJitTupleDeforming
         | Action::SetGeqoSelectionBias
         | Action::SetGeqoSeed
+        | Action::SetSynchronousCommit
+        | Action::SetByteaOutput
+        | Action::SetIntervalStyle
+        | Action::SetExtraFloatDigits
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

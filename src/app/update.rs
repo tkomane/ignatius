@@ -128,6 +128,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_jit_tuple_deforming = None;
     model.session_geqo_selection_bias = None;
     model.session_geqo_seed = None;
+    model.session_synchronous_commit = None;
+    model.session_bytea_output = None;
+    model.session_intervalstyle = None;
+    model.session_extra_float_digits = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2081,6 +2085,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::GeqoSeed => {
                             model.session_geqo_seed = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::SynchronousCommit => {
+                            model.session_synchronous_commit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ByteaOutput => {
+                            model.session_bytea_output = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::IntervalStyle => {
+                            model.session_intervalstyle = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ExtraFloatDigits => {
+                            model.session_extra_float_digits = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4619,6 +4635,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::SetGeqoSeed => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoSeed)
         }
+        Action::SetSynchronousCommit => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::SynchronousCommit,
+        ),
+        Action::SetByteaOutput => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ByteaOutput)
+        }
+        Action::SetIntervalStyle => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::IntervalStyle)
+        }
+        Action::SetExtraFloatDigits => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ExtraFloatDigits,
+        ),
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
@@ -16137,6 +16167,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_jit_tuple_deforming = None;
     model.session_geqo_selection_bias = None;
     model.session_geqo_seed = None;
+    model.session_synchronous_commit = None;
+    model.session_bytea_output = None;
+    model.session_intervalstyle = None;
+    model.session_extra_float_digits = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -17140,6 +17174,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetGeqoSeed,
             "Set or reset PostgreSQL session geqo_seed (0.0..=1.0)",
+        ),
+        (
+            Action::SetSynchronousCommit,
+            "Set session synchronous_commit (on, off, local, remote_write, remote_apply)",
+        ),
+        (
+            Action::SetByteaOutput,
+            "Set session bytea_output (hex or escape)",
+        ),
+        (
+            Action::SetIntervalStyle,
+            "Set session intervalstyle (postgres, postgres_verbose, sql_standard, iso_8601)",
+        ),
+        (
+            Action::SetExtraFloatDigits,
+            "Set session extra_float_digits (-15..=3)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -18921,6 +18971,16 @@ fn begin_set_planner_guc(
             model.session_geqo_selection_bias.as_deref()
         }
         crate::connection::SessionPlannerGuc::GeqoSeed => model.session_geqo_seed.as_deref(),
+        crate::connection::SessionPlannerGuc::SynchronousCommit => {
+            model.session_synchronous_commit.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ByteaOutput => model.session_bytea_output.as_deref(),
+        crate::connection::SessionPlannerGuc::IntervalStyle => {
+            model.session_intervalstyle.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ExtraFloatDigits => {
+            model.session_extra_float_digits.as_deref()
+        }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
         kind, current,

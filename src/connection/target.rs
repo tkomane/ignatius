@@ -966,6 +966,12 @@ pub const MIN_GEQO_SEED: f64 = 0.0;
 /// Maximum allowed PostgreSQL `geqo_seed` for interactive tuning.
 pub const MAX_GEQO_SEED: f64 = 1.0;
 
+/// Minimum allowed PostgreSQL `extra_float_digits` for interactive tuning.
+pub const MIN_EXTRA_FLOAT_DIGITS: i32 = -15;
+
+/// Maximum allowed PostgreSQL `extra_float_digits` for interactive tuning.
+pub const MAX_EXTRA_FLOAT_DIGITS: i32 = 3;
+
 /// PostgreSQL session planner diagnostic GUC configurable at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPlannerGuc {
@@ -1071,6 +1077,14 @@ pub enum SessionPlannerGuc {
     GeqoSelectionBias,
     /// Session `geqo_seed` (`0.0..=1.0`).
     GeqoSeed,
+    /// Session `synchronous_commit` (`on`/`off`/`local`/`remote_write`/`remote_apply`).
+    SynchronousCommit,
+    /// Session `bytea_output` (`hex`/`escape`).
+    ByteaOutput,
+    /// Session `intervalstyle` (`postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`).
+    IntervalStyle,
+    /// Session `extra_float_digits` (`-15..=3`).
+    ExtraFloatDigits,
 }
 
 impl SessionPlannerGuc {
@@ -1129,6 +1143,10 @@ impl SessionPlannerGuc {
             Self::JitTupleDeforming => "jit_tuple_deforming",
             Self::GeqoSelectionBias => "geqo_selection_bias",
             Self::GeqoSeed => "geqo_seed",
+            Self::SynchronousCommit => "synchronous_commit",
+            Self::ByteaOutput => "bytea_output",
+            Self::IntervalStyle => "intervalstyle",
+            Self::ExtraFloatDigits => "extra_float_digits",
         }
     }
 
@@ -1187,6 +1205,10 @@ impl SessionPlannerGuc {
             Self::JitTupleDeforming => "jit_tuple_deforming",
             Self::GeqoSelectionBias => "geqo_selection_bias",
             Self::GeqoSeed => "geqo_seed",
+            Self::SynchronousCommit => "synchronous_commit",
+            Self::ByteaOutput => "bytea_output",
+            Self::IntervalStyle => "intervalstyle",
+            Self::ExtraFloatDigits => "extra_float_digits",
         }
     }
 
@@ -1245,6 +1267,10 @@ impl SessionPlannerGuc {
             Self::JitTupleDeforming => "JIT tuple deform: ",
             Self::GeqoSelectionBias => "GEQO selection bias: ",
             Self::GeqoSeed => "GEQO seed: ",
+            Self::SynchronousCommit => "Sync commit: ",
+            Self::ByteaOutput => "Bytea output: ",
+            Self::IntervalStyle => "Interval style: ",
+            Self::ExtraFloatDigits => "Float digits: ",
         }
     }
 
@@ -1303,6 +1329,10 @@ impl SessionPlannerGuc {
             Self::JitTupleDeforming => "Set jit_tuple_deforming",
             Self::GeqoSelectionBias => "Set geqo_selection_bias",
             Self::GeqoSeed => "Set geqo_seed",
+            Self::SynchronousCommit => "Set synchronous_commit",
+            Self::ByteaOutput => "Set bytea_output",
+            Self::IntervalStyle => "Set intervalstyle",
+            Self::ExtraFloatDigits => "Set extra_float_digits",
         }
     }
 
@@ -1360,6 +1390,10 @@ impl SessionPlannerGuc {
             Self::GeqoEffort => parse_geqo_effort_input(raw),
             Self::GeqoSelectionBias => parse_geqo_selection_bias_input(raw),
             Self::GeqoSeed => parse_geqo_seed_input(raw),
+            Self::SynchronousCommit => parse_synchronous_commit_input(raw),
+            Self::ByteaOutput => parse_bytea_output_input(raw),
+            Self::IntervalStyle => parse_intervalstyle_input(raw),
+            Self::ExtraFloatDigits => parse_extra_float_digits_input(raw),
         }
     }
 }
@@ -1852,6 +1886,66 @@ pub fn parse_geqo_selection_bias_input(raw: &str) -> Result<Option<String>, Stri
 /// Parses `geqo_seed` (`0.0..=1.0`, or empty/`default`/`reset` for `RESET`).
 pub fn parse_geqo_seed_input(raw: &str) -> Result<Option<String>, String> {
     parse_pg_cost_guc_input(raw, "geqo_seed", MIN_GEQO_SEED, MAX_GEQO_SEED)
+}
+
+fn parse_pg_int_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min: i32,
+    max: i32,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let value: i32 = trimmed
+        .parse()
+        .map_err(|_| format!("Invalid {guc_name}: use {min}..={max} or empty/default to RESET"))?;
+    if value < min || value > max {
+        return Err(format!(
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
+        ));
+    }
+    Ok(Some(value.to_string()))
+}
+
+/// Parses `synchronous_commit` (`on`, `off`, `local`, `remote_write`, `remote_apply`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_synchronous_commit_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "synchronous_commit",
+        &["on", "off", "local", "remote_write", "remote_apply"],
+    )
+}
+
+/// Parses `bytea_output` (`hex`, `escape`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_bytea_output_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(raw, "bytea_output", &["hex", "escape"])
+}
+
+/// Parses `intervalstyle` (`postgres`, `postgres_verbose`, `sql_standard`, `iso_8601`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_intervalstyle_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "intervalstyle",
+        &["postgres", "postgres_verbose", "sql_standard", "iso_8601"],
+    )
+}
+
+/// Parses `extra_float_digits` (`-15..=3`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_extra_float_digits_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_int_guc_input(
+        raw,
+        "extra_float_digits",
+        MIN_EXTRA_FLOAT_DIGITS,
+        MAX_EXTRA_FLOAT_DIGITS,
+    )
 }
 
 impl ConnectionTarget {

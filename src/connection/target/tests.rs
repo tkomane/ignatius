@@ -2804,3 +2804,136 @@ fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_validate
         );
     }
 }
+
+#[test]
+fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_validate_bounds_and_reset()
+ {
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.guc_name(),
+        "synchronous_commit"
+    );
+    assert_eq!(SessionPlannerGuc::ByteaOutput.guc_name(), "bytea_output");
+    assert_eq!(SessionPlannerGuc::IntervalStyle.guc_name(), "intervalstyle");
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.guc_name(),
+        "extra_float_digits"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.label(),
+        "synchronous_commit"
+    );
+    assert_eq!(SessionPlannerGuc::ByteaOutput.label(), "bytea_output");
+    assert_eq!(SessionPlannerGuc::IntervalStyle.label(), "intervalstyle");
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.label(),
+        "extra_float_digits"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.prompt_label(),
+        "Sync commit: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.prompt_label(),
+        "Bytea output: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.prompt_label(),
+        "Interval style: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.prompt_label(),
+        "Float digits: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.prompt_title(),
+        "Set synchronous_commit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.prompt_title(),
+        "Set bytea_output"
+    );
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.prompt_title(),
+        "Set intervalstyle"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.prompt_title(),
+        "Set extra_float_digits"
+    );
+
+    for kind in [
+        SessionPlannerGuc::SynchronousCommit,
+        SessionPlannerGuc::ByteaOutput,
+        SessionPlannerGuc::IntervalStyle,
+        SessionPlannerGuc::ExtraFloatDigits,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("   "), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.parse_input("REMOTE_APPLY"),
+        Ok(Some("remote_apply".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.parse_input(" local "),
+        Ok(Some("local".to_owned()))
+    );
+    for bad in ["sync", "2", "on\n", "off\0"] {
+        assert!(
+            SessionPlannerGuc::SynchronousCommit
+                .parse_input(bad)
+                .is_err()
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.parse_input("HEX"),
+        Ok(Some("hex".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.parse_input(" Escape "),
+        Ok(Some("escape".to_owned()))
+    );
+    for bad in ["base64", "binary", "hex\n", "escape\0"] {
+        assert!(SessionPlannerGuc::ByteaOutput.parse_input(bad).is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.parse_input("ISO_8601"),
+        Ok(Some("iso_8601".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.parse_input(" sql_standard "),
+        Ok(Some("sql_standard".to_owned()))
+    );
+    for bad in ["iso", "postgres_short", "iso_8601\n", "postgres\0"] {
+        assert!(SessionPlannerGuc::IntervalStyle.parse_input(bad).is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.parse_input("-15"),
+        Ok(Some("-15".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.parse_input(" +3 "),
+        Ok(Some("3".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.parse_input("-0"),
+        Ok(Some("0".to_owned()))
+    );
+    for bad in ["-16", "4", "1.5", "abc", "1\n", "0\0"] {
+        assert!(
+            SessionPlannerGuc::ExtraFloatDigits
+                .parse_input(bad)
+                .is_err(),
+            "extra_float_digits should reject {bad:?}"
+        );
+    }
+}

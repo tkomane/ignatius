@@ -3562,6 +3562,22 @@ impl NamePrompt {
                 "Enter 0.0..=1.0 for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
+            crate::connection::SessionPlannerGuc::SynchronousCommit => format!(
+                "Enter on, off, local, remote_write, or remote_apply for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ByteaOutput => format!(
+                "Enter hex or escape for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::IntervalStyle => format!(
+                "Enter postgres, postgres_verbose, sql_standard, or iso_8601 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ExtraFloatDigits => format!(
+                "Enter -15..=3 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
         };
         Self {
             typed: current.unwrap_or("").to_owned(),
@@ -4996,6 +5012,14 @@ pub struct Model {
     pub session_geqo_selection_bias: Option<String>,
     /// Server-confirmed session `geqo_seed` when updated via session controls.
     pub session_geqo_seed: Option<String>,
+    /// Server-confirmed session `synchronous_commit` when updated via session controls.
+    pub session_synchronous_commit: Option<String>,
+    /// Server-confirmed session `bytea_output` when updated via session controls.
+    pub session_bytea_output: Option<String>,
+    /// Server-confirmed session `intervalstyle` when updated via session controls.
+    pub session_intervalstyle: Option<String>,
+    /// Server-confirmed session `extra_float_digits` when updated via session controls.
+    pub session_extra_float_digits: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.
