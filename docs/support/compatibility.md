@@ -1306,7 +1306,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-unused-indexes`, `object-table-column-grants`,
   `object-column-pattern-profile`, `object-table-freeze-age`,
   `object-table-duplicate-indexes`, `object-table-unindexed-fks`,
-  `object-column-empty-vs-null`, `object-vacuum-template`,
+  `object-column-empty-vs-null`, `object-table-invalid-indexes`,
+  `object-table-hot-updates`, `object-table-column-storage`,
+  `object-column-non-ascii`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
@@ -1317,8 +1319,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-column-duplicates`, `object-column-minmax`,
   `object-column-length-stats`, `object-column-percentiles`,
   `object-column-whitespace-check`, `object-column-case-conflicts`,
-  `object-column-cardinality`, `object-column-pattern-profile`, and
-  `object-column-empty-vs-null` operate on a
+  `object-column-cardinality`, `object-column-pattern-profile`,
+  `object-column-empty-vs-null`, and `object-column-non-ascii` operate on a
   selected column row (using its parent object), `object-table-size`,
   `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
@@ -1326,7 +1328,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-indexes`, `object-table-extended-stats`,
   `object-table-index-io`, `object-table-bloat-estimate`,
   `object-table-unused-indexes`, `object-table-freeze-age`,
-  `object-table-duplicate-indexes`,
+  `object-table-duplicate-indexes`, `object-table-invalid-indexes`,
+  `object-table-column-storage`,
   `object-column-stats` (column row),
   `object-vacuum-template`, and `object-create-index-template` (63-byte
   PostgreSQL index name cap, omitting `CONCURRENTLY` on partitioned parent
@@ -1336,8 +1339,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-vacuum-status`, `object-table-sequences`,
   `object-table-publications`, `object-table-inheritance`,
   `object-table-replica-identity`,
-  `object-table-autovacuum-thresholds`, and
-  `object-table-unindexed-fks` operate on tables
+  `object-table-autovacuum-thresholds`,
+  `object-table-unindexed-fks`, and
+  `object-table-hot-updates` operate on tables
   and partitioned tables, and `object-table-triggers`, `object-table-grants`,
   `object-table-columns`, `object-table-rules`, `object-table-dependencies`,
   `object-table-comments`, `object-table-referencing-views`,

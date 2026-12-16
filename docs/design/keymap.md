@@ -1080,6 +1080,14 @@ single undoable edit without executing anything against PostgreSQL:
   `object-table-unindexed-fks` drafts unindexed outgoing foreign key audit SQL
   for a selected table, `object-column-empty-vs-null` drafts NULL vs empty
   string vs whitespace breakdown SQL for a selected column,
+  `object-table-invalid-indexes` drafts invalid/unready/dead index audit SQL
+  for a selected table or materialized view,
+  `object-table-hot-updates` drafts HOT update ratio and `reloptions` audit SQL
+  for a selected table,
+  `object-table-column-storage` drafts column TOAST storage, compression, and
+  type alignment SQL for a selected table or materialized view,
+  `object-column-non-ascii` drafts non-ASCII and control-character row audit SQL
+  for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1417,7 +1425,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-unused-indexes`, `object-table-column-grants`,
 `object-column-pattern-profile`, `object-table-freeze-age`,
 `object-table-duplicate-indexes`, `object-table-unindexed-fks`,
-`object-column-empty-vs-null`, `object-vacuum-template`,
+`object-column-empty-vs-null`, `object-table-invalid-indexes`,
+`object-table-hot-updates`, `object-table-column-storage`,
+`object-column-non-ascii`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

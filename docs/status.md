@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree Invalid Indexes, HOT Updates, Column Storage & Column Non-ASCII SQL (`151`, M105) - 16 December 2026
+
+Milestone M105 (`151`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL invalid/unready/dead index detection (`object-table-invalid-indexes`), HOT update ratio and `reloptions` inspection (`object-table-hot-updates`), per-column TOAST storage/compression/alignment audit (`object-table-column-storage`), and column non-ASCII / control-character audit (`object-column-non-ascii`).
+
+- **Implementation**: Added `build_table_invalid_indexes_sql`, `build_table_hot_updates_sql`, `build_table_column_storage_sql`, and `build_column_non_ascii_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableInvalidIndexes, ObjectTableHotUpdates, ObjectTableColumnStorage, ObjectColumnNonAscii}` and `ObjectQuickSqlKind::{TableInvalidIndexes, TableHotUpdates, TableColumnStorage, ColumnNonAscii}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`30 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_sql_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,262` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Query Plan Sample Scan, Table Function Scan & Group Jumps + XML Copy (`150`, M104) - 16 December 2026
 
 Milestone M104 (`150`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Sample Scan` (`plan-jump-sample-scan`), `Table Function Scan` (`plan-jump-table-function`), and `Group` (`plan-jump-group`) nodes plus sanitized, entity-escaped, bounded XML document export (`copy-plan-xml`).

@@ -27936,3 +27936,91 @@ fn plan_sample_scan_table_function_group_jumps_and_xml_copy_work_end_to_end() {
     model.connection_generation += 1;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+#[test]
+fn object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_work_cleanly() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".to_owned(),
+        name: "events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "note".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (Action::ObjectTableInvalidIndexes, "NOT i.indisvalid"),
+        (Action::ObjectTableHotUpdates, "AS hot_update_pct"),
+        (Action::ObjectTableColumnStorage, "CASE a.attcompression"),
+        (Action::ObjectColumnNonAscii, "AS non_ascii_pct"),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    // View supports column_non_ascii on a column, while invalid indexes, HOT updates, column storage,
+    // and columnless non_ascii refuse cleanly without touching the editor.
+    let mut view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_events".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    view.expanded = true;
+    view.loaded = true;
+    view.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "tag".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: true,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![view];
+    model.tree.selected = 1;
+    model.editor.set_text("");
+    model.focus = Focus::Objects;
+    assert!(update(&mut model, Message::Action(Action::ObjectColumnNonAscii)).is_empty());
+    assert!(model.editor.text().contains("AS non_ascii_rows"));
+
+    model.tree.selected = 0;
+    for action in [
+        Action::ObjectTableInvalidIndexes,
+        Action::ObjectTableHotUpdates,
+        Action::ObjectTableColumnStorage,
+        Action::ObjectColumnNonAscii,
+    ] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "-- intact", "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}
