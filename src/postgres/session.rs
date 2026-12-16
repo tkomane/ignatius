@@ -3528,6 +3528,77 @@ type Established = (
     Arc<AtomicBool>,
 );
 
+fn connect_diagnostic_specificity(kind: DiagnosticKind) -> u8 {
+    match kind {
+        DiagnosticKind::Tls | DiagnosticKind::Authentication => 3,
+        DiagnosticKind::Connection => 1,
+        _ => 2,
+    }
+}
+
+fn select_preferred_connect_diagnostic(
+    existing: Option<Diagnostic>,
+    candidate: Diagnostic,
+) -> Diagnostic {
+    match existing {
+        Some(prev)
+            if connect_diagnostic_specificity(prev.kind)
+                > connect_diagnostic_specificity(candidate.kind) =>
+        {
+            prev
+        }
+        _ => candidate,
+    }
+}
+
+async fn connect_across_resolved_addresses<T>(
+    config: &tokio_postgres::Config,
+    tls: T,
+    target: &ConnectionTarget,
+) -> Result<(Client, tokio_postgres::Connection<Socket, T::Stream>), Diagnostic>
+where
+    T: MakeTlsConnect<Socket> + Clone + Send + 'static,
+    T::Stream: Send + 'static,
+    T::TlsConnect: Send,
+    <T::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    if let Host::Tcp(host) = &target.host
+        && host.parse::<std::net::IpAddr>().is_err()
+        && let Ok(addrs) = tokio::net::lookup_host((host.as_str(), target.port)).await
+    {
+        let mut unique_ips = Vec::new();
+        for addr in addrs {
+            if !unique_ips.contains(&addr.ip()) {
+                unique_ips.push(addr.ip());
+            }
+        }
+        if unique_ips.len() > 1 {
+            let mut best_error = None;
+            for ip in unique_ips {
+                let mut single = config.clone();
+                single.hostaddr(ip);
+                match single.connect(tls.clone()).await {
+                    Ok(pair) => return Ok(pair),
+                    Err(err) => {
+                        best_error = Some(select_preferred_connect_diagnostic(
+                            best_error,
+                            from_connect_error(&err, target),
+                        ));
+                    }
+                }
+            }
+            if let Some(err) = best_error {
+                return Err(err);
+            }
+        }
+    }
+
+    config
+        .connect(tls)
+        .await
+        .map_err(|err| from_connect_error(&err, target))
+}
+
 /// Connects, then moves the connection onto a task that forwards notices and notifications.
 async fn establish<T>(
     config: &tokio_postgres::Config,
@@ -3536,15 +3607,18 @@ async fn establish<T>(
     notice_privacy: Arc<AtomicBool>,
 ) -> Result<Established, Diagnostic>
 where
-    T: MakeTlsConnect<Socket> + Send + 'static,
+    T: MakeTlsConnect<Socket> + Clone + Send + 'static,
     T::Stream: Send + 'static,
     T::TlsConnect: Send,
     <T::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    let attempt = tokio::time::timeout(target.connect_timeout, config.connect(tls));
+    let attempt = tokio::time::timeout(
+        target.connect_timeout,
+        connect_across_resolved_addresses(config, tls, target),
+    );
     let (client, mut connection) = match attempt.await {
         Ok(Ok(pair)) => pair,
-        Ok(Err(err)) => return Err(from_connect_error(&err, target)),
+        Ok(Err(diag)) => return Err(diag),
         Err(_elapsed) => {
             return Err(Diagnostic::new(
                 DiagnosticKind::Connection,

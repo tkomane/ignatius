@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: Multi-address DNS connection attempts now preserve more specific `Tls` and `Authentication` failures instead of overwriting them when a trailing resolved IP (such as IPv6 `::1` alongside IPv4 `127.0.0.1`) refuses TCP.
 - New: Results Grid NULL-safe `IS NOT DISTINCT FROM` cell predicates (`insert-cell-is-not-distinct-clause`), numeric/lexicographical column `BETWEEN` predicates (`insert-column-between-clause`), vertical single-row HTML tables (`copy-row-html`), and standalone PostgreSQL `VALUES (...), (...)` tuple export (`copy-table-sql-values`) in [137](specs/137-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values/spec.md).
 - New: Object Tree replica identity/RLS metadata (`object-table-replica-identity`), column defaults/identity/generated expressions (`object-table-column-defaults`), heap bloat & dead-tuple ratio estimates (`object-table-bloat-estimate`), and column cardinality/selectivity audits (`object-column-cardinality`) in [136](specs/136-object-replica-identity-defaults-bloat-and-column-cardinality-sql/spec.md).
 - New: Query Plan `Subquery Scan` (`plan-jump-subquery-scan`), `SetOp` (`plan-jump-setop`, retaining `Command` in `DISPLAY_FACTS`), and `LockRows` (`plan-jump-lock-rows`) depth-first jumps plus sanitized bounded Mermaid `flowchart TD` export (`copy-plan-mermaid`, `render_mermaid`, `CopyKind::PlanMermaid`) in [135](specs/135-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy/spec.md).
