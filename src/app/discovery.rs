@@ -476,6 +476,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpValuesScan,
         Action::PlanJumpUnique,
         Action::PlanJumpResult,
+        Action::PlanJumpProjectSet,
+        Action::PlanJumpRecursiveUnion,
+        Action::PlanJumpWorkTableScan,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -490,6 +493,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyPlanNdjson,
         Action::CopyPlanMermaid,
         Action::CopyPlanDot,
+        Action::CopyPlanToml,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -862,7 +866,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyPlanYaml
         | Action::CopyPlanNdjson
         | Action::CopyPlanMermaid
-        | Action::CopyPlanDot => model.plan.document().is_some(),
+        | Action::CopyPlanDot
+        | Action::CopyPlanToml => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -971,6 +976,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.result_node_paths().is_empty()),
+        Action::PlanJumpProjectSet => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.project_set_node_paths().is_empty()),
+        Action::PlanJumpRecursiveUnion => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.recursive_union_node_paths().is_empty()),
+        Action::PlanJumpWorkTableScan => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.worktable_scan_node_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1719,7 +1736,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyPlanYaml
         | Action::CopyPlanNdjson
         | Action::CopyPlanMermaid
-        | Action::CopyPlanDot => "a ready query plan".to_owned(),
+        | Action::CopyPlanDot
+        | Action::CopyPlanToml => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -1907,6 +1925,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a Result query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpProjectSet => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a ProjectSet query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpRecursiveUnion => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Recursive Union query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpWorkTableScan => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a WorkTable Scan query plan node".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -2858,6 +2897,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpValuesScan
         | Action::PlanJumpUnique
         | Action::PlanJumpResult
+        | Action::PlanJumpProjectSet
+        | Action::PlanJumpRecursiveUnion
+        | Action::PlanJumpWorkTableScan
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
@@ -2872,6 +2914,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyPlanNdjson
         | Action::CopyPlanMermaid
         | Action::CopyPlanDot
+        | Action::CopyPlanToml
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

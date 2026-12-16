@@ -79,6 +79,12 @@ pub enum Action {
     PlanJumpUnique,
     /// Cycle depth-first to the next `Result` node in the active query plan.
     PlanJumpResult,
+    /// Cycle depth-first to the next `ProjectSet` node in the active query plan.
+    PlanJumpProjectSet,
+    /// Cycle depth-first to the next `Recursive Union` node in the active query plan.
+    PlanJumpRecursiveUnion,
+    /// Cycle depth-first to the next `WorkTable Scan` node in the active query plan.
+    PlanJumpWorkTableScan,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -107,6 +113,8 @@ pub enum Action {
     CopyPlanMermaid,
     /// Copy the sanitized active query plan as Graphviz DOT via opt-in OSC 52 review.
     CopyPlanDot,
+    /// Copy the sanitized active query plan as TOML 1.0 via opt-in OSC 52 review.
+    CopyPlanToml,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -873,6 +881,9 @@ impl Action {
             Self::PlanJumpValuesScan,
             Self::PlanJumpUnique,
             Self::PlanJumpResult,
+            Self::PlanJumpProjectSet,
+            Self::PlanJumpRecursiveUnion,
+            Self::PlanJumpWorkTableScan,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -887,6 +898,7 @@ impl Action {
             Self::CopyPlanNdjson,
             Self::CopyPlanMermaid,
             Self::CopyPlanDot,
+            Self::CopyPlanToml,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

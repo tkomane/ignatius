@@ -366,6 +366,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next `ProjectSet` node.
+    pub fn jump_to_next_project_set(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.project_set_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `Recursive Union` node.
+    pub fn jump_to_next_recursive_union(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.recursive_union_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next `WorkTable Scan` node.
+    pub fn jump_to_next_worktable_scan(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.worktable_scan_node_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {
