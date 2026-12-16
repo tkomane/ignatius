@@ -2430,6 +2430,10 @@ enum StatementTransformKind {
     WrapInExplainNoTiming,
     WrapInExplainXml,
     ToggleNowait,
+    WrapInExplainSummary,
+    WrapInExplainSettings,
+    WrapInExplainVerbose,
+    ToggleSkipLocked,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2593,6 +2597,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleNowait => {
             crate::query::statement_ops::toggle_statement_nowait_at(source, cursor)
         }
+        StatementTransformKind::WrapInExplainSummary => {
+            crate::query::statement_ops::wrap_statement_in_explain_summary_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainSettings => {
+            crate::query::statement_ops::wrap_statement_in_explain_settings_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainVerbose => {
+            crate::query::statement_ops::wrap_statement_in_explain_verbose_at(source, cursor)
+        }
+        StatementTransformKind::ToggleSkipLocked => {
+            crate::query::statement_ops::toggle_statement_skip_locked_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2652,6 +2668,8 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         && edit.replacement.len() > edit.range.len();
     let added_nowait = matches!(kind, StatementTransformKind::ToggleNowait)
         && edit.replacement.ends_with("NOWAIT");
+    let added_skip_locked = matches!(kind, StatementTransformKind::ToggleSkipLocked)
+        && edit.replacement.ends_with("SKIP LOCKED");
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2876,6 +2894,24 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
                 "Added NOWAIT to row-lock clause in active SQL query (not executed).".to_owned()
             } else {
                 "Removed NOWAIT from row-lock clause in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainSummary => {
+            "Wrapped active statement in EXPLAIN (SUMMARY ON) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainSettings => {
+            "Wrapped active statement in EXPLAIN (SETTINGS ON) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainVerbose => {
+            "Wrapped active statement in EXPLAIN (VERBOSE) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleSkipLocked => {
+            if added_skip_locked {
+                "Added SKIP LOCKED to row-lock clause in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Removed SKIP LOCKED from row-lock clause in active SQL query (not executed)."
                     .to_owned()
             }
         }
@@ -4249,6 +4285,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementNowait => {
             apply_statement_transform(model, StatementTransformKind::ToggleNowait)
+        }
+        Action::WrapStatementInExplainSummary => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainSummary)
+        }
+        Action::WrapStatementInExplainSettings => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainSettings)
+        }
+        Action::WrapStatementInExplainVerbose => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainVerbose)
+        }
+        Action::ToggleStatementSkipLocked => {
+            apply_statement_transform(model, StatementTransformKind::ToggleSkipLocked)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -17625,6 +17673,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementNowait,
             "Toggle NOWAIT on trailing row-lock clause in active query",
+        ),
+        (
+            Action::WrapStatementInExplainSummary,
+            "Wrap active statement in EXPLAIN (SUMMARY ON)",
+        ),
+        (
+            Action::WrapStatementInExplainSettings,
+            "Wrap active statement in EXPLAIN (SETTINGS ON)",
+        ),
+        (
+            Action::WrapStatementInExplainVerbose,
+            "Wrap active statement in EXPLAIN (VERBOSE)",
+        ),
+        (
+            Action::ToggleStatementSkipLocked,
+            "Toggle SKIP LOCKED on the active row-lock clause",
         ),
         (
             Action::WrapStatementInTransaction,

@@ -321,6 +321,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ),
     ("toggle-statement-nowait", Action::ToggleStatementNowait),
     (
+        "wrap-statement-in-explain-summary",
+        Action::WrapStatementInExplainSummary,
+    ),
+    (
+        "wrap-statement-in-explain-settings",
+        Action::WrapStatementInExplainSettings,
+    ),
+    (
+        "wrap-statement-in-explain-verbose",
+        Action::WrapStatementInExplainVerbose,
+    ),
+    (
+        "toggle-statement-skip-locked",
+        Action::ToggleStatementSkipLocked,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2496,6 +2512,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementNowait) {
         return "Toggle NOWAIT on trailing row-lock clause in active query";
     }
+    if matches!(action, Action::WrapStatementInExplainSummary) {
+        return "Wrap active statement in EXPLAIN (SUMMARY ON)";
+    }
+    if matches!(action, Action::WrapStatementInExplainSettings) {
+        return "Wrap active statement in EXPLAIN (SETTINGS ON)";
+    }
+    if matches!(action, Action::WrapStatementInExplainVerbose) {
+        return "Wrap active statement in EXPLAIN (VERBOSE)";
+    }
+    if matches!(action, Action::ToggleStatementSkipLocked) {
+        return "Toggle SKIP LOCKED on the active row-lock clause";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -2989,6 +3017,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInExplainNoTiming => "EXPLAIN no timing",
         Action::WrapStatementInExplainXml => "EXPLAIN XML",
         Action::ToggleStatementNowait => "NOWAIT",
+        Action::WrapStatementInExplainSummary => "EXPLAIN SUMMARY",
+        Action::WrapStatementInExplainSettings => "EXPLAIN SETTINGS",
+        Action::WrapStatementInExplainVerbose => "EXPLAIN VERBOSE",
+        Action::ToggleStatementSkipLocked => "SKIP LOCKED",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

@@ -1454,3 +1454,103 @@ fn explain_yaml_no_timing_explain_xml_and_nowait_ops_work_and_refuse_safely() {
         Err(StatementOpError::TooLarge)
     );
 }
+
+#[test]
+fn explain_summary_settings_verbose_and_skip_locked_work_and_refuse_safely() {
+    let comment_sql = "-- keep comment\r\nSELECT 1;";
+    let summary = wrap_statement_in_explain_summary_at(comment_sql, 0).expect("explain summary");
+    assert_eq!(
+        summary.replacement,
+        "-- keep comment\r\nEXPLAIN (SUMMARY ON)\r\nSELECT 1"
+    );
+
+    let settings = wrap_statement_in_explain_settings_at(comment_sql, 0).expect("explain settings");
+    assert_eq!(
+        settings.replacement,
+        "-- keep comment\r\nEXPLAIN (SETTINGS ON)\r\nSELECT 1"
+    );
+
+    let verbose = wrap_statement_in_explain_verbose_at(comment_sql, 0).expect("explain verbose");
+    assert_eq!(
+        verbose.replacement,
+        "-- keep comment\r\nEXPLAIN (VERBOSE)\r\nSELECT 1"
+    );
+
+    for bad in ["CREATE TABLE t (id int);", "EXPLAIN SELECT 1;"] {
+        assert_eq!(
+            wrap_statement_in_explain_summary_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainSummary)
+        );
+        assert_eq!(
+            wrap_statement_in_explain_settings_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainSettings)
+        );
+        assert_eq!(
+            wrap_statement_in_explain_verbose_at(bad, 0),
+            Err(StatementOpError::NotWrappableInExplainVerbose)
+        );
+    }
+
+    for clause in [
+        "FOR UPDATE",
+        "FOR NO KEY UPDATE",
+        "FOR SHARE",
+        "FOR KEY SHARE",
+    ] {
+        let base = format!("SELECT id FROM orders {clause};");
+        let add = toggle_statement_skip_locked_at(&base, 0).expect("add SKIP LOCKED");
+        let mut buf = base.clone();
+        buf.replace_range(add.range, &add.replacement);
+        assert_eq!(buf, format!("SELECT id FROM orders {clause} SKIP LOCKED;"));
+
+        let remove = toggle_statement_skip_locked_at(&buf, 0).expect("remove SKIP LOCKED");
+        buf.replace_range(remove.range, &remove.replacement);
+        assert_eq!(buf, base);
+    }
+
+    let multi = "SELECT 1;\nSELECT id FROM orders FOR UPDATE;\nSELECT 2;";
+    let edit = toggle_statement_skip_locked_at(multi, 14).expect("second stmt toggle");
+    let mut edited_multi = multi.to_owned();
+    edited_multi.replace_range(edit.range, &edit.replacement);
+    assert_eq!(
+        edited_multi,
+        "SELECT 1;\nSELECT id FROM orders FOR UPDATE SKIP LOCKED;\nSELECT 2;"
+    );
+
+    assert_eq!(
+        toggle_statement_skip_locked_at("SELECT 1;", 0),
+        Err(StatementOpError::NotSkipLockedToggleable)
+    );
+    assert_eq!(
+        toggle_statement_skip_locked_at(
+            "WITH w AS (INSERT INTO t VALUES (1)) SELECT * FROM w FOR UPDATE;",
+            0
+        ),
+        Err(StatementOpError::NotSkipLockedToggleable)
+    );
+    assert_eq!(
+        toggle_statement_skip_locked_at("SELECT 1 FOR UPDATE NOWAIT;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+    assert_eq!(
+        toggle_statement_skip_locked_at("SELECT 1 FOR UPDATE OF orders;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+    assert_eq!(
+        toggle_statement_skip_locked_at("SELECT 1 FOR UPDATE /* keep */ SKIP LOCKED;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+    assert_eq!(
+        toggle_statement_skip_locked_at("SELECT 1 FOR UPDATE SKIP /* keep */ LOCKED;", 0),
+        Err(StatementOpError::ComplexLockClause)
+    );
+
+    let near_limit = format!(
+        "SELECT '{}' FOR UPDATE",
+        "x".repeat(MAX_STATEMENT_OP_BYTES - 24)
+    );
+    assert_eq!(
+        toggle_statement_skip_locked_at(&near_limit, 0),
+        Err(StatementOpError::TooLarge)
+    );
+}
