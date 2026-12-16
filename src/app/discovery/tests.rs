@@ -1901,6 +1901,19 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &Action::ObjectTableColumnStorage
     ));
     assert!(action_is_available(&model, &Action::ObjectColumnNonAscii));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableNotValidConstraints
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableDisabledTriggers
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableSeqVsIdxScans
+    ));
+    assert!(action_is_available(&model, &Action::ObjectColumnRareValues));
     assert_eq!(
         palette_group(&Action::ObjectTableAutovacuumThresholds),
         "Objects"
@@ -1922,6 +1935,16 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert_eq!(palette_group(&Action::ObjectTableHotUpdates), "Objects");
     assert_eq!(palette_group(&Action::ObjectTableColumnStorage), "Objects");
     assert_eq!(palette_group(&Action::ObjectColumnNonAscii), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectTableNotValidConstraints),
+        "Objects"
+    );
+    assert_eq!(
+        palette_group(&Action::ObjectTableDisabledTriggers),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectTableSeqVsIdxScans), "Objects");
+    assert_eq!(palette_group(&Action::ObjectColumnRareValues), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -2107,6 +2130,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableHotUpdates,
         Action::ObjectTableColumnStorage,
         Action::ObjectColumnNonAscii,
+        Action::ObjectTableNotValidConstraints,
+        Action::ObjectTableDisabledTriggers,
+        Action::ObjectTableSeqVsIdxScans,
+        Action::ObjectColumnRareValues,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

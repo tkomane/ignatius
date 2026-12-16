@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree Not-Valid Constraints, Disabled Triggers, Seq vs Idx Scans & Column Rare Values SQL (`156`, M110) - 16 December 2026
+
+Milestone M110 (`156`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 catalog and data quality audits: `NOT VALID` table constraints (`object-table-not-valid-constraints`), disabled/replica/always triggers (`object-table-disabled-triggers`), sequential vs index scan ratio (`object-table-seq-vs-idx-scans`), and least-frequent column values (`object-column-rare-values`).
+
+- **Implementation**: Added `build_table_not_valid_constraints_sql`, `build_table_disabled_triggers_sql`, `build_table_seq_vs_idx_scans_sql`, and `build_column_rare_values_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableNotValidConstraints, ObjectTableDisabledTriggers, ObjectTableSeqVsIdxScans, ObjectColumnRareValues}` and `ObjectQuickSqlKind::{TableNotValidConstraints, TableDisabledTriggers, TableSeqVsIdxScans, ColumnRareValues}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`31 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,278` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Query Plan Memoize, Incremental Sort & SubPlan Jumps + HTML Copy (`155`, M109) - 16 December 2026
 
 Milestone M109 (`155`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Memoize` (`plan-jump-memoize`, retaining `Cache Overflows`), `Incremental Sort` (`plan-jump-incremental-sort`, retaining `Presorted Key`), and correlated `SubPlan` / uncorrelated `InitPlan` (`plan-jump-subplan`, excluding `CTE` definitions) nodes plus sanitized, HTML-entity-escaped, bounded `<table>` document export (`copy-plan-html`).

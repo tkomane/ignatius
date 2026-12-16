@@ -4061,6 +4061,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectColumnNonAscii => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnNonAscii)
         }
+        Action::ObjectTableNotValidConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableNotValidConstraints)
+        }
+        Action::ObjectTableDisabledTriggers => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableDisabledTriggers)
+        }
+        Action::ObjectTableSeqVsIdxScans => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableSeqVsIdxScans)
+        }
+        Action::ObjectColumnRareValues => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnRareValues)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -11633,6 +11645,10 @@ enum ObjectQuickSqlKind {
     TableHotUpdates,
     TableColumnStorage,
     ColumnNonAscii,
+    TableNotValidConstraints,
+    TableDisabledTriggers,
+    TableSeqVsIdxScans,
+    ColumnRareValues,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -11700,6 +11716,10 @@ impl ObjectQuickSqlKind {
             Self::TableHotUpdates => "table HOT updates query",
             Self::TableColumnStorage => "table column storage query",
             Self::ColumnNonAscii => "column non-ASCII audit query",
+            Self::TableNotValidConstraints => "NOT VALID constraints",
+            Self::TableDisabledTriggers => "disabled triggers",
+            Self::TableSeqVsIdxScans => "seq vs idx scans",
+            Self::ColumnRareValues => "rare column values",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -11721,23 +11741,24 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         build_column_distribution_sql, build_column_duplicates_sql, build_column_empty_vs_null_sql,
         build_column_length_stats_sql, build_column_list_sql, build_column_minmax_sql,
         build_column_non_ascii_sql, build_column_null_check_sql, build_column_pattern_profile_sql,
-        build_column_percentiles_sql, build_column_stats_sql, build_column_whitespace_check_sql,
-        build_count_sql, build_create_index_template_sql, build_delete_template_sql,
-        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
-        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
-        build_table_autovacuum_thresholds_sql, build_table_bloat_estimate_sql,
-        build_table_column_defaults_sql, build_table_column_grants_sql,
-        build_table_column_storage_sql, build_table_columns_sql, build_table_comments_sql,
-        build_table_constraints_sql, build_table_dependencies_sql,
-        build_table_duplicate_indexes_sql, build_table_extended_stats_sql,
-        build_table_foreign_keys_sql, build_table_freeze_age_sql, build_table_grants_sql,
-        build_table_hot_updates_sql, build_table_index_io_sql, build_table_indexes_sql,
-        build_table_inheritance_sql, build_table_invalid_indexes_sql, build_table_io_stats_sql,
-        build_table_locks_sql, build_table_options_sql, build_table_partitions_sql,
-        build_table_policies_sql, build_table_publications_sql, build_table_referencing_views_sql,
-        build_table_replica_identity_sql, build_table_rules_sql, build_table_sequences_sql,
-        build_table_stats_sql, build_table_toast_sql, build_table_triggers_sql,
-        build_table_unindexed_fks_sql, build_table_unused_indexes_sql,
+        build_column_percentiles_sql, build_column_rare_values_sql, build_column_stats_sql,
+        build_column_whitespace_check_sql, build_count_sql, build_create_index_template_sql,
+        build_delete_template_sql, build_index_usage_sql, build_insert_template_sql,
+        build_qualified_name_sql, build_relation_size_sql, build_select_latest_sql,
+        build_select_preview_sql, build_table_autovacuum_thresholds_sql,
+        build_table_bloat_estimate_sql, build_table_column_defaults_sql,
+        build_table_column_grants_sql, build_table_column_storage_sql, build_table_columns_sql,
+        build_table_comments_sql, build_table_constraints_sql, build_table_dependencies_sql,
+        build_table_disabled_triggers_sql, build_table_duplicate_indexes_sql,
+        build_table_extended_stats_sql, build_table_foreign_keys_sql, build_table_freeze_age_sql,
+        build_table_grants_sql, build_table_hot_updates_sql, build_table_index_io_sql,
+        build_table_indexes_sql, build_table_inheritance_sql, build_table_invalid_indexes_sql,
+        build_table_io_stats_sql, build_table_locks_sql, build_table_not_valid_constraints_sql,
+        build_table_options_sql, build_table_partitions_sql, build_table_policies_sql,
+        build_table_publications_sql, build_table_referencing_views_sql,
+        build_table_replica_identity_sql, build_table_rules_sql, build_table_seq_vs_idx_scans_sql,
+        build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
+        build_table_triggers_sql, build_table_unindexed_fks_sql, build_table_unused_indexes_sql,
         build_table_vacuum_status_sql, build_update_template_sql, build_vacuum_template_sql,
         is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
         is_trigger_relation,
@@ -12286,6 +12307,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else if let Some(col_name) = selected_col.as_deref() {
                 build_column_non_ascii_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableNotValidConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_not_valid_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableDisabledTriggers => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_disabled_triggers_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableSeqVsIdxScans => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_seq_vs_idx_scans_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnRareValues => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_rare_values_sql(&object.schema, &object.name, col_name)
             } else {
                 Err(ObjectSqlError::NoColumns)
             }
@@ -17271,6 +17330,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnNonAscii,
             "Draft non-ASCII and control-character audit query for the selected column",
+        ),
+        (
+            Action::ObjectTableNotValidConstraints,
+            "Insert NOT VALID table constraints audit SQL (convalidated false check FK)",
+        ),
+        (
+            Action::ObjectTableDisabledTriggers,
+            "Insert disabled, replica, or always table triggers audit SQL",
+        ),
+        (
+            Action::ObjectTableSeqVsIdxScans,
+            "Insert sequential vs index scan ratio SQL from pg_stat_user_tables",
+        ),
+        (
+            Action::ObjectColumnRareValues,
+            "Insert least-frequent column values audit SQL (bottom 50 occurrences)",
         ),
         (
             Action::ObjectVacuumTemplate,

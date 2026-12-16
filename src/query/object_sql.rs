@@ -1118,6 +1118,57 @@ pub fn build_column_non_ascii_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_constraint` audit query listing unvalidated (`NOT VALID`) constraints for `"schema"."name"`.
+pub fn build_table_not_valid_constraints_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND NOT c.convalidated\nORDER BY c.conname ASC;"
+    ))
+}
+
+/// Builds a non-internal `pg_catalog.pg_trigger` audit query listing disabled, replica, or always-firing triggers for `"schema"."name"`.
+pub fn build_table_disabled_triggers_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT t.tgname AS trigger_name,\n       CASE t.tgenabled\n           WHEN 'D' THEN 'disabled'\n           WHEN 'R' THEN 'replica'\n           WHEN 'A' THEN 'always'\n           ELSE t.tgenabled::text\n       END AS state,\n       pg_catalog.pg_get_triggerdef(t.oid, true) AS definition\nFROM pg_catalog.pg_trigger t\nWHERE t.tgrelid = {regclass}\n  AND NOT t.tgisinternal\n  AND t.tgenabled <> 'O'\nORDER BY t.tgname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` sequential vs index scan audit query for `"schema"."name"`.
+pub fn build_table_seq_vs_idx_scans_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       COALESCE(s.seq_scan, 0) AS seq_scan,\n       COALESCE(s.seq_tup_read, 0) AS seq_tup_read,\n       round(COALESCE(s.seq_tup_read, 0)::numeric / NULLIF(COALESCE(s.seq_scan, 0), 0), 2) AS avg_seq_rows,\n       COALESCE(s.idx_scan, 0) AS idx_scan,\n       COALESCE(s.idx_tup_fetch, 0) AS idx_tup_fetch,\n       round(100.0 * COALESCE(s.idx_scan, 0) / NULLIF(COALESCE(s.seq_scan, 0) + COALESCE(s.idx_scan, 0), 0), 2) AS idx_scan_pct,\n       s.n_live_tup,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(s.relid)) AS table_size\nFROM pg_catalog.pg_stat_user_tables s\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a least-frequent (`ORDER BY occurrences ASC LIMIT 50`) non-null values audit query for `(schema, name, column)`.
+pub fn build_column_rare_values_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}::text AS value_text,\n       count(*) AS occurrences,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct_of_non_null\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY {col}::text\nORDER BY occurrences ASC, value_text ASC\nLIMIT 50;"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {
