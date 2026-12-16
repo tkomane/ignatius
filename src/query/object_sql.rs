@@ -1169,6 +1169,54 @@ pub fn build_column_rare_values_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_constraint` (`contype = 'c'`) `CHECK` constraints audit query for `"schema"."name"`.
+pub fn build_table_check_constraints_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       c.convalidated AS is_validated,\n       c.connoinherit AS is_no_inherit,\n       c.conislocal AS is_local,\n       c.coninhcount AS inherit_count,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND c.contype = 'c'\nORDER BY c.conname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` insert/update/delete DML activity and maintenance counters query for `"schema"."name"`.
+pub fn build_table_dml_activity_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       COALESCE(s.n_tup_ins, 0) AS n_tup_ins,\n       COALESCE(s.n_tup_upd, 0) AS n_tup_upd,\n       COALESCE(s.n_tup_del, 0) AS n_tup_del,\n       COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0) AS total_writes,\n       round(100.0 * COALESCE(s.n_tup_ins, 0) / NULLIF(COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0), 0), 2) AS insert_pct,\n       round(100.0 * COALESCE(s.n_tup_upd, 0) / NULLIF(COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0), 0), 2) AS update_pct,\n       round(100.0 * COALESCE(s.n_tup_del, 0) / NULLIF(COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0), 0), 2) AS delete_pct,\n       COALESCE(s.n_mod_since_analyze, 0) AS n_mod_since_analyze,\n       COALESCE(s.n_ins_since_vacuum, 0) AS n_ins_since_vacuum\nFROM pg_catalog.pg_stat_user_tables s\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` + `pg_catalog.pg_collation` per-column collation audit query for `"schema"."name"`.
+pub fn build_table_column_collations_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum AS ordinal_position,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       cn.nspname AS collation_schema,\n       col.collname AS collation_name,\n       CASE col.collprovider\n           WHEN 'c' THEN 'libc'\n           WHEN 'i' THEN 'icu'\n           WHEN 'b' THEN 'builtin'\n           WHEN 'd' THEN 'default'\n           ELSE col.collprovider::text\n       END AS provider,\n       col.collisdeterministic AS is_deterministic,\n       col.collversion\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_collation col ON col.oid = a.attcollation\nJOIN pg_catalog.pg_namespace cn ON cn.oid = col.collnamespace\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a longest (`ORDER BY char_len DESC, octet_len DESC LIMIT 25`) non-null values audit query for `(schema, name, column)`.
+pub fn build_column_top_lengths_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}::text AS value_text,\n       char_length({col}::text) AS char_len,\n       octet_length({col}::text) AS octet_len,\n       count(*) AS occurrences\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY {col}::text\nORDER BY char_len DESC, octet_len DESC, value_text ASC\nLIMIT 25;"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

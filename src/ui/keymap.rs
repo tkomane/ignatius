@@ -754,6 +754,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ObjectTableSeqVsIdxScans,
     ),
     ("object-column-rare-values", Action::ObjectColumnRareValues),
+    (
+        "object-table-check-constraints",
+        Action::ObjectTableCheckConstraints,
+    ),
+    ("object-table-dml-activity", Action::ObjectTableDmlActivity),
+    (
+        "object-table-column-collations",
+        Action::ObjectTableColumnCollations,
+    ),
+    ("object-column-top-lengths", Action::ObjectColumnTopLengths),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2775,6 +2785,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnRareValues) {
         return "Insert rare column values audit SQL";
     }
+    if matches!(action, Action::ObjectTableCheckConstraints) {
+        return "Insert CHECK constraints audit SQL for selected table";
+    }
+    if matches!(action, Action::ObjectTableDmlActivity) {
+        return "Insert insert/update/delete DML activity SQL for selected table";
+    }
+    if matches!(action, Action::ObjectTableColumnCollations) {
+        return "Insert per-column collation metadata SQL for selected table";
+    }
+    if matches!(action, Action::ObjectColumnTopLengths) {
+        return "Insert longest column values audit SQL";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -3275,6 +3297,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableDisabledTriggers => "Disabled triggers",
         Action::ObjectTableSeqVsIdxScans => "Seq vs idx scans",
         Action::ObjectColumnRareValues => "Rare values",
+        Action::ObjectTableCheckConstraints => "Check constraints",
+        Action::ObjectTableDmlActivity => "DML activity",
+        Action::ObjectTableColumnCollations => "Column collations",
+        Action::ObjectColumnTopLengths => "Top value lengths",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

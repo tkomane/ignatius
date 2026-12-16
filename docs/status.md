@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Check Constraints, DML Activity, Column Collations & Column Top Lengths SQL (`161`, M115) - 16 December 2026
+
+Milestone M115 (`161`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 schema and data quality audits: table `CHECK` constraints (`object-table-check-constraints`), insert/update/delete DML write shares & maintenance counters (`object-table-dml-activity`), per-column collation provider & determinism metadata (`object-table-column-collations`), and longest non-null column values by character and octet length (`object-column-top-lengths`).
+
+- **Implementation**: Added `build_table_check_constraints_sql`, `build_table_dml_activity_sql`, `build_table_column_collations_sql`, and `build_column_top_lengths_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableCheckConstraints, ObjectTableDmlActivity, ObjectTableColumnCollations, ObjectColumnTopLengths}` and `ObjectQuickSqlKind::{TableCheckConstraints, TableDmlActivity, TableColumnCollations, ColumnTopLengths}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`32 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_check_constraints_dml_activity_column_collations_and_column_top_lengths_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_check_constraints_dml_activity_column_collations_and_column_top_lengths_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,294` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Query Plan Index-Only Scan, Gather & Merge Append Jumps + ASCII Copy (`160`, M114) - 16 December 2026
 
 Milestone M114 (`160`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Index Only Scan` (`plan-jump-index-only-scan`, retaining `Heap Fetches`), `Gather` / `Gather Merge` (`plan-jump-gather`, retaining `Single Copy`), and `Merge Append` (`plan-jump-merge-append`) nodes plus sanitized, single-line-escaped, bounded fixed-width ASCII box table export (`copy-plan-ascii`).

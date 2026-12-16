@@ -1957,6 +1957,16 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &Action::ObjectTableSeqVsIdxScans
     ));
     assert!(action_is_available(&model, &Action::ObjectColumnRareValues));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableCheckConstraints
+    ));
+    assert!(action_is_available(&model, &Action::ObjectTableDmlActivity));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnCollations
+    ));
+    assert!(action_is_available(&model, &Action::ObjectColumnTopLengths));
     assert_eq!(
         palette_group(&Action::ObjectTableAutovacuumThresholds),
         "Objects"
@@ -1988,6 +1998,16 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     );
     assert_eq!(palette_group(&Action::ObjectTableSeqVsIdxScans), "Objects");
     assert_eq!(palette_group(&Action::ObjectColumnRareValues), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectTableCheckConstraints),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectTableDmlActivity), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectTableColumnCollations),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectColumnTopLengths), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -2177,6 +2197,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableDisabledTriggers,
         Action::ObjectTableSeqVsIdxScans,
         Action::ObjectColumnRareValues,
+        Action::ObjectTableCheckConstraints,
+        Action::ObjectTableDmlActivity,
+        Action::ObjectTableColumnCollations,
+        Action::ObjectColumnTopLengths,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

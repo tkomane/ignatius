@@ -1192,3 +1192,62 @@ fn not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_valu
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn check_constraints_dml_activity_column_collations_and_column_top_lengths_validate_and_escape() {
+    let checks = build_table_check_constraints_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(checks.contains("FROM pg_catalog.pg_constraint c"));
+    assert!(checks.contains("AND c.contype = 'c'"));
+    assert!(checks.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let dml = build_table_dml_activity_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(dml.contains("FROM pg_catalog.pg_stat_user_tables s"));
+    assert!(dml.contains("AS total_writes"));
+    assert!(dml.contains("AS insert_pct"));
+    assert!(dml.contains("AS n_mod_since_analyze"));
+    assert!(dml.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let collations = build_table_column_collations_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(collations.contains("JOIN pg_catalog.pg_collation col ON col.oid = a.attcollation"));
+    assert!(collations.contains("WHEN 'i' THEN 'icu'"));
+    assert!(collations.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let top_len = build_column_top_lengths_sql("O'Brien", "my\"tbl", "note\"col").unwrap();
+    assert!(top_len.contains("SELECT \"note\"\"col\"::text AS value_text"));
+    assert!(top_len.contains("char_length(\"note\"\"col\"::text) AS char_len"));
+    assert!(top_len.contains("octet_length(\"note\"\"col\"::text) AS octet_len"));
+    assert!(top_len.contains("ORDER BY char_len DESC, octet_len DESC, value_text ASC"));
+    assert!(top_len.contains("LIMIT 25;"));
+    assert!(top_len.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_check_constraints_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_check_constraints_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_dml_activity_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_column_collations_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_top_lengths_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_top_lengths_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_top_lengths_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

@@ -893,6 +893,14 @@ pub enum Action {
     ObjectTableSeqVsIdxScans,
     /// Draft a least-frequent column values audit query for the selected column.
     ObjectColumnRareValues,
+    /// Draft a `CHECK` constraints audit query for the selected table.
+    ObjectTableCheckConstraints,
+    /// Draft an insert/update/delete DML activity query for the selected table.
+    ObjectTableDmlActivity,
+    /// Draft a per-column collation provider and determinism audit query for the selected table.
+    ObjectTableColumnCollations,
+    /// Draft a longest column values audit query by character/octet length for the selected column.
+    ObjectColumnTopLengths,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1413,6 +1421,10 @@ impl Action {
             Self::ObjectTableDisabledTriggers,
             Self::ObjectTableSeqVsIdxScans,
             Self::ObjectColumnRareValues,
+            Self::ObjectTableCheckConstraints,
+            Self::ObjectTableDmlActivity,
+            Self::ObjectTableColumnCollations,
+            Self::ObjectColumnTopLengths,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,
