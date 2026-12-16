@@ -1,0 +1,6 @@
+# Implementation Plan: Query Plan Values Scan, Unique & Result Jumps + Graphviz DOT Copy (`140`)
+
+1. Extend `src/query/plan.rs` and `src/app/plan.rs` with `"One-Time Filter"` in `DISPLAY_FACTS`, `PlanNode::{is_values_scan, is_unique_node, is_result_node}`, `PlanDocument::{values_scan_paths, unique_node_paths, result_node_paths, render_dot}`, summary counts in markdown/json renders, and `PlanView::jump_to_next_{values_scan,unique,result}` (+ unit tests in `src/query/plan/tests.rs` and `src/app/plan/tests.rs`).
+2. Wire `Action::{PlanJumpValuesScan, PlanJumpUnique, PlanJumpResult, CopyPlanDot}` and `CopyKind::PlanDot` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`, adding discovery, review, and reducer tests.
+3. Add `plan_values_scan_unique_result_jumps_and_dot_copy_work_against_live_postgresql` in `tests/postgres_integration.rs` and verify against disposable PostgreSQL 18.7.
+4. Sync governed docs (`CHANGELOG.md`, `README.md`, `docs/design/keymap.md`, `docs/support/compatibility.md`, `docs/product/roadmap.md`, `docs/product/agent-delivery-plan.md`, `docs/status.md`) with zero em/en dashes and pass all verify, security, CI, and CodeQL gates.

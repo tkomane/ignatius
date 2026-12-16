@@ -826,3 +826,85 @@ fn subquery_scan_setop_lock_rows_paths_and_render_mermaid_work_and_enforce_bound
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_mermaid().is_err());
 }
+
+#[test]
+fn values_scan_unique_result_paths_and_render_dot_work_and_enforce_bounds() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Result","#,
+        r#""One-Time Filter":"false","#,
+        r#""Total Cost":20.0,"Plan Rows":1,"Actual Total Time":0.4,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Unique","Total Cost":15.0,"Plan Rows":2,"Actual Total Time":0.3,"Actual Loops":1,"#,
+        r#""Plans":[{"Node Type":"Values Scan","Relation Name":"*VALUES*","Total Cost":5.0,"Plan Rows":2,"Actual Total Time":0.2,"Actual Loops":1}]"#,
+        r#"}]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse plan");
+    assert_eq!(doc.result_node_paths(), vec![Vec::<usize>::new()]);
+    assert_eq!(doc.unique_node_paths(), vec![vec![0]]);
+    assert_eq!(doc.values_scan_paths(), vec![vec![0, 0]]);
+    assert!(doc.root.is_result_node());
+    assert!(
+        doc.root
+            .facts
+            .iter()
+            .any(|f| f.label == "One-Time Filter" && f.value == "false")
+    );
+    assert!(doc.root.children[0].is_unique_node());
+    assert!(doc.root.children[0].children[0].is_values_scan());
+
+    let md = doc.render_markdown().expect("render markdown");
+    assert!(md.contains("result_nodes=1"), "{md}");
+    assert!(md.contains("unique_nodes=1"), "{md}");
+    assert!(md.contains("values_scans=1"), "{md}");
+
+    let yaml = doc.render_yaml().expect("render yaml");
+    assert!(yaml.contains("result"), "{yaml}");
+    assert!(yaml.contains("unique"), "{yaml}");
+    assert!(yaml.contains("values-scan"), "{yaml}");
+
+    let json_val: serde_json::Value =
+        serde_json::from_str(&doc.render_json().expect("render json")).expect("valid json");
+    assert_eq!(json_val["counts"]["result_nodes"], 1);
+    assert_eq!(json_val["counts"]["unique_nodes"], 1);
+    assert_eq!(json_val["counts"]["values_scans"], 1);
+
+    let dot = doc.render_dot().expect("render dot");
+    assert!(
+        dot.starts_with("digraph plan {\n    rankdir=TB;\n"),
+        "{dot}"
+    );
+    assert!(dot.ends_with("\n}"), "{dot}");
+    assert!(dot.contains("n1 [label=\"Result | cost=20.00"), "{dot}");
+    assert!(dot.contains("n1 -> n2;"), "{dot}");
+    assert!(dot.contains("n2 [label=\"Unique | cost=15.00"), "{dot}");
+    assert!(dot.contains("n2 -> n3;"), "{dot}");
+    assert!(
+        dot.contains(
+            "n3 [label=\"Values Scan on *VALUES* | cost=5.00 | rows=2 | actual=0.200ms\"];"
+        ),
+        "{dot}"
+    );
+
+    // Control characters, backslashes, and quotes inside DOT labels are escaped cleanly.
+    let nasty_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Seq Scan","Relation Name":"bad\\\"rel\u001b[31m\nline","#,
+        r#""Total Cost":1.0,"Plan Rows":1}}"#,
+        r#"]"#,
+    );
+    let nasty_doc = PlanDocument::parse(nasty_json, false).expect("parse nasty");
+    let nasty_dot = nasty_doc.render_dot().expect("render nasty dot");
+    assert!(!nasty_dot.contains('\x1b'), "{nasty_dot}");
+    assert!(
+        nasty_dot.contains(r#"bad\\\"rel\\x1B[31m\\nline"#),
+        "{nasty_dot}"
+    );
+
+    let huge_rel = "\x7f".repeat(MAX_PLAN_JSON_BYTES / 3);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    assert!(huge_doc.render_dot().is_err());
+}
