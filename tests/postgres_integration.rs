@@ -11744,3 +11744,74 @@ fn object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_sql_ex
     assert_eq!(non_ascii_set.rows[0][1], Cell::Text("2".into()));
     assert_eq!(non_ascii_set.rows[0][2], Cell::Text("3".into()));
 }
+
+#[test]
+fn results_cell_gt_lt_row_sql_values_and_table_ascii_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_gt_clause, build_cell_lt_clause, build_row_sql_values, build_table_ascii,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let seed = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        100,
+        JobId(10115),
+    ));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    // 1. Strict > and < cell clauses against numeric/bigint column order_id.
+    let gt_clause = build_cell_gt_clause(&set.columns[0], &set.rows[0][0]).expect("cell > clause");
+    let gt_sql = format!("SELECT COUNT(*) FROM public.orders {gt_clause}");
+    let gt_res = fx.block_on(fx.session.execute(&gt_sql, 100, JobId(10116)));
+    assert_eq!(gt_res.status, ExecutionStatus::Succeeded, "{gt_res:?}");
+    assert_eq!(
+        gt_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("2".into())
+    );
+
+    let lt_clause = build_cell_lt_clause(&set.columns[0], &set.rows[2][0]).expect("cell < clause");
+    let lt_sql = format!("SELECT COUNT(*) FROM public.orders {lt_clause}");
+    let lt_res = fx.block_on(fx.session.execute(&lt_sql, 100, JobId(10117)));
+    assert_eq!(lt_res.status, ExecutionStatus::Succeeded, "{lt_res:?}");
+    assert_eq!(
+        lt_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("2".into())
+    );
+
+    let null_row = set
+        .rows
+        .iter()
+        .find(|row| matches!(row[2], Cell::Null))
+        .expect("public.orders fixture has a NULL note row");
+    assert!(build_cell_gt_clause("note", &null_row[2]).is_err());
+
+    // 2. Single-row SQL VALUES round-trips back through PostgreSQL preserving NULL.
+    let row_values = build_row_sql_values(&set.columns, null_row).expect("single-row VALUES tuple");
+    let values_sql = format!("SELECT * FROM ({row_values}) AS v(order_id, currency, note)");
+    let values_res = fx.block_on(fx.session.execute(&values_sql, 100, JobId(10118)));
+    assert_eq!(
+        values_res.status,
+        ExecutionStatus::Succeeded,
+        "{values_res:?}"
+    );
+    let values_set = values_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(values_set.rows.len(), 1);
+    assert_eq!(values_set.rows[0][0], null_row[0]);
+    assert_eq!(values_set.rows[0][1], null_row[1]);
+    assert_eq!(values_set.rows[0][2], Cell::Null);
+
+    // 3. Plain ASCII box table formats all retained live rows with NULL preserved.
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (ascii, count, truncated) =
+        build_table_ascii(&set.columns, &row_refs, 200).expect("ASCII box table");
+    assert_eq!(count, 3);
+    assert!(!truncated);
+    assert!(ascii.starts_with('+'), "{ascii}");
+    assert!(ascii.ends_with('+'), "{ascii}");
+    assert!(ascii.contains("order_id"), "{ascii}");
+    assert!(ascii.contains("NULL"), "{ascii}");
+}

@@ -1055,3 +1055,70 @@ fn cell_gte_lte_row_xml_and_table_xml_validate_escape_and_bound() {
     assert!(build_table_xml(&cols, &[], 5).is_err());
     assert!(build_table_xml(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
 }
+
+#[test]
+fn cell_gt_lt_row_sql_values_and_table_ascii_validate_escape_and_bound() {
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1));
+
+    assert_eq!(
+        build_cell_gt_clause("o\"id", &Cell::Text("42'a".to_owned())).unwrap(),
+        "WHERE \"o\"\"id\" > '42''a'"
+    );
+    assert_eq!(
+        build_cell_lt_clause("o\"id", &Cell::Text("99'z".to_owned())).unwrap(),
+        "WHERE \"o\"\"id\" < '99''z'"
+    );
+    assert!(build_cell_gt_clause("", &Cell::Text("1".to_owned())).is_err());
+    assert!(build_cell_lt_clause("a\0b", &Cell::Text("1".to_owned())).is_err());
+    assert!(build_cell_gt_clause("o\"id", &Cell::Null).is_err());
+    assert!(build_cell_lt_clause("o\"id", &Cell::Null).is_err());
+    assert!(build_cell_gt_clause("o\"id", &Cell::Text("bad\0val".to_owned())).is_err());
+    assert!(build_cell_lt_clause("o\"id", &oversized_cell).is_err());
+
+    let cols = vec!["id".to_owned(), "customer".to_owned(), "note".to_owned()];
+    let row = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("O'Reilly\n\t\x1b[31m".to_owned()),
+        Cell::Null,
+    ];
+    let row_values = build_row_sql_values(&cols, &row).unwrap();
+    assert_eq!(row_values, "VALUES ('1', 'O''Reilly\n\t\x1b[31m', NULL)");
+    assert!(build_row_sql_values(&[], &row).is_err());
+    assert!(build_row_sql_values(&["a".to_owned()], &[Cell::Text("bad\0".to_owned())]).is_err());
+    assert!(
+        build_row_sql_values(&["a".to_owned()], std::slice::from_ref(&oversized_cell)).is_err()
+    );
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice\nB".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("Bob\x1b[31m".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let r3 = vec![
+        Cell::Text("3".to_owned()),
+        Cell::Text("Skip".to_owned()),
+        Cell::Text("z".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (ascii, count, trunc) = build_table_ascii(&cols, &rows, 2).unwrap();
+    assert_eq!(count, 2);
+    assert!(trunc);
+    assert!(
+        ascii.starts_with("+----+-------------+------+\n"),
+        "{ascii}"
+    );
+    assert!(ascii.ends_with("\n+----+-------------+------+"), "{ascii}");
+    assert!(ascii.contains("| 1  | Alice\\nB    | NULL |"), "{ascii}");
+    assert!(ascii.contains("| 2  | Bob\\x1B[31m | ok   |"), "{ascii}");
+    assert!(!ascii.contains('\x1b'), "{ascii}");
+    assert!(!ascii.contains("Skip"), "{ascii}");
+    assert!(build_table_ascii(&cols, &rows, 0).is_err());
+    assert!(build_table_ascii(&[], &rows, 5).is_err());
+    assert!(build_table_ascii(&[String::new()], &[&[Cell::Null]], 5).is_err());
+    assert!(build_table_ascii(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
+}
