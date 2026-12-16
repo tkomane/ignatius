@@ -1122,3 +1122,91 @@ fn cell_gt_lt_row_sql_values_and_table_ascii_validate_escape_and_bound() {
     assert!(build_table_ascii(&[String::new()], &[&[Cell::Null]], 5).is_err());
     assert!(build_table_ascii(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
 }
+
+#[test]
+fn cell_like_not_like_row_ascii_and_table_psql_validate_escape_and_bound() {
+    let oversized_cell = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1));
+
+    assert_eq!(
+        build_cell_like_clause("o\"id", &Cell::Text("100%_\\'a".to_owned())).unwrap(),
+        "WHERE \"o\"\"id\" LIKE '%100\\%\\_\\\\''a%' ESCAPE '\\'"
+    );
+    assert_eq!(
+        build_cell_not_like_clause("o\"id", &Cell::Text("100%_\\'a".to_owned())).unwrap(),
+        "WHERE \"o\"\"id\" NOT LIKE '%100\\%\\_\\\\''a%' ESCAPE '\\'"
+    );
+    assert!(build_cell_like_clause("", &Cell::Text("a".to_owned())).is_err());
+    assert!(build_cell_not_like_clause("a\0b", &Cell::Text("a".to_owned())).is_err());
+    assert!(build_cell_like_clause("col", &Cell::Null).is_err());
+    assert!(build_cell_not_like_clause("col", &Cell::Null).is_err());
+    assert!(build_cell_like_clause("col", &Cell::Text(String::new())).is_err());
+    assert!(build_cell_not_like_clause("col", &Cell::Text(String::new())).is_err());
+    assert!(build_cell_like_clause("col", &Cell::Text("a\0b".to_owned())).is_err());
+    assert!(build_cell_not_like_clause("col", &oversized_cell).is_err());
+
+    let cols = vec!["id".to_owned(), "customer".to_owned(), "note".to_owned()];
+    let row = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice\n\x1b[31m".to_owned()),
+        Cell::Null,
+    ];
+    let row_ascii = build_row_ascii(&cols, &row).unwrap();
+    assert!(
+        row_ascii.starts_with("+----------+-----------------+\n"),
+        "{row_ascii}"
+    );
+    assert!(
+        row_ascii.contains("| Column   | Value           |\n"),
+        "{row_ascii}"
+    );
+    assert!(
+        row_ascii.contains("| customer | Alice\\n\\x1B[31m |\n"),
+        "{row_ascii}"
+    );
+    assert!(
+        row_ascii.contains("| note     | NULL            |\n"),
+        "{row_ascii}"
+    );
+    assert!(!row_ascii.contains('\x1b'), "{row_ascii}");
+    assert!(build_row_ascii(&[], &row).is_err());
+    assert!(build_row_ascii(&[String::new()], &[Cell::Null]).is_err());
+    assert!(build_row_ascii(&["a".to_owned()], &[Cell::Text("bad\0".to_owned())]).is_err());
+    assert!(build_row_ascii(&["a".to_owned()], std::slice::from_ref(&oversized_cell)).is_err());
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice\nB".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text("Bob\x1b[31m".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let r3 = vec![
+        Cell::Text("3".to_owned()),
+        Cell::Text("Skip".to_owned()),
+        Cell::Text("z".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (psql_two, count, trunc) = build_table_psql(&cols, &rows, 2).unwrap();
+    assert_eq!(count, 2);
+    assert!(trunc);
+    assert_eq!(
+        psql_two,
+        " id | customer    | note\n----+-------------+------\n 1  | Alice\\nB    | NULL\n 2  | Bob\\x1B[31m | ok\n(2 rows)"
+    );
+    assert!(!psql_two.contains('\x1b'));
+    assert!(!psql_two.contains("Skip"));
+
+    let (psql_one, count_one, trunc_one) = build_table_psql(&cols, &rows[..1], 5).unwrap();
+    assert_eq!(count_one, 1);
+    assert!(!trunc_one);
+    assert!(psql_one.ends_with("\n(1 row)"), "{psql_one}");
+
+    assert!(build_table_psql(&cols, &rows, 0).is_err());
+    assert!(build_table_psql(&[], &rows, 5).is_err());
+    assert!(build_table_psql(&cols, &[], 5).is_err());
+    assert!(build_table_psql(&[String::new()], &[&[Cell::Null]], 5).is_err());
+    assert!(build_table_psql(&["a".to_owned()], &[&[oversized_cell]], 5).is_err());
+}

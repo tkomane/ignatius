@@ -525,6 +525,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTableToml,
         Action::CopyTableXml,
         Action::CopyTableAscii,
+        Action::CopyTablePsql,
         Action::CopyColumnJsonArray,
         Action::CopyColumnSqlLiterals,
         Action::CopyColumnMarkdownList,
@@ -533,6 +534,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyRowToml,
         Action::CopyRowXml,
         Action::CopyRowSqlValues,
+        Action::CopyRowAscii,
         Action::InsertValuesCte,
         Action::InsertResultColumnName,
         Action::InsertVisibleColumnList,
@@ -551,6 +553,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::InsertCellLteClause,
         Action::InsertCellGtClause,
         Action::InsertCellLtClause,
+        Action::InsertCellLikeClause,
+        Action::InsertCellNotLikeClause,
         Action::InsertRowWhereClause,
         Action::InsertRowJsonbLiteral,
         Action::InsertRowUpdateSql,
@@ -1077,6 +1081,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::InsertCellLteClause
         | Action::InsertCellGtClause
         | Action::InsertCellLtClause
+        | Action::InsertCellLikeClause
+        | Action::InsertCellNotLikeClause
         | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => copy_action_is_available(model),
@@ -1180,7 +1186,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyRowHtml
         | Action::CopyRowToml
         | Action::CopyRowXml
-        | Action::CopyRowSqlValues => {
+        | Action::CopyRowSqlValues
+        | Action::CopyRowAscii => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -1204,6 +1211,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyTableToml
         | Action::CopyTableXml
         | Action::CopyTableAscii
+        | Action::CopyTablePsql
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -2199,6 +2207,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::InsertCellLteClause
         | Action::InsertCellGtClause
         | Action::InsertCellLtClause
+        | Action::InsertCellLikeClause
+        | Action::InsertCellNotLikeClause
         | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => {
@@ -2296,7 +2306,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyRowHtml
         | Action::CopyRowToml
         | Action::CopyRowXml
-        | Action::CopyRowSqlValues => {
+        | Action::CopyRowSqlValues
+        | Action::CopyRowAscii => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained row".to_owned()
             } else if model.phase.is_busy() {
@@ -2321,6 +2332,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyTableToml
         | Action::CopyTableXml
         | Action::CopyTableAscii
+        | Action::CopyTablePsql
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -3024,6 +3036,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTableToml
         | Action::CopyTableXml
         | Action::CopyTableAscii
+        | Action::CopyTablePsql
         | Action::CopyColumnJsonArray
         | Action::CopyColumnSqlLiterals
         | Action::CopyColumnMarkdownList
@@ -3032,6 +3045,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyRowToml
         | Action::CopyRowXml
         | Action::CopyRowSqlValues
+        | Action::CopyRowAscii
         | Action::InsertValuesCte
         | Action::InsertResultColumnName
         | Action::InsertVisibleColumnList
@@ -3050,6 +3064,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::InsertCellLteClause
         | Action::InsertCellGtClause
         | Action::InsertCellLtClause
+        | Action::InsertCellLikeClause
+        | Action::InsertCellNotLikeClause
         | Action::InsertRowWhereClause
         | Action::InsertRowJsonbLiteral
         | Action::InsertRowUpdateSql

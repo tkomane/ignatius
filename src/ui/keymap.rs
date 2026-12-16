@@ -360,6 +360,11 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("insert-cell-lte-clause", Action::InsertCellLteClause),
     ("insert-cell-gt-clause", Action::InsertCellGtClause),
     ("insert-cell-lt-clause", Action::InsertCellLtClause),
+    ("insert-cell-like-clause", Action::InsertCellLikeClause),
+    (
+        "insert-cell-not-like-clause",
+        Action::InsertCellNotLikeClause,
+    ),
     ("insert-row-where-clause", Action::InsertRowWhereClause),
     ("insert-row-jsonb-literal", Action::InsertRowJsonbLiteral),
     ("copy-table-ndjson", Action::CopyTableAsNdjson),
@@ -412,6 +417,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-row-toml", Action::CopyRowToml),
     ("copy-row-xml", Action::CopyRowXml),
     ("copy-row-sql-values", Action::CopyRowSqlValues),
+    ("copy-row-ascii", Action::CopyRowAscii),
     ("copy-table-yaml", Action::CopyTableAsYaml),
     ("copy-table-columnar-json", Action::CopyTableColumnarJson),
     ("copy-table-html", Action::CopyTableHtml),
@@ -419,6 +425,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-table-toml", Action::CopyTableToml),
     ("copy-table-xml", Action::CopyTableXml),
     ("copy-table-ascii", Action::CopyTableAscii),
+    ("copy-table-psql", Action::CopyTablePsql),
     ("copy-column-json-array", Action::CopyColumnJsonArray),
     ("copy-column-sql-literals", Action::CopyColumnSqlLiterals),
     ("copy-column-markdown-list", Action::CopyColumnMarkdownList),
@@ -1961,6 +1968,12 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::InsertCellLtClause) {
         return "Insert a WHERE < clause from the selected result cell into the editor";
     }
+    if matches!(action, Action::InsertCellLikeClause) {
+        return "Insert case-sensitive LIKE WHERE clause for selected cell";
+    }
+    if matches!(action, Action::InsertCellNotLikeClause) {
+        return "Insert case-sensitive NOT LIKE WHERE clause for selected cell";
+    }
     if matches!(action, Action::InsertRowWhereClause) {
         return "Draft a composite WHERE clause for the selected result row";
     }
@@ -2015,6 +2028,9 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyRowSqlValues) {
         return "Copy the selected retained result row as SQL VALUES via OSC 52";
     }
+    if matches!(action, Action::CopyRowAscii) {
+        return "Copy selected row as vertical ASCII box table (opt-in OSC 52)";
+    }
     if matches!(action, Action::CopyTableAsYaml) {
         return "Copy visible Results rows as YAML sequence via OSC 52";
     }
@@ -2035,6 +2051,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyTableAscii) {
         return "Copy visible retained result rows as a plain ASCII box table via OSC 52";
+    }
+    if matches!(action, Action::CopyTablePsql) {
+        return "Copy visible rows as psql aligned table (opt-in OSC 52)";
     }
     if matches!(action, Action::CopyColumnJsonArray) {
         return "Copy visible Results column values as JSON array via OSC 52";
@@ -2998,6 +3017,8 @@ const fn short_label(action: &Action) -> &'static str {
         Action::InsertCellLteClause => "Insert <=",
         Action::InsertCellGtClause => "Insert >",
         Action::InsertCellLtClause => "Insert <",
+        Action::InsertCellLikeClause => "Insert LIKE",
+        Action::InsertCellNotLikeClause => "Insert NOT LIKE",
         Action::InsertRowWhereClause => "Row WHERE",
         Action::InsertRowJsonbLiteral => "Row JSONB",
         Action::CopyTableAsNdjson => "Table NDJSON",
@@ -3016,6 +3037,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyRowToml => "Row TOML",
         Action::CopyRowXml => "Copy row XML",
         Action::CopyRowSqlValues => "Copy row VALUES",
+        Action::CopyRowAscii => "Copy row ASCII",
         Action::CopyTableAsYaml => "Copy table YAML",
         Action::CopyTableColumnarJson => "Columnar JSON",
         Action::CopyTableHtml => "Table HTML",
@@ -3023,6 +3045,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTableToml => "Table TOML",
         Action::CopyTableXml => "Copy table XML",
         Action::CopyTableAscii => "Copy table ASCII",
+        Action::CopyTablePsql => "Copy table psql",
         Action::CopyColumnJsonArray => "Copy col JSON",
         Action::CopyColumnSqlLiterals => "Copy literals",
         Action::CopyColumnMarkdownList => "Col MD list",

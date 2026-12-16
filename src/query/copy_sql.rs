@@ -198,21 +198,33 @@ pub fn build_cell_lt_clause(column: &str, cell: &Cell) -> Result<String, &'stati
 /// Builds a query-ready case-insensitive `WHERE "col" ILIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_ilike_predicate(column, cell, false)
+    build_cell_pattern_predicate(column, cell, "ILIKE", false)
 }
 
 /// Builds a query-ready negated `WHERE "col" NOT ILIKE '%...%' ESCAPE '\'`
 /// predicate for one non-NULL, non-empty retained result cell.
 pub fn build_cell_not_ilike_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
-    build_cell_ilike_predicate(column, cell, true)
+    build_cell_pattern_predicate(column, cell, "NOT ILIKE", false)
 }
 
-fn build_cell_ilike_predicate(
+/// Builds a query-ready case-sensitive `WHERE "col" LIKE '%...%' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_like_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_pattern_predicate(column, cell, "LIKE", true)
+}
+
+/// Builds a query-ready case-sensitive negated `WHERE "col" NOT LIKE '%...%' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_not_like_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_pattern_predicate(column, cell, "NOT LIKE", true)
+}
+
+fn build_cell_pattern_predicate(
     column: &str,
     cell: &Cell,
-    negated: bool,
+    op: &str,
+    case_sensitive: bool,
 ) -> Result<String, &'static str> {
-    let op = if negated { "NOT ILIKE" } else { "ILIKE" };
     if column.is_empty() {
         return Err("column name must not be empty");
     }
@@ -220,10 +232,20 @@ fn build_cell_ilike_predicate(
         return Err("column name contains a NUL byte");
     }
     let raw = match cell {
-        Cell::Null => return Err("cannot build ILIKE clause from a NULL cell"),
+        Cell::Null => {
+            return Err(if case_sensitive {
+                "cannot build LIKE clause from a NULL cell"
+            } else {
+                "cannot build ILIKE clause from a NULL cell"
+            });
+        }
         Cell::Text(text) => {
             if text.is_empty() {
-                return Err("cannot build ILIKE clause from an empty cell");
+                return Err(if case_sensitive {
+                    "cannot build LIKE clause from an empty cell"
+                } else {
+                    "cannot build ILIKE clause from an empty cell"
+                });
             }
             if text.contains('\0') {
                 return Err("cell value contains a NUL byte");
@@ -245,7 +267,14 @@ fn build_cell_ilike_predicate(
         "WHERE {} {op} '%{escaped}%' ESCAPE '\\'",
         quote_identifier(column)
     );
-    ensure_within_copy_limit(&sql, "generated ILIKE WHERE clause exceeds the 1 MiB limit")?;
+    ensure_within_copy_limit(
+        &sql,
+        if case_sensitive {
+            "generated LIKE WHERE clause exceeds the 1 MiB limit"
+        } else {
+            "generated ILIKE WHERE clause exceeds the 1 MiB limit"
+        },
+    )?;
     Ok(sql)
 }
 
@@ -2263,6 +2292,158 @@ pub fn build_table_ascii(
     out.push('\n');
     out.push_str(&border);
     ensure_within_copy_limit(&out, "table ASCII payload exceeds the 1 MiB limit")?;
+    Ok((out, included, truncated))
+}
+
+/// Formats one retained result row as a vertical 2-column plain ASCII box table
+/// (`+--------+-------+`, `| Column | Value |`) bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_ascii(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for ASCII export");
+    }
+    let mut pairs = Vec::with_capacity(columns.len());
+    let mut col_w = "Column".len();
+    let mut val_w = "Value".len();
+    for (idx, col) in columns.iter().enumerate() {
+        if col.is_empty() {
+            return Err("column name must not be empty");
+        }
+        let clean_col = sanitize_ascii_cell(col, "column name contains a NUL byte")?;
+        let clean_val = match row.get(idx) {
+            Some(Cell::Text(val)) => {
+                sanitize_ascii_cell(val, "result cell value contains a NUL byte")?
+            }
+            Some(Cell::Null) | None => "NULL".to_owned(),
+        };
+        col_w = col_w.max(clean_col.chars().count());
+        val_w = val_w.max(clean_val.chars().count());
+        pairs.push((clean_col, clean_val));
+    }
+
+    let border = format!("+{}+{}+", "-".repeat(col_w + 2), "-".repeat(val_w + 2));
+    let append_pair = |out: &mut String, left: &str, right: &str| {
+        out.push_str("| ");
+        out.push_str(left);
+        for _ in 0..col_w.saturating_sub(left.chars().count()) {
+            out.push(' ');
+        }
+        out.push_str(" | ");
+        out.push_str(right);
+        for _ in 0..val_w.saturating_sub(right.chars().count()) {
+            out.push(' ');
+        }
+        out.push_str(" |");
+    };
+
+    let mut out = String::new();
+    out.push_str(&border);
+    out.push('\n');
+    append_pair(&mut out, "Column", "Value");
+    out.push('\n');
+    out.push_str(&border);
+    ensure_within_copy_limit(&out, "row ASCII payload exceeds the 1 MiB limit")?;
+    for (col_name, val_text) in &pairs {
+        out.push('\n');
+        append_pair(&mut out, col_name, val_text);
+        ensure_within_copy_limit(&out, "row ASCII payload exceeds the 1 MiB limit")?;
+    }
+    out.push('\n');
+    out.push_str(&border);
+    ensure_within_copy_limit(&out, "row ASCII payload exceeds the 1 MiB limit")?;
+    Ok(out)
+}
+
+/// Formats up to `max_rows` visible retained rows as a classic PostgreSQL `psql`
+/// aligned table (` col1 | col2\n------+------\n ... \n(N rows)`) bounded by
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_psql(
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for psql table export",
+        "psql table export row limit must be at least 1",
+        "no retained rows are available for psql table export",
+    )?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+
+    let mut clean_cols = Vec::with_capacity(columns.len());
+    for col in columns {
+        if col.is_empty() {
+            return Err("column name must not be empty");
+        }
+        clean_cols.push(sanitize_ascii_cell(col, "column name contains a NUL byte")?);
+    }
+    let mut widths: Vec<usize> = clean_cols
+        .iter()
+        .map(|col| col.chars().count().max(1))
+        .collect();
+
+    let mut clean_rows = Vec::with_capacity(included);
+    for row in &rows[..included] {
+        let mut cells = Vec::with_capacity(columns.len());
+        for (col_idx, width) in widths.iter_mut().enumerate() {
+            let text = match row.get(col_idx) {
+                Some(Cell::Text(val)) => {
+                    sanitize_ascii_cell(val, "result cell value contains a NUL byte")?
+                }
+                Some(Cell::Null) | None => "NULL".to_owned(),
+            };
+            let w = text.chars().count();
+            if w > *width {
+                *width = w;
+            }
+            cells.push(text);
+        }
+        clean_rows.push(cells);
+    }
+
+    let mut sep = String::new();
+    for (idx, w) in widths.iter().enumerate() {
+        if idx > 0 {
+            sep.push('+');
+        }
+        for _ in 0..(*w + 2) {
+            sep.push('-');
+        }
+    }
+
+    let append_psql_row = |out: &mut String, cells: &[String]| {
+        for (idx, cell) in cells.iter().enumerate() {
+            out.push(' ');
+            out.push_str(cell);
+            if idx + 1 < cells.len() {
+                let pad = widths[idx].saturating_sub(cell.chars().count());
+                for _ in 0..pad {
+                    out.push(' ');
+                }
+                out.push_str(" |");
+            }
+        }
+    };
+
+    let mut out = String::new();
+    append_psql_row(&mut out, &clean_cols);
+    out.push('\n');
+    out.push_str(&sep);
+    ensure_within_copy_limit(&out, "table psql payload exceeds the 1 MiB limit")?;
+    for cells in &clean_rows {
+        out.push('\n');
+        append_psql_row(&mut out, cells);
+        ensure_within_copy_limit(&out, "table psql payload exceeds the 1 MiB limit")?;
+    }
+    out.push('\n');
+    if included == 1 {
+        out.push_str("(1 row)");
+    } else {
+        out.push_str(&format!("({included} rows)"));
+    }
+    ensure_within_copy_limit(&out, "table psql payload exceeds the 1 MiB limit")?;
     Ok((out, included, truncated))
 }
 

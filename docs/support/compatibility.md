@@ -1237,7 +1237,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `[[rows]]` array of tables commenting NULL fields as `# key = null`),
   `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
   `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
-  tuple), `copy-table-ascii` (bounded plain ASCII `+---+` box table),
+  tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
+  `copy-table-ascii` (bounded plain ASCII `+---+` box table),
+  `copy-table-psql` (bounded classic `psql` aligned table with `(N rows)` footer),
   `copy-column-values`, `copy-column-distinct-values` (encounter-order
   deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
   JSON array preserving SQL `NULL` as JSON `null`),
@@ -1250,7 +1252,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `insert-cell-not-equal-clause` (negated cell `WHERE "col" <> ...` or `IS NOT
   NULL`), `insert-cell-ilike-clause` / `insert-cell-not-ilike-clause`
   (wildcard-escaped `WHERE "col" [NOT] ILIKE '%...%' ESCAPE '\'` for non-NULL,
-  non-empty cells), `insert-cell-is-not-distinct-clause` /
+  non-empty cells), `insert-cell-like-clause` / `insert-cell-not-like-clause`
+  (case-sensitive wildcard-escaped `WHERE "col" [NOT] LIKE '%...%' ESCAPE '\'`
+  for non-NULL, non-empty cells), `insert-cell-is-not-distinct-clause` /
   `insert-cell-is-distinct-clause` (NULL-safe
   `WHERE "col" IS [NOT] DISTINCT FROM ...` matching escaped literals or `NULL`),
   `insert-cell-gte-clause` / `insert-cell-lte-clause` / `insert-cell-gt-clause`

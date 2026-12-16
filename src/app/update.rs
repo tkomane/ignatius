@@ -3822,6 +3822,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyTableAscii => {
             begin_copy_retained(model, crate::app::model::CopyKind::TableAscii)
         }
+        Action::CopyTablePsql => begin_copy_retained(model, crate::app::model::CopyKind::TablePsql),
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
         }
@@ -3838,6 +3839,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyRowSqlValues => {
             begin_copy_retained(model, crate::app::model::CopyKind::RowSqlValues)
         }
+        Action::CopyRowAscii => begin_copy_retained(model, crate::app::model::CopyKind::RowAscii),
         Action::InsertValuesCte => insert_values_cte(model),
         Action::InsertResultColumnName => insert_result_column_sql(model, false),
         Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
@@ -3875,6 +3877,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertCellLtClause => {
             insert_cell_where_predicate(model, CellWherePredicate::LessThan)
+        }
+        Action::InsertCellLikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Like)
+        }
+        Action::InsertCellNotLikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::NotLike)
         }
         Action::InsertRowWhereClause => insert_row_where_clause(model),
         Action::InsertRowJsonbLiteral => insert_row_jsonb_literal(model),
@@ -10057,6 +10065,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TableToml
             | crate::app::model::CopyKind::TableXml
             | crate::app::model::CopyKind::TableAscii
+            | crate::app::model::CopyKind::TablePsql
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -10203,6 +10212,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TableToml
             | crate::app::model::CopyKind::TableXml
             | crate::app::model::CopyKind::TableAscii
+            | crate::app::model::CopyKind::TablePsql
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -10297,6 +10307,11 @@ fn build_retained_copy_text(
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
             ),
             crate::app::model::CopyKind::TableAscii => crate::query::copy_sql::build_table_ascii(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TablePsql => crate::query::copy_sql::build_table_psql(
                 &cols,
                 &row_refs,
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
@@ -10424,7 +10439,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::RowHtml
         | crate::app::model::CopyKind::RowToml
         | crate::app::model::CopyKind::RowXml
-        | crate::app::model::CopyKind::RowSqlValues => {
+        | crate::app::model::CopyKind::RowSqlValues
+        | crate::app::model::CopyKind::RowAscii => {
             let visible = model.result_grid.visible_columns(set.columns.len());
             if visible.is_empty() {
                 return Err(CopyBuildError::Unavailable);
@@ -10451,6 +10467,8 @@ fn build_retained_copy_text(
                 crate::query::copy_sql::build_row_xml(&cols, &cells)
             } else if kind == crate::app::model::CopyKind::RowSqlValues {
                 crate::query::copy_sql::build_row_sql_values(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowAscii {
+                crate::query::copy_sql::build_row_ascii(&cols, &cells)
             } else {
                 crate::query::copy_sql::build_row_tsv(&cols, &cells)
             }
@@ -10474,6 +10492,7 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableToml
         | crate::app::model::CopyKind::TableXml
         | crate::app::model::CopyKind::TableAscii
+        | crate::app::model::CopyKind::TablePsql
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -10673,6 +10692,8 @@ enum CellWherePredicate {
     LessThanOrEqual,
     GreaterThan,
     LessThan,
+    Like,
+    NotLike,
 }
 
 impl CellWherePredicate {
@@ -10688,6 +10709,8 @@ impl CellWherePredicate {
             Self::LessThanOrEqual => "<= WHERE clause",
             Self::GreaterThan => "> WHERE clause",
             Self::LessThan => "< WHERE clause",
+            Self::Like => "LIKE WHERE clause",
+            Self::NotLike => "NOT LIKE WHERE clause",
         }
     }
 }
@@ -10753,6 +10776,12 @@ fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate)
             }
             CellWherePredicate::LessThan => {
                 crate::query::copy_sql::build_cell_lt_clause(col_name, cell)
+            }
+            CellWherePredicate::Like => {
+                crate::query::copy_sql::build_cell_like_clause(col_name, cell)
+            }
+            CellWherePredicate::NotLike => {
+                crate::query::copy_sql::build_cell_not_like_clause(col_name, cell)
             }
         };
         Some((col_name.clone(), sql_res))
@@ -13606,7 +13635,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::RowHtml
                 | crate::app::model::CopyKind::RowToml
                 | crate::app::model::CopyKind::RowXml
-                | crate::app::model::CopyKind::RowSqlValues) => {
+                | crate::app::model::CopyKind::RowSqlValues
+                | crate::app::model::CopyKind::RowAscii) => {
                     if model.selected_source_row() != Some(candidate.source_row) {
                         return None;
                     }
@@ -13625,7 +13655,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableSqlValues
                 | crate::app::model::CopyKind::TableToml
                 | crate::app::model::CopyKind::TableXml
-                | crate::app::model::CopyKind::TableAscii) => {
+                | crate::app::model::CopyKind::TableAscii
+                | crate::app::model::CopyKind::TablePsql) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -16626,6 +16657,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert a WHERE < clause from the selected result cell into the editor",
         ),
         (
+            Action::InsertCellLikeClause,
+            "Insert case-sensitive LIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellNotLikeClause,
+            "Insert case-sensitive NOT LIKE WHERE clause for selected cell",
+        ),
+        (
             Action::InsertRowWhereClause,
             "Draft a composite WHERE clause for the selected result row",
         ),
@@ -16778,6 +16817,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Copy the selected retained result row as SQL VALUES via OSC 52",
         ),
         (
+            Action::CopyRowAscii,
+            "Copy selected row as vertical ASCII box table (opt-in OSC 52)",
+        ),
+        (
             Action::CopyTableAsYaml,
             "Copy visible Results rows as YAML sequence via OSC 52",
         ),
@@ -16804,6 +16847,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyTableAscii,
             "Copy visible retained result rows as a plain ASCII box table via OSC 52",
+        ),
+        (
+            Action::CopyTablePsql,
+            "Copy visible rows as psql aligned table (opt-in OSC 52)",
         ),
         (
             Action::CopyColumnJsonArray,
