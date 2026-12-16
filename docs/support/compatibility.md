@@ -581,6 +581,13 @@ literal search/replace with zero disk I/O and zero database calls:
   `SELECT * FROM (...) AS sub LIMIT 1`),
   `toggle-statement-union-all` (toggling top-level `UNION` and `UNION ALL` on
   eligible set queries while refusing `UNION DISTINCT` or mixed operators),
+  `wrap-statement-in-explain-yaml` (wrapping eligible statements in
+  `EXPLAIN (FORMAT YAML)`), `wrap-statement-in-explain-no-timing` (wrapping
+  eligible statements in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)`),
+  `wrap-statement-in-explain-xml` (wrapping eligible statements in
+  `EXPLAIN (FORMAT XML)`), `toggle-statement-nowait` (toggling `NOWAIT` on a
+  trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY
+  SHARE` row lock while refusing `SKIP LOCKED` or table-targeted lock clauses),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),

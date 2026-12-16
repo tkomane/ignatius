@@ -158,6 +158,14 @@ pub enum StatementOpError {
     NotUnionAllToggleable,
     /// Top-level `UNION` uses `DISTINCT`, mixed `ALL`, or intervening comments.
     ComplexUnionClause,
+    /// Statement head cannot be wrapped in `EXPLAIN (FORMAT YAML)`.
+    NotWrappableInExplainYaml,
+    /// Statement head cannot be wrapped in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)`.
+    NotWrappableInExplainNoTiming,
+    /// Statement head cannot be wrapped in `EXPLAIN (FORMAT XML)`.
+    NotWrappableInExplainXml,
+    /// Statement does not support toggling `NOWAIT` on a simple row-locking `FOR` clause.
+    NotNowaitToggleable,
 }
 
 impl StatementOpError {
@@ -361,6 +369,22 @@ impl StatementOpError {
             }
             Self::ComplexUnionClause => {
                 "Toggle UNION ALL refused UNION DISTINCT, mixed UNION/UNION ALL, or intervening comments."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainYaml => {
+                "Wrap in EXPLAIN (FORMAT YAML) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainNoTiming => {
+                "Wrap in EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotWrappableInExplainXml => {
+                "Wrap in EXPLAIN (FORMAT XML) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
+                    .to_owned()
+            }
+            Self::NotNowaitToggleable => {
+                "Toggle NOWAIT requires a SELECT, TABLE, or read-only WITH query with a trailing FOR row-locking clause."
                     .to_owned()
             }
         }
@@ -614,6 +638,9 @@ enum WrapKind {
     ExplainCostsOff,
     ExplainWal,
     FirstRow,
+    ExplainYaml,
+    ExplainNoTiming,
+    ExplainXml,
 }
 
 fn ensure_post_edit_within_limit(
@@ -686,6 +713,9 @@ fn wrap_query_statement_at(
             WrapKind::ExplainCostsOff => StatementOpError::NotWrappableInExplainCostsOff,
             WrapKind::ExplainWal => StatementOpError::NotWrappableInExplainWal,
             WrapKind::FirstRow => StatementOpError::NotWrappableInFirstRow,
+            WrapKind::ExplainYaml => StatementOpError::NotWrappableInExplainYaml,
+            WrapKind::ExplainNoTiming => StatementOpError::NotWrappableInExplainNoTiming,
+            WrapKind::ExplainXml => StatementOpError::NotWrappableInExplainXml,
         });
     };
     let is_select_or_values =
@@ -789,6 +819,15 @@ fn wrap_query_statement_at(
         }
         WrapKind::FirstRow if !(is_select_or_values || is_with || is_table) => {
             return Err(StatementOpError::NotWrappableInFirstRow);
+        }
+        WrapKind::ExplainYaml if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainYaml);
+        }
+        WrapKind::ExplainNoTiming if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainNoTiming);
+        }
+        WrapKind::ExplainXml if !is_explain_target => {
+            return Err(StatementOpError::NotWrappableInExplainXml);
         }
         _ => {}
     }
@@ -960,6 +999,18 @@ fn wrap_query_statement_at(
                 "{leading_comments}SELECT *{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}LIMIT 1"
             ),
             leading_comments.len() + "SELECT ".len(),
+        ),
+        WrapKind::ExplainYaml => (
+            format!("{leading_comments}EXPLAIN (FORMAT YAML){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (FORMAT YAML)".len(),
+        ),
+        WrapKind::ExplainNoTiming => (
+            format!("{leading_comments}EXPLAIN (ANALYZE, BUFFERS, TIMING OFF){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)".len(),
+        ),
+        WrapKind::ExplainXml => (
+            format!("{leading_comments}EXPLAIN (FORMAT XML){eol}{trimmed_body}"),
+            leading_comments.len() + "EXPLAIN (FORMAT XML)".len(),
         ),
     };
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
@@ -1324,6 +1375,45 @@ pub fn wrap_statement_in_first_row_at(
     cursor: usize,
 ) -> Result<StatementEdit, StatementOpError> {
     wrap_query_statement_at(sql, cursor, WrapKind::FirstRow)
+}
+
+/// Wrap the active statement in `EXPLAIN (FORMAT YAML)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainYaml`].
+pub fn wrap_statement_in_explain_yaml_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainYaml)
+}
+
+/// Wrap the active statement in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainNoTiming`].
+pub fn wrap_statement_in_explain_no_timing_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainNoTiming)
+}
+
+/// Wrap the active statement in `EXPLAIN (FORMAT XML)` while preserving leading comments.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`], or
+/// [`StatementOpError::NotWrappableInExplainXml`].
+pub fn wrap_statement_in_explain_xml_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    wrap_query_statement_at(sql, cursor, WrapKind::ExplainXml)
 }
 
 fn transform_statement_keywords_at(
@@ -3304,6 +3394,101 @@ pub fn toggle_statement_union_all_at(
         cursor: stmt.start + first_union_start,
         changed,
     })
+}
+
+/// Toggles `NOWAIT` on a simple trailing `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, or
+/// `FOR KEY SHARE` clause in the active `SELECT`, `TABLE`, or read-only `WITH` statement.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotNowaitToggleable`], or [`StatementOpError::ComplexLockClause`].
+pub fn toggle_statement_nowait_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    if stmt.text.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    if stmt.is_effectively_empty() {
+        return Err(StatementOpError::NoStatement);
+    }
+
+    let top_tokens = scan_depth_zero_tokens(&stmt.text);
+    let first_word = top_tokens.first().and_then(|t| t.word.as_deref());
+    let has_dml_head = top_tokens.iter().any(|t| {
+        matches!(
+            t.word.as_deref(),
+            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
+        )
+    });
+    let is_supported_query = match first_word {
+        Some("SELECT" | "TABLE") => true,
+        Some("WITH") => !has_dml_head,
+        _ => false,
+    };
+    if !is_supported_query {
+        return Err(StatementOpError::NotNowaitToggleable);
+    }
+
+    let Some(for_idx) = top_tokens
+        .iter()
+        .position(|t| t.word.as_deref() == Some("FOR"))
+    else {
+        return Err(StatementOpError::NotNowaitToggleable);
+    };
+
+    let tail_words: Vec<Option<&str>> = top_tokens[for_idx..]
+        .iter()
+        .map(|t| t.word.as_deref())
+        .collect();
+    let lock_len = if tail_words.starts_with(&[Some("FOR"), Some("UPDATE")])
+        || tail_words.starts_with(&[Some("FOR"), Some("SHARE")])
+    {
+        1
+    } else if tail_words.starts_with(&[Some("FOR"), Some("KEY"), Some("SHARE")]) {
+        2
+    } else if tail_words.starts_with(&[Some("FOR"), Some("NO"), Some("KEY"), Some("UPDATE")]) {
+        3
+    } else {
+        return Err(StatementOpError::ComplexLockClause);
+    };
+
+    let after_lock = &tail_words[1 + lock_len..];
+    let prev_tok = &top_tokens[for_idx + lock_len];
+    match after_lock {
+        [] => {
+            let insert_at = stmt.start + prev_tok.end;
+            let addition = " NOWAIT";
+            ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
+            Ok(StatementEdit {
+                range: insert_at..insert_at,
+                replacement: addition.to_owned(),
+                cursor: insert_at + addition.len(),
+                changed: true,
+            })
+        }
+        [Some("NOWAIT")] => {
+            let nowait_tok = &top_tokens[for_idx + 1 + lock_len];
+            let gap = &stmt.text[prev_tok.end..nowait_tok.start];
+            if !gap.bytes().all(|b| b.is_ascii_whitespace()) {
+                return Err(StatementOpError::ComplexLockClause);
+            }
+            let cut_start = stmt.start + prev_tok.end;
+            let cut_end = stmt.start + nowait_tok.end;
+            Ok(StatementEdit {
+                range: cut_start..cut_end,
+                replacement: String::new(),
+                cursor: cut_start,
+                changed: true,
+            })
+        }
+        _ => Err(StatementOpError::ComplexLockClause),
+    }
 }
 
 #[cfg(test)]

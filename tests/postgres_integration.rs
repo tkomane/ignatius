@@ -11815,3 +11815,126 @@ fn results_cell_gt_lt_row_sql_values_and_table_ascii_work_against_live_postgresq
     assert!(ascii.contains("order_id"), "{ascii}");
     assert!(ascii.contains("NULL"), "{ascii}");
 }
+
+#[test]
+fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_execute_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        toggle_statement_nowait_at, wrap_statement_in_explain_no_timing_at,
+        wrap_statement_in_explain_xml_at, wrap_statement_in_explain_yaml_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let base_sql = "SELECT order_id FROM public.orders ORDER BY order_id";
+
+    // 1. EXPLAIN (FORMAT YAML) wrapper executes and returns valid YAML plan text.
+    let yaml_edit = wrap_statement_in_explain_yaml_at(base_sql, 0).expect("explain yaml");
+    let yaml_res = fx.block_on(
+        fx.session
+            .execute(&yaml_edit.replacement, 100, JobId(10119)),
+    );
+    assert_eq!(yaml_res.status, ExecutionStatus::Succeeded, "{yaml_res:?}");
+    let yaml_text = yaml_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(yaml_text.contains("Plan:"), "{yaml_text}");
+
+    // 2. EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) omits actual time= while retaining actual rows=3.
+    let no_timing_edit =
+        wrap_statement_in_explain_no_timing_at(base_sql, 0).expect("explain no timing");
+    let no_timing_res = fx.block_on(fx.session.execute(
+        &no_timing_edit.replacement,
+        100,
+        JobId(10120),
+    ));
+    assert_eq!(
+        no_timing_res.status,
+        ExecutionStatus::Succeeded,
+        "{no_timing_res:?}"
+    );
+    let no_timing_text = no_timing_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(no_timing_text.contains("rows=3"), "{no_timing_text}");
+    assert!(!no_timing_text.contains("actual time="), "{no_timing_text}");
+
+    // 3. EXPLAIN (FORMAT XML) wrapper executes and returns XML explain output.
+    let xml_edit = wrap_statement_in_explain_xml_at(base_sql, 0).expect("explain xml");
+    let xml_res = fx.block_on(fx.session.execute(&xml_edit.replacement, 100, JobId(10121)));
+    assert_eq!(xml_res.status, ExecutionStatus::Succeeded, "{xml_res:?}");
+    let xml_text = xml_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(xml_text.contains("<explain"), "{xml_text}");
+
+    // 4. toggle_statement_nowait_at toggles FOR SHARE <-> FOR SHARE NOWAIT cleanly against live PostgreSQL.
+    let lock_base = "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE";
+    let add_nowait = toggle_statement_nowait_at(lock_base, 0).expect("add NOWAIT");
+    let mut locked_sql = lock_base.to_owned();
+    locked_sql.replace_range(add_nowait.range, &add_nowait.replacement);
+    assert_eq!(
+        locked_sql,
+        "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE NOWAIT"
+    );
+    let nowait_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10122)));
+    assert_eq!(
+        nowait_res.status,
+        ExecutionStatus::Succeeded,
+        "{nowait_res:?}"
+    );
+    assert_eq!(
+        nowait_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let remove_nowait = toggle_statement_nowait_at(&locked_sql, 0).expect("remove NOWAIT");
+    locked_sql.replace_range(remove_nowait.range, &remove_nowait.replacement);
+    assert_eq!(locked_sql, lock_base);
+    let share_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10123)));
+    assert_eq!(
+        share_res.status,
+        ExecutionStatus::Succeeded,
+        "{share_res:?}"
+    );
+    assert_eq!(
+        share_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+}

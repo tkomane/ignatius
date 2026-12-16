@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement EXPLAIN YAML, No Timing, EXPLAIN XML & NOWAIT (`153`, M107) - 16 December 2026
+
+Milestone M107 (`153`) adds four single-statement offline SQL transforms without automatic execution: `EXPLAIN (FORMAT YAML)` wrapping (`wrap-statement-in-explain-yaml`), `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` wrapping (`wrap-statement-in-explain-no-timing`), `EXPLAIN (FORMAT XML)` wrapping (`wrap-statement-in-explain-xml`), and `NOWAIT` row-lock modifier toggling (`toggle-statement-nowait`).
+
+- **Implementation**: Added `StatementOpError::{NotWrappableInExplainYaml, NotWrappableInExplainNoTiming, NotWrappableInExplainXml, NotNowaitToggleable}`, `WrapKind::{ExplainYaml, ExplainNoTiming, ExplainXml}`, `wrap_statement_in_explain_yaml_at`, `wrap_statement_in_explain_no_timing_at`, `wrap_statement_in_explain_xml_at`, and `toggle_statement_nowait_at` in `src/query/statement_ops.rs`; wired `Action::{WrapStatementInExplainYaml, WrapStatementInExplainNoTiming, WrapStatementInExplainXml, ToggleStatementNowait}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with depth-0 lexer scanning across `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE`, refusal of `SKIP LOCKED`, `OF table`, or comment-split `NOWAIT`, `MAX_STATEMENT_OP_BYTES` bounds, and atomic single-undo editor edits.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`23 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `EXPLAIN (FORMAT YAML)`, `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` omitting `actual time=`, `EXPLAIN (FORMAT XML)`, and `FOR SHARE` / `FOR SHARE NOWAIT` round-trip execution on `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,268` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Results Cell > and <, Row SQL VALUES & Table ASCII Box (`152`, M106) - 16 December 2026
 
 Milestone M106 (`152`) adds strict non-NULL cell `WHERE "col" > ...` (`insert-cell-gt-clause`) and `WHERE "col" < ...` (`insert-cell-lt-clause`) editor predicates, opt-in OSC 52 single-row escaped SQL `VALUES (...)` tuple export (`copy-row-sql-values`), and bounded plain ASCII `+---+` box table export (`copy-table-ascii`).
