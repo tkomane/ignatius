@@ -32,6 +32,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Cache Key",
     "Cache Misses",
     "Cache Mode",
+    "Command",
     "Conflict Resolution",
     "Exact Heap Blocks",
     "Filter",
@@ -350,6 +351,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::has_multi_loop)
     }
 
+    /// Depth-first paths of every retained `Subquery Scan` node.
+    #[must_use]
+    pub fn subquery_scan_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_subquery_scan)
+    }
+
+    /// Depth-first paths of every retained `SetOp` node.
+    #[must_use]
+    pub fn setop_node_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_setop_node)
+    }
+
+    /// Depth-first paths of every retained `LockRows` node.
+    #[must_use]
+    pub fn lock_rows_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_lock_rows_node)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -532,6 +551,9 @@ impl PlanDocument {
             ("tid_scans", self.tid_scan_paths().len()),
             ("windows", self.window_node_paths().len()),
             ("multi_loops", self.multi_loop_paths().len()),
+            ("subquery_scans", self.subquery_scan_paths().len()),
+            ("setops", self.setop_node_paths().len()),
+            ("lock_rows", self.lock_rows_paths().len()),
         ] {
             if count > 0 {
                 summary_parts.push(format!("{label}={count}"));
@@ -588,6 +610,9 @@ impl PlanDocument {
                 "tid_scans": self.tid_scan_paths().len(),
                 "windows": self.window_node_paths().len(),
                 "multi_loops": self.multi_loop_paths().len(),
+                "subquery_scans": self.subquery_scan_paths().len(),
+                "setops": self.setop_node_paths().len(),
+                "lock_rows": self.lock_rows_paths().len(),
                 "disk_spills": self.disk_spill_paths().len(),
                 "filter_discards": self.filter_discard_paths().len(),
                 "estimate_mismatches": self.estimate_mismatch_paths().len(),
@@ -686,6 +711,68 @@ impl PlanDocument {
         }
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) Mermaid
+    /// `flowchart TD` diagram of all retained nodes and parent-child edges.
+    pub fn render_mermaid(&self) -> Result<String, &'static str> {
+        let mut out = String::from("flowchart TD");
+        let mut next_id = 0usize;
+        append_node_mermaid(self, &self.root, None, &mut next_id, &mut out)?;
+        Ok(out)
+    }
+}
+
+fn sanitize_mermaid_label(raw: &str) -> String {
+    crate::query::value::sanitize_for_display(raw)
+        .replace(['\r', '\n'], " ")
+        .replace('"', "'")
+}
+
+fn append_node_mermaid(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    parent_id: Option<usize>,
+    next_id: &mut usize,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    *next_id += 1;
+    let id = *next_id;
+    let mut label = sanitize_mermaid_label(&node.node_type);
+    if let Some(relation) = &node.relation {
+        label.push_str(" on ");
+        label.push_str(&sanitize_mermaid_label(relation));
+    }
+    if let Some(index) = &node.index {
+        label.push_str(" using ");
+        label.push_str(&sanitize_mermaid_label(index));
+    }
+    if let Some(cost) = node.total_cost.filter(|c| c.is_finite()) {
+        label.push_str(&format!(" | cost={cost:.2}"));
+    }
+    if let Some(rows) = node.plan_rows.filter(|r| r.is_finite()) {
+        label.push_str(&format!(" | rows={rows:.0}"));
+    }
+    if doc.analyzed
+        && let Some(actual_ms) = node.actual_total_time.filter(|t| t.is_finite())
+    {
+        label.push_str(&format!(" | actual={actual_ms:.3}ms"));
+    }
+    if node.has_multi_loop()
+        && let Some(loops) = node.actual_loops.filter(|l| l.is_finite())
+    {
+        label.push_str(&format!(" | loops={loops:.0}"));
+    }
+    out.push_str(&format!("\n    n{id}[\"{label}\"]"));
+    if let Some(parent) = parent_id {
+        out.push_str(&format!("\n    n{parent} --> n{id}"));
+    }
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("plan Mermaid exceeds the 1 MiB limit");
+    }
+    for child in &node.children {
+        append_node_mermaid(doc, child, Some(id), next_id, out)?;
+    }
+    Ok(())
 }
 
 fn format_plan_yaml_str(raw: &str) -> Result<String, &'static str> {
@@ -854,6 +941,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.has_multi_loop() {
         flags.push("multi-loop");
+    }
+    if node.is_subquery_scan() {
+        flags.push("subquery-scan");
+    }
+    if node.is_setop_node() {
+        flags.push("setop");
+    }
+    if node.is_lock_rows_node() {
+        flags.push("lock-rows");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -1468,6 +1564,24 @@ impl PlanNode {
     pub fn has_multi_loop(&self) -> bool {
         self.actual_loops
             .is_some_and(|loops| loops.is_finite() && loops > 1.0)
+    }
+
+    /// Whether this node is a PostgreSQL `Subquery Scan` node.
+    #[must_use]
+    pub fn is_subquery_scan(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("Subquery Scan")
+    }
+
+    /// Whether this node is a PostgreSQL `SetOp` node.
+    #[must_use]
+    pub fn is_setop_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("SetOp")
+    }
+
+    /// Whether this node is a PostgreSQL `LockRows` node.
+    #[must_use]
+    pub fn is_lock_rows_node(&self) -> bool {
+        self.node_type.eq_ignore_ascii_case("LockRows")
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

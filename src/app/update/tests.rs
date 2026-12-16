@@ -25989,6 +25989,111 @@ fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end() {
 }
 
 #[test]
+fn plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpSubqueryScan,
+        Action::PlanJumpSetOp,
+        Action::PlanJumpLockRows,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMermaid)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Total Cost":10.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpSubqueryScan, "No Subquery Scan"),
+        (Action::PlanJumpSetOp, "No SetOp"),
+        (Action::PlanJumpLockRows, "No LockRows"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"LockRows","Total Cost":30.0,"Plan Rows":2,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"SetOp","Command":"Except","Total Cost":25.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Subquery Scan","Total Cost":12.0,"Plan Rows":2,"Plans":["#,
+        r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":10.0,"Plan Rows":2}"#,
+        r#"]}"#,
+        r#"]}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSubqueryScan)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0, 0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Subquery Scan 1/1: Subquery Scan.")
+    );
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSetOp)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(model.buffer_notice.as_deref(), Some("SetOp 1/1: SetOp."));
+    assert!(update(&mut model, Message::Action(Action::PlanJumpLockRows)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("LockRows 1/1: LockRows.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMermaid)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMermaid)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanMermaid
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            assert_eq!(payload.clone().into_inner(), doc.render_mermaid().unwrap());
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanMermaid)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn object_inheritance_comments_referencing_views_and_column_case_conflicts_work_cleanly() {
     use crate::app::tree::{Node, NodeKind};
     use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};

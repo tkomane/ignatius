@@ -3529,6 +3529,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpTidScan => plan_jump_tid_scan(model),
         Action::PlanJumpWindow => plan_jump_window(model),
         Action::PlanJumpMultiLoop => plan_jump_multi_loop(model),
+        Action::PlanJumpSubqueryScan => plan_jump_subquery_scan(model),
+        Action::PlanJumpSetOp => plan_jump_setop(model),
+        Action::PlanJumpLockRows => plan_jump_lock_rows(model),
         Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
@@ -3541,6 +3544,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanTsv => begin_copy_plan_tsv(model),
         Action::CopyPlanYaml => begin_copy_plan_yaml(model),
         Action::CopyPlanNdjson => begin_copy_plan_ndjson(model),
+        Action::CopyPlanMermaid => begin_copy_plan_mermaid(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
@@ -10010,7 +10014,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::PlanCsv
         | crate::app::model::CopyKind::PlanTsv
         | crate::app::model::CopyKind::PlanYaml
-        | crate::app::model::CopyKind::PlanNdjson => {
+        | crate::app::model::CopyKind::PlanNdjson
+        | crate::app::model::CopyKind::PlanMermaid => {
             unreachable!("handled before row serializer")
         }
     };
@@ -12140,6 +12145,39 @@ fn plan_jump_multi_loop(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn plan_jump_subquery_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Subquery Scan nodes.",
+        "No Subquery Scan nodes in this query plan.",
+        "Subquery Scan",
+        "Subquery Scan",
+        crate::app::plan::PlanView::jump_to_next_subquery_scan,
+    )
+}
+
+fn plan_jump_setop(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to SetOp nodes.",
+        "No SetOp nodes in this query plan.",
+        "SetOp",
+        "SetOp",
+        crate::app::plan::PlanView::jump_to_next_setop,
+    )
+}
+
+fn plan_jump_lock_rows(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to LockRows nodes.",
+        "No LockRows nodes in this query plan.",
+        "LockRows",
+        "LockRows",
+        crate::app::plan::PlanView::jump_to_next_lock_rows,
+    )
+}
+
 fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
     if model.plan.document().is_none() {
         model.buffer_notice =
@@ -12417,6 +12455,14 @@ fn begin_copy_plan_ndjson(model: &mut Model) -> Vec<Effect> {
     )
 }
 
+fn begin_copy_plan_mermaid(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanMermaid,
+        crate::query::plan::PlanDocument::render_mermaid,
+    )
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -12542,6 +12588,18 @@ fn copy_payload_for_candidate(
             }
             doc.render_ndjson().ok()?
         }
+        crate::app::model::CopyKind::PlanMermaid => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_mermaid().ok()?
+        }
         other => {
             if model.focus != Focus::Results
                 || model.phase.is_busy()
@@ -12624,7 +12682,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::PlanCsv
                 | crate::app::model::CopyKind::PlanTsv
                 | crate::app::model::CopyKind::PlanYaml
-                | crate::app::model::CopyKind::PlanNdjson => return None,
+                | crate::app::model::CopyKind::PlanNdjson
+                | crate::app::model::CopyKind::PlanMermaid => return None,
             }
         }
     };
@@ -15362,6 +15421,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Jump to the next multi-loop node (Actual Loops > 1) in the active query plan",
         ),
         (
+            Action::PlanJumpSubqueryScan,
+            "Jump to the next Subquery Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpSetOp,
+            "Jump to the next SetOp node in the active query plan",
+        ),
+        (
+            Action::PlanJumpLockRows,
+            "Jump to the next LockRows node in the active query plan",
+        ),
+        (
             Action::PlanJumpDiskSpill,
             "Jump to the next disk-spilling sort, hash, or temp-block node in the active query plan",
         ),
@@ -15408,6 +15479,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyPlanNdjson,
             "Copy the active query plan as NDJSON via OSC 52",
+        ),
+        (
+            Action::CopyPlanMermaid,
+            "Copy the active query plan as a Mermaid flowchart via OSC 52",
         ),
         (
             Action::ToggleColumnStats,

@@ -4,6 +4,38 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Subquery Scan, SetOp & LockRows Jumps + Mermaid Copy (`135`, M89) - 16 December 2026
+
+Implemented `135-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy`
+(`M89`) on `feat/m89-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy`:
+
+- Retained `Command` in `DISPLAY_FACTS` and implemented
+  `PlanNode::{is_subquery_scan, is_setop_node, is_lock_rows_node}`,
+  `PlanDocument::{subquery_scan_paths, setop_node_paths, lock_rows_paths, render_mermaid}`,
+  and `PlanView::jump_to_next_{subquery_scan,setop,lock_rows}` across
+  `src/query/plan.rs` and `src/app/plan.rs`.
+- Wired `Action::{PlanJumpSubqueryScan, PlanJumpSetOp, PlanJumpLockRows,
+  CopyPlanMermaid}` (`plan-jump-subquery-scan`, `plan-jump-setop`,
+  `plan-jump-lock-rows`, `copy-plan-mermaid`) and `CopyKind::PlanMermaid`
+  through `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `query::plan::tests` (17 passed), `app::plan::tests` (13
+  passed), `app::discovery::tests` (36 passed), `ui::keymap::tests` (38 passed),
+  `ui::review::tests` (12 passed),
+  `plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_end_to_end` (1
+  passed), and live PostgreSQL 18.7 integration test
+  `plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,210` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed (`26/26`); `cargo --locked xtask
+  security` passed `7/8` gates (`cargo-deny` skipped because it is not on
+  `PATH`).
+
 ## Live Session Plan Cache Mode, Constraint Exclusion, Parallel Leader & Hash Mem Controls (`134`, M88) - 16 December 2026
 
 Implemented `134-live-session-plan-cache-hash-mem-parallel-leader-and-constraint-exclusion-controls`

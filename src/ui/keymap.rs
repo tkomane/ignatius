@@ -441,6 +441,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-tid-scan", Action::PlanJumpTidScan),
     ("plan-jump-window", Action::PlanJumpWindow),
     ("plan-jump-multi-loop", Action::PlanJumpMultiLoop),
+    ("plan-jump-subquery-scan", Action::PlanJumpSubqueryScan),
+    ("plan-jump-setop", Action::PlanJumpSetOp),
+    ("plan-jump-lock-rows", Action::PlanJumpLockRows),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -453,6 +456,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-plan-tsv", Action::CopyPlanTsv),
     ("copy-plan-yaml", Action::CopyPlanYaml),
     ("copy-plan-ndjson", Action::CopyPlanNdjson),
+    ("copy-plan-mermaid", Action::CopyPlanMermaid),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1621,6 +1625,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpMultiLoop) {
         return "Jump to the next multi-loop node in the query plan";
     }
+    if matches!(action, Action::PlanJumpSubqueryScan) {
+        return "Jump to the next Subquery Scan node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpSetOp) {
+        return "Jump to the next SetOp node in the query plan";
+    }
+    if matches!(action, Action::PlanJumpLockRows) {
+        return "Jump to the next LockRows node in the query plan";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -1656,6 +1669,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanNdjson) {
         return "Copy the active query plan as NDJSON via OSC 52";
+    }
+    if matches!(action, Action::CopyPlanMermaid) {
+        return "Copy the active query plan as a Mermaid flowchart via OSC 52";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -2331,6 +2347,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpTidScan => "Next TID scan",
         Action::PlanJumpWindow => "Next window",
         Action::PlanJumpMultiLoop => "Next multi-loop",
+        Action::PlanJumpSubqueryScan => "Next subquery",
+        Action::PlanJumpSetOp => "Next set op",
+        Action::PlanJumpLockRows => "Next lock rows",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
@@ -2343,6 +2362,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyPlanTsv => "Copy plan TSV",
         Action::CopyPlanYaml => "Copy plan YAML",
         Action::CopyPlanNdjson => "Copy plan NDJSON",
+        Action::CopyPlanMermaid => "Copy plan Mermaid",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

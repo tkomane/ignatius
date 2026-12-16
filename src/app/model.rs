@@ -3888,6 +3888,8 @@ pub enum CopyKind {
     PlanYaml,
     /// Deterministic sanitized newline-delimited JSON export for the active query plan.
     PlanNdjson,
+    /// Deterministic sanitized Mermaid flowchart export for the active query plan.
+    PlanMermaid,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.
