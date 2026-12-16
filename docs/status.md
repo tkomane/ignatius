@@ -4,6 +4,39 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Replica Identity, Column Defaults, Bloat Estimate & Column Cardinality SQL (`136`, M90) - 16 December 2026
+
+Implemented `136-object-replica-identity-defaults-bloat-and-column-cardinality-sql`
+(`M90`) on
+`feat/m90-object-replica-identity-defaults-bloat-and-column-cardinality-sql`:
+
+- Implemented `build_table_replica_identity_sql`,
+  `build_table_column_defaults_sql`, `build_table_bloat_estimate_sql`, and
+  `build_column_cardinality_sql` in `src/query/object_sql.rs` with strict
+  identifier/NUL validation, regclass/identifier quoting, and 1 MiB byte-cap
+  enforcement.
+- Wired `Action::{ObjectTableReplicaIdentity, ObjectTableColumnDefaults,
+  ObjectTableBloatEstimate, ObjectColumnCardinality}`
+  (`object-table-replica-identity`, `object-table-column-defaults`,
+  `object-table-bloat-estimate`, `object-column-cardinality`) and
+  `ObjectQuickSqlKind` variants across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `query::object_sql::tests` (27 passed), `app::discovery::tests`
+  (36 passed), `ui::keymap::tests` (38 passed),
+  `object_replica_identity_defaults_bloat_and_column_cardinality_work_cleanly`
+  (1 passed), and live PostgreSQL 18.7 integration test
+  `object_replica_identity_defaults_bloat_and_column_cardinality_sql_execute_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,213` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed (`26/26`); `cargo --locked xtask
+  security` passed `7/8` gates (`cargo-deny` skipped because it is not on
+  `PATH`).
+
 ## Query Plan Subquery Scan, SetOp & LockRows Jumps + Mermaid Copy (`135`, M89) - 16 December 2026
 
 Implemented `135-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy`

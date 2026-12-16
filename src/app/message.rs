@@ -693,6 +693,14 @@ pub enum Action {
     ObjectTableReferencingViews,
     /// Draft a case-only string collision audit query (`lower(col::text)`) for the selected column.
     ObjectColumnCaseConflicts,
+    /// Draft a `pg_class` / `pg_index` replica identity, persistence, and RLS query for the selected table.
+    ObjectTableReplicaIdentity,
+    /// Draft a `pg_attribute` / `pg_attrdef` column defaults and identity query for the selected relation.
+    ObjectTableColumnDefaults,
+    /// Draft a `pg_class` / `pg_stat_all_tables` heap bloat and dead-tuple estimate query for the selected relation.
+    ObjectTableBloatEstimate,
+    /// Draft a column cardinality, selectivity, uniqueness, and duplicate-row audit query for the selected column.
+    ObjectColumnCardinality,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1113,6 +1121,10 @@ impl Action {
             Self::ObjectTableComments,
             Self::ObjectTableReferencingViews,
             Self::ObjectColumnCaseConflicts,
+            Self::ObjectTableReplicaIdentity,
+            Self::ObjectTableColumnDefaults,
+            Self::ObjectTableBloatEstimate,
+            Self::ObjectColumnCardinality,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

@@ -1539,6 +1539,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableExtendedStats,
         Action::ObjectTableIndexIo,
         Action::ObjectTableInheritance,
+        Action::ObjectTableReplicaIdentity,
+        Action::ObjectTableColumnDefaults,
+        Action::ObjectTableBloatEstimate,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1654,6 +1657,29 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         "Objects"
     );
     assert_eq!(palette_group(&Action::ObjectColumnCaseConflicts), "Objects");
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableReplicaIdentity
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnDefaults
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableBloatEstimate
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnCardinality
+    ));
+    assert_eq!(
+        palette_group(&Action::ObjectTableReplicaIdentity),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectTableColumnDefaults), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableBloatEstimate), "Objects");
+    assert_eq!(palette_group(&Action::ObjectColumnCardinality), "Objects");
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1683,6 +1709,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectTableDependencies
     ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnDefaults
+    ));
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
@@ -1703,6 +1733,8 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableExtendedStats,
         Action::ObjectTableIndexIo,
         Action::ObjectTableInheritance,
+        Action::ObjectTableReplicaIdentity,
+        Action::ObjectTableBloatEstimate,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1740,6 +1772,14 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectTableReferencingViews
     ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnDefaults
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableBloatEstimate
+    ));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
@@ -1750,6 +1790,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableSequences,
         Action::ObjectTablePublications,
         Action::ObjectTableInheritance,
+        Action::ObjectTableReplicaIdentity,
         Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1793,6 +1834,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableComments,
         Action::ObjectTableReferencingViews,
         Action::ObjectColumnCaseConflicts,
+        Action::ObjectTableReplicaIdentity,
+        Action::ObjectTableColumnDefaults,
+        Action::ObjectTableBloatEstimate,
+        Action::ObjectColumnCardinality,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
