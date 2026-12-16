@@ -10714,3 +10714,74 @@ fn plan_values_scan_unique_result_jumps_and_dot_copy_work_against_live_postgresq
     let res_dot = res_doc.render_dot().expect("render result dot");
     assert!(res_dot.contains("Result"), "{res_dot}");
 }
+
+#[test]
+fn object_autovacuum_thresholds_unused_indexes_column_grants_and_column_pattern_profile_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_pattern_profile_sql, build_table_autovacuum_thresholds_sql,
+        build_table_column_grants_sql, build_table_unused_indexes_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Per-table effective autovacuum and autoanalyze tuple thresholds on public.orders.
+    let autovac_sql = build_table_autovacuum_thresholds_sql("public", "orders")
+        .expect("autovacuum thresholds sql");
+    let autovac_exec = fx.block_on(fx.session.execute(&autovac_sql, 20, JobId(10083)));
+    assert_eq!(
+        autovac_exec.status,
+        ExecutionStatus::Succeeded,
+        "{autovac_exec:?}"
+    );
+    let autovac_rs = autovac_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(autovac_rs.rows.len(), 1);
+    assert_eq!(autovac_rs.columns.len(), 9);
+    assert!(
+        matches!(&autovac_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        autovac_rs.rows
+    );
+
+    // 2. Unused non-primary, non-unique indexes audit on public.orders.
+    let unused_sql =
+        build_table_unused_indexes_sql("public", "orders").expect("unused indexes sql");
+    let unused_exec = fx.block_on(fx.session.execute(&unused_sql, 50, JobId(10084)));
+    assert_eq!(
+        unused_exec.status,
+        ExecutionStatus::Succeeded,
+        "{unused_exec:?}"
+    );
+    let unused_rs = unused_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(unused_rs.columns.len(), 7);
+
+    // 3. Explicit column-level ACL privilege grants on public.orders.
+    let grants_sql = build_table_column_grants_sql("public", "orders").expect("column grants sql");
+    let grants_exec = fx.block_on(fx.session.execute(&grants_sql, 50, JobId(10085)));
+    assert_eq!(
+        grants_exec.status,
+        ExecutionStatus::Succeeded,
+        "{grants_exec:?}"
+    );
+    let grants_rs = grants_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(grants_rs.columns.len(), 6);
+
+    // 4. Value-shape pattern profile on public.orders(currency).
+    let pattern_sql = build_column_pattern_profile_sql("public", "orders", "currency")
+        .expect("column pattern profile sql");
+    let pattern_exec = fx.block_on(fx.session.execute(&pattern_sql, 50, JobId(10086)));
+    assert_eq!(
+        pattern_exec.status,
+        ExecutionStatus::Succeeded,
+        "{pattern_exec:?}"
+    );
+    let pattern_rs = pattern_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(pattern_rs.rows.len(), 1);
+    assert_eq!(pattern_rs.columns.len(), 4);
+    assert!(
+        matches!(&pattern_rs.rows[0][0], Cell::Text(v) if v == "AAA"),
+        "{:?}",
+        pattern_rs.rows
+    );
+}

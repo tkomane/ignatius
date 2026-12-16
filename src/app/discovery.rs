@@ -732,6 +732,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectTableColumnDefaults,
         Action::ObjectTableBloatEstimate,
         Action::ObjectColumnCardinality,
+        Action::ObjectTableAutovacuumThresholds,
+        Action::ObjectTableUnusedIndexes,
+        Action::ObjectTableColumnGrants,
+        Action::ObjectColumnPatternProfile,
         Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
@@ -1374,7 +1378,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectColumnPercentiles
         | Action::ObjectColumnWhitespaceCheck
         | Action::ObjectColumnCaseConflicts
-        | Action::ObjectColumnCardinality => {
+        | Action::ObjectColumnCardinality
+        | Action::ObjectColumnPatternProfile => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1396,6 +1401,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableExtendedStats
         | Action::ObjectTableIndexIo
         | Action::ObjectTableBloatEstimate
+        | Action::ObjectTableUnusedIndexes
         | Action::ObjectVacuumTemplate => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
@@ -1410,7 +1416,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableDependencies
         | Action::ObjectTableComments
         | Action::ObjectTableReferencingViews
-        | Action::ObjectTableColumnDefaults => {
+        | Action::ObjectTableColumnDefaults
+        | Action::ObjectTableColumnGrants => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1428,7 +1435,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableSequences
         | Action::ObjectTablePublications
         | Action::ObjectTableInheritance
-        | Action::ObjectTableReplicaIdentity => {
+        | Action::ObjectTableReplicaIdentity
+        | Action::ObjectTableAutovacuumThresholds => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -2178,7 +2186,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectColumnPercentiles
         | Action::ObjectColumnWhitespaceCheck
         | Action::ObjectColumnCaseConflicts
-        | Action::ObjectColumnCardinality => {
+        | Action::ObjectColumnCardinality
+        | Action::ObjectColumnPatternProfile => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -2199,6 +2208,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableExtendedStats
         | Action::ObjectTableIndexIo
         | Action::ObjectTableBloatEstimate
+        | Action::ObjectTableUnusedIndexes
         | Action::ObjectVacuumTemplate => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or materialized view".to_owned()
@@ -2214,7 +2224,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableDependencies
         | Action::ObjectTableComments
         | Action::ObjectTableReferencingViews
-        | Action::ObjectTableColumnDefaults => {
+        | Action::ObjectTableColumnDefaults
+        | Action::ObjectTableColumnGrants => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation".to_owned()
             } else if model.phase.is_busy() {
@@ -2231,7 +2242,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableSequences
         | Action::ObjectTablePublications
         | Action::ObjectTableInheritance
-        | Action::ObjectTableReplicaIdentity => {
+        | Action::ObjectTableReplicaIdentity
+        | Action::ObjectTableAutovacuumThresholds => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or partitioned table".to_owned()
             } else if model.phase.is_busy() {
@@ -2865,6 +2877,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectTableColumnDefaults
         | Action::ObjectTableBloatEstimate
         | Action::ObjectColumnCardinality
+        | Action::ObjectTableAutovacuumThresholds
+        | Action::ObjectTableUnusedIndexes
+        | Action::ObjectTableColumnGrants
+        | Action::ObjectColumnPatternProfile
         | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows

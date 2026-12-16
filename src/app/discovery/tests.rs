@@ -1588,6 +1588,9 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableReplicaIdentity,
         Action::ObjectTableColumnDefaults,
         Action::ObjectTableBloatEstimate,
+        Action::ObjectTableAutovacuumThresholds,
+        Action::ObjectTableUnusedIndexes,
+        Action::ObjectTableColumnGrants,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(action_is_available(&model, &action), "{action:?}");
@@ -1726,6 +1729,32 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
     assert_eq!(palette_group(&Action::ObjectTableColumnDefaults), "Objects");
     assert_eq!(palette_group(&Action::ObjectTableBloatEstimate), "Objects");
     assert_eq!(palette_group(&Action::ObjectColumnCardinality), "Objects");
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableAutovacuumThresholds
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableUnusedIndexes
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnGrants
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnPatternProfile
+    ));
+    assert_eq!(
+        palette_group(&Action::ObjectTableAutovacuumThresholds),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectTableUnusedIndexes), "Objects");
+    assert_eq!(palette_group(&Action::ObjectTableColumnGrants), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectColumnPatternProfile),
+        "Objects"
+    );
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -1759,6 +1788,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectTableColumnDefaults
     ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnGrants
+    ));
     for action in [
         Action::ObjectTableSize,
         Action::ObjectTableStats,
@@ -1781,6 +1814,8 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableInheritance,
         Action::ObjectTableReplicaIdentity,
         Action::ObjectTableBloatEstimate,
+        Action::ObjectTableAutovacuumThresholds,
+        Action::ObjectTableUnusedIndexes,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1826,6 +1861,14 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &model,
         &Action::ObjectTableBloatEstimate
     ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableColumnGrants
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableUnusedIndexes
+    ));
     for action in [
         Action::ObjectTableConstraints,
         Action::ObjectTableTriggers,
@@ -1837,6 +1880,7 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTablePublications,
         Action::ObjectTableInheritance,
         Action::ObjectTableReplicaIdentity,
+        Action::ObjectTableAutovacuumThresholds,
         Action::ObjectColumnStats,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -1884,6 +1928,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableColumnDefaults,
         Action::ObjectTableBloatEstimate,
         Action::ObjectColumnCardinality,
+        Action::ObjectTableAutovacuumThresholds,
+        Action::ObjectTableUnusedIndexes,
+        Action::ObjectTableColumnGrants,
+        Action::ObjectColumnPatternProfile,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");

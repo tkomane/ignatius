@@ -3829,6 +3829,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectColumnCardinality => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnCardinality)
         }
+        Action::ObjectTableAutovacuumThresholds => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableAutovacuumThresholds)
+        }
+        Action::ObjectTableUnusedIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableUnusedIndexes)
+        }
+        Action::ObjectTableColumnGrants => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumnGrants)
+        }
+        Action::ObjectColumnPatternProfile => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPatternProfile)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -11241,6 +11253,10 @@ enum ObjectQuickSqlKind {
     TableColumnDefaults,
     TableBloatEstimate,
     ColumnCardinality,
+    TableAutovacuumThresholds,
+    TableUnusedIndexes,
+    TableColumnGrants,
+    ColumnPatternProfile,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -11296,6 +11312,10 @@ impl ObjectQuickSqlKind {
             Self::TableColumnDefaults => "table column defaults query",
             Self::TableBloatEstimate => "table bloat estimate query",
             Self::ColumnCardinality => "column cardinality audit query",
+            Self::TableAutovacuumThresholds => "table autovacuum thresholds query",
+            Self::TableUnusedIndexes => "table unused indexes query",
+            Self::TableColumnGrants => "table column grants query",
+            Self::ColumnPatternProfile => "column pattern profile query",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -11316,19 +11336,21 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         build_column_cardinality_sql, build_column_case_conflicts_sql, build_column_distinct_sql,
         build_column_distribution_sql, build_column_duplicates_sql, build_column_length_stats_sql,
         build_column_list_sql, build_column_minmax_sql, build_column_null_check_sql,
-        build_column_percentiles_sql, build_column_stats_sql, build_column_whitespace_check_sql,
-        build_count_sql, build_create_index_template_sql, build_delete_template_sql,
-        build_index_usage_sql, build_insert_template_sql, build_qualified_name_sql,
-        build_relation_size_sql, build_select_latest_sql, build_select_preview_sql,
-        build_table_bloat_estimate_sql, build_table_column_defaults_sql, build_table_columns_sql,
-        build_table_comments_sql, build_table_constraints_sql, build_table_dependencies_sql,
-        build_table_extended_stats_sql, build_table_foreign_keys_sql, build_table_grants_sql,
-        build_table_index_io_sql, build_table_indexes_sql, build_table_inheritance_sql,
-        build_table_io_stats_sql, build_table_locks_sql, build_table_options_sql,
-        build_table_partitions_sql, build_table_policies_sql, build_table_publications_sql,
-        build_table_referencing_views_sql, build_table_replica_identity_sql, build_table_rules_sql,
-        build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
-        build_table_triggers_sql, build_table_vacuum_status_sql, build_update_template_sql,
+        build_column_pattern_profile_sql, build_column_percentiles_sql, build_column_stats_sql,
+        build_column_whitespace_check_sql, build_count_sql, build_create_index_template_sql,
+        build_delete_template_sql, build_index_usage_sql, build_insert_template_sql,
+        build_qualified_name_sql, build_relation_size_sql, build_select_latest_sql,
+        build_select_preview_sql, build_table_autovacuum_thresholds_sql,
+        build_table_bloat_estimate_sql, build_table_column_defaults_sql,
+        build_table_column_grants_sql, build_table_columns_sql, build_table_comments_sql,
+        build_table_constraints_sql, build_table_dependencies_sql, build_table_extended_stats_sql,
+        build_table_foreign_keys_sql, build_table_grants_sql, build_table_index_io_sql,
+        build_table_indexes_sql, build_table_inheritance_sql, build_table_io_stats_sql,
+        build_table_locks_sql, build_table_options_sql, build_table_partitions_sql,
+        build_table_policies_sql, build_table_publications_sql, build_table_referencing_views_sql,
+        build_table_replica_identity_sql, build_table_rules_sql, build_table_sequences_sql,
+        build_table_stats_sql, build_table_toast_sql, build_table_triggers_sql,
+        build_table_unused_indexes_sql, build_table_vacuum_status_sql, build_update_template_sql,
         build_vacuum_template_sql, is_insertable_relation, is_queryable_relation,
         is_sized_relation, is_table_relation, is_trigger_relation,
     };
@@ -11762,6 +11784,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else if let Some(col_name) = selected_col.as_deref() {
                 build_column_cardinality_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableAutovacuumThresholds => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_autovacuum_thresholds_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableUnusedIndexes => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_unused_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumnGrants => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_column_grants_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnPatternProfile => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_pattern_profile_sql(&object.schema, &object.name, col_name)
             } else {
                 Err(ObjectSqlError::NoColumns)
             }
@@ -16375,6 +16435,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnCardinality,
             "Draft distinct count, selectivity percentage, and duplicate-row audit query for the selected column",
+        ),
+        (
+            Action::ObjectTableAutovacuumThresholds,
+            "Draft effective autovacuum and autoanalyze threshold query for the selected table",
+        ),
+        (
+            Action::ObjectTableUnusedIndexes,
+            "Draft unused non-unique index audit query for the selected relation",
+        ),
+        (
+            Action::ObjectTableColumnGrants,
+            "Draft column-level privilege grants query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnPatternProfile,
+            "Draft value shape pattern profile query for the selected column",
         ),
         (
             Action::ObjectVacuumTemplate,

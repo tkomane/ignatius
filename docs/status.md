@@ -4,6 +4,33 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Autovacuum Thresholds, Unused Indexes, Column Grants & Pattern Profile SQL (`141`, M95) - 16 December 2026
+
+Implemented `141-object-autovacuum-thresholds-unused-indexes-column-grants-and-column-pattern-profile-sql` (`M95`) on
+`feat/m95-object-autovacuum-thresholds-unused-indexes-column-grants-and-column-pattern-profile-sql`:
+
+- Implemented PG 14-18 compatible, `validate_table`/`validate_identifier` and
+  `MAX_OBJECT_SQL_BYTES` guarded builders
+  `build_table_autovacuum_thresholds_sql`, `build_table_unused_indexes_sql`,
+  `build_table_column_grants_sql`, and `build_column_pattern_profile_sql` in
+  `src/query/object_sql.rs` with sidecar unit tests in
+  `src/query/object_sql/tests.rs`.
+- Wired `Action::{ObjectTableAutovacuumThresholds, ObjectTableUnusedIndexes,
+  ObjectTableColumnGrants, ObjectColumnPatternProfile}`
+  (`object-table-autovacuum-thresholds`, `object-table-unused-indexes`,
+  `object-table-column-grants`, `object-column-pattern-profile`) and
+  `ObjectQuickSqlKind::{TableAutovacuumThresholds, TableUnusedIndexes,
+  TableColumnGrants, ColumnPatternProfile}` across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` with
+  relation-kind gating, single-undo editor drafts, discovery/keymap/reducer unit
+  tests, and live PostgreSQL 18.7 integration coverage in
+  `tests/postgres_integration.rs`.
+- Full `cargo --locked xtask verify` passed (`3,230` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
 ## Query Plan Values Scan, Unique & Result Jumps + Graphviz DOT Copy (`140`, M94) - 16 December 2026
 
 Implemented `140-plan-values-scan-unique-result-jumps-and-dot-copy` (`M94`) on

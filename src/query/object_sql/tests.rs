@@ -958,3 +958,62 @@ fn table_replica_identity_defaults_bloat_and_column_cardinality_quote_escape_and
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn table_autovacuum_thresholds_unused_indexes_column_grants_and_pattern_profile_quote_escape_and_bound()
+ {
+    let autovac = build_table_autovacuum_thresholds_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(autovac.contains("AS vacuum_threshold"));
+    assert!(autovac.contains("AS analyze_threshold"));
+    assert!(autovac.contains("pg_catalog.pg_options_to_table(c.reloptions)"));
+    assert!(autovac.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let unused = build_table_unused_indexes_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(unused.contains("LEFT JOIN pg_catalog.pg_stat_all_indexes s"));
+    assert!(unused.contains("AND COALESCE(s.idx_scan, 0) = 0"));
+    assert!(unused.contains("AND NOT i.indisprimary"));
+    assert!(unused.contains("AND NOT i.indisunique"));
+    assert!(unused.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let grants = build_table_column_grants_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(grants.contains("CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) p"));
+    assert!(grants.contains("AND a.attacl IS NOT NULL"));
+    assert!(grants.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let pattern = build_column_pattern_profile_sql("O'Brien", "my\"tbl", "cur\"col").unwrap();
+    assert!(pattern.contains("regexp_replace(regexp_replace(regexp_replace(\"cur\"\"col\"::text"));
+    assert!(pattern.contains("AS value_pattern"));
+    assert!(pattern.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+    assert!(pattern.contains("LIMIT 50;"));
+
+    assert_eq!(
+        build_table_autovacuum_thresholds_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_autovacuum_thresholds_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_unused_indexes_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_column_grants_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_pattern_profile_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_pattern_profile_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_pattern_profile_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}

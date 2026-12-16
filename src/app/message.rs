@@ -733,6 +733,14 @@ pub enum Action {
     ObjectTableBloatEstimate,
     /// Draft a column cardinality, selectivity, uniqueness, and duplicate-row audit query for the selected column.
     ObjectColumnCardinality,
+    /// Draft a per-table effective autovacuum and autoanalyze tuple threshold query for the selected table.
+    ObjectTableAutovacuumThresholds,
+    /// Draft a `pg_index` unused non-primary, non-unique index audit query for the selected relation.
+    ObjectTableUnusedIndexes,
+    /// Draft a `pg_attribute` / `aclexplode(attacl)` explicit column-level grants query for the selected relation.
+    ObjectTableColumnGrants,
+    /// Draft a `regexp_replace` value-shape pattern frequency profile query for the selected column.
+    ObjectColumnPatternProfile,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1173,6 +1181,10 @@ impl Action {
             Self::ObjectTableColumnDefaults,
             Self::ObjectTableBloatEstimate,
             Self::ObjectColumnCardinality,
+            Self::ObjectTableAutovacuumThresholds,
+            Self::ObjectTableUnusedIndexes,
+            Self::ObjectTableColumnGrants,
+            Self::ObjectColumnPatternProfile,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,
