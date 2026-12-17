@@ -30903,3 +30903,87 @@ fn a_cell_update_refuses_a_primary_key_rounded_by_extra_float_digits() {
     // Only the key selects the row; the typed value is written as entered.
     assert!(lookup("int4", "float8", Some("-15"), true).0);
 }
+
+#[test]
+fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
+    use crate::app::model::MetadataLink;
+
+    // Returns the editor text and the browser status after one draft key.
+    let draft = |types: [&str; 2], digits: &str, link: MetadataLink, key: char, column: usize| {
+        let mut model = connected();
+        model.session_extra_float_digits = Some(digits.to_owned());
+        model.metadata_link = link;
+        let effects = update(&mut model, Message::Action(Action::DataBrowser));
+        let [Effect::LoadBrowsePage { request, .. }] = effects.as_slice() else {
+            panic!("expected a page load: {effects:?}");
+        };
+        let columns = vec!["id".to_owned(), "v".to_owned()];
+        let mut result_set = crate::query::result::ResultSet::new(columns.clone(), 50);
+        assert!(result_set.set_column_types(types.map(|t| Some(t.to_owned())).to_vec()));
+        let result = crate::postgres::crud::BrowsePageResult {
+            page: crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns,
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![Some("3".into()), Some("3".into())]],
+                page_size: 50,
+                has_more: false,
+                has_prev: false,
+                next_cursor: None,
+                prev_cursor: None,
+            },
+            result_set,
+            sql: String::new(),
+            has_more: false,
+            next_cursor: None,
+            prev_cursor: None,
+        };
+        update(
+            &mut model,
+            Message::BrowsePageLoaded {
+                request: *request,
+                result: Box::new(Ok(result)),
+            },
+        );
+        // A later change of setting or connection does not repair the page.
+        model.session_extra_float_digits = None;
+        model.metadata_link = MetadataLink::Dedicated;
+        for _ in 0..column {
+            update(&mut model, Message::Action(Action::Move(Direction::Right)));
+        }
+        update(&mut model, Message::Action(Action::Insert(key)));
+        let status = model
+            .data_browser
+            .as_ref()
+            .and_then(|browser| browser.status_message.clone())
+            .unwrap_or_default();
+        (model.editor.text().to_owned(), status)
+    };
+    let refused = |label: &str| {
+        (
+            String::new(),
+            format!("Cannot draft {label} statement: {ROUNDED_FLOAT_REASON}."),
+        )
+    };
+    let session = || MetadataLink::Shared;
+    // A float key, for both drafts; a float cell being written back, for UPDATE.
+    for (types, key, column, label) in [
+        (["float8", "text"], 'd', 0, "DELETE"),
+        (["float8", "text"], 'g', 1, "UPDATE"),
+        (["int4", "float4"], 'g', 1, "UPDATE"),
+    ] {
+        assert_eq!(draft(types, "0", session(), key, column), refused(label));
+        assert!(!draft(types, "1", session(), key, column).0.is_empty());
+        assert!(
+            !draft(types, "0", MetadataLink::Dedicated, key, column)
+                .0
+                .is_empty()
+        );
+    }
+    assert!(
+        !draft(["int4", "float8"], "0", session(), 'd', 1)
+            .0
+            .is_empty()
+    );
+}

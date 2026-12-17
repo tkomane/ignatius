@@ -1342,9 +1342,11 @@ ASCII separators when colour or Unicode styling is unavailable.
   the setting and run the query again) and the other two reviews say so. The
   `insert-row-update-sql` and `insert-row-upsert-sql` drafts are refused the
   same way, as is `insert-row-delete-sql` with such a key, and the reviewed
-  cell `UPDATE` with such a primary key. Known limitation: the `INSERT` and
-  `COPY` drafts and exports, and the other row and table copy formats, are not
-  refused and carry the rounded text. Only
+  cell `UPDATE` with such a primary key. Data Browser
+  `UPDATE` and `DELETE` drafts are refused the same way for a page read on the
+  session connection. Known limitation: the `INSERT` and `COPY` drafts and
+  exports, the cell and row `WHERE` predicate drafts and copies, and the other
+  row and table copy formats are not refused and carry the rounded text. Only
   the app's own setting control is tracked, so a typed `SET extra_float_digits`,
   or a role or database default below 1, loses the same precision without a
   refusal or caveat, and so do floats inside composite or other user types.

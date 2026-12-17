@@ -14468,3 +14468,36 @@ fn a_cell_update_keyed_by_a_rounded_float_is_refused_against_live_postgresql() {
         "the selected row was the first one"
     );
 }
+
+#[test]
+fn a_browsed_page_names_its_column_types_against_live_postgresql() {
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_browse (id float8 PRIMARY KEY, v float4); \
+         INSERT INTO ignatius_m126_browse VALUES (3.14159265358979, 2.5); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    let (_, schema) = m126_rows(
+        &fx,
+        "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = pg_catalog.pg_my_temp_schema()",
+        10301,
+    );
+    let request = ignatius::app::model::DataBrowserState::new(
+        schema[0][0].raw().expect("temp schema"),
+        "ignatius_m126_browse",
+    )
+    .request;
+    let loaded = fx
+        .block_on(fx.session.browse_table_page(&request))
+        .expect("page");
+    // The reviewed drafts need the types to tell rounded text from exact text.
+    assert_eq!(
+        loaded.result_set.column_types,
+        [Some("float8".to_owned()), Some("float4".to_owned())]
+    );
+    assert_eq!(loaded.page.rows[0][0].as_deref(), Some("3"));
+}

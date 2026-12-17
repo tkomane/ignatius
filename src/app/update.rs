@@ -1556,6 +1556,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(res) => {
                         browser.request.columns = res.page.columns.clone();
                         browser.request.pk_columns = res.page.pk_columns.clone();
+                        browser.page_column_types = res.result_set.column_types.clone();
+                        browser.page_rounded = browser.requested_rounded;
                         browser.page = Some(res.page);
                         browser.selected_row = 0;
                         browser.selected_col = 0;
@@ -7302,10 +7304,24 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
 
     let state = crate::app::model::DataBrowserState::new(schema, table);
     let browse = state.request.clone();
-    model.data_browser_request = model.data_browser_request.wrapping_add(1);
-    let request = model.data_browser_request;
     model.data_browser = Some(state);
-    vec![Effect::LoadBrowsePage { request, browse }]
+    load_browse_page(model, browse)
+}
+
+/// Requests one browser page, noting whether it will read rounded floats.
+fn load_browse_page(model: &mut Model, browse: crate::crud::BrowseRequest) -> Vec<Effect> {
+    // Only the session connection carries the tracked setting. The page runs
+    // there unless the metadata connection has its own.
+    let rounded = model.extra_float_digits_rounds()
+        && model.metadata_link != crate::app::model::MetadataLink::Dedicated;
+    if let Some(browser) = &mut model.data_browser {
+        browser.requested_rounded = rounded;
+    }
+    model.data_browser_request = model.data_browser_request.wrapping_add(1);
+    vec![Effect::LoadBrowsePage {
+        request: model.data_browser_request,
+        browse,
+    }]
 }
 
 /// Handles input while the keyset-paginated data browser overlay is open.
@@ -7362,11 +7378,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = next_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Insert('p' | 'P' | '[') => {
@@ -7383,11 +7395,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = prev_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Insert('s' | 'S') => {
@@ -7406,11 +7414,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = sort_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Activate | Action::Insert('\n' | 'g' | 'G') => {
@@ -7457,11 +7461,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = reload_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         _ => {}
@@ -10543,7 +10543,7 @@ fn project_visible_table(
 }
 
 /// Why a statement that writes or matches stored values refuses rounded floats.
-const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
+pub(crate) const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
 
 /// The server type of each visible column, by result position.
 fn visible_column_types<'a>(

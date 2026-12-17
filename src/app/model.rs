@@ -2243,6 +2243,19 @@ pub struct DataBrowserState {
     pub loading: bool,
     /// Status or diagnostic message shown in overlay footer.
     pub status_message: Option<String>,
+    /// Whether the page in flight reads rounded floats: it runs on the session
+    /// connection while its tracked `extra_float_digits` is below 1.
+    pub requested_rounded: bool,
+    /// [`Self::requested_rounded`] for the loaded page.
+    pub page_rounded: bool,
+    /// Server type names of the loaded page's columns, where described.
+    pub page_column_types: Vec<Option<String>>,
+}
+
+/// Whether a column's text may be rounded by a low `extra_float_digits`: it is
+/// float-based, or its type is unknown.
+fn may_round(type_name: Option<&str>) -> bool {
+    type_name.is_none_or(crate::query::copy_sql::is_float_text_type)
 }
 
 impl DataBrowserState {
@@ -2272,6 +2285,9 @@ impl DataBrowserState {
             selected_col: 0,
             loading: true,
             status_message: None,
+            requested_rounded: false,
+            page_rounded: false,
+            page_column_types: Vec::new(),
         }
     }
 
@@ -2326,6 +2342,23 @@ impl DataBrowserState {
                 "Table has no primary key; reviewed UPDATE/DELETE is disabled for safety."
                     .to_owned(),
             );
+        }
+        // DELETE matches the key; UPDATE also writes the selected cell back.
+        let selected =
+            (!delete_row).then(|| self.selected_col.min(page.columns.len().saturating_sub(1)));
+        let rounded = self.page_rounded
+            && page
+                .pk_columns
+                .iter()
+                .filter_map(|pk| page.columns.iter().position(|c| c == pk))
+                .chain(selected)
+                .any(|idx| may_round(self.page_column_types.get(idx).and_then(Option::as_deref)));
+        if rounded {
+            let op = if delete_row { "DELETE" } else { "UPDATE" };
+            return Err(format!(
+                "Cannot draft {op} statement: {}.",
+                crate::app::update::ROUNDED_FLOAT_REASON
+            ));
         }
         let row = &page.rows[self.selected_row.min(page.rows.len() - 1)];
         let mut pk_match = Vec::with_capacity(page.pk_columns.len());
@@ -5582,10 +5615,9 @@ impl Model {
     pub fn floats_rounded(&self, columns: &[usize]) -> bool {
         (self.result_floats_rounded || self.extra_float_digits_rounds())
             && self.visible_result().is_some_and(|set| {
-                columns.iter().any(|&column| {
-                    set.column_type(column)
-                        .is_none_or(crate::query::copy_sql::is_float_text_type)
-                })
+                columns
+                    .iter()
+                    .any(|&column| may_round(set.column_type(column)))
             })
     }
 
