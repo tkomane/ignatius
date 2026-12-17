@@ -973,6 +973,14 @@ pub enum Action {
     ObjectTablePartialIndexes,
     /// Draft a 3-char prefix distribution audit query for the selected column.
     ObjectColumnPrefixDistribution,
+    /// Draft a block-sampled `SELECT` for the selected table or materialized view.
+    ObjectSelectSample,
+    /// Draft an audit of the indexes that use the selected column.
+    ObjectColumnIndexes,
+    /// Draft a visibility map estimate query for the selected table.
+    ObjectTableVisibilityMap,
+    /// Draft a rows-per-day query for the selected date or timestamp column.
+    ObjectColumnTimeBuckets,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1533,6 +1541,10 @@ impl Action {
             Self::ObjectTableGeneratedColumns,
             Self::ObjectTablePartialIndexes,
             Self::ObjectColumnPrefixDistribution,
+            Self::ObjectSelectSample,
+            Self::ObjectColumnIndexes,
+            Self::ObjectTableVisibilityMap,
+            Self::ObjectColumnTimeBuckets,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

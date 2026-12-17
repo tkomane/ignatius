@@ -1313,3 +1313,179 @@ fn table_exclusion_constraints_generated_columns_partial_indexes_and_column_pref
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+const HOSTILE_SCHEMA: &str = "sch\"ema";
+const HOSTILE_TABLE: &str = "we\"ird \"; DROP TABLE orders; --";
+const HOSTILE_COLUMN: &str = "it's \"x\"";
+const HOSTILE_RELATION: &str = r#""sch""ema"."we""ird ""; DROP TABLE orders; --""#;
+const HOSTILE_REGCLASS: &str =
+    r#"'"sch""ema"."we""ird ""; DROP TABLE orders; --"'::pg_catalog.regclass"#;
+
+#[test]
+fn select_sample_sql_is_quoted_and_bounded() {
+    assert_eq!(
+        build_select_sample_sql("public", "orders").unwrap(),
+        "SELECT *\nFROM \"public\".\"orders\" TABLESAMPLE SYSTEM (1)\nLIMIT 100;"
+    );
+    assert_eq!(
+        build_select_sample_sql(HOSTILE_SCHEMA, HOSTILE_TABLE).unwrap(),
+        format!("SELECT *\nFROM {HOSTILE_RELATION} TABLESAMPLE SYSTEM (1)\nLIMIT 100;")
+    );
+    for name in ["$$", "/* c */", "a\nb", "select", "caf\u{e9}.b"] {
+        let sql = build_select_sample_sql("public", name).unwrap();
+        assert!(
+            sql.contains(&format!("\"public\".\"{name}\" TABLESAMPLE")),
+            "{sql}"
+        );
+    }
+    assert_eq!(
+        build_select_sample_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_select_sample_sql("public", "a\0b"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+}
+
+#[test]
+fn column_indexes_sql_is_quoted_and_bounded() {
+    assert_eq!(
+        build_column_indexes_sql("public", "orders", "order_id").unwrap(),
+        r#"SELECT ic.relname AS index_name,
+       am.amname AS access_method,
+       i.indisprimary AS is_primary,
+       i.indisunique AS is_unique,
+       i.indisvalid AS is_valid,
+       pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 AS key_position,
+       (pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 <= i.indnkeyatts) AS is_key_column,
+       (i.indpred IS NOT NULL) AS is_partial,
+       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_index i ON i.indrelid = a.attrelid
+JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+LEFT JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+WHERE a.attrelid = '"public"."orders"'::pg_catalog.regclass
+  AND a.attname = 'order_id'
+  AND NOT a.attisdropped
+  AND (a.attnum = ANY (i.indkey::int2[])
+       OR EXISTS (
+           SELECT 1
+           FROM pg_catalog.pg_depend d
+           WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+             AND d.objid = i.indexrelid
+             AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+             AND d.refobjid = a.attrelid
+             AND d.refobjsubid = a.attnum))
+ORDER BY key_position ASC NULLS LAST, ic.relname ASC;"#
+    );
+    let hostile = build_column_indexes_sql(HOSTILE_SCHEMA, HOSTILE_TABLE, HOSTILE_COLUMN).unwrap();
+    assert!(hostile.contains(HOSTILE_REGCLASS), "{hostile}");
+    assert!(hostile.contains("a.attname = 'it''s \"x\"'\n"), "{hostile}");
+    assert_eq!(
+        build_column_indexes_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_indexes_sql("public", "orders", "a\0b"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}
+
+#[test]
+fn table_visibility_map_sql_is_quoted_and_bounded() {
+    assert_eq!(
+        build_table_visibility_map_sql("public", "orders").unwrap(),
+        r#"SELECT c.relpages AS pages,
+       c.relallvisible AS all_visible_pages,
+       round(100.0 * c.relallvisible / NULLIF(c.relpages, 0), 2) AS all_visible_pct,
+       CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END AS estimated_rows,
+       s.n_dead_tup,
+       s.n_ins_since_vacuum,
+       s.last_vacuum,
+       s.last_autovacuum
+FROM pg_catalog.pg_class c
+LEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid
+WHERE c.oid = '"public"."orders"'::pg_catalog.regclass;"#
+    );
+    let hostile = build_table_visibility_map_sql(HOSTILE_SCHEMA, HOSTILE_TABLE).unwrap();
+    assert!(hostile.contains(HOSTILE_REGCLASS), "{hostile}");
+    assert!(!hostile.contains("relallfrozen"), "{hostile}");
+    assert_eq!(
+        build_table_visibility_map_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert!(has_visibility_map(ObjectKind::Table));
+    assert!(has_visibility_map(ObjectKind::MaterializedView));
+    assert!(!has_visibility_map(ObjectKind::PartitionedTable));
+    assert!(!has_visibility_map(ObjectKind::View));
+}
+
+#[test]
+fn column_time_buckets_sql_gates_on_temporal_types() {
+    for accepted in [
+        "timestamp with time zone",
+        "timestamp(3) without time zone",
+        "DATE",
+        " date ",
+        "timestamptz",
+    ] {
+        assert!(
+            build_column_time_buckets_sql("public", "orders", "created_at", accepted).is_ok(),
+            "{accepted}"
+        );
+    }
+    for refused in [
+        "timestamp with time zone[]",
+        "date[]",
+        "text",
+        "interval",
+        "time without time zone",
+        "integer",
+        "timestamp_log",
+        "daterange",
+        "",
+    ] {
+        assert_eq!(
+            build_column_time_buckets_sql("public", "orders", "created_at", refused),
+            Err(ObjectSqlError::NotTemporalColumn),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        build_column_time_buckets_sql("public", "orders", "created_at", "date").unwrap(),
+        "SELECT date_trunc('day', \"created_at\") AS bucket,\n       count(*) AS row_count\nFROM \"public\".\"orders\"\nWHERE \"created_at\" IS NOT NULL\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
+    );
+    let hostile =
+        build_column_time_buckets_sql(HOSTILE_SCHEMA, HOSTILE_TABLE, HOSTILE_COLUMN, "date")
+            .unwrap();
+    assert!(
+        hostile.contains(&format!("FROM {HOSTILE_RELATION}\n")),
+        "{hostile}"
+    );
+    assert!(
+        hostile.contains(r#"date_trunc('day', "it's ""x""") AS bucket"#),
+        "{hostile}"
+    );
+    assert_eq!(
+        build_column_time_buckets_sql("public", "orders", "", "date"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_time_buckets_sql("public", "orders", "a\0b", "date"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+}
+
+#[test]
+fn sample_index_visibility_and_bucket_builders_enforce_the_byte_cap() {
+    let giant = "n".repeat(MAX_OBJECT_SQL_BYTES);
+    for built in [
+        build_select_sample_sql("public", &giant),
+        build_column_indexes_sql("public", "orders", &giant),
+        build_table_visibility_map_sql("public", &giant),
+        build_column_time_buckets_sql("public", "orders", &giant, "date"),
+    ] {
+        assert!(matches!(built, Err(ObjectSqlError::ExceedsByteCap { .. })));
+    }
+}
