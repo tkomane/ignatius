@@ -4058,6 +4058,34 @@ pub fn toggle_statement_concurrently_at(
     ddl_edit(sql, &stmt, edited, offset)
 }
 
+/// The token after the table name in `ALTER TABLE [IF EXISTS] [ONLY] name [*]`.
+fn alter_table_action_at(slice: &str, toks: &[DepthZeroToken]) -> usize {
+    let is = |index: usize, text: &str| {
+        toks.get(index)
+            .is_some_and(|tok| &slice[tok.start..tok.end] == text)
+    };
+    let mut index = 2;
+    if word_at(toks, index) == Some("IF") && word_at(toks, index + 1) == Some("EXISTS") {
+        index += 2;
+    }
+    if word_at(toks, index) == Some("ONLY") {
+        index += 1;
+    }
+    if is(index, "(") {
+        // `ONLY (name)`: the name sits inside the parentheses.
+        index += 2;
+    } else {
+        index += 1;
+        while is(index, ".") {
+            index += 2;
+        }
+    }
+    if is(index, "*") {
+        index += 1;
+    }
+    index
+}
+
 /// Toggles a trailing `NOT VALID` on the active `ALTER TABLE ... ADD CHECK` or
 /// `ADD FOREIGN KEY` statement.
 ///
@@ -4075,11 +4103,11 @@ pub fn toggle_statement_not_valid_at(
     let toks = scan_depth_zero_tokens(slice);
     let word = |index| word_at(&toks, index);
     let constraint_kind = |index| matches!(word(index), Some("CHECK" | "FOREIGN"));
-    let adds_constraint = (2..toks.len()).any(|index| {
-        word(index) == Some("ADD")
-            && (constraint_kind(index + 1)
-                || (word(index + 1) == Some("CONSTRAINT") && constraint_kind(index + 3)))
-    });
+    // `ADD` must start the action: further on it can be a constraint's name.
+    let action = alter_table_action_at(slice, &toks);
+    let adds_constraint = word(action) == Some("ADD")
+        && (constraint_kind(action + 1)
+            || (word(action + 1) == Some("CONSTRAINT") && constraint_kind(action + 3)));
     if word(0) != Some("ALTER") || word(1) != Some("TABLE") || !adds_constraint {
         return Err(StatementOpError::NotNotValidToggleable);
     }

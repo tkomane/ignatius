@@ -2215,6 +2215,9 @@ fn toggle_statement_not_valid_adds_removes_and_refuses() {
         "ALTER TABLE t ADD CONSTRAINT \"c x\" FOREIGN KEY (a, b) REFERENCES p (x, y) \
          ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED",
         "ALTER TABLE IF EXISTS ONLY s.t ADD CHECK (a > 0)",
+        "ALTER TABLE ONLY (s.t) ADD CHECK (a > 0)",
+        "ALTER TABLE add.add * ADD CONSTRAINT add CHECK (a > 0)",
+        "ALTER TABLE \"S\".\"T\" ADD CHECK (a > 0)",
         "alter table add add check (a > 0)",
         "ALTER TABLE t ADD CHECK (a > 0) NO INHERIT",
     ] {
@@ -2245,6 +2248,9 @@ fn toggle_statement_not_valid_refuses_other_shapes() {
         "ALTER TABLE t ADD CONSTRAINT c NOT NULL a",
         "ALTER TABLE t ADD COLUMN c int CHECK (c > 0)",
         "ALTER TABLE t ADD c int CHECK (c > 0)",
+        "ALTER TABLE t ADD COLUMN c int CONSTRAINT add CHECK (c > 0)",
+        "ALTER TABLE t ADD c int CONSTRAINT add CHECK (c > 0)",
+        "ALTER TABLE t RENAME TO add",
         "ALTER TABLE t ADD CONSTRAINT U&\"c\" CHECK (a > 0)",
         "ALTER TABLE t VALIDATE CONSTRAINT c",
         "ALTER DOMAIN d ADD CHECK (VALUE > 0)",
@@ -2470,22 +2476,30 @@ fn ddl_toggles_ignore_strings_comments_dollar_quotes_and_quoted_identifiers() {
     );
 
     // Only the statement under the cursor changes, and no semicolon is added.
-    for (toggle, statement, expected) in [
+    for (toggle, statement, expected, keyword) in [
         (
             concurrently,
             "CREATE INDEX i ON t (a)",
             "CREATE INDEX CONCURRENTLY i ON t (a)",
+            "CONCURRENTLY",
         ),
         (
             not_valid,
             "ALTER TABLE t ADD CHECK (a > 0)",
             "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
+            "NOT VALID",
         ),
-        (if_exists, "DROP TABLE t", "DROP TABLE IF EXISTS t"),
+        (
+            if_exists,
+            "DROP TABLE t",
+            "DROP TABLE IF EXISTS t",
+            "IF EXISTS",
+        ),
         (
             if_not_exists,
             "CREATE TABLE t ()",
             "CREATE TABLE IF NOT EXISTS t ()",
+            "IF NOT EXISTS",
         ),
     ] {
         for eol in ["\n", "\r", "\r\n"] {
@@ -2494,7 +2508,8 @@ fn ddl_toggles_ignore_strings_comments_dollar_quotes_and_quoted_identifiers() {
             let edit = toggle(&sql, start + 3).expect("toggles the second statement");
             assert_eq!(edit.range, start..start + statement.len(), "{sql:?}");
             assert_eq!(edit.replacement, expected, "{sql:?}");
-            assert!(edit.cursor > start && edit.cursor <= start + expected.len());
+            let caret = start + expected.find(keyword).expect("keyword") + keyword.len();
+            assert_eq!(edit.cursor, caret, "{sql:?}");
         }
     }
 

@@ -21,7 +21,7 @@ With the cursor on one statement, an operator adds or removes the keyword. Every
 | `IF EXISTS` | `DROP` of the 23 object kinds named in the refusal notice |
 | `IF NOT EXISTS` | `CREATE TABLE`, `FOREIGN TABLE`, `INDEX`, `SEQUENCE`, `SCHEMA`, `EXTENSION`, `MATERIALIZED VIEW` |
 
-Also refused: `REINDEX (...)` option lists; a `CONCURRENTLY` anywhere other than its expected position; adding it beside several index names, `CASCADE` or `WITH NO DATA`; a comment inside a keyword run; removing `NOT VALID` when a comment sits just before it; adding `NOT VALID` to unterminated input; adding `IF NOT EXISTS` to an unnamed index.
+Also refused: `REINDEX (...)` option lists; a `CONCURRENTLY` anywhere other than its expected position; adding it beside several index names, `CASCADE` or `WITH NO DATA`; a comment inside a keyword run; `NOT VALID` unless `ADD` directly follows the table name; removing `NOT VALID` when a comment sits just before it; adding `NOT VALID` to unterminated input; adding `IF NOT EXISTS` to an unnamed index.
 
 ## Limits
 
