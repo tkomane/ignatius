@@ -30357,5 +30357,19 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work
         model.focus = Focus::Editor;
         assert_eq!(run(&mut model), found);
         assert_eq!(model.focus, Focus::Results);
+
+        // A truncated plan only supports a claim about the nodes it kept.
+        let mut node = r#"{"Node Type":"Seq Scan"}"#.to_owned();
+        for _ in 0..crate::query::plan::MAX_PLAN_DEPTH {
+            node = format!(r#"{{"Node Type":"Result","Plans":[{node}]}}"#);
+        }
+        let deep = format!(r#"[{{"Plan":{node}}}]"#);
+        let document = crate::query::plan::PlanDocument::parse(&deep, true).expect("deep");
+        assert!(document.truncated);
+        model.plan.ready(document);
+        assert_eq!(
+            run(&mut model),
+            format!("{empty} The plan is truncated; only retained nodes were searched.")
+        );
     }
 }

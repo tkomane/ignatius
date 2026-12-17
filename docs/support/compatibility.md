@@ -1056,7 +1056,11 @@ They report what PostgreSQL measured, not a verdict: heap fetches are normal on
 recently changed pages, lossy blocks mean the bitmap exceeded `work_mem`, a
 shortfall means fewer workers were available at run time, and a never-executed
 node may be correct (`LIMIT` reached, empty outer side, false one-time filter).
-A node that never ran is not counted as a worker shortfall.
+A node that never ran is not counted as a worker shortfall. A Gather run more
+than once reports only its last execution's launched count, so an earlier
+shortfall is invisible. Zero launched also happens when parallel mode is off at
+execution (for example in a cursor). When the plan is truncated, an empty notice
+says that only retained nodes were searched.
 
 PostgreSQL 18.7 reports a parallel Bitmap Heap Scan's lossy blocks per worker
 under `Workers`. `plan-jump-lossy-bitmap` adds them to the node's own count and

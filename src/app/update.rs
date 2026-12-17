@@ -13331,6 +13331,31 @@ fn plan_jump_filtered(
     Vec::new()
 }
 
+/// As [`plan_jump_filtered`], for jumps over measured fields. An empty search of
+/// a truncated plan says nothing about the nodes that were not retained.
+fn plan_jump_measured(
+    model: &mut Model,
+    no_doc_notice: &str,
+    empty_notice: &str,
+    fallback_label: &str,
+    prefix: &str,
+    jump: fn(&mut crate::app::plan::PlanView) -> Option<(usize, usize)>,
+) -> Vec<Effect> {
+    let empty_notice = if model.plan.document().is_some_and(|plan| plan.truncated) {
+        format!("{empty_notice} The plan is truncated; only retained nodes were searched.")
+    } else {
+        empty_notice.to_owned()
+    };
+    plan_jump_filtered(
+        model,
+        no_doc_notice,
+        &empty_notice,
+        fallback_label,
+        prefix,
+        jump,
+    )
+}
+
 fn plan_jump_merge_join(model: &mut Model) -> Vec<Effect> {
     plan_jump_filtered(
         model,
@@ -13662,7 +13687,7 @@ fn plan_jump_outer_join(model: &mut Model) -> Vec<Effect> {
 }
 
 fn plan_jump_heap_fetches(model: &mut Model) -> Vec<Effect> {
-    plan_jump_filtered(
+    plan_jump_measured(
         model,
         "Open a ready query plan before jumping to heap fetches.",
         "No heap fetches are reported in this query plan (EXPLAIN ANALYZE only).",
@@ -13673,7 +13698,7 @@ fn plan_jump_heap_fetches(model: &mut Model) -> Vec<Effect> {
 }
 
 fn plan_jump_lossy_bitmap(model: &mut Model) -> Vec<Effect> {
-    plan_jump_filtered(
+    plan_jump_measured(
         model,
         "Open a ready query plan before jumping to lossy bitmap scans.",
         "No lossy heap blocks are reported in this query plan (EXPLAIN ANALYZE only).",
@@ -13684,7 +13709,7 @@ fn plan_jump_lossy_bitmap(model: &mut Model) -> Vec<Effect> {
 }
 
 fn plan_jump_worker_shortfall(model: &mut Model) -> Vec<Effect> {
-    plan_jump_filtered(
+    plan_jump_measured(
         model,
         "Open a ready query plan before jumping to worker shortfalls.",
         "No worker shortfall is reported in this query plan (EXPLAIN ANALYZE only).",
@@ -13695,7 +13720,7 @@ fn plan_jump_worker_shortfall(model: &mut Model) -> Vec<Effect> {
 }
 
 fn plan_jump_never_executed(model: &mut Model) -> Vec<Effect> {
-    plan_jump_filtered(
+    plan_jump_measured(
         model,
         "Open a ready query plan before jumping to never-executed nodes.",
         "No never-executed nodes are reported in this query plan (EXPLAIN ANALYZE only).",
