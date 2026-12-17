@@ -10542,7 +10542,8 @@ fn project_visible_table(
     Some((cols, projected_rows, total_visible))
 }
 
-const ROUNDED_FLOAT_UPSERT: &str = "Cannot upsert: extra_float_digits is or was below 1, so float values are rounded text and would overwrite stored ones. Reset extra_float_digits and re-run the query";
+/// Why a statement that writes or matches stored values refuses rounded floats.
+const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
 
 /// The server type of each visible column, by result position.
 fn visible_column_types<'a>(
@@ -10726,7 +10727,9 @@ fn build_retained_copy_text(
                     .ok_or(CopyBuildError::Unavailable)?;
                 // An upsert writes over stored values, so rounded text is refused.
                 if model.visible_floats_rounded() {
-                    return Err(CopyBuildError::Refused(ROUNDED_FLOAT_UPSERT.to_owned()));
+                    return Err(CopyBuildError::Refused(format!(
+                        "Cannot upsert: {ROUNDED_FLOAT_REASON}"
+                    )));
                 }
                 let (relation, names) = infer_insert_target(model, &set.columns, &visible)
                     .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
@@ -11787,6 +11790,10 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
                     .unwrap_or(crate::query::value::Cell::Null)
             })
             .collect();
+        // `positions` is what gets written or matched: the key alone for DELETE.
+        if model.floats_rounded(&positions) {
+            return Some((false, Err(ROUNDED_FLOAT_REASON.to_owned())));
+        }
         let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
             Ok(inferred) => inferred,
             Err(refusal) => return Some((false, Err(refusal.to_string()))),

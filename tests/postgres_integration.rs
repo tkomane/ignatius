@@ -14324,3 +14324,57 @@ fn results_table_upsert_typed_values_cte_and_create_table_exports_work_against_l
     assert_eq!(cte_types, expected_types);
     assert_eq!(cte_rows, expected_rows);
 }
+
+#[test]
+fn keyed_row_drafts_refuse_to_write_back_floats_rounded_by_extra_float_digits() {
+    use ignatius::app::{
+        message::{Action, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_float (id int4 PRIMARY KEY, v float8); \
+         INSERT INTO ignatius_m126_float VALUES (1, 3.14159265358979); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    let sql = "SELECT id, v FROM ignatius_m126_float";
+    let (execution, columns) = m126_result(&fx, sql, 10301);
+    let row = execution.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0]
+        .clone();
+    assert_eq!(row[1].raw(), Some("3"), "the server rounds the text");
+
+    for action in [Action::InsertRowUpdateSql, Action::InsertRowUpsertSql] {
+        let mut model = Model::new(10);
+        model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+        model.focus = Focus::Results;
+        model.last_sql = Some(sql.to_owned());
+        model.last_execution = Some(execution.clone());
+        model.session_extra_float_digits = Some("-15".to_owned());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "", "{action:?}");
+        let notice = model.buffer_notice.unwrap_or_default();
+        assert!(notice.contains("extra_float_digits"), "{notice}");
+    }
+
+    // What the refused draft would have done with those cells.
+    let unguarded = ignatius::query::copy_sql::build_row_update_sql(
+        Some((None, "ignatius_m126_float")),
+        &columns,
+        &row,
+        0,
+    )
+    .expect("draft");
+    m126_result(&fx, &format!("{unguarded} RESET extra_float_digits"), 10302);
+    let (_, stored) = m126_rows(&fx, "SELECT v FROM ignatius_m126_float", 10303);
+    assert_eq!(stored[0][0].raw(), Some("3"), "precision is lost for good");
+}

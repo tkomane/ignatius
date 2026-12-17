@@ -22,7 +22,7 @@ With Results focused, an operator copies the displayed rows as a keyed upsert, a
 - **FR-004**: Missing types, pseudo-types and types whose input function accepts nothing (`record`, `void`, `unknown`, `cstring`, `anyarray`, `anycompatiblearray`, `gtsvector`, `pg_node_tree` and the statistics and BRIN summary types, plus their array forms) MUST be refused.
 - **FR-005**: A builder refusal MUST be reported in its own words. Only a size overrun is reported as too large.
 - **FR-006**: `Action::{CopyTableUpsertSql, CopyTableTypedValuesCte, CopyTableCreateTableSql}` MUST be wired through the keymap, discovery, review and reducer, with no default chord.
-- **FR-007**: The upsert MUST be refused when a visible float or geometric column (or array of one, or a column of unknown type) belongs to a result received, or now viewed, with the tracked `extra_float_digits` below 1. The typed CTE and `CREATE TABLE` reviews MUST say so instead.
+- **FR-007**: The upsert MUST be refused when a visible float or geometric column (or array of one, or a column of unknown type) belongs to a result received, or now viewed, with the tracked `extra_float_digits` below 1. The typed CTE and `CREATE TABLE` reviews MUST say so instead. The earlier `insert-row-update-sql` and `insert-row-upsert-sql` drafts, and `insert-row-delete-sql` with such a key, MUST refuse the same way.
 
 ## Honest limits
 

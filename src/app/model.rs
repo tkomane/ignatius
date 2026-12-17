@@ -5575,21 +5575,26 @@ impl Model {
             .is_some_and(|digits| digits < 1)
     }
 
-    /// Whether a visible column of the retained result may hold rounded float
-    /// text: the setting was low when it was received or is low now, and the
-    /// column is float-based or of unknown type.
+    /// Whether any of these columns of the retained result may hold rounded
+    /// float text: the setting was low when it was received or is low now, and
+    /// the column is float-based or of unknown type.
     #[must_use]
-    pub fn visible_floats_rounded(&self) -> bool {
+    pub fn floats_rounded(&self, columns: &[usize]) -> bool {
         (self.result_floats_rounded || self.extra_float_digits_rounds())
             && self.visible_result().is_some_and(|set| {
-                self.result_grid
-                    .visible_columns(set.columns.len())
-                    .into_iter()
-                    .any(|column| {
-                        set.column_type(column)
-                            .is_none_or(crate::query::copy_sql::is_float_text_type)
-                    })
+                columns.iter().any(|&column| {
+                    set.column_type(column)
+                        .is_none_or(crate::query::copy_sql::is_float_text_type)
+                })
             })
+    }
+
+    /// [`Self::floats_rounded`] over the visible columns.
+    #[must_use]
+    pub fn visible_floats_rounded(&self) -> bool {
+        self.visible_result().is_some_and(|set| {
+            self.floats_rounded(&self.result_grid.visible_columns(set.columns.len()))
+        })
     }
 
     /// The first result set of the last execution, which the grid displays.

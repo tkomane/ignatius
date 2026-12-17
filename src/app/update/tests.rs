@@ -30714,7 +30714,8 @@ fn a_staged_upsert_is_dropped_when_the_key_column_changes() {
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
 
-const ROUNDED_FLOAT_REFUSAL: &str = "Cannot upsert: extra_float_digits is or was below 1, so float values are rounded text and would overwrite stored ones. Reset extra_float_digits and re-run the query";
+const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
+const ROUNDED_FLOAT_REFUSAL: &str = "Cannot upsert: extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
 
 #[test]
 fn table_upsert_refuses_rounded_float_text() {
@@ -30790,4 +30791,71 @@ fn table_upsert_remembers_that_a_retained_result_was_fetched_rounded() {
         Box::new(execution)
     });
     assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+}
+
+#[test]
+fn keyed_row_drafts_refuse_rounded_float_text() {
+    let sql = "SELECT id, v FROM t";
+    let draft = |types: [&str; 2], selected: usize, digits: Option<&str>, action: Action| {
+        let mut model = typed_copy_model(sql, &["id", "v"], &types, &["1", "3"]);
+        model.selected_column = selected;
+        model.session_extra_float_digits = digits.map(str::to_owned);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        (
+            model.editor.text().to_owned(),
+            model.buffer_notice.clone().unwrap_or_default(),
+        )
+    };
+    let refused = |label: &str| format!("Cannot draft {label} statement: {ROUNDED_FLOAT_REASON}.");
+    for (action, label) in [
+        (Action::InsertRowUpdateSql, "UPDATE"),
+        (Action::InsertRowUpsertSql, "UPSERT"),
+    ] {
+        // A float column that would be written, or a float key.
+        for (types, selected) in [(["int4", "float8"], 0), (["float4", "text"], 0)] {
+            assert_eq!(
+                draft(types, selected, Some("0"), action.clone()),
+                (String::new(), refused(label))
+            );
+            assert!(
+                !draft(types, selected, Some("1"), action.clone())
+                    .0
+                    .is_empty()
+            );
+        }
+        assert!(
+            !draft(["int4", "numeric"], 0, Some("0"), action.clone())
+                .0
+                .is_empty()
+        );
+    }
+    // A delete writes nothing, so only its key matters.
+    assert_eq!(
+        draft(
+            ["float8", "text"],
+            0,
+            Some("-15"),
+            Action::InsertRowDeleteSql
+        ),
+        (String::new(), refused("DELETE"))
+    );
+    assert_eq!(
+        draft(
+            ["int4", "_float8"],
+            1,
+            Some("0"),
+            Action::InsertRowDeleteSql
+        ),
+        (String::new(), refused("DELETE"))
+    );
+    assert!(
+        draft(
+            ["int4", "float8"],
+            0,
+            Some("-15"),
+            Action::InsertRowDeleteSql
+        )
+        .0
+        .starts_with("DELETE FROM \"t\"")
+    );
 }

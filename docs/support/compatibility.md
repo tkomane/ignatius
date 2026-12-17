@@ -1339,7 +1339,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   statements quote literals for `standard_conforming_strings = on` and assume
   it. With `extra_float_digits` below 1, `float4`, `float8` and geometric values
   are rounded text: the upsert is refused for a result received that way (reset
-  the setting and run the query again) and the other two reviews say so. Only
+  the setting and run the query again) and the other two reviews say so. The
+  `insert-row-update-sql` and `insert-row-upsert-sql` drafts are refused the
+  same way, as is `insert-row-delete-sql` with such a key. Only
   the app's own setting control is tracked, so a typed `SET extra_float_digits`,
   or a role or database default below 1, loses the same precision without a
   refusal or caveat, and so do floats inside composite or other user types.
