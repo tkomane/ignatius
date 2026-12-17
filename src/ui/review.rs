@@ -1612,6 +1612,9 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     &pending.required,
                 )
             };
+            if let Some(note) = crate::query::legacy_only_note(&[sql]) {
+                push(&mut rows, note, Token::Warning);
+            }
             preview(&mut rows, sql, kind == Kind::Analyze);
             if impact.needs_typed_confirmation() {
                 let displayed_required = if kind == Kind::Analyze {

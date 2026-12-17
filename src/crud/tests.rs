@@ -430,3 +430,26 @@ fn filter_predicate_reads_escape_strings_as_the_server_does() {
         build_keyset_browse_sql(&req).unwrap_or_else(|err| panic!("{payload}: {err:?}"));
     }
 }
+
+#[test]
+fn a_filter_that_would_swallow_a_cursor_literal_with_the_setting_off_is_refused() {
+    let columns = vec!["k".to_owned()];
+    let mut request = BrowseRequest::new("public", "t");
+    request.columns = columns.clone();
+    request.pk_columns = columns.clone();
+    request.filter_predicate = Some(r"k <> 'C:\'".to_owned());
+    assert!(build_keyset_browse_sql(&request).is_ok(), "no cursor yet");
+    request.cursor = Some(KeysetCursor {
+        pk_columns: columns,
+        pk_values: vec![Some("z".to_owned())],
+    });
+    assert!(build_keyset_browse_sql(&request).is_ok(), "a harmless key");
+    request.cursor.as_mut().expect("cursor").pk_values =
+        vec![Some("); DELETE FROM t; --".to_owned())];
+    let refused = build_keyset_browse_sql(&request).expect_err("the key would run as SQL");
+    assert!(
+        refused.headline.contains("standard_conforming_strings"),
+        "{}",
+        refused.headline
+    );
+}

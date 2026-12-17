@@ -5798,3 +5798,19 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         );
     }
 }
+
+#[test]
+fn the_production_review_says_when_only_the_string_setting_makes_it_destructive() {
+    let mut model = connected_model(Environment::Production);
+    model.pending_run = Some(crate::app::model::PendingRun {
+        sql: r"SELECT '\''; DELETE FROM t; --'".into(),
+        impact: crate::query::Impact::Destructive,
+        typed: String::new(),
+        required: "orders".into(),
+        source: None,
+    });
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let shown = render_to_string(&model, &Keymap::new(), &p, 120, 30);
+    assert!(shown.contains("This statement destroys data."), "{shown}");
+    assert!(shown.contains("standard_conforming_strings"), "{shown}");
+}

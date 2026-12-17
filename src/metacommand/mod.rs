@@ -406,11 +406,8 @@ pub fn watch_suffix(sql: &str) -> Option<&'static str> {
     if sql.trim_start().starts_with('\\') || contains_watch_directive(sql) {
         return None;
     }
-    let statements = crate::query::split(sql);
-    let [statement] = statements.as_slice() else {
-        return None;
-    };
-    if crate::query::classify(statement) != crate::query::Impact::Read
+    let statement = crate::query::statements::single_statement(sql)?;
+    if crate::query::classify(&statement) != crate::query::Impact::Read
         || validate_watch_parameters(sql).is_err()
     {
         return None;

@@ -694,3 +694,9 @@ fn a_catalog_pattern_holding_a_backslash_is_one_portable_literal() {
     assert_eq!(like_literal(r"a\'b*"), r"E'a\\''b%' ESCAPE '!'");
     assert_eq!(like_literal("a*"), "'a%' ESCAPE '!'");
 }
+
+#[test]
+fn a_hidden_write_is_never_watched() {
+    assert_eq!(watch_suffix(r"SELECT '\''; DELETE FROM t; --'"), None);
+    assert!(watch_suffix(r"SELECT 'C:\temp\'").is_some());
+}

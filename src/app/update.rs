@@ -8034,14 +8034,16 @@ fn rollback_off_refusal(
     }
     let impact = [baseline, candidate]
         .iter()
-        .map(|sql| crate::query::classify_all(&statements::split(sql)))
+        .map(|sql| crate::query::classify_sql(sql))
         .max()
         .unwrap_or(crate::query::Impact::Read);
     if impact == crate::query::Impact::Read {
         return None;
     }
     let label = impact.label();
-    Some(if production {
+    let note = crate::query::legacy_only_note(&[baseline, candidate])
+        .map_or_else(String::new, |note| format!(" {note}"));
+    let refusal = if production {
         format!(
             "Refused: this benchmark {label} (by its keywords, which is advisory), and with rollback off every run would commit it on a production connection. Nothing was sent. Press m to turn rollback back on."
         )
@@ -8049,7 +8051,8 @@ fn rollback_off_refusal(
         format!(
             "Refused: this benchmark {label} (by its keywords, which is advisory), and the session is read-only, so the server would reject it. Nothing was sent."
         )
-    })
+    };
+    Some(refusal + &note)
 }
 
 /// Handles input while the query latency benchmark overlay is open.
@@ -15056,11 +15059,14 @@ fn begin_plan(model: &mut Model, analyze: bool) -> Vec<Effect> {
     if sql.is_empty() || is_explain_statement(&sql) {
         return Vec::new();
     }
-    let parsed = statements::split(&sql);
-    if parsed.len() != 1 {
+    if statements::single_statement(&sql).is_none() {
+        if let Some(refusal) = statements::legacy_count_refusal(&sql, "planning a statement") {
+            model.error = Some(refusal);
+            clear_error_location(model);
+        }
         return Vec::new();
     }
-    let impact = crate::query::classify_all(&parsed);
+    let impact = crate::query::classify_sql(&sql);
     if analyze {
         let required = model
             .connection
@@ -15091,8 +15097,7 @@ fn start_plan(
     {
         return Vec::new();
     }
-    let parsed = statements::split(&sql);
-    if parsed.len() != 1 || is_explain_statement(&sql) {
+    if statements::single_statement(&sql).is_none() || is_explain_statement(&sql) {
         return Vec::new();
     }
     let job = model.allocate_job();
@@ -15437,7 +15442,7 @@ fn run_sql_statement(
 
     // The advisory classification decides which PROD submissions need
     // a review. That review authorizes one execution.
-    let impact = crate::query::classify_all(&parsed);
+    let impact = crate::query::classify_sql(&sql);
     if model.environment().is_production() && impact.needs_confirmation() {
         if watch_interval_secs.is_some() {
             model.error = Some(

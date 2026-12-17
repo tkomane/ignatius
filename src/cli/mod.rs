@@ -1887,9 +1887,13 @@ fn query_command(
     // is that a script cannot write to production by accident on the strength of
     // a copied command line.
     if target.environment.is_production() && !request.allow_write {
-        let impact = crate::query::classify_all(&crate::query::split(&sql));
+        let impact = crate::query::classify_sql(&sql);
         if impact.needs_confirmation() {
-            return Err(production_write_refusal(impact, &target.environment));
+            return Err(production_write_refusal(
+                impact,
+                &target.environment,
+                &[&sql],
+            ));
         }
     }
 
@@ -7169,11 +7173,14 @@ fn ensure_output_writable(output: Option<&Path>, force: bool) -> Result<(), Diag
 fn production_write_refusal(
     impact: crate::query::Impact,
     environment: &crate::connection::Environment,
+    sqls: &[&str],
 ) -> Diagnostic {
+    let note =
+        crate::query::legacy_only_note(sqls).map_or_else(String::new, |note| format!(". {note}"));
     Diagnostic::new(
         DiagnosticKind::Usage,
         format!(
-            "this statement {} and the target is classified as production",
+            "this statement {} and the target is classified as production{note}",
             impact.label()
         ),
         "checking a statement against the target's classification",
@@ -8299,13 +8306,14 @@ fn check_bench_production_write_guard(
     if !environment.is_production() || allow_write {
         return Ok(());
     }
-    let baseline_impact = crate::query::classify_all(&crate::query::split(baseline_sql));
+    let baseline_impact = crate::query::classify_sql(baseline_sql);
     let candidate_impact = candidate_sql
-        .map(|sql| crate::query::classify_all(&crate::query::split(sql)))
+        .map(crate::query::classify_sql)
         .unwrap_or(crate::query::Impact::Read);
     let impact = baseline_impact.max(candidate_impact);
     if impact.needs_confirmation() {
-        return Err(production_write_refusal(impact, environment));
+        let sqls = [baseline_sql, candidate_sql.unwrap_or_default()];
+        return Err(production_write_refusal(impact, environment, &sqls));
     }
     Ok(())
 }

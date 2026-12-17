@@ -322,3 +322,66 @@ fn a_line_comment_ends_at_a_carriage_return_or_a_line_feed() {
         assert_eq!(texts(&sql).len(), 2, "{sql:?}");
     }
 }
+
+/// Runs under `standard_conforming_strings = off` as two statements.
+const HIDDEN_DELETE: &str = r"SELECT '\''; DELETE FROM t; --'";
+
+fn legacy_texts(sql: &str) -> Option<Vec<String>> {
+    legacy_reading(sql).map(|statements| statements.into_iter().map(|s| s.text).collect())
+}
+
+#[test]
+fn the_legacy_reading_finds_statements_the_standard_one_hides_in_a_string() {
+    assert_eq!(split(HIDDEN_DELETE).len(), 1, "sending is unchanged");
+    assert_eq!(
+        legacy_texts(HIDDEN_DELETE),
+        Some(vec![r"SELECT '\''".to_owned(), "DELETE FROM t".to_owned()])
+    );
+    assert!(single_statement(HIDDEN_DELETE).is_none());
+    // Probe B: the standard reading already splits, in the wrong place.
+    let across = r"SELECT 'x\'; SELECT '; DELETE FROM t; --'";
+    assert_eq!(split(across).len(), 2);
+    assert_eq!(
+        legacy_texts(across),
+        Some(vec![
+            r"SELECT 'x\'; SELECT '".to_owned(),
+            "DELETE FROM t".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn ordinary_backslashes_have_no_legacy_reading() {
+    for sql in [
+        r"SELECT 'C:\temp\' AS p",
+        r"SELECT * FROM t WHERE a LIKE '50\%' ESCAPE '\'",
+        r"SELECT 'a1' ~ '\d+'",
+        r"SELECT replace(p, '\', '/') FROM t",
+        r"SELECT E'C:\\temp\\'",
+        "SELECT 'a'\n'b' AS x, 'c\\d'",
+        r"SELECT 'a\', '/*'",
+        r"SELECT $$\'$$; SELECT 1",
+        r#"SELECT 1 AS "a\"; DELETE FROM t; --""#,
+        "SELECT 1",
+    ] {
+        assert_eq!(legacy_texts(sql), None, "{sql}");
+    }
+    assert_eq!(
+        single_statement("SELECT 1;").map(|s| s.text),
+        Some("SELECT 1".to_owned())
+    );
+}
+
+/// PostgreSQL never reads a backslash as an escape in a bit or hex string, so
+/// these lex to the end with the setting off and hide nothing behind them.
+#[test]
+fn bit_and_hex_strings_keep_their_backslashes_in_the_legacy_reading() {
+    for tail in [r"SELECT X'\'", r"SELECT b'\'", "SELECT x'1'\n'\\'"] {
+        let sql = format!(r"SELECT '\''; DELETE FROM t; COMMIT; {tail}");
+        let found = legacy_texts(&sql).unwrap_or_default();
+        assert_eq!(found.len(), 4, "{sql}: {found:?}");
+        assert!(single_statement(&sql).is_none(), "{sql}");
+    }
+    // Only a `b` or `x` of its own opens one: `max'...'` is a typed literal.
+    assert_eq!(legacy_texts(r"SELECT max'\', 1"), None);
+}

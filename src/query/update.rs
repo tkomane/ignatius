@@ -242,6 +242,11 @@ fn source_shape(sql: &str) -> Result<(ParsedRelation, Vec<Projection>), UpdateRe
 
 /// The single relation a `SELECT` reads, with its tokens and `FROM` position.
 fn source_relation(sql: &str) -> Result<(Vec<Token>, usize, ParsedRelation), UpdateRefusal> {
+    if statements::legacy_reading(sql).is_some() {
+        return Err(UpdateRefusal::UnsupportedSource(
+            "the statement reads differently if standard_conforming_strings is off",
+        ));
+    }
     let mut tokens = lex(sql);
     if let Some(index) = tokens
         .iter()

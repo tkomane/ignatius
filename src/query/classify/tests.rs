@@ -307,3 +307,55 @@ fn a_comment_ended_by_a_carriage_return_cannot_hide_a_write() {
         assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
     }
 }
+
+#[test]
+fn the_more_dangerous_of_the_two_string_readings_wins() {
+    for sql in [
+        r"SELECT '\''; DELETE FROM t; --'",
+        r"SET standard_conforming_strings = off; SELECT '\''; DELETE FROM t; --'",
+        r"SELECT 'x\'; SELECT '; DELETE FROM t; --'",
+        r"EXPLAIN SELECT '\''; DELETE FROM t; --'",
+    ] {
+        assert_eq!(classify_sql(sql), Impact::Destructive, "{sql}");
+        let note = legacy_only_note(&[sql]).unwrap_or_default();
+        assert!(
+            note.contains("only if standard_conforming_strings is off"),
+            "{sql}: {note}"
+        );
+    }
+    let single = crate::query::statements::split(r"SELECT '\''; DELETE FROM t; --'");
+    assert_eq!(classify(&single[0]), Impact::Destructive);
+    // Only the whole-buffer reading finds this one.
+    let across = crate::query::statements::split(r"SELECT 'x\'; SELECT '; DELETE FROM t; --'");
+    assert_eq!(classify_all(&across), Impact::Read);
+}
+
+#[test]
+fn ordinary_backslash_strings_stay_reads() {
+    for sql in [
+        r"SELECT 'C:\temp\' AS p",
+        r"SELECT * FROM t WHERE a LIKE '50\%' ESCAPE '\'",
+        r"SELECT 'a1' ~ '\d+'",
+        r"SELECT replace(p, '\', '/') FROM t",
+    ] {
+        assert_eq!(classify_sql(sql), Impact::Read, "{sql}");
+        assert_eq!(legacy_only_note(&[sql]), None, "{sql}");
+    }
+    let insert = r"INSERT INTO t VALUES ('C:\')";
+    assert_eq!(classify_sql(insert), Impact::Write);
+    assert_eq!(legacy_only_note(&[insert]), None);
+    // Accepted over-warning: SQL text after a backslash-quote.
+    let warned = r"SELECT 'C:\dir\', 'x; DROP TABLE t; --'";
+    assert_eq!(classify_sql(warned), Impact::Destructive);
+    assert!(legacy_only_note(&[warned]).is_some());
+}
+
+#[test]
+fn a_hex_string_does_not_hide_a_write_behind_the_string_setting() {
+    for sql in [
+        r"SELECT '\''; DELETE FROM t; COMMIT; SELECT X'\'",
+        r"EXPLAIN SELECT '\''; DELETE FROM t; COMMIT; SELECT B'\'",
+    ] {
+        assert_eq!(classify_sql(sql), Impact::Destructive, "{sql}");
+    }
+}

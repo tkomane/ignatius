@@ -9,10 +9,15 @@
 //! editor can highlight the statement under the cursor and the server's reported
 //! error position can be mapped back into the buffer.
 //!
-//! Assumption: `standard_conforming_strings` is `on`, the default since
-//! PostgreSQL 9.1. Backslashes therefore escape only inside `E'...'` strings.
-//! This is stated in `docs/support/compatibility.md`.
+//! Splitting assumes `standard_conforming_strings` is `on`, the default since
+//! PostgreSQL 9.1, so that backslashes escape only inside `E'...'` strings.
+//! A session or a buffer can turn it off, and the client does not track that, so
+//! [`legacy_reading`] also reads SQL the other way for the gates that must not
+//! be fooled: classification, single-statement checks, editor wraps and source
+//! mapping. It never decides what is sent. See
+//! `docs/support/compatibility.md`.
 
+use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::{
     is_identifier_part_without_dollar, is_identifier_start, unquoted_identifier_end,
 };
@@ -50,21 +55,56 @@ impl Statement {
 /// not send an empty statement to the server.
 #[must_use]
 pub fn split(sql: &str) -> Vec<Statement> {
+    scan(sql, Strings::Standard).statements
+}
+
+/// How a plain `'...'` literal treats a backslash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Strings {
+    /// `standard_conforming_strings = on`: a backslash is an ordinary character.
+    Standard,
+    /// `standard_conforming_strings = off`: it escapes, as in `E'...'`.
+    Legacy,
+}
+
+pub(crate) struct Scan {
+    statements: Vec<Statement>,
+    /// Every quoted segment, from its opening quote to past its closing one.
+    pub(crate) segments: Vec<(usize, usize)>,
+    /// Whether every string, quoted name, dollar body and comment was closed.
+    pub(crate) closed: bool,
+}
+
+pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
     let mut statements = Vec::new();
+    let mut segments = Vec::new();
+    let mut closed = true;
     let bytes = sql.as_bytes();
     let mut start = 0usize;
     let mut i = 0usize;
+    // Where a construct ends, noting one that never does.
+    let mut end_of = |end: Option<usize>| {
+        closed &= end.is_some();
+        end.unwrap_or(sql.len())
+    };
 
     while i < bytes.len() {
         match bytes[i] {
-            b'\'' => i = skip_single_quoted(sql, i),
-            b'"' => i = skip_double_quoted(sql, i),
+            b'\'' => {
+                i = end_of(single_quoted(sql, i, strings, |open, end| {
+                    segments.push((open, end));
+                }));
+            }
+            b'"' => i = end_of(closed_double_quoted(sql, i)),
             b'$' => {
-                let after = skip_dollar_quoted(sql, i);
-                i = if after == i { i + 1 } else { after };
+                i = match dollar_quote(sql, i) {
+                    DollarQuote::Closed(end) => end,
+                    DollarQuote::Unterminated => end_of(None),
+                    DollarQuote::NotQuote => i + 1,
+                };
             }
             b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(sql, i),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(sql, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = end_of(closed_block_comment(sql, i)),
             b';' => {
                 push_statement(&mut statements, sql, start, i, true);
                 i += 1;
@@ -75,7 +115,53 @@ pub fn split(sql: &str) -> Vec<Statement> {
         }
     }
     push_statement(&mut statements, sql, start, bytes.len(), false);
-    statements
+    Scan {
+        statements,
+        segments,
+        closed,
+    }
+}
+
+/// The statements PostgreSQL would find with `standard_conforming_strings` off,
+/// when that reading lexes to the end and its quoted segments differ from those
+/// of [`split`]. `None` when the readings agree, or when this one leaves
+/// something open: the server then rejects the whole message before running any
+/// of it.
+#[must_use]
+pub fn legacy_reading(sql: &str) -> Option<Vec<Statement>> {
+    if !sql.contains('\\') {
+        return None;
+    }
+    let legacy = scan(sql, Strings::Legacy);
+    (legacy.closed && legacy.segments != scan(sql, Strings::Standard).segments)
+        .then_some(legacy.statements)
+}
+
+/// The one statement in `sql`, when PostgreSQL would also find exactly one with
+/// `standard_conforming_strings` off.
+#[must_use]
+pub fn single_statement(sql: &str) -> Option<Statement> {
+    let mut parsed = split(sql);
+    if parsed.len() != 1 || legacy_reading(sql).is_some_and(|legacy| legacy.len() != 1) {
+        return None;
+    }
+    parsed.pop()
+}
+
+/// The refusal for SQL that is one statement as typed and another number of them
+/// with `standard_conforming_strings` off, for callers that wrap one statement.
+pub(crate) fn legacy_count_refusal(sql: &str, attempted: &'static str) -> Option<Diagnostic> {
+    let count = legacy_reading(sql)?.len();
+    (count != 1 && split(sql).len() == 1).then(|| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "this statement reads as {count} statements if standard_conforming_strings is off; nothing was sent"
+            ),
+            attempted,
+        )
+        .next_action("write a quote as '' and use E'...' for backslash escapes")
+    })
 }
 
 fn push_statement(
@@ -121,11 +207,17 @@ pub fn statement_at(sql: &str, byte_offset: usize) -> Option<Statement> {
 /// token of its own: in `name'...'` or `LIKE'...'` it only ends a word, and
 /// reading those as escape strings hides whatever follows them.
 pub(crate) fn opens_escape_string(sql: &str, quote: usize) -> bool {
+    has_string_prefix(sql, quote, b"eE")
+}
+
+/// Whether the quote at `quote` follows one of `letters` standing as a token of
+/// its own.
+fn has_string_prefix(sql: &str, quote: usize, letters: &[u8]) -> bool {
     let bytes = sql.as_bytes();
     let Some(prefix) = quote.checked_sub(1) else {
         return false;
     };
-    matches!(bytes[prefix], b'e' | b'E')
+    letters.contains(&bytes[prefix])
         && prefix.checked_sub(1).is_none_or(|before| {
             !(is_identifier_part_without_dollar(bytes[before]) || bytes[before] == b'$')
         })
@@ -139,20 +231,46 @@ pub(crate) fn skip_single_quoted(sql: &str, start: usize) -> usize {
 
 /// The end of the string opening at `start`, or `None` when it is never closed.
 pub(crate) fn closed_single_quoted(sql: &str, start: usize) -> Option<usize> {
+    single_quoted(sql, start, Strings::Standard, |_, _| {})
+}
+
+/// As [`closed_single_quoted`], under either reading, reporting each quoted
+/// segment so that two readings can be compared.
+fn single_quoted(
+    sql: &str,
+    start: usize,
+    strings: Strings,
+    mut segment: impl FnMut(usize, usize),
+) -> Option<usize> {
     let bytes = sql.as_bytes();
-    let escaped = opens_escape_string(sql, start);
+    let legacy = strings == Strings::Legacy;
+    // A bit or hex string takes no escapes under either setting, but with the
+    // setting off its continuation lines must not be read as plain strings.
+    let bits = legacy && has_string_prefix(sql, start, b"bBxX");
+    let escaped = opens_escape_string(sql, start) || (legacy && !bits);
+    let mut open = start;
     let mut i = start + 1;
     while i < bytes.len() {
         match bytes[i] {
             b'\\' if escaped => i += 2,
             b'\'' if bytes.get(i + 1) == Some(&b'\'') => i += 2,
-            b'\'' => match escaped.then(|| continuation_quote(sql, i + 1)).flatten() {
-                Some(next) => i = next + 1,
-                None => return Some(i + 1),
-            },
+            b'\'' => {
+                segment(open, i + 1);
+                match (escaped || bits)
+                    .then(|| continuation_quote(sql, i + 1))
+                    .flatten()
+                {
+                    Some(next) => {
+                        open = next;
+                        i = next + 1;
+                    }
+                    None => return Some(i + 1),
+                }
+            }
             _ => i += 1,
         }
     }
+    segment(open, sql.len());
     None
 }
 
@@ -182,16 +300,20 @@ fn continuation_quote(sql: &str, from: usize) -> Option<usize> {
 
 /// Skips a `"..."` quoted identifier, honouring the `""` escape.
 pub(crate) fn skip_double_quoted(sql: &str, start: usize) -> usize {
+    closed_double_quoted(sql, start).unwrap_or(sql.len())
+}
+
+fn closed_double_quoted(sql: &str, start: usize) -> Option<usize> {
     let bytes = sql.as_bytes();
     let mut i = start + 1;
     while i < bytes.len() {
         match bytes[i] {
             b'"' if bytes.get(i + 1) == Some(&b'"') => i += 2,
-            b'"' => return i + 1,
+            b'"' => return Some(i + 1),
             _ => i += 1,
         }
     }
-    bytes.len()
+    None
 }
 
 /// Skips a `$tag$...$tag$` body. Returns `start` when this `$` is not a quote,
@@ -286,6 +408,10 @@ pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
 
 /// Skips `/* ... */`, which PostgreSQL allows to nest.
 pub(crate) fn skip_block_comment(sql: &str, start: usize) -> usize {
+    closed_block_comment(sql, start).unwrap_or(sql.len())
+}
+
+fn closed_block_comment(sql: &str, start: usize) -> Option<usize> {
     let bytes = sql.as_bytes();
     let mut depth = 0usize;
     let mut i = start;
@@ -297,13 +423,13 @@ pub(crate) fn skip_block_comment(sql: &str, start: usize) -> usize {
             depth -= 1;
             i += 2;
             if depth == 0 {
-                return i;
+                return Some(i);
             }
         } else {
             i += 1;
         }
     }
-    bytes.len()
+    None
 }
 
 /// Removes comments, so what is left is the statement itself.
@@ -311,6 +437,11 @@ pub(crate) fn skip_block_comment(sql: &str, start: usize) -> usize {
 /// Used to decide whether a fragment is empty, and by the classifier, which must
 /// never be fooled by a comment in front of a destructive statement.
 pub(crate) fn strip_comments(sql: &str) -> String {
+    strip_comments_in(sql, Strings::Standard)
+}
+
+/// [`strip_comments`] under either string reading.
+pub(crate) fn strip_comments_in(sql: &str, strings: Strings) -> String {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
     let mut i = 0usize;
@@ -322,7 +453,10 @@ pub(crate) fn strip_comments(sql: &str) -> String {
             b'/' if bytes.get(i + 1) == Some(&b'*') => (skip_block_comment(sql, i), Some(' ')),
             // Quoted text and names are copied whole, so a comment marker
             // inside one does not hide what follows.
-            b'\'' => (skip_single_quoted(sql, i), None),
+            b'\'' => (
+                single_quoted(sql, i, strings, |_, _| {}).unwrap_or(sql.len()),
+                None,
+            ),
             b'"' => (skip_double_quoted(sql, i), None),
             b'$' => (skip_dollar_quoted(sql, i).max(i + 1), None),
             byte if is_identifier_start(byte) => (unquoted_identifier_end(bytes, i), None),

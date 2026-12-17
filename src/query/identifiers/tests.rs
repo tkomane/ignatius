@@ -186,3 +186,53 @@ fn fixed_patterns_that_hold_a_backslash_keep_their_meaning_with_the_setting_off(
     let email = crate::mask::MaskRule::Email.to_sql_expression("k");
     assert!(email.contains(r"E'\\1***\\2'"), "{email}");
 }
+
+/// What ties this module to the dual reading in `statements`: SQL the client
+/// builds lexes to the end, with the same strings, under either setting.
+#[test]
+fn client_built_sql_reads_the_same_with_the_setting_on_or_off() {
+    use crate::query::statements::{Strings, scan};
+    use crate::query::value::Cell;
+
+    let cell = Cell::Text(HOSTILE.to_owned());
+    let columns = vec!["k".to_owned()];
+    let mut built = built_from_a_hostile_value();
+    built.extend([
+        (
+            "LIKE clause",
+            crate::query::copy_sql::build_cell_like_clause("k", &cell).expect("LIKE"),
+        ),
+        (
+            "filter clause",
+            crate::app::result_filter::build_filter_where_clause(r#""x\\'; --""#, &columns)
+                .expect("filter"),
+        ),
+        (
+            "upsert",
+            crate::query::copy_sql::build_table_upsert_sql(
+                None,
+                &columns,
+                &[std::slice::from_ref(&cell)],
+                0,
+                1,
+            )
+            .expect("upsert")
+            .0,
+        ),
+        (
+            "whitespace check",
+            crate::query::object_sql::build_column_whitespace_check_sql("public", "t", "k")
+                .expect("whitespace"),
+        ),
+        (
+            "email mask",
+            crate::mask::MaskRule::Email.to_sql_expression("k"),
+        ),
+    ]);
+    for (name, sql) in built {
+        let standard = scan(&sql, Strings::Standard);
+        let legacy = scan(&sql, Strings::Legacy);
+        assert!(standard.closed && legacy.closed, "{name}: {sql}");
+        assert_eq!(standard.segments, legacy.segments, "{name}: {sql}");
+    }
+}

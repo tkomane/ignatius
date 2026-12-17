@@ -34,8 +34,13 @@ does.
 
 ## Consequences
 
-- Assumes `standard_conforming_strings = on`, the default since PostgreSQL 9.1.
-  Documented in `docs/support/compatibility.md`.
+- Splits for sending on the assumption that `standard_conforming_strings` is
+  `on`, the default since PostgreSQL 9.1. Safety gates also read every plain
+  string as an escape string and act on the more dangerous reading, since the
+  client does not track the setting. That second reading never drives what is
+  sent: acting on a guess would change what runs on the common server. It only
+  moves SQL into a review, or refuses it where one statement is wrapped or a
+  non-read is already refused. Documented in `docs/support/compatibility.md`.
 - Covered by tests for every quoting form, unterminated input and multi-byte
   text; unterminated quotes yield one statement rather than hanging or panicking.
 - Any feature needing semantic understanding of SQL requires a new ADR rather

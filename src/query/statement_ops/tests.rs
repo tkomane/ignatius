@@ -2576,3 +2576,12 @@ fn ddl_toggles_ignore_strings_comments_dollar_quotes_and_quoted_identifiers() {
         ddl_refuses(toggle, &format!("({head})"), &refused);
     }
 }
+
+#[test]
+fn a_statement_that_reads_differently_with_the_setting_off_is_not_wrapped() {
+    assert_eq!(
+        wrap_statement_in_count_at(r"SELECT '\''; DELETE FROM t; --'", 0),
+        Err(StatementOpError::NotWrappableInCount)
+    );
+    assert!(wrap_statement_in_count_at(r"SELECT 'C:\temp\'", 0).is_ok());
+}

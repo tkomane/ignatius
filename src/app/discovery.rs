@@ -921,17 +921,18 @@ pub fn retained_result_refresh_source(model: &Model) -> Result<String, String> {
     let Some(source) = model.last_sql.clone() else {
         return Err("the retained result has no source SQL to refresh".to_owned());
     };
-    let parsed = statements::split(&source);
-    if parsed.len() != 1 {
+    let Some(statement) = statements::single_statement(&source) else {
         return Err(
             "refresh is limited to one retained statement; run a single statement explicitly"
                 .to_owned(),
         );
-    }
-    let impact = classify(&parsed[0]);
+    };
+    let impact = classify(&statement);
     if impact != Impact::Read {
+        let note = crate::query::legacy_only_note(&[&source])
+            .map_or_else(String::new, |note| format!(". {note}"));
         return Err(format!(
-            "the retained source {} and will not be replayed as a refresh",
+            "the retained source {} and will not be replayed as a refresh{note}",
             impact.label()
         ));
     }
@@ -3837,7 +3838,7 @@ fn current_statement(model: &Model) -> Option<String> {
     let sql = model.editor.text()[source.start..source.end]
         .trim()
         .to_owned();
-    (!sql.is_empty() && crate::query::statements::split(&sql).len() == 1).then_some(sql)
+    (!sql.is_empty() && crate::query::statements::single_statement(&sql).is_some()).then_some(sql)
 }
 
 fn is_explain_statement(sql: &str) -> bool {

@@ -486,3 +486,9 @@ fn a_statement_cell_keeps_its_semicolon_off_a_trailing_comment() {
     let book = parse_buffer_runbook("SELECT 1 -- c\n;", "title");
     assert_eq!(book.cells[0].sql, "SELECT 1 -- c\n;");
 }
+
+#[test]
+fn a_cell_that_destroys_data_with_the_setting_off_is_destructive() {
+    let book = parse_buffer_runbook(r"SELECT '\''; DELETE FROM t; --'", "scs");
+    assert!(book.cells[0].is_destructive);
+}
