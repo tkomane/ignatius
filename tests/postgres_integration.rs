@@ -12971,3 +12971,85 @@ fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execu
     except_all_sql.replace_range(remove_except.range, &remove_except.replacement);
     assert_eq!(except_all_sql, except_base);
 }
+
+#[test]
+fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ClientMinMessages, Some("warning"))
+        ),
+        Ok("warning".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ClientMinMessages, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::QuoteAllIdentifiers, Some("on"))
+        ),
+        Ok("on".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::QuoteAllIdentifiers, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CheckFunctionBodies, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CheckFunctionBodies, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::RowSecurity, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::RowSecurity, None)
+        )
+        .is_ok()
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::ClientMinMessages, "fatal"),
+        (SessionPlannerGuc::QuoteAllIdentifiers, "maybe"),
+        (SessionPlannerGuc::CheckFunctionBodies, "bogus"),
+        (SessionPlannerGuc::RowSecurity, "2"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}

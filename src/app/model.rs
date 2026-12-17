@@ -3548,7 +3548,10 @@ impl NamePrompt {
                 kind.guc_name()
             ),
             crate::connection::SessionPlannerGuc::JitExpressions
-            | crate::connection::SessionPlannerGuc::JitTupleDeforming => {
+            | crate::connection::SessionPlannerGuc::JitTupleDeforming
+            | crate::connection::SessionPlannerGuc::QuoteAllIdentifiers
+            | crate::connection::SessionPlannerGuc::CheckFunctionBodies
+            | crate::connection::SessionPlannerGuc::RowSecurity => {
                 format!(
                     "Enter on/off for {} (or empty/default to RESET).",
                     kind.guc_name()
@@ -3576,6 +3579,10 @@ impl NamePrompt {
             ),
             crate::connection::SessionPlannerGuc::ExtraFloatDigits => format!(
                 "Enter -15..=3 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ClientMinMessages => format!(
+                "Enter debug5..debug1, log, notice, warning, or error for {} (or empty/default to RESET).",
                 kind.guc_name()
             ),
         };
@@ -5026,6 +5033,14 @@ pub struct Model {
     pub session_intervalstyle: Option<String>,
     /// Server-confirmed session `extra_float_digits` when updated via session controls.
     pub session_extra_float_digits: Option<String>,
+    /// Server-confirmed session `client_min_messages` when updated via session controls.
+    pub session_client_min_messages: Option<String>,
+    /// Server-confirmed session `quote_all_identifiers` when updated via session controls.
+    pub session_quote_all_identifiers: Option<String>,
+    /// Server-confirmed session `check_function_bodies` when updated via session controls.
+    pub session_check_function_bodies: Option<String>,
+    /// Server-confirmed session `row_security` when updated via session controls.
+    pub session_row_security: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

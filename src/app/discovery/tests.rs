@@ -1093,6 +1093,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetByteaOutput,
         Action::SetIntervalStyle,
         Action::SetExtraFloatDigits,
+        Action::SetClientMinMessages,
+        Action::SetQuoteAllIdentifiers,
+        Action::SetCheckFunctionBodies,
+        Action::SetRowSecurity,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));

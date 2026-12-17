@@ -1085,6 +1085,14 @@ pub enum SessionPlannerGuc {
     IntervalStyle,
     /// Session `extra_float_digits` (`-15..=3`).
     ExtraFloatDigits,
+    /// Session `client_min_messages` (`debug5`..`debug1`/`log`/`notice`/`warning`/`error`).
+    ClientMinMessages,
+    /// Session `quote_all_identifiers` (`on`/`off`).
+    QuoteAllIdentifiers,
+    /// Session `check_function_bodies` (`on`/`off`).
+    CheckFunctionBodies,
+    /// Session `row_security` (`on`/`off`).
+    RowSecurity,
 }
 
 impl SessionPlannerGuc {
@@ -1147,6 +1155,10 @@ impl SessionPlannerGuc {
             Self::ByteaOutput => "bytea_output",
             Self::IntervalStyle => "intervalstyle",
             Self::ExtraFloatDigits => "extra_float_digits",
+            Self::ClientMinMessages => "client_min_messages",
+            Self::QuoteAllIdentifiers => "quote_all_identifiers",
+            Self::CheckFunctionBodies => "check_function_bodies",
+            Self::RowSecurity => "row_security",
         }
     }
 
@@ -1209,6 +1221,10 @@ impl SessionPlannerGuc {
             Self::ByteaOutput => "bytea_output",
             Self::IntervalStyle => "intervalstyle",
             Self::ExtraFloatDigits => "extra_float_digits",
+            Self::ClientMinMessages => "client_min_messages",
+            Self::QuoteAllIdentifiers => "quote_all_identifiers",
+            Self::CheckFunctionBodies => "check_function_bodies",
+            Self::RowSecurity => "row_security",
         }
     }
 
@@ -1271,6 +1287,10 @@ impl SessionPlannerGuc {
             Self::ByteaOutput => "Bytea output: ",
             Self::IntervalStyle => "Interval style: ",
             Self::ExtraFloatDigits => "Float digits: ",
+            Self::ClientMinMessages => "Client msgs: ",
+            Self::QuoteAllIdentifiers => "Quote idents: ",
+            Self::CheckFunctionBodies => "Check fn bodies: ",
+            Self::RowSecurity => "Row security: ",
         }
     }
 
@@ -1333,6 +1353,10 @@ impl SessionPlannerGuc {
             Self::ByteaOutput => "Set bytea_output",
             Self::IntervalStyle => "Set intervalstyle",
             Self::ExtraFloatDigits => "Set extra_float_digits",
+            Self::ClientMinMessages => "Set client_min_messages",
+            Self::QuoteAllIdentifiers => "Set quote_all_identifiers",
+            Self::CheckFunctionBodies => "Set check_function_bodies",
+            Self::RowSecurity => "Set row_security",
         }
     }
 
@@ -1363,7 +1387,10 @@ impl SessionPlannerGuc {
             | Self::Geqo
             | Self::ParallelLeaderParticipation
             | Self::JitExpressions
-            | Self::JitTupleDeforming => parse_pg_bool_guc_input(raw, self.guc_name()),
+            | Self::JitTupleDeforming
+            | Self::QuoteAllIdentifiers
+            | Self::CheckFunctionBodies
+            | Self::RowSecurity => parse_pg_bool_guc_input(raw, self.guc_name()),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
@@ -1394,6 +1421,7 @@ impl SessionPlannerGuc {
             Self::ByteaOutput => parse_bytea_output_input(raw),
             Self::IntervalStyle => parse_intervalstyle_input(raw),
             Self::ExtraFloatDigits => parse_extra_float_digits_input(raw),
+            Self::ClientMinMessages => parse_client_min_messages_input(raw),
         }
     }
 }
@@ -1945,6 +1973,17 @@ pub fn parse_extra_float_digits_input(raw: &str) -> Result<Option<String>, Strin
         "extra_float_digits",
         MIN_EXTRA_FLOAT_DIGITS,
         MAX_EXTRA_FLOAT_DIGITS,
+    )
+}
+
+/// Parses `client_min_messages` (`debug5`..`debug1`, `log`, `notice`, `warning`, `error`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_client_min_messages_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "client_min_messages",
+        &[
+            "debug5", "debug4", "debug3", "debug2", "debug1", "log", "notice", "warning", "error",
+        ],
     )
 }
 
