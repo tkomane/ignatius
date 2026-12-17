@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/m124-query-plan-heap-fetches-lossy-bitmap-worker-shortfall-never-executed-jumps`
 **Created**: 2026-12-17
-**Status**: Implemented; hosted CI (PG 14-18) pending
+**Status**: Complete
 
 ## Overview
 

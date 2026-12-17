@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/m123-live-session-datestyle-order-par-maint-workers-io-concurrency-vacuum-delay`
 **Created**: 2026-12-17
-**Status**: Implemented; hosted CI (PG 14-18) pending
+**Status**: Complete
 
 ## Overview
 
