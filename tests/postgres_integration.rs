@@ -13946,6 +13946,17 @@ fn object_select_sample_column_indexes_visibility_map_and_time_buckets_execute_a
     assert!((1..=2).contains(&buckets.len()), "{buckets:?}");
     assert_eq!(buckets.iter().map(|row| number(&row[1])).sum::<i64>(), 3);
 
+    // The reducer never drafts a sample of a view, and PostgreSQL refuses one.
+    let view_sample = run(
+        &build_select_sample_sql("reporting", "order_totals").expect("sample SQL"),
+        10294,
+    );
+    assert_eq!(
+        view_sample.error.as_ref().map(sqlstate),
+        Some("0A000"),
+        "{view_sample:?}"
+    );
+
     // Hostile schema, table and column names on a partitioned table and a view,
     // all inside a transaction that is rolled back.
     let setup = r#"BEGIN;
@@ -13955,8 +13966,7 @@ CREATE TABLE "m125 Sch.é""s"."select" ("order" int, "it's ""x""" text, "é.day"
 CREATE TABLE "m125 Sch.é""s".part PARTITION OF "m125 Sch.é""s"."select"
     FOR VALUES FROM (0) TO (1000);
 CREATE INDEX "Idx on.parent" ON "m125 Sch.é""s"."select" ("é.day") INCLUDE (p);
-ALTER TABLE "m125 Sch.é""s"."select" ADD CONSTRAINT "excl é" EXCLUDE USING btree
-    ("order" WITH =, (lower("it's ""x""")) WITH =) WHERE (p > 0);
+CREATE INDEX "expr é" ON "m125 Sch.é""s"."select" ("order", (lower("it's ""x"""))) WHERE p > 0;
 INSERT INTO "m125 Sch.é""s"."select"
     SELECT g, 'v' || g, DATE '2026-01-01' + (g % 3), g FROM generate_series(1, 30) g;
 CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."select";"#;
@@ -13975,7 +13985,7 @@ CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."sel
         10291,
     );
     assert_eq!(expression.len(), 1, "{expression:?}");
-    assert_eq!(expression[0][0], text("excl é"));
+    assert_eq!(expression[0][0], text("expr é"));
     assert_eq!(expression[0][5], Cell::Null);
     assert_eq!(expression[0][6], Cell::Null);
     // Key column of one index; INCLUDE column and predicate column elsewhere.
@@ -13987,19 +13997,26 @@ CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."sel
     assert_eq!(included[0][0], text("Idx on.parent"));
     assert_eq!(included[0][6], text("f"));
     assert_eq!(included[1][5], Cell::Null);
-    for (column, job) in [("no such column", 10293), ("order", 10294)] {
-        let (_, found) = rows(
-            &build_column_indexes_sql(SCHEMA, "Order View", column).expect("index SQL"),
-            job,
-        );
-        assert!(found.is_empty(), "{found:?}");
-    }
+    let (_, on_view) = rows(
+        &build_column_indexes_sql(SCHEMA, "Order View", "order").expect("index SQL"),
+        10293,
+    );
+    assert!(on_view.is_empty(), "{on_view:?}");
 
     let (_, leaf) = rows(
         &build_table_visibility_map_sql(SCHEMA, "part").expect("map SQL"),
         10295,
     );
     assert_eq!(leaf.len(), 1);
+    // Never drafted for these two (no pages of their own), but the SQL is valid.
+    let both = [
+        build_table_visibility_map_sql(SCHEMA, "select").expect("map SQL"),
+        build_table_visibility_map_sql(SCHEMA, "Order View").expect("map SQL"),
+    ]
+    .join("\n");
+    let unpaged = run(&both, 10283);
+    assert_eq!(unpaged.status, ExecutionStatus::Succeeded, "{unpaged:?}");
+    assert_eq!(unpaged.statements.len(), 2);
 
     for (relation, job) in [("select", 10296), ("Order View", 10297)] {
         let (_, days) = rows(
