@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan Anti Join, Semi Join & Outer Join Jumps + Tree Copy (`165`, M119) - 17 December 2026
+
+Milestone M119 (`165`) adds `Join Type` retention in `DISPLAY_FACTS`, local depth-first navigation across Anti Join (`plan-jump-anti-join`, matching `Anti` / `Right Anti`), Semi Join (`plan-jump-semi-join`, matching `Semi` / `Right Semi`), and Outer Join (`plan-jump-outer-join`, matching `Left` / `Right` / `Full`) nodes, and opt-in OSC 52 indented ASCII tree export (`copy-plan-tree`).
+
+- **Implementation**: Added `Join Type` to `DISPLAY_FACTS`, `PlanNode::{is_anti_join, is_semi_join, is_outer_join}`, `PlanDocument::{anti_join_paths, semi_join_paths, outer_join_paths, render_tree}`, `count_metrics` (`43`), and `node_flags` in `src/query/plan.rs`; added `PlanView::jump_to_next_{anti_join, semi_join, outer_join}` in `src/app/plan.rs`; wired `Action::{PlanJumpAntiJoin, PlanJumpSemiJoin, PlanJumpOuterJoin, CopyPlanTree}` and `CopyKind::PlanTree` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with strict 1 MiB bounds, control-character sanitization, and opt-in OSC 52 clipboard confirmation.
+- **Verification**:
+  - Focused: `query::plan::tests` (`23 passed`), `app::plan::tests` (`19 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_anti_semi_outer_join_jumps_and_tree_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_anti_semi_outer_join_jumps_and_tree_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live Anti Join (`NOT EXISTS` with `Join Type`), Semi Join (`EXISTS`), and Outer Join (`LEFT JOIN`) plans plus `render_tree` (`JobId(10156)..=JobId(10158)`).
+  - Full suite (`cargo --locked xtask verify`): `3,307` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Live Session Client Messages, Quote Identifiers, Check Function Bodies & Row Security Controls (`164`, M118) - 17 December 2026
 
 Milestone M118 (`164`) adds live PostgreSQL session `client_min_messages` (`set-client-min-messages`), `quote_all_identifiers` (`set-quote-all-identifiers`), `check_function_bodies` (`set-check-function-bodies`), and `row_security` (`set-row-security`) controls with enum/boolean validation, `RESET` semantics, palette prefill, conditional **Connection details** rows, and disconnect reset.

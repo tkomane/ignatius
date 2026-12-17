@@ -13053,3 +13053,83 @@ fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_con
         assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
     }
 }
+
+#[test]
+fn plan_anti_semi_outer_join_jumps_and_tree_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Anti Join plan + Join Type fact + ASCII tree export.
+    let anti_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT o.order_id FROM public.orders o WHERE NOT EXISTS (SELECT 1 FROM generate_series(1, 5) AS g(id) WHERE g.id = o.order_id);",
+        10,
+        JobId(10156),
+    ));
+    assert_eq!(
+        anti_exec.status,
+        ExecutionStatus::Succeeded,
+        "{anti_exec:?}"
+    );
+    let Cell::Text(anti_json) = &anti_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let anti_doc = PlanDocument::parse(anti_json, false).expect("parse Anti Join plan");
+    assert!(!anti_doc.anti_join_paths().is_empty(), "{anti_json}");
+    let mut anti_view = PlanView::default();
+    anti_view.ready(anti_doc.clone());
+    assert!(anti_view.jump_to_next_anti_join().is_some());
+    let anti_node = anti_view.selected_node().unwrap();
+    assert!(anti_node.is_anti_join());
+    assert!(
+        anti_node.facts.iter().any(|f| f.label == "Join Type"),
+        "{:?}",
+        anti_node.facts
+    );
+    let anti_tree = anti_doc.render_tree().expect("anti tree");
+    assert!(anti_tree.contains("anti-join"), "{anti_tree}");
+    assert!(anti_tree.contains("`-- "), "{anti_tree}");
+
+    // 2. Live Semi Join plan + tree export.
+    let semi_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT o.order_id FROM public.orders o WHERE EXISTS (SELECT 1 FROM generate_series(1, 5) AS g(id) WHERE g.id = o.order_id);",
+        10,
+        JobId(10157),
+    ));
+    assert_eq!(
+        semi_exec.status,
+        ExecutionStatus::Succeeded,
+        "{semi_exec:?}"
+    );
+    let Cell::Text(semi_json) = &semi_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let semi_doc = PlanDocument::parse(semi_json, false).expect("parse Semi Join plan");
+    assert!(!semi_doc.semi_join_paths().is_empty(), "{semi_json}");
+    let semi_tree = semi_doc.render_tree().expect("semi tree");
+    assert!(semi_tree.contains("semi-join"), "{semi_tree}");
+
+    // 3. Live Left/Outer Join plan + tree export.
+    let outer_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT o.order_id, g.id FROM public.orders o LEFT JOIN generate_series(1, 5) AS g(id) ON g.id = o.order_id;",
+        10,
+        JobId(10158),
+    ));
+    assert_eq!(
+        outer_exec.status,
+        ExecutionStatus::Succeeded,
+        "{outer_exec:?}"
+    );
+    let Cell::Text(outer_json) = &outer_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let outer_doc = PlanDocument::parse(outer_json, false).expect("parse Outer Join plan");
+    assert!(!outer_doc.outer_join_paths().is_empty(), "{outer_json}");
+    let outer_tree = outer_doc.render_tree().expect("outer tree");
+    assert!(outer_tree.contains("outer-join"), "{outer_tree}");
+}

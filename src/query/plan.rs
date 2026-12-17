@@ -46,6 +46,7 @@ const DISPLAY_FACTS: &[&str] = &[
     "Heap Fetches",
     "Index Cond",
     "Join Filter",
+    "Join Type",
     "Local Read Blocks",
     "Lossy Heap Blocks",
     "Merge Cond",
@@ -466,6 +467,24 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_merge_append_node)
     }
 
+    /// Depth-first paths of every retained Anti Join (`Anti` or `Right Anti`) node.
+    #[must_use]
+    pub fn anti_join_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_anti_join)
+    }
+
+    /// Depth-first paths of every retained Semi Join (`Semi` or `Right Semi`) node.
+    #[must_use]
+    pub fn semi_join_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_semi_join)
+    }
+
+    /// Depth-first paths of every retained Outer Join (`Left`, `Right`, or `Full`) node.
+    #[must_use]
+    pub fn outer_join_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_outer_join)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -605,7 +624,7 @@ impl PlanDocument {
         Ok(out)
     }
 
-    fn count_metrics(&self) -> [(&'static str, usize); 40] {
+    fn count_metrics(&self) -> [(&'static str, usize); 43] {
         [
             ("seq_scans", self.seq_scan_paths().len()),
             ("index_scans", self.index_scan_paths().len()),
@@ -647,6 +666,9 @@ impl PlanDocument {
             ("index_only_scans", self.index_only_scan_paths().len()),
             ("gathers", self.gather_paths().len()),
             ("merge_appends", self.merge_append_paths().len()),
+            ("anti_joins", self.anti_join_paths().len()),
+            ("semi_joins", self.semi_join_paths().len()),
+            ("outer_joins", self.outer_join_paths().len()),
         ]
     }
 
@@ -1008,6 +1030,132 @@ impl PlanDocument {
         }
         Ok(out)
     }
+
+    /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) indented
+    /// ASCII tree (`|-- ` / `` `-- ``) of all retained nodes in depth-first preorder.
+    pub fn render_tree(&self) -> Result<String, &'static str> {
+        let mode = if self.analyzed {
+            "EXPLAIN ANALYZE"
+        } else {
+            "EXPLAIN"
+        };
+        let mut summary_parts = vec![
+            mode.to_owned(),
+            format!(
+                "{} node{}",
+                self.node_count,
+                if self.node_count == 1 { "" } else { "s" }
+            ),
+        ];
+        if let Some(planning) = self.planning_time_ms.filter(|ms| ms.is_finite()) {
+            summary_parts.push(format!("plan {planning:.3}ms"));
+        }
+        if let Some(execution) = self.execution_time_ms.filter(|ms| ms.is_finite()) {
+            summary_parts.push(format!("exec {execution:.3}ms"));
+        }
+        if self.truncated {
+            summary_parts.push("truncated".to_owned());
+        }
+        let mut out = summary_parts.join(" | ");
+        if out.len() > MAX_PLAN_JSON_BYTES {
+            return Err("Query plan tree export exceeds the clipboard size limit.");
+        }
+        append_tree_plan_lines(self, &self.root, &mut Vec::new(), "", true, true, &mut out)?;
+        Ok(out)
+    }
+}
+
+fn append_tree_plan_lines(
+    doc: &PlanDocument,
+    node: &PlanNode,
+    path: &mut Vec<usize>,
+    prefix: &str,
+    is_last: bool,
+    is_root: bool,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    let op = sanitize_ascii_cell(&node.node_type);
+    let target = format_ascii_target(node);
+    let target_suffix = if target == "-" {
+        String::new()
+    } else {
+        format!(" on {target}")
+    };
+    let cost = node
+        .total_cost
+        .filter(|c| c.is_finite())
+        .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"));
+    let est_rows = node
+        .plan_rows
+        .filter(|r| r.is_finite())
+        .map_or_else(|| "-".to_owned(), |r| format!("{r:.0}"));
+    let act_suffix = if doc.analyzed {
+        match node.actual_rows.filter(|r| r.is_finite()) {
+            Some(r) => match node.actual_loops.filter(|l| l.is_finite() && *l > 1.0) {
+                Some(loops) => format!(", act={r:.0} x{loops:.0}"),
+                None => format!(", act={r:.0}"),
+            },
+            None => String::new(),
+        }
+    } else {
+        String::new()
+    };
+    let self_metric = if doc.analyzed {
+        node.exclusive_time_ms()
+            .map_or_else(|| "-".to_owned(), |ms| format!("{ms:.3}ms"))
+    } else {
+        node.exclusive_cost()
+            .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"))
+    };
+    let share = node
+        .share_of_root(&doc.root, doc.analyzed)
+        .map_or_else(|| "-".to_owned(), |s| format!("{:.1}%", s * 100.0));
+    let flags_list = node_flags(doc, node, path);
+    let flags_suffix = if flags_list.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", flags_list.join(", "))
+    };
+    let connector = if is_root {
+        ""
+    } else if is_last {
+        "`-- "
+    } else {
+        "|-- "
+    };
+
+    out.push('\n');
+    out.push_str(prefix);
+    out.push_str(connector);
+    out.push_str(&format!(
+        "{op}{target_suffix} (cost={cost}, est={est_rows}{act_suffix}, self={self_metric}, {share}){flags_suffix}"
+    ));
+    if out.len() > MAX_PLAN_JSON_BYTES {
+        return Err("Query plan tree export exceeds the clipboard size limit.");
+    }
+
+    let child_prefix = if is_root {
+        String::new()
+    } else if is_last {
+        format!("{prefix}    ")
+    } else {
+        format!("{prefix}|   ")
+    };
+    let child_count = node.children.len();
+    for (idx, child) in node.children.iter().enumerate() {
+        path.push(idx);
+        append_tree_plan_lines(
+            doc,
+            child,
+            path,
+            &child_prefix,
+            idx + 1 == child_count,
+            false,
+            out,
+        )?;
+        path.pop();
+    }
+    Ok(())
 }
 
 fn sanitize_ascii_cell(raw: &str) -> String {
@@ -1668,6 +1816,15 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     }
     if node.is_merge_append_node() {
         flags.push("merge-append");
+    }
+    if node.is_anti_join() {
+        flags.push("anti-join");
+    }
+    if node.is_semi_join() {
+        flags.push("semi-join");
+    }
+    if node.is_outer_join() {
+        flags.push("outer-join");
     }
     if node.is_parallel_node() {
         flags.push("parallel");
@@ -2398,6 +2555,39 @@ impl PlanNode {
     #[must_use]
     pub fn is_merge_append_node(&self) -> bool {
         self.node_type.eq_ignore_ascii_case("Merge Append")
+    }
+
+    fn join_type(&self) -> Option<&str> {
+        self.facts
+            .iter()
+            .find(|fact| fact.label.eq_ignore_ascii_case("Join Type"))
+            .map(|fact| fact.value.as_str())
+    }
+
+    /// Whether this node represents an Anti Join (`Anti` or `Right Anti`).
+    #[must_use]
+    pub fn is_anti_join(&self) -> bool {
+        self.join_type().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("Anti") || kind.eq_ignore_ascii_case("Right Anti")
+        })
+    }
+
+    /// Whether this node represents a Semi Join (`Semi` or `Right Semi`).
+    #[must_use]
+    pub fn is_semi_join(&self) -> bool {
+        self.join_type().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("Semi") || kind.eq_ignore_ascii_case("Right Semi")
+        })
+    }
+
+    /// Whether this node represents an Outer Join (`Left`, `Right`, or `Full`).
+    #[must_use]
+    pub fn is_outer_join(&self) -> bool {
+        self.join_type().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("Left")
+                || kind.eq_ignore_ascii_case("Right")
+                || kind.eq_ignore_ascii_case("Full")
+        })
     }
 
     /// The actual-to-estimated row ratio when the comparison is meaningful.

@@ -763,6 +763,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "Confirm copy plan ASCII",
             "ASCII box table through the terminal?",
         ),
+        (
+            crate::app::model::CopyKind::PlanTree,
+            "Confirm copy plan tree",
+            "indented ASCII tree through the terminal?",
+        ),
     ] {
         model.pending_copy_kind = kind;
         let wide = view(&model, Kind::Copy, 80, 24);

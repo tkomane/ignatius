@@ -4010,6 +4010,8 @@ pub enum CopyKind {
     PlanHtml,
     /// Deterministic sanitized fixed-width ASCII box table export for the active query plan.
     PlanAscii,
+    /// Deterministic sanitized indented ASCII tree export for the active query plan.
+    PlanTree,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.

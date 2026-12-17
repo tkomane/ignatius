@@ -627,6 +627,9 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-index-only-scan", Action::PlanJumpIndexOnlyScan),
     ("plan-jump-gather", Action::PlanJumpGather),
     ("plan-jump-merge-append", Action::PlanJumpMergeAppend),
+    ("plan-jump-anti-join", Action::PlanJumpAntiJoin),
+    ("plan-jump-semi-join", Action::PlanJumpSemiJoin),
+    ("plan-jump-outer-join", Action::PlanJumpOuterJoin),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -645,6 +648,7 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-plan-xml", Action::CopyPlanXml),
     ("copy-plan-html", Action::CopyPlanHtml),
     ("copy-plan-ascii", Action::CopyPlanAscii),
+    ("copy-plan-tree", Action::CopyPlanTree),
     ("hide-result-column", Action::HideResultColumn),
     ("show-all-result-columns", Action::ShowAllResultColumns),
     ("insert-result-column-name", Action::InsertResultColumnName),
@@ -1942,6 +1946,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpMergeAppend) {
         return "Jump to the next Merge Append node in the active query plan";
     }
+    if matches!(action, Action::PlanJumpAntiJoin) {
+        return "Jump to the next Anti Join node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpSemiJoin) {
+        return "Jump to the next Semi Join node in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpOuterJoin) {
+        return "Jump to the next Outer Join (Left/Right/Full) node in the active query plan";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -1995,6 +2008,9 @@ fn description_of(action: &Action) -> &'static str {
     }
     if matches!(action, Action::CopyPlanAscii) {
         return "Copy the active query plan as an ASCII box table via OSC 52";
+    }
+    if matches!(action, Action::CopyPlanTree) {
+        return "Copy the active query plan as an indented ASCII tree via OSC 52";
     }
     if matches!(action, Action::HideResultColumn) {
         return "Hide the selected column in Results";
@@ -2976,6 +2992,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpIndexOnlyScan => "Next index-only",
         Action::PlanJumpGather => "Next gather",
         Action::PlanJumpMergeAppend => "Next merge app",
+        Action::PlanJumpAntiJoin => "Next anti join",
+        Action::PlanJumpSemiJoin => "Next semi join",
+        Action::PlanJumpOuterJoin => "Next outer join",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",
@@ -2994,6 +3013,7 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyPlanXml => "Copy plan XML",
         Action::CopyPlanHtml => "Copy plan HTML",
         Action::CopyPlanAscii => "Copy plan ASCII",
+        Action::CopyPlanTree => "Copy plan tree",
         Action::CopyValue => "Copy",
         Action::GenerateCellUpdate => "Update",
         Action::RefreshResult => "Refresh",

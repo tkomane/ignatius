@@ -973,6 +973,7 @@ navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-sample-scan`, `plan-jump-table-function`, `plan-jump-group`,
 `plan-jump-memoize`, `plan-jump-incremental-sort`, `plan-jump-subplan`,
 `plan-jump-index-only-scan`, `plan-jump-gather`, `plan-jump-merge-append`,
+`plan-jump-anti-join`, `plan-jump-semi-join`, `plan-jump-outer-join`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
@@ -982,17 +983,17 @@ history entry. `DISPLAY_FACTS` retains `Shared Read Blocks`, `Local Read Blocks`
 `Cache Mode`, `Cache Hits`, `Cache Misses`, `Cache Evictions`, `Cache Overflows`,
 `Subplans Removed`, `Operation`, `Conflict Resolution`, `Command`,
 `One-Time Filter`, `Run Condition`, `TID Cond`, `Sampling Method`,
-`Table Function Name`, and `Presorted Key` alongside planner conditions.
+`Table Function Name`, `Join Type`, and `Presorted Key` alongside planner conditions.
 `copy-plan-summary`, `copy-plan-node`, `copy-plan-markdown`, `copy-plan-json`,
 `copy-plan-csv`, `copy-plan-tsv`, `copy-plan-yaml`, `copy-plan-ndjson`,
 `copy-plan-mermaid`, `copy-plan-dot`, `copy-plan-toml`, `copy-plan-xml`,
-`copy-plan-html`, and `copy-plan-ascii` format deterministic,
+`copy-plan-html`, `copy-plan-ascii`, and `copy-plan-tree` format deterministic,
 control-char sanitized plain-text outlines, node details, GitHub-flavored
 Markdown plan tables, structured JSON plan reports, RFC 4180 CSV tables,
 tab-escaped TSV tables, YAML 1.2 documents, NDJSON node lines, Mermaid
 `flowchart TD` diagrams, Graphviz DOT `digraph plan` graphs, TOML 1.0
-documents, entity-escaped XML documents, HTML `<table>` exports, or fixed-width
-ASCII box tables (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`)
+documents, entity-escaped XML documents, HTML `<table>` exports, fixed-width
+ASCII box tables, or indented ASCII trees (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`)
 and route strictly through the value-free opt-in `[clipboard] osc52 = true`
 confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.

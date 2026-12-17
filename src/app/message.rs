@@ -103,6 +103,12 @@ pub enum Action {
     PlanJumpGather,
     /// Cycle depth-first to the next `Merge Append` node in the active query plan.
     PlanJumpMergeAppend,
+    /// Cycle depth-first to the next Anti Join (`Anti` / `Right Anti`) node in the active query plan.
+    PlanJumpAntiJoin,
+    /// Cycle depth-first to the next Semi Join (`Semi` / `Right Semi`) node in the active query plan.
+    PlanJumpSemiJoin,
+    /// Cycle depth-first to the next Outer Join (`Left` / `Right` / `Full`) node in the active query plan.
+    PlanJumpOuterJoin,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -139,6 +145,8 @@ pub enum Action {
     CopyPlanHtml,
     /// Copy the sanitized active query plan as a fixed-width ASCII box table via opt-in OSC 52 review.
     CopyPlanAscii,
+    /// Copy the sanitized active query plan as an indented ASCII tree via opt-in OSC 52 review.
+    CopyPlanTree,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -1045,6 +1053,9 @@ impl Action {
             Self::PlanJumpIndexOnlyScan,
             Self::PlanJumpGather,
             Self::PlanJumpMergeAppend,
+            Self::PlanJumpAntiJoin,
+            Self::PlanJumpSemiJoin,
+            Self::PlanJumpOuterJoin,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
@@ -1063,6 +1074,7 @@ impl Action {
             Self::CopyPlanXml,
             Self::CopyPlanHtml,
             Self::CopyPlanAscii,
+            Self::CopyPlanTree,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,

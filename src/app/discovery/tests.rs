@@ -273,6 +273,9 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpIndexOnlyScan,
         Action::PlanJumpGather,
         Action::PlanJumpMergeAppend,
+        Action::PlanJumpAntiJoin,
+        Action::PlanJumpSemiJoin,
+        Action::PlanJumpOuterJoin,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -291,6 +294,7 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::CopyPlanXml,
         Action::CopyPlanHtml,
         Action::CopyPlanAscii,
+        Action::CopyPlanTree,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
         assert_eq!(palette_group(&action), "Results");
@@ -515,6 +519,22 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
     assert!(action_is_available(&model, &Action::PlanJumpGather));
     assert!(action_is_available(&model, &Action::PlanJumpMergeAppend));
     assert!(action_is_available(&model, &Action::CopyPlanAscii));
+
+    let anti_semi_outer_json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Hash Join","Join Type":"Left","Total Cost":25.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Hash Join","Join Type":"Anti","Total Cost":15.0,"Plan Rows":5},"#,
+        r#"{"Node Type":"Hash Join","Join Type":"Semi","Total Cost":8.0,"Plan Rows":4}"#,
+        r#"]}}]"#,
+    );
+    model
+        .plan
+        .ready(crate::query::plan::PlanDocument::parse(anti_semi_outer_json, false).expect("plan"));
+    assert!(action_is_available(&model, &Action::PlanJumpAntiJoin));
+    assert!(action_is_available(&model, &Action::PlanJumpSemiJoin));
+    assert!(action_is_available(&model, &Action::PlanJumpOuterJoin));
+    assert!(action_is_available(&model, &Action::CopyPlanTree));
 }
 
 #[test]

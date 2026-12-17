@@ -1210,3 +1210,72 @@ fn index_only_scan_gather_merge_append_and_render_ascii_work_and_sanitize_cleanl
     let huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
     assert!(huge_doc.render_ascii().is_err());
 }
+
+#[test]
+fn anti_semi_outer_join_paths_and_tree_export_work_cleanly() {
+    let json = concat!(
+        r#"[{"Planning Time":0.42,"Execution Time":4.5,"Plan":{"#,
+        r#""Node Type":"Hash Join","Join Type":"Left","Total Cost":30.0,"Plan Rows":20,"Actual Rows":18,"Actual Total Time":4.5,"Actual Loops":1,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Hash Join","Join Type":"Right Anti","Total Cost":12.0,"Plan Rows":5,"Actual Rows":4,"Actual Total Time":2.0,"Actual Loops":1,"Plans":[{"Node Type":"Seq Scan","Relation Name":"orders\u001b[31m","Total Cost":2.0,"Plan Rows":3,"Actual Rows":3,"Actual Total Time":0.5,"Actual Loops":1}]},"#,
+        r#"{"Node Type":"Hash Join","Join Type":"Right Semi","Total Cost":10.0,"Plan Rows":8,"Actual Rows":6,"Actual Total Time":1.2,"Actual Loops":1,"Plans":[{"Node Type":"Nested Loop","Join Type":"Full","Total Cost":6.0,"Plan Rows":4,"Actual Rows":4,"Actual Total Time":0.8,"Actual Loops":1,"Plans":[{"Node Type":"Merge Join","Join Type":"Inner","Total Cost":3.0,"Plan Rows":2,"Actual Rows":2,"Actual Total Time":0.4,"Actual Loops":1}]}]},"#,
+        r#"{"Node Type":"Nested Loop","Join Type":"Anti","Total Cost":4.0,"Plan Rows":2,"Actual Rows":2,"Actual Total Time":0.3,"Actual Loops":1},"#,
+        r#"{"Node Type":"Nested Loop","Join Type":"Semi","Total Cost":3.0,"Plan Rows":2,"Actual Rows":2,"Actual Total Time":0.2,"Actual Loops":1}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("parse plan");
+    assert!(
+        doc.root
+            .facts
+            .iter()
+            .any(|fact| fact.label == "Join Type" && fact.value == "Left")
+    );
+    assert_eq!(doc.anti_join_paths(), vec![vec![0], vec![2]]);
+    assert_eq!(doc.semi_join_paths(), vec![vec![1], vec![3]]);
+    assert_eq!(doc.outer_join_paths(), vec![vec![], vec![1, 0]]);
+
+    let right_join_json = r#"[{"Plan":{"Node Type":"Hash Join","Join Type":"Right","Total Cost":5.0,"Plan Rows":2}}]"#;
+    let right_doc = PlanDocument::parse(right_join_json, false).expect("right join");
+    assert_eq!(right_doc.outer_join_paths(), vec![Vec::<usize>::new()]);
+
+    let summary_json = doc.render_json().expect("json");
+    assert!(
+        summary_json.contains(r#""anti_joins": 2"#),
+        "{summary_json}"
+    );
+    assert!(
+        summary_json.contains(r#""semi_joins": 2"#),
+        "{summary_json}"
+    );
+    assert!(
+        summary_json.contains(r#""outer_joins": 2"#),
+        "{summary_json}"
+    );
+
+    let tree = doc.render_tree().expect("tree");
+    assert!(
+        tree.starts_with("EXPLAIN ANALYZE | 8 nodes | plan 0.420ms | exec 4.500ms\n"),
+        "{tree}"
+    );
+    assert!(
+        tree.contains("Hash Join (cost=30.00, est=20, act=18"),
+        "{tree}"
+    );
+    assert!(tree.contains("[outer-join]"), "{tree}");
+    assert!(tree.contains("|-- Hash Join (cost=12.00"), "{tree}");
+    assert!(tree.contains("anti-join]"), "{tree}");
+    assert!(tree.contains("|   `-- Seq Scan on orders"), "{tree}");
+    assert!(tree.contains("semi-join]"), "{tree}");
+    assert!(tree.contains("`-- Nested Loop (cost=3.00"), "{tree}");
+    assert!(!tree.contains('\x1b'), "{tree}");
+
+    let huge_rel = "x".repeat(MAX_PLAN_JSON_BYTES / 2);
+    let huge_json = format!(
+        r#"[{{"Plan":{{"Node Type":"Seq Scan","Relation Name":"{huge_rel}","Total Cost":1.0,"Plan Rows":1}}}}]"#
+    );
+    let mut huge_doc = PlanDocument::parse(&huge_json, false).expect("fits json");
+    let big_child = huge_doc.root.clone();
+    huge_doc.root.children.push(big_child.clone());
+    huge_doc.root.children.push(big_child);
+    assert!(huge_doc.render_tree().is_err());
+}
