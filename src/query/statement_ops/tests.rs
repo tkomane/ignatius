@@ -1891,7 +1891,11 @@ fn comment_editing_treats_a_carriage_return_as_a_line_end() {
 fn transforms_never_write_onto_a_trailing_comment_line() {
     // Comment removal, minify and format are not listed: they move comments.
     type Transform = fn(&str, usize) -> Result<StatementEdit, StatementOpError>;
-    let transforms: [(&str, Transform); 57] = [
+    let transforms: [(&str, Transform); 61] = [
+        ("concurrently", toggle_statement_concurrently_at),
+        ("not valid", toggle_statement_not_valid_at),
+        ("if exists", toggle_statement_if_exists_at),
+        ("if not exists", toggle_statement_if_not_exists_at),
         ("cte", wrap_statement_in_cte_at),
         ("count", wrap_statement_in_count_at),
         ("subquery", wrap_statement_in_subquery_at),
@@ -2047,6 +2051,10 @@ fn transforms_never_write_onto_a_trailing_comment_line() {
         "SELECT a FROM t FOR UPDATE -- c{eol}NOWAIT",
         "SELECT a FROM t FOR UPDATE -- c{eol}SKIP LOCKED",
         "EXPLAIN -- c{eol}SELECT 1",
+        "CREATE INDEX -- c{eol}CONCURRENTLY i ON t (a)",
+        "DROP TABLE -- c{eol}IF EXISTS t",
+        "CREATE TABLE IF NOT -- c{eol}EXISTS t (a int)",
+        "ALTER TABLE t ADD CHECK (a > 0) -- c{eol}NOT VALID",
     ];
     for (name, transform) in transforms {
         for shape in shapes {
@@ -2084,5 +2092,440 @@ fn a_copied_statement_keeps_its_semicolon_off_a_trailing_comment() {
             format!("SELECT 1 -- c{break_used};"),
             "{eol:?}"
         );
+    }
+}
+
+type DdlToggle = fn(&str, usize) -> Result<StatementEdit, StatementOpError>;
+
+/// Applies `toggle` to a one-statement buffer. `^` in `marked` is the caret.
+#[track_caller]
+fn ddl_gives(toggle: DdlToggle, before: &str, marked: &str) {
+    let expected = marked.replacen('^', "", 1);
+    let caret = marked.find('^').expect("caret marker");
+    let edit = toggle(before, 0).unwrap_or_else(|error| panic!("{before:?}: {error:?}"));
+    assert!(edit.changed, "{before:?}");
+    assert_eq!(edit.range, 0..before.len(), "{before:?}");
+    assert_eq!(edit.replacement, expected, "{before:?}");
+    assert_eq!(edit.cursor, caret, "{before:?}");
+}
+
+/// Adding then removing restores the input byte for byte.
+#[track_caller]
+fn ddl_round_trips(toggle: DdlToggle, without: &str, with: &str) {
+    ddl_gives(toggle, &without.replacen('^', "", 1), with);
+    ddl_gives(toggle, &with.replacen('^', "", 1), without);
+}
+
+#[track_caller]
+fn ddl_refuses(toggle: DdlToggle, sql: &str, error: &StatementOpError) {
+    assert_eq!(toggle(sql, 0).as_ref(), Err(error), "{sql:?}");
+}
+
+#[test]
+fn toggle_statement_concurrently_adds_removes_and_refuses() {
+    let toggle: DdlToggle = toggle_statement_concurrently_at;
+    for (without, with) in [
+        (
+            "CREATE INDEX^ orders_customer_idx ON public.orders (customer_id)",
+            "CREATE INDEX CONCURRENTLY^ orders_customer_idx ON public.orders (customer_id)",
+        ),
+        (
+            "CREATE UNIQUE INDEX^ i ON t (a)",
+            "CREATE UNIQUE INDEX CONCURRENTLY^ i ON t (a)",
+        ),
+        (
+            "CREATE INDEX^ IF NOT EXISTS i ON t (a)",
+            "CREATE INDEX CONCURRENTLY^ IF NOT EXISTS i ON t (a)",
+        ),
+        ("DROP INDEX^ public.i", "DROP INDEX CONCURRENTLY^ public.i"),
+        (
+            "DROP INDEX^ IF EXISTS i",
+            "DROP INDEX CONCURRENTLY^ IF EXISTS i",
+        ),
+        (
+            "REFRESH MATERIALIZED VIEW^ m",
+            "REFRESH MATERIALIZED VIEW CONCURRENTLY^ m",
+        ),
+        (
+            "REFRESH MATERIALIZED VIEW^ m WITH DATA",
+            "REFRESH MATERIALIZED VIEW CONCURRENTLY^ m WITH DATA",
+        ),
+        ("REINDEX INDEX^ i", "REINDEX INDEX CONCURRENTLY^ i"),
+        ("REINDEX TABLE^ t", "REINDEX TABLE CONCURRENTLY^ t"),
+        ("REINDEX SCHEMA^ s", "REINDEX SCHEMA CONCURRENTLY^ s"),
+        ("REINDEX DATABASE^ d", "REINDEX DATABASE CONCURRENTLY^ d"),
+    ] {
+        ddl_round_trips(toggle, without, with);
+    }
+    for (before, marked) in [
+        (
+            "create index concurrently i on t (a)",
+            "create index^ i on t (a)",
+        ),
+        (
+            "CREATE INDEX\n  CONCURRENTLY i ON t (a)",
+            "CREATE INDEX^ i ON t (a)",
+        ),
+        (
+            "CREATE INDEX\r\n  CONCURRENTLY i ON t (a)",
+            "CREATE INDEX^ i ON t (a)",
+        ),
+        (
+            "CREATE INDEX\rCONCURRENTLY\ri ON t (a)",
+            "CREATE INDEX^\ri ON t (a)",
+        ),
+        // Removal is allowed even where adding would be refused.
+        ("DROP INDEX CONCURRENTLY a, b", "DROP INDEX^ a, b"),
+    ] {
+        ddl_gives(toggle, before, marked);
+    }
+
+    for sql in [
+        "REINDEX SYSTEM d",
+        "CREATE TABLE t (a int)",
+        "ALTER INDEX i RENAME TO j",
+        "EXPLAIN CREATE INDEX i ON t (a)",
+        "DO $$ BEGIN CREATE INDEX i ON t (a); END $$",
+        "SELECT 1",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::NotConcurrentlyToggleable);
+    }
+    for sql in [
+        "REINDEX (VERBOSE) TABLE t",
+        "REINDEX (CONCURRENTLY) TABLE t",
+        "DROP INDEX a, b",
+        "DROP INDEX i CASCADE",
+        "DROP INDEX IF EXISTS CONCURRENTLY i",
+        "REFRESH MATERIALIZED VIEW m WITH NO DATA",
+        "CREATE INDEX /* c */ CONCURRENTLY i ON t (a)",
+        "CREATE INDEX -- c\nCONCURRENTLY i ON t (a)",
+        "CREATE INDEX -- c\rCONCURRENTLY i ON t (a)",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::ComplexConcurrentlyClause);
+    }
+}
+
+#[test]
+fn toggle_statement_not_valid_adds_removes_and_refuses() {
+    let toggle: DdlToggle = toggle_statement_not_valid_at;
+    for base in [
+        "ALTER TABLE public.orders ADD CONSTRAINT orders_total_chk CHECK (total >= 0)",
+        "ALTER TABLE t ADD CHECK (a > 0)",
+        "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES p (id)",
+        "ALTER TABLE t ADD CONSTRAINT \"c x\" FOREIGN KEY (a, b) REFERENCES p (x, y) \
+         ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED",
+        "ALTER TABLE IF EXISTS ONLY s.t ADD CHECK (a > 0)",
+        "alter table add add check (a > 0)",
+        "ALTER TABLE t ADD CHECK (a > 0) NO INHERIT",
+    ] {
+        ddl_round_trips(toggle, &format!("{base}^"), &format!("{base} NOT VALID^"));
+    }
+    // The clause lands before trailing comments, which stay where they were.
+    for comment in [" -- note", " /* NOT VALID */", "\r\n-- note"] {
+        ddl_round_trips(
+            toggle,
+            &format!("ALTER TABLE t ADD CHECK (a > 0)^{comment}"),
+            &format!("ALTER TABLE t ADD CHECK (a > 0) NOT VALID^{comment}"),
+        );
+    }
+    ddl_gives(
+        toggle,
+        "ALTER TABLE t ADD CHECK (a > 0)\r\nNOT\r\nVALID",
+        "ALTER TABLE t ADD CHECK (a > 0)^",
+    );
+}
+
+#[test]
+fn toggle_statement_not_valid_refuses_other_shapes() {
+    let toggle: DdlToggle = toggle_statement_not_valid_at;
+    for sql in [
+        "ALTER TABLE t ADD CONSTRAINT c UNIQUE (a)",
+        "ALTER TABLE t ADD PRIMARY KEY (a)",
+        "ALTER TABLE t ADD CONSTRAINT c EXCLUDE USING gist (a WITH &&)",
+        "ALTER TABLE t ADD CONSTRAINT c NOT NULL a",
+        "ALTER TABLE t ADD COLUMN c int CHECK (c > 0)",
+        "ALTER TABLE t ADD c int CHECK (c > 0)",
+        "ALTER TABLE t ADD CONSTRAINT U&\"c\" CHECK (a > 0)",
+        "ALTER TABLE t VALIDATE CONSTRAINT c",
+        "ALTER DOMAIN d ADD CHECK (VALUE > 0)",
+        "ALTER FOREIGN TABLE t ADD CHECK (a > 0)",
+        // Unterminated input would absorb the clause.
+        "ALTER TABLE t ADD CHECK (a > 0",
+        "ALTER TABLE t ADD CHECK (a <> 'x",
+        "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES \"p",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::NotNotValidToggleable);
+    }
+    for sql in [
+        "ALTER TABLE t ADD CHECK (a > 0), ADD CHECK (b > 0)",
+        "ALTER TABLE t ADD CHECK (a > 0) NOT VALID DEFERRABLE",
+        "ALTER TABLE t ADD CHECK (a > 0) NOT /* x */ VALID",
+        "ALTER TABLE t ADD CHECK (a > 0) NOT -- x\rVALID",
+        // Removing the clause must never take a comment with it.
+        "ALTER TABLE t ADD CHECK (a > 0) /* keep */ NOT VALID",
+        "ALTER TABLE t ADD CHECK (a > 0) -- keep\nNOT VALID",
+        "ALTER TABLE t ADD CHECK (a > 0) -- keep\rNOT VALID",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::ComplexNotValidClause);
+    }
+}
+
+#[test]
+fn toggle_statement_if_exists_adds_removes_and_refuses() {
+    let toggle: DdlToggle = toggle_statement_if_exists_at;
+    let kinds = [
+        "TABLE",
+        "VIEW",
+        "MATERIALIZED VIEW",
+        "FOREIGN TABLE",
+        "INDEX",
+        "SEQUENCE",
+        "SCHEMA",
+        "FUNCTION",
+        "PROCEDURE",
+        "ROUTINE",
+        "AGGREGATE",
+        "TYPE",
+        "DOMAIN",
+        "EXTENSION",
+        "TRIGGER",
+        "POLICY",
+        "RULE",
+        "ROLE",
+        "USER",
+        "COLLATION",
+        "STATISTICS",
+        "PUBLICATION",
+        "DATABASE",
+    ];
+    assert_eq!(kinds.len(), 23);
+    for kind in kinds {
+        ddl_round_trips(
+            toggle,
+            &format!("DROP {kind}^ x"),
+            &format!("DROP {kind} IF EXISTS^ x"),
+        );
+    }
+    ddl_round_trips(
+        toggle,
+        "DROP INDEX CONCURRENTLY^ public.orders_customer_idx",
+        "DROP INDEX CONCURRENTLY IF EXISTS^ public.orders_customer_idx",
+    );
+    ddl_gives(toggle, "drop table if\r\nexists t", "drop table^ t");
+    ddl_gives(toggle, "DROP TABLE\rIF\rEXISTS t", "DROP TABLE^ t");
+
+    for sql in [
+        "DROP USER MAPPING FOR r SERVER s",
+        "DROP OWNED BY r",
+        "DROP FOREIGN DATA WRAPPER w",
+        "DROP OPERATOR + (int, int)",
+        "DROP CAST (int AS text)",
+        "DROP EVENT TRIGGER e",
+        "DROP",
+        "SELECT 1",
+        "EXPLAIN DROP TABLE t",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::NotIfExistsToggleable);
+    }
+    for sql in [
+        "DROP TABLE IF /* c */ EXISTS t",
+        "DROP TABLE /* c */ IF EXISTS t",
+        "DROP TABLE IF -- c\rEXISTS t",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::ComplexIfExistsClause);
+    }
+}
+
+#[test]
+fn toggle_statement_if_not_exists_adds_removes_and_refuses() {
+    let toggle: DdlToggle = toggle_statement_if_not_exists_at;
+    for (head, tail) in [
+        ("CREATE TABLE", " t (a int)"),
+        ("CREATE GLOBAL TEMPORARY TABLE", " t (a int)"),
+        ("CREATE LOCAL TEMP TABLE", " t (a int)"),
+        ("CREATE TEMP TABLE", " t (a int)"),
+        ("CREATE UNLOGGED TABLE", " t (a int)"),
+        ("CREATE TABLE", " t AS SELECT 1"),
+        ("CREATE TABLE", " p PARTITION OF t FOR VALUES IN (1)"),
+        ("CREATE FOREIGN TABLE", " f (a int) SERVER s"),
+        ("CREATE INDEX", " i ON t (a)"),
+        ("CREATE UNIQUE INDEX", " i ON t (a)"),
+        (
+            "CREATE UNIQUE INDEX CONCURRENTLY",
+            " orders_note_key ON public.orders (note)",
+        ),
+        ("CREATE SEQUENCE", " s"),
+        ("CREATE TEMP SEQUENCE", " s"),
+        ("CREATE TEMPORARY SEQUENCE", " s"),
+        ("CREATE UNLOGGED SEQUENCE", " s"),
+        ("CREATE SCHEMA", " s"),
+        ("CREATE EXTENSION", " pgcrypto"),
+        ("CREATE MATERIALIZED VIEW", " m AS SELECT 1"),
+    ] {
+        ddl_round_trips(
+            toggle,
+            &format!("{head}^{tail}"),
+            &format!("{head} IF NOT EXISTS^{tail}"),
+        );
+    }
+    ddl_gives(
+        toggle,
+        "CREATE TABLE IF\rNOT\r\nEXISTS t ()",
+        "CREATE TABLE^ t ()",
+    );
+
+    for sql in [
+        "CREATE VIEW v AS SELECT 1",
+        "CREATE TEMP VIEW v AS SELECT 1",
+        "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE TYPE e AS ENUM ('a')",
+        "CREATE ROLE r",
+        "CREATE DATABASE d",
+        "CREATE POLICY p ON t",
+        "CREATE TRIGGER g BEFORE INSERT ON t EXECUTE FUNCTION f()",
+        "CREATE UNLOGGED MATERIALIZED VIEW m AS SELECT 1",
+        "CREATE GLOBAL SEQUENCE s",
+        "CREATE UNIQUE TABLE t (a int)",
+        "CREATE FOREIGN DATA WRAPPER w",
+        "ALTER TABLE t ADD c int",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::NotIfNotExistsToggleable);
+    }
+    for sql in [
+        "CREATE INDEX ON t (a)",
+        "CREATE UNIQUE INDEX CONCURRENTLY ON t (a)",
+        "CREATE TABLE IF /* c */ NOT EXISTS t (a int)",
+        "CREATE TABLE IF NOT -- c\rEXISTS t (a int)",
+    ] {
+        ddl_refuses(toggle, sql, &StatementOpError::ComplexIfNotExistsClause);
+    }
+}
+
+#[test]
+fn ddl_toggles_ignore_strings_comments_dollar_quotes_and_quoted_identifiers() {
+    let concurrently: DdlToggle = toggle_statement_concurrently_at;
+    let not_valid: DdlToggle = toggle_statement_not_valid_at;
+    let if_exists: DdlToggle = toggle_statement_if_exists_at;
+    let if_not_exists: DdlToggle = toggle_statement_if_not_exists_at;
+
+    ddl_round_trips(
+        concurrently,
+        "CREATE INDEX^ \"CONCURRENTLY\" ON t (a)",
+        "CREATE INDEX CONCURRENTLY^ \"CONCURRENTLY\" ON t (a)",
+    );
+    let text = " i ON t (a) WHERE note = 'x; DROP INDEX CONCURRENTLY y' -- CONCURRENTLY";
+    ddl_round_trips(
+        concurrently,
+        &format!("CREATE INDEX^{text}"),
+        &format!("CREATE INDEX CONCURRENTLY^{text}"),
+    );
+    let text = " i ON t (lower(a)) WHERE a <> $q$IF NOT EXISTS; CONCURRENTLY$q$";
+    ddl_round_trips(
+        concurrently,
+        &format!("CREATE INDEX^{text}"),
+        &format!("CREATE INDEX CONCURRENTLY^{text}"),
+    );
+    ddl_round_trips(
+        if_not_exists,
+        &format!("CREATE INDEX^{text}"),
+        &format!("CREATE INDEX IF NOT EXISTS^{text}"),
+    );
+    let text = "ALTER TABLE \"we\"\"ird\" ADD CONSTRAINT \"NOT VALID\" \
+                CHECK (note <> E'NOT VALID\\'; --')";
+    ddl_round_trips(
+        not_valid,
+        &format!("{text}^"),
+        &format!("{text} NOT VALID^"),
+    );
+    ddl_round_trips(
+        if_exists,
+        "DROP TABLE^ \"IF\", \"EXISTS\"",
+        "DROP TABLE IF EXISTS^ \"IF\", \"EXISTS\"",
+    );
+    ddl_round_trips(
+        concurrently,
+        "CREATE INDEX^ \"idx_caf\u{e9}\" ON t (a)",
+        "CREATE INDEX CONCURRENTLY^ \"idx_caf\u{e9}\" ON t (a)",
+    );
+    // A leading comment ends at a carriage return as well as at a line feed.
+    for eol in ["\n", "\r", "\r\n"] {
+        ddl_round_trips(
+            concurrently,
+            &format!("-- CREATE INDEX CONCURRENTLY old{eol}CREATE INDEX^ i ON t (a)"),
+            &format!("-- CREATE INDEX CONCURRENTLY old{eol}CREATE INDEX CONCURRENTLY^ i ON t (a)"),
+        );
+    }
+
+    // Only the statement under the cursor changes, and no semicolon is added.
+    for (toggle, statement, expected) in [
+        (
+            concurrently,
+            "CREATE INDEX i ON t (a)",
+            "CREATE INDEX CONCURRENTLY i ON t (a)",
+        ),
+        (
+            not_valid,
+            "ALTER TABLE t ADD CHECK (a > 0)",
+            "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
+        ),
+        (if_exists, "DROP TABLE t", "DROP TABLE IF EXISTS t"),
+        (
+            if_not_exists,
+            "CREATE TABLE t ()",
+            "CREATE TABLE IF NOT EXISTS t ()",
+        ),
+    ] {
+        for eol in ["\n", "\r", "\r\n"] {
+            let sql = format!("SELECT 1;{eol}{statement};{eol}SELECT ';';");
+            let start = sql.find(statement).expect("statement");
+            let edit = toggle(&sql, start + 3).expect("toggles the second statement");
+            assert_eq!(edit.range, start..start + statement.len(), "{sql:?}");
+            assert_eq!(edit.replacement, expected, "{sql:?}");
+            assert!(edit.cursor > start && edit.cursor <= start + expected.len());
+        }
+    }
+
+    let oversized = format!("DROP TABLE t -- {}", "x".repeat(MAX_STATEMENT_OP_BYTES));
+    let near_limit = |head: &str| {
+        let pad = MAX_STATEMENT_OP_BYTES - head.len() - " -- ".len();
+        format!("{head} -- {}", "x".repeat(pad))
+    };
+    for (toggle, head, refused) in [
+        (
+            concurrently,
+            "CREATE INDEX i ON t (a)",
+            StatementOpError::NotConcurrentlyToggleable,
+        ),
+        (
+            not_valid,
+            "ALTER TABLE t ADD CHECK (a > 0)",
+            StatementOpError::NotNotValidToggleable,
+        ),
+        (
+            if_exists,
+            "DROP TABLE t",
+            StatementOpError::NotIfExistsToggleable,
+        ),
+        (
+            if_not_exists,
+            "CREATE TABLE t ()",
+            StatementOpError::NotIfNotExistsToggleable,
+        ),
+    ] {
+        ddl_refuses(toggle, "", &StatementOpError::NoStatement);
+        ddl_refuses(
+            toggle,
+            "-- only a comment\r",
+            &StatementOpError::NoStatement,
+        );
+        ddl_refuses(toggle, &oversized, &StatementOpError::TooLarge);
+        ddl_refuses(toggle, &near_limit(head), &StatementOpError::TooLarge);
+        ddl_refuses(
+            toggle,
+            "DO $$ BEGIN CREATE INDEX i ON t (a); END $$",
+            &refused,
+        );
+        ddl_refuses(toggle, &format!("'{head}'"), &refused);
+        ddl_refuses(toggle, &format!("({head})"), &refused);
     }
 }
