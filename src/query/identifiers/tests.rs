@@ -236,3 +236,161 @@ fn client_built_sql_reads_the_same_with_the_setting_on_or_off() {
         assert_eq!(standard.segments, legacy.segments, "{name}: {sql}");
     }
 }
+
+/// A name that ends a hand-written `"..."` early.
+const HOSTILE_NAME: &str = r#"a"; DELETE FROM t; --"#;
+
+/// Every builder that puts a name into SQL, fed `HOSTILE_NAME`.
+fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
+    use crate::advisor::{IndexBloatMetric, RedundantIndex, RedundantReason, UnindexedForeignKey};
+    use crate::ops::{MaintenanceKind, MaintenanceOptions, ReindexScope};
+    use crate::transfer::{ExportOptions, ImportOptions, TransferFormat};
+
+    let name = HOSTILE_NAME.to_owned();
+    let import = |schema: &str, table: &str, columns: Vec<String>| {
+        crate::transfer::build_copy_from_sql(&ImportOptions {
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+            columns,
+            ..ImportOptions::default()
+        })
+    };
+    let export = ExportOptions {
+        query: name.clone(),
+        output_path: None,
+        format: TransferFormat::Csv,
+        delimiter: b',',
+        has_header: true,
+        null_string: String::new(),
+        quote: b'"',
+        escape: b'"',
+    };
+    let reindex = |scope| {
+        crate::ops::build_maintenance_sql(&MaintenanceOptions {
+            kind: MaintenanceKind::Reindex {
+                concurrently: false,
+                scope,
+            },
+            target: Some(HOSTILE_NAME.to_owned()),
+            confirm_production: false,
+        })
+        .expect("maintenance SQL")
+    };
+    let redundant = RedundantIndex {
+        schema: "s".to_owned(),
+        table: "t".to_owned(),
+        index_name: name.clone(),
+        covering_index: None,
+        reason: RedundantReason::Unused,
+        columns: Vec::new(),
+        size_bytes: 0,
+        scans: 0,
+    };
+    let bloat = IndexBloatMetric {
+        schema: name.clone(),
+        table: "t".to_owned(),
+        index_name: "i".to_owned(),
+        total_bytes: 0,
+        wasted_bytes: 0,
+        bloat_pct: 0.0,
+    };
+    let foreign_key = UnindexedForeignKey {
+        constraint_name: "fk".to_owned(),
+        schema: "s".to_owned(),
+        child_table: "t".to_owned(),
+        columns: vec![name.clone()],
+        parent_table: "p".to_owned(),
+    };
+    let routine = crate::routine::RoutineSignature {
+        schema: "s".to_owned(),
+        name: name.clone(),
+        kind: crate::routine::RoutineKind::Function,
+        language: "sql".to_owned(),
+        return_type: "text".to_owned(),
+        is_set_returning: false,
+        params: Vec::new(),
+        source: String::new(),
+        volatility: "stable".to_owned(),
+        security_definer: false,
+    };
+    let policy = crate::mask::TableMaskPolicy {
+        schema: "s".to_owned(),
+        table: name.clone(),
+        all_columns: Vec::new(),
+        column_rules: Vec::new(),
+    };
+    let generated = crate::seed::GeneratedTableData {
+        key: crate::sync::TableKey::new("s", "t"),
+        columns: vec![name.clone()],
+        rows: vec![vec!["1".to_owned()]],
+    };
+
+    vec![
+        ("listen", crate::ops::build_listen_sql(HOSTILE_NAME)),
+        ("unlisten", crate::ops::build_unlisten_sql(HOSTILE_NAME)),
+        ("notify", crate::ops::build_notify_sql(HOSTILE_NAME, None)),
+        (
+            "notify with payload",
+            crate::ops::build_notify_sql(HOSTILE_NAME, Some("p")),
+        ),
+        (
+            "relation target",
+            crate::ops::quote_relation_target(HOSTILE_NAME),
+        ),
+        (
+            "qualified target",
+            crate::ops::quote_relation_target(&format!("s.{HOSTILE_NAME}")),
+        ),
+        ("reindex schema", reindex(ReindexScope::Schema)),
+        ("reindex database", reindex(ReindexScope::Database)),
+        ("COPY FROM table", import("", HOSTILE_NAME, Vec::new())),
+        ("COPY FROM schema", import(HOSTILE_NAME, "t", Vec::new())),
+        ("COPY FROM column", import("s", "t", vec![name.clone()])),
+        ("COPY TO table", crate::transfer::build_copy_to_sql(&export)),
+        ("drop index", redundant.suggested_drop_sql()),
+        ("reindex index", bloat.suggested_reindex_sql()),
+        ("create index", foreign_key.suggested_create_sql()),
+        (
+            "routine call",
+            crate::routine::build_routine_call_sql(&routine, &std::collections::BTreeMap::new()),
+        ),
+        ("mask view", policy.generate_view_sql("v_", &[])),
+        (
+            "mask column",
+            crate::mask::MaskRule::Phone.to_sql_expression(HOSTILE_NAME),
+        ),
+        ("seed insert", generated.insert_statements().collect()),
+        (
+            "qualified name",
+            crate::sync::TableKey::new("s", HOSTILE_NAME).qualified_sql(),
+        ),
+    ]
+}
+
+#[test]
+fn every_builder_quotes_a_hostile_name_as_one_identifier() {
+    // The doubled quote is what keeps the rest of the name inside it.
+    let escaped = r#"a""; DELETE FROM t; --"#;
+    let unsafe_sql: Vec<_> = built_from_a_hostile_name()
+        .into_iter()
+        .filter(|(_, sql)| !sql.contains(escaped))
+        .collect();
+    assert!(unsafe_sql.is_empty(), "{unsafe_sql:#?}");
+    let check = crate::routine::plpgsql_check_sql("s", r#"a"'); DELETE FROM t; --"#);
+    assert!(
+        check.contains(r#"('"s"."a""''); DELETE FROM t; --"')"#),
+        "{check}"
+    );
+}
+
+#[test]
+fn a_name_already_written_as_a_quoted_identifier_keeps_its_meaning() {
+    assert_eq!(
+        crate::ops::build_listen_sql(r#""My ""own"" channel""#),
+        r#"LISTEN "My ""own"" channel";"#
+    );
+    assert_eq!(
+        crate::ops::quote_relation_target(r#""public"."Orders""#),
+        r#""public"."Orders""#
+    );
+}

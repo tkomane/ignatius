@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Security: Names holding a `"` were written into SQL without doubling it, so a crafted `NOTIFY`, `LISTEN` or `UNLISTEN` channel could run a second statement, and a `COPY` table or column name could change the statement. Maintenance, index advisor, routine call and `plpgsql_check` SQL had the same flaw. Every name now goes through one identifier quoter. This predates the M122 to M126 milestones.
 - Security: With `standard_conforming_strings` off, a stored value holding a backslash could close a client-built literal and run as SQL. A Data Browser page request did this with no review, and `LIKE` drafts, result-filter drafts, exports, reviewed DDL and `COPY` options had the same flaw. Every client-built literal holding a backslash is now written as an `E'...'` string. A Data Browser page is refused when its filter would swallow a cursor value under that setting.
 - Security: With the setting off, SQL that looks like a read could run a write. Production reviews and refusals, plan, plan diff, benchmark, `\watch`, result refresh, runbooks, query wraps and source-column mapping now also read SQL that way. See the string limitations in [compatibility](docs/support/compatibility.md).
 - Fixed: `COPY` with a `\N` NULL marker, the column whitespace check and the email mask expression kept their backslashes only with `standard_conforming_strings` on.

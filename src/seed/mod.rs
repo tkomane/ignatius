@@ -1,6 +1,6 @@
 //! Pure domain models and deterministic PRNG fixture generation for synthetic database seeding.
 
-use crate::query::identifiers::quote_literal;
+use crate::query::identifiers::{quote_identifier, quote_literal};
 use crate::sync::TableKey;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -485,7 +485,7 @@ impl GeneratedTableData {
         let columns = self
             .columns
             .iter()
-            .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+            .map(|c| quote_identifier(c))
             .collect::<Vec<_>>()
             .join(", ");
         let header = format!(

@@ -14,7 +14,7 @@ use ignatius::crud::{BatchCrudPlan, BrowseRequest, KeysetCursor, RowMutation};
 use ignatius::diagnostics::DiagnosticKind;
 use ignatius::postgres::{Session, StreamEvent, StreamStop, session};
 use ignatius::query::copy_sql;
-use ignatius::query::identifiers::quote_literal;
+use ignatius::query::identifiers::{quote_identifier, quote_literal};
 use ignatius::query::result::JobId;
 use ignatius::query::value::Cell;
 use ignatius::query::{Impact, classify_all, classify_sql, split};
@@ -455,4 +455,49 @@ async fn built_statements_change_only_their_own_rows_under_either_setting() {
         );
     }
     set_strings(&session, "on").await;
+}
+
+/// Names are stored data or come from a file header, so a `"` in one must not
+/// end the identifier around it.
+#[tokio::test]
+async fn hostile_names_stay_inside_their_identifiers() {
+    let Some(session) = fixture().await else {
+        return;
+    };
+    canary(&session).await;
+    let channel = r#"x"; DELETE FROM scs_t; --"#;
+    for sql in [
+        ignatius::ops::build_notify_sql(channel, Some("p")),
+        ignatius::ops::build_listen_sql(channel),
+        ignatius::ops::build_unlisten_sql(channel),
+    ] {
+        session.execute(&sql, 10, JobId(901)).await;
+        assert_eq!(remaining(&session).await, "1", "{sql}");
+    }
+
+    let columns = [r#"we"ird"#, r#"x") FROM STDIN; --"#];
+    run(
+        &session,
+        &format!(
+            "CREATE TEMP TABLE {} ({} text, {} text)",
+            quote_identifier(r#"scs"n"#),
+            quote_identifier(columns[0]),
+            quote_identifier(columns[1]),
+        ),
+    )
+    .await;
+    let imported = session
+        .execute_import(
+            &ImportOptions {
+                schema: "pg_temp".to_owned(),
+                table: r#"scs"n"#.to_owned(),
+                columns: columns.map(str::to_owned).to_vec(),
+                has_header: false,
+                ..ImportOptions::default()
+            },
+            b"a,b\n",
+        )
+        .await
+        .expect("the names are identifiers, not SQL");
+    assert_eq!(imported.rows_imported, 1);
 }

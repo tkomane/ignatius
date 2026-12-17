@@ -4,7 +4,7 @@
 //! and `COPY ... TO STDOUT`, CSV/TSV delimiter detection and sample parsing,
 //! column type inference, and command-line generators for `pg_dump` and `pg_restore`.
 
-use crate::query::identifiers::quote_literal;
+use crate::query::identifiers::{quote_identifier, quote_literal};
 use std::fmt;
 
 #[cfg(test)]
@@ -305,15 +305,23 @@ pub struct ImportResult {
 #[must_use]
 pub fn build_copy_from_sql(options: &ImportOptions) -> String {
     let target = if options.schema.is_empty() {
-        format!("\"{}\"", options.table)
+        quote_identifier(&options.table)
     } else {
-        format!("\"{}\".\"{}\"", options.schema, options.table)
+        format!(
+            "{}.{}",
+            quote_identifier(&options.schema),
+            quote_identifier(&options.table)
+        )
     };
 
     let cols = if options.columns.is_empty() {
         String::new()
     } else {
-        let quoted: Vec<String> = options.columns.iter().map(|c| format!("\"{c}\"")).collect();
+        let quoted: Vec<String> = options
+            .columns
+            .iter()
+            .map(|c| quote_identifier(c))
+            .collect();
         format!(" ({})", quoted.join(", "))
     };
 
@@ -369,7 +377,7 @@ pub fn build_copy_to_sql(options: &ExportOptions) -> String {
     } else if trimmed.contains('.') {
         trimmed.to_owned()
     } else {
-        format!("\"{}\"", trimmed)
+        quote_identifier(trimmed)
     };
 
     match options.format {

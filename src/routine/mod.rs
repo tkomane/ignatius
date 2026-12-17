@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::query::identifiers::quote_identifier;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -427,7 +428,11 @@ pub fn build_routine_call_sql(
     }
 
     let joined_args = formatted_args.join(", ");
-    let qualified_name = format!("\"{}\".\"{}\"", routine.schema, routine.name);
+    let qualified_name = format!(
+        "{}.{}",
+        quote_identifier(&routine.schema),
+        quote_identifier(&routine.name)
+    );
 
     match routine.kind {
         RoutineKind::Procedure => format!("CALL {qualified_name}({joined_args});"),
@@ -439,6 +444,15 @@ pub fn build_routine_call_sql(
             }
         }
     }
+}
+
+/// The `plpgsql_check` query for one routine.
+pub(crate) fn plpgsql_check_sql(schema: &str, name: &str) -> String {
+    let routine = format!("{}.{}", quote_identifier(schema), quote_identifier(name));
+    format!(
+        "SELECT * FROM plpgsql_check_function_tb({});",
+        crate::query::identifiers::quote_literal(&routine)
+    )
 }
 
 /// Builds a test harness execution statement wrapping routine invocation in a savepoint rollback.

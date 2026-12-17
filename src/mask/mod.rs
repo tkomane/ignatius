@@ -7,7 +7,7 @@
 //! evaluated with PII heuristics, and formatted deterministically into aligned
 //! tabular overviews, structured JSON, or executable masking SQL views.
 
-use crate::query::identifiers::quote_literal;
+use crate::query::identifiers::{quote_identifier, quote_literal};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -201,7 +201,7 @@ impl MaskRule {
     /// Synthesizes safe PostgreSQL SQL expression transforming the source column.
     #[must_use]
     pub fn to_sql_expression(&self, column_name: &str) -> String {
-        let col = format!("\"{}\"", column_name.replace('"', "\"\""));
+        let col = quote_identifier(column_name);
         match self {
             Self::Email => {
                 format!(
@@ -272,11 +272,11 @@ impl TableMaskPolicy {
     /// Generates a `CREATE OR REPLACE VIEW` statement masking specified columns.
     #[must_use]
     pub fn generate_view_sql(&self, view_prefix: &str, all_columns: &[String]) -> String {
-        let view_name = format!("\"{view_prefix}{}\"", self.table.replace('"', "\"\""));
+        let view_name = quote_identifier(&format!("{view_prefix}{}", self.table));
         let source_table = format!(
-            "\"{}\".\"{}\"",
-            self.schema.replace('"', "\"\""),
-            self.table.replace('"', "\"\"")
+            "{}.{}",
+            quote_identifier(&self.schema),
+            quote_identifier(&self.table)
         );
 
         let mut out = String::new();
@@ -289,9 +289,9 @@ impl TableMaskPolicy {
 
             if let Some((_, rule)) = self.column_rules.iter().find(|(c, _)| c == col) {
                 let expr = rule.to_sql_expression(col);
-                let _ = writeln!(out, "    {expr} AS \"{}\"{comma}", col.replace('"', "\"\""));
+                let _ = writeln!(out, "    {expr} AS {}{comma}", quote_identifier(col));
             } else {
-                let _ = writeln!(out, "    \"{}\"{comma}", col.replace('"', "\"\""));
+                let _ = writeln!(out, "    {}{comma}", quote_identifier(col));
             }
         }
 

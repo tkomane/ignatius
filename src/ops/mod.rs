@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::query::identifiers::quote_identifier;
 use serde::{Deserialize, Serialize};
 
 /// An asynchronous pub/sub event received from PostgreSQL via `LISTEN`/`NOTIFY`.
@@ -309,15 +310,15 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
                         "reindex schema requires a target schema name".to_string()
                     })?;
                     Ok(format!(
-                        "REINDEX SCHEMA{conc_clause} \"{}\";",
-                        target.trim_matches('"')
+                        "REINDEX SCHEMA{conc_clause} {};",
+                        quote_name(target)
                     ))
                 }
                 ReindexScope::Database => {
                     if let Some(target) = &opts.target {
                         Ok(format!(
-                            "REINDEX DATABASE{conc_clause} \"{}\";",
-                            target.trim_matches('"')
+                            "REINDEX DATABASE{conc_clause} {};",
+                            quote_name(target)
                         ))
                     } else {
                         Ok(format!("REINDEX DATABASE{conc_clause} current_database();"))
@@ -344,20 +345,26 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
 pub fn quote_relation_target(raw: &str) -> String {
     let raw = raw.trim();
     if let Some((schema, table)) = raw.split_once('.') {
-        format!(
-            "\"{}\".\"{}\"",
-            schema.trim_matches('"'),
-            table.trim_matches('"')
-        )
+        format!("{}.{}", quote_name(schema), quote_name(table))
     } else {
-        format!("\"{}\"", raw.trim_matches('"'))
+        quote_name(raw)
     }
+}
+
+/// Quotes `raw`, which may already be written as a quoted identifier. Anything
+/// else, including a stray `"`, is part of the name itself.
+fn quote_name(raw: &str) -> String {
+    let written = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .filter(|inner| !inner.replace("\"\"", "").contains('"'));
+    quote_identifier(&written.map_or_else(|| raw.to_owned(), |inner| inner.replace("\"\"", "\"")))
 }
 
 /// Builds a `LISTEN <channel>;` SQL statement.
 #[must_use]
 pub fn build_listen_sql(channel: &str) -> String {
-    format!("LISTEN \"{}\";", channel.trim_matches('"'))
+    format!("LISTEN {};", quote_name(channel))
 }
 
 /// Builds an `UNLISTEN <channel>;` SQL statement.
@@ -366,19 +373,19 @@ pub fn build_unlisten_sql(channel: &str) -> String {
     if channel == "*" {
         "UNLISTEN *;".to_string()
     } else {
-        format!("UNLISTEN \"{}\";", channel.trim_matches('"'))
+        format!("UNLISTEN {};", quote_name(channel))
     }
 }
 
 /// Builds a `NOTIFY <channel>, '<payload>';` SQL statement.
 #[must_use]
 pub fn build_notify_sql(channel: &str, payload: Option<&str>) -> String {
-    let clean_channel = channel.trim_matches('"');
+    let channel = quote_name(channel);
     if let Some(p) = payload {
         let payload = crate::query::identifiers::quote_literal(p);
-        format!("NOTIFY \"{clean_channel}\", {payload};")
+        format!("NOTIFY {channel}, {payload};")
     } else {
-        format!("NOTIFY \"{clean_channel}\";")
+        format!("NOTIFY {channel};")
     }
 }
 

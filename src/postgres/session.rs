@@ -1948,10 +1948,7 @@ impl Session {
 
         let mut findings = Vec::new();
         if has_plpgsql_check {
-            let check_query = format!(
-                "SELECT * FROM plpgsql_check_function_tb('\"{}\".\"{}\"');",
-                routine.schema, routine.name
-            );
+            let check_query = crate::routine::plpgsql_check_sql(&routine.schema, &routine.name);
             if let Ok(check_rows) = self.client.query(&check_query, &[]).await {
                 for row in check_rows {
                     let msg: String = row.get("message");
