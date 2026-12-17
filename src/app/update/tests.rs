@@ -28671,6 +28671,126 @@ fn results_cell_prefix_suffix_and_psql_expanded_work_cleanly() {
 }
 
 #[test]
+fn results_cell_iprefix_isuffix_and_copy_stdin_draft_and_stage_cleanly() {
+    use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+
+    let mut model = connected();
+    let mut set = ResultSet::new(
+        vec!["id".into(), "tag".into(), "secret".into(), "score".into()],
+        100,
+    );
+    assert!(set.push(vec![
+        Cell::Text("1".into()),
+        Cell::Text("alpha'1".into()),
+        Cell::Text("hidden_val".into()),
+        Cell::Text("10".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("2".into()),
+        Cell::Text("Bob\nLine".into()),
+        Cell::Text("hidden_two".into()),
+        Cell::Text("2".into()),
+    ]));
+    assert!(set.push(vec![
+        Cell::Text("3".into()),
+        Cell::Null,
+        Cell::Text("hidden_three".into()),
+        Cell::Text("5".into()),
+    ]));
+    model.last_sql = Some("SELECT id, tag, secret, score FROM public.items ORDER BY id;".into());
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(914),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(3),
+            elapsed: std::time::Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: std::time::Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    assert!(model.result_grid.toggle_column(2, 4));
+    model.focus = Focus::Results;
+    model.selected_row = 0;
+    model.selected_column = 1;
+    model.editor.set_text("");
+    model.clipboard_osc52 = true;
+
+    // 1. InsertCellIprefixClause drafts case-insensitive prefix ILIKE and undoes atomically.
+    assert!(update(&mut model, Message::Action(Action::InsertCellIprefixClause)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" ILIKE 'alpha''1%' ESCAPE '\\'"
+    );
+    model.focus = Focus::Editor;
+    assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+    assert!(model.editor.text().is_empty());
+
+    // 2. InsertCellIsuffixClause drafts case-insensitive suffix ILIKE, and NULL cell refuses.
+    model.focus = Focus::Results;
+    assert!(update(&mut model, Message::Action(Action::InsertCellIsuffixClause)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "WHERE \"tag\" ILIKE '%alpha''1' ESCAPE '\\'"
+    );
+    model.selected_row = 2;
+    assert!(update(&mut model, Message::Action(Action::InsertCellIprefixClause)).is_empty());
+    assert!(model.buffer_notice.is_some());
+
+    // 3. CopyRowCopyStdin enforces opt-in OSC 52, projects hidden column 2, infers target, and stages cleanly.
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyRowCopyStdin)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyRowCopyStdin)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::RowCopyStdin
+    );
+    let row_copy_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(row_copy_effects.len(), 1);
+    match &row_copy_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_three"));
+            assert_eq!(
+                text,
+                "COPY \"public\".\"items\" (\"id\", \"tag\", \"score\") FROM STDIN;\n3\t\\N\t5\n\\."
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    // 4. CopyTableCopyStdin respects sorted/filtered visible rows, hidden columns, and falls back to "table_name".
+    model.last_sql = Some("SELECT 1;".into());
+    assert!(update(&mut model, Message::Action(Action::CopyTableCopyStdin)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::TableCopyStdin
+    );
+    let table_copy_effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(table_copy_effects.len(), 1);
+    match &table_copy_effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert!(!text.contains("hidden_val"));
+            assert_eq!(
+                text,
+                "COPY \"table_name\" (\"id\", \"tag\", \"score\") FROM STDIN;\n1\talpha'1\t10\n2\tBob\\nLine\t2\n3\t\\N\t5\n\\."
+            );
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+}
+
+#[test]
 fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly() {
     let mut model = connected();
     model.focus = Focus::Editor;

@@ -535,6 +535,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTableAscii,
         Action::CopyTablePsql,
         Action::CopyTablePsqlExpanded,
+        Action::CopyTableCopyStdin,
         Action::CopyColumnJsonArray,
         Action::CopyColumnSqlLiterals,
         Action::CopyColumnMarkdownList,
@@ -545,6 +546,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyRowSqlValues,
         Action::CopyRowAscii,
         Action::CopyRowPsqlExpanded,
+        Action::CopyRowCopyStdin,
         Action::InsertValuesCte,
         Action::InsertResultColumnName,
         Action::InsertVisibleColumnList,
@@ -567,6 +569,8 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::InsertCellNotLikeClause,
         Action::InsertCellPrefixClause,
         Action::InsertCellSuffixClause,
+        Action::InsertCellIprefixClause,
+        Action::InsertCellIsuffixClause,
         Action::InsertRowWhereClause,
         Action::InsertRowJsonbLiteral,
         Action::InsertRowUpdateSql,
@@ -1147,6 +1151,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::InsertCellNotLikeClause
         | Action::InsertCellPrefixClause
         | Action::InsertCellSuffixClause
+        | Action::InsertCellIprefixClause
+        | Action::InsertCellIsuffixClause
         | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => copy_action_is_available(model),
@@ -1252,7 +1258,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyRowXml
         | Action::CopyRowSqlValues
         | Action::CopyRowAscii
-        | Action::CopyRowPsqlExpanded => {
+        | Action::CopyRowPsqlExpanded
+        | Action::CopyRowCopyStdin => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
                 && !model.plan.is_visible()
@@ -1278,6 +1285,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyTableAscii
         | Action::CopyTablePsql
         | Action::CopyTablePsqlExpanded
+        | Action::CopyTableCopyStdin
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -2345,6 +2353,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::InsertCellNotLikeClause
         | Action::InsertCellPrefixClause
         | Action::InsertCellSuffixClause
+        | Action::InsertCellIprefixClause
+        | Action::InsertCellIsuffixClause
         | Action::InsertCellSqlLiteral
         | Action::FilterBySelectedCell
         | Action::ExcludeBySelectedCell => {
@@ -2444,7 +2454,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyRowXml
         | Action::CopyRowSqlValues
         | Action::CopyRowAscii
-        | Action::CopyRowPsqlExpanded => {
+        | Action::CopyRowPsqlExpanded
+        | Action::CopyRowCopyStdin => {
             if ctx.focus != Focus::Results {
                 "focus Results on a retained row".to_owned()
             } else if model.phase.is_busy() {
@@ -2471,6 +2482,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyTableAscii
         | Action::CopyTablePsql
         | Action::CopyTablePsqlExpanded
+        | Action::CopyTableCopyStdin
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -3208,6 +3220,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTableAscii
         | Action::CopyTablePsql
         | Action::CopyTablePsqlExpanded
+        | Action::CopyTableCopyStdin
         | Action::CopyColumnJsonArray
         | Action::CopyColumnSqlLiterals
         | Action::CopyColumnMarkdownList
@@ -3218,6 +3231,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyRowSqlValues
         | Action::CopyRowAscii
         | Action::CopyRowPsqlExpanded
+        | Action::CopyRowCopyStdin
         | Action::InsertValuesCte
         | Action::InsertResultColumnName
         | Action::InsertVisibleColumnList
@@ -3240,6 +3254,8 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::InsertCellNotLikeClause
         | Action::InsertCellPrefixClause
         | Action::InsertCellSuffixClause
+        | Action::InsertCellIprefixClause
+        | Action::InsertCellIsuffixClause
         | Action::InsertRowWhereClause
         | Action::InsertRowJsonbLiteral
         | Action::InsertRowUpdateSql

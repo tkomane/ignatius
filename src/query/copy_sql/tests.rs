@@ -1274,3 +1274,85 @@ fn cell_prefix_suffix_and_psql_expanded_render_align_and_enforce_bounds() {
     assert!(build_table_psql_expanded(&[], &rows, 5).is_err());
     assert!(build_table_psql_expanded(&cols, &[], 5).is_err());
 }
+
+#[test]
+fn cell_iprefix_isuffix_and_copy_stdin_escape_nulls_and_enforce_bounds() {
+    let cols = vec!["id".to_owned(), "customer".to_owned(), "note".to_owned()];
+
+    let iprefix =
+        build_cell_iprefix_clause("tag\"x", &Cell::Text("100%\\_a'b".to_owned())).unwrap();
+    assert_eq!(
+        iprefix,
+        "WHERE \"tag\"\"x\" ILIKE '100\\%\\\\\\_a''b%' ESCAPE '\\'"
+    );
+    let isuffix = build_cell_isuffix_clause("tag", &Cell::Text("_end%".to_owned())).unwrap();
+    assert_eq!(isuffix, "WHERE \"tag\" ILIKE '%\\_end\\%' ESCAPE '\\'");
+    assert!(build_cell_iprefix_clause("tag", &Cell::Null).is_err());
+    assert!(build_cell_isuffix_clause("tag", &Cell::Text(String::new())).is_err());
+    assert!(build_cell_iprefix_clause("", &Cell::Text("a".to_owned())).is_err());
+    assert!(build_cell_isuffix_clause("tag", &Cell::Text("bad\0".to_owned())).is_err());
+
+    let row = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("a\tb\nc\rd\\e\x08\x0c\x0b\\.".to_owned()),
+        Cell::Null,
+    ];
+    let row_copy = build_row_copy_stdin(Some((Some("public"), "orders")), &cols, &row).unwrap();
+    assert_eq!(
+        row_copy,
+        "COPY \"public\".\"orders\" (\"id\", \"customer\", \"note\") FROM STDIN;\n1\ta\\tb\\nc\\rd\\\\e\\b\\f\\v\\\\.\t\\N\n\\."
+    );
+
+    let fallback_row = vec![
+        Cell::Text(String::new()),
+        Cell::Text("\\.".to_owned()),
+        Cell::Null,
+    ];
+    let fallback_copy = build_row_copy_stdin(None, &cols, &fallback_row).unwrap();
+    assert_eq!(
+        fallback_copy,
+        "COPY \"table_name\" (\"id\", \"customer\", \"note\") FROM STDIN;\n\t\\\\.\t\\N\n\\."
+    );
+
+    assert!(build_row_copy_stdin(None, &[], &row).is_err());
+    assert!(build_row_copy_stdin(None, &[String::new()], &[Cell::Null]).is_err());
+    assert!(build_row_copy_stdin(None, &["a\0".to_owned()], &[Cell::Null]).is_err());
+    assert!(
+        build_row_copy_stdin(None, &["a".to_owned()], &[Cell::Text("bad\0".to_owned())]).is_err()
+    );
+
+    let r1 = vec![
+        Cell::Text("1".to_owned()),
+        Cell::Text("Alice".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = vec![
+        Cell::Text("2".to_owned()),
+        Cell::Text(String::new()),
+        Cell::Text("line1\nline2".to_owned()),
+    ];
+    let r3 = vec![
+        Cell::Text("3".to_owned()),
+        Cell::Text("Skip".to_owned()),
+        Cell::Text("z".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice(), r3.as_slice()];
+    let (table_copy, count, trunc) =
+        build_table_copy_stdin(Some((None, "orders")), &cols, &rows, 2).unwrap();
+    assert_eq!(count, 2);
+    assert!(trunc);
+    assert_eq!(
+        table_copy,
+        "COPY \"orders\" (\"id\", \"customer\", \"note\") FROM STDIN;\n1\tAlice\t\\N\n2\t\tline1\\nline2\n\\."
+    );
+    assert!(!table_copy.contains("Skip"));
+
+    let oversized = Cell::Text("x".repeat(MAX_COPY_SQL_BYTES));
+    assert!(
+        build_row_copy_stdin(None, &["a".to_owned()], std::slice::from_ref(&oversized)).is_err()
+    );
+    assert!(build_table_copy_stdin(None, &["a".to_owned()], &[&[oversized]], 5).is_err());
+    assert!(build_table_copy_stdin(None, &cols, &rows, 0).is_err());
+    assert!(build_table_copy_stdin(None, &[], &rows, 5).is_err());
+    assert!(build_table_copy_stdin(None, &cols, &[], 5).is_err());
+}

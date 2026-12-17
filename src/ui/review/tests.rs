@@ -699,6 +699,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "psql \\x expanded record",
         ),
         (
+            crate::app::model::CopyKind::RowCopyStdin,
+            "Confirm copy row COPY SQL",
+            "PostgreSQL COPY FROM STDIN block",
+        ),
+        (
             crate::app::model::CopyKind::TableSqlValues,
             "Confirm copy table as SQL VALUES",
             "standalone SQL VALUES tuples",
@@ -727,6 +732,11 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             crate::app::model::CopyKind::TablePsqlExpanded,
             "Confirm copy table psql \\x",
             "psql \\x expanded records",
+        ),
+        (
+            crate::app::model::CopyKind::TableCopyStdin,
+            "Confirm copy table COPY SQL",
+            "PostgreSQL COPY FROM STDIN block",
         ),
         (
             crate::app::model::CopyKind::ColumnSqlLiterals,

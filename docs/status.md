@@ -1,8 +1,19 @@
 # Status
 
-**Updated: 2026-12-16.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-17.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Results Cell Case-Insensitive Prefix & Suffix ILIKE and COPY FROM STDIN Export (`167`, M121) - 17 December 2026
+
+Milestone M121 (`167`) adds case-insensitive prefix (`insert-cell-iprefix-clause`) and suffix (`insert-cell-isuffix-clause`) cell `ILIKE` predicate drafts, opt-in OSC 52 single-row `COPY ... FROM STDIN;` text-format export (`copy-row-copy-stdin`), and bounded multi-row `COPY ... FROM STDIN;` text-format export (`copy-table-copy-stdin`).
+
+- **Implementation**: Added `build_cell_iprefix_clause`, `build_cell_isuffix_clause`, `escape_copy_text_field`, `render_copy_stdin_rows`, `build_row_copy_stdin`, and `build_table_copy_stdin` in `src/query/copy_sql.rs` (`src/query/copy_sql/tests.rs`); wired `Action::{InsertCellIprefixClause, InsertCellIsuffixClause, CopyRowCopyStdin, CopyTableCopyStdin}`, `CopyKind::{RowCopyStdin, TableCopyStdin}`, `CellWherePredicate::{Iprefix, Isuffix}`, and shared target inference (`infer_copy_sql_source`) across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with hidden-column projection, PostgreSQL COPY text escaping (`\\`, `\t`, `\n`, `\r`, `\b`, `\f`, `\v`, `\N`, `\.`), and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`27 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_iprefix_isuffix_and_copy_stdin_draft_and_stage_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_iprefix_isuffix_and_copy_stdin_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live case-insensitive `ILIKE` prefix (`"za"`) and suffix (`"ar"`) queries against `"ZAR"` in `public.orders` plus `COPY "public"."orders" ... FROM STDIN;` formatting (`JobId(10163)..=JobId(10165)`).
+  - Full suite (`cargo --locked xtask verify`): `3,313` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
 
 ## Object Exclusion Constraints, Generated Columns, Partial Indexes & Column Prefix Distribution SQL (`166`, M120) - 17 December 2026
 
