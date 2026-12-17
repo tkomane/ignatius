@@ -407,6 +407,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 .flatten();
             let retained_sql = running_cell_update.then(|| model.last_sql.take()).flatten();
             let connection_lost = execution.status == ExecutionStatus::ConnectionLost;
+            // Read before a lost connection forgets the tracked setting.
+            let floats_rounded = model.extra_float_digits_rounds();
             // A lost refresh has no confirmed replacement for the retained snapshot.
             let replace_result = !(running_cell_update || running_refresh && connection_lost);
             if connection_lost {
@@ -516,6 +518,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::query::result::RetentionLossSummary::from_execution(&execution);
                 model.last_execution = Some(*execution);
                 model.last_sql = completed_sql.clone();
+                model.result_floats_rounded = floats_rounded;
                 if !connection_lost {
                     model.cell_update_notice = None;
                 }
@@ -10539,6 +10542,8 @@ fn project_visible_table(
     Some((cols, projected_rows, total_visible))
 }
 
+const ROUNDED_FLOAT_UPSERT: &str = "Cannot upsert: extra_float_digits is or was below 1, so float values are rounded text and would overwrite stored ones. Reset extra_float_digits and re-run the query";
+
 /// The server type of each visible column, by result position.
 fn visible_column_types<'a>(
     model: &Model,
@@ -10719,6 +10724,10 @@ fn build_retained_copy_text(
                     .iter()
                     .position(|&column| column == model.selected_column)
                     .ok_or(CopyBuildError::Unavailable)?;
+                // An upsert writes over stored values, so rounded text is refused.
+                if model.visible_floats_rounded() {
+                    return Err(CopyBuildError::Refused(ROUNDED_FLOAT_UPSERT.to_owned()));
+                }
                 let (relation, names) = infer_insert_target(model, &set.columns, &visible)
                     .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
                 let target = relation
@@ -15301,6 +15310,7 @@ fn run_metacommand(
             model.result_filtering = false;
             model.inspector = None;
             model.last_sql = None;
+            model.result_floats_rounded = false;
             model.last_execution = Some(crate::query::result::Execution {
                 job: model.allocate_job(),
                 statements: vec![crate::query::result::StatementResult {

@@ -833,7 +833,7 @@ without executing SQL automatically:
 - `copy-table-upsert-sql` writes the visible rows as one `INSERT ... ON
   CONFLICT` statement keyed by the cursor column, whose uniqueness is not
   checked. It follows the source column rule above and also refuses a NULL or
-  repeated key. `copy-table-typed-values-cte` writes a `VALUES` CTE whose first
+  repeated key, and float text rounded by `extra_float_digits` below 1. `copy-table-typed-values-cte` writes a `VALUES` CTE whose first
   row casts to the server column types. `copy-table-create-table-sql` writes the
   result shape as `CREATE TABLE`: the source table and its column names when
   every visible column maps to it, otherwise `"table_name"` with the result

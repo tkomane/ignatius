@@ -2708,6 +2708,16 @@ const UNCASTABLE_TYPES: [&str; 13] = [
     "pg_node_tree",
 ];
 
+/// Whether the server writes this type, or array of it, as float text that
+/// `extra_float_digits` below 1 rounds. The geometric types are float based.
+#[must_use]
+pub fn is_float_text_type(name: &str) -> bool {
+    matches!(
+        name.strip_prefix('_').unwrap_or(name),
+        "float4" | "float8" | "point" | "line" | "lseg" | "box" | "path" | "polygon" | "circle"
+    )
+}
+
 fn export_literal(cell: Option<&Cell>) -> Result<String, &'static str> {
     match cell {
         Some(Cell::Text(raw)) => escape_sql_literal(raw).map_err(|reason| {

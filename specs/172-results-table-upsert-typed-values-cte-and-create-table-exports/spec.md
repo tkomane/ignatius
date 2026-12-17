@@ -22,6 +22,7 @@ With Results focused, an operator copies the displayed rows as a keyed upsert, a
 - **FR-004**: Missing types, pseudo-types and types whose input function accepts nothing (`record`, `void`, `unknown`, `cstring`, `anyarray`, `anycompatiblearray`, `gtsvector`, `pg_node_tree` and the statistics and BRIN summary types, plus their array forms) MUST be refused.
 - **FR-005**: A builder refusal MUST be reported in its own words. Only a size overrun is reported as too large.
 - **FR-006**: `Action::{CopyTableUpsertSql, CopyTableTypedValuesCte, CopyTableCreateTableSql}` MUST be wired through the keymap, discovery, review and reducer, with no default chord.
+- **FR-007**: The upsert MUST be refused when a visible float or geometric column (or array of one, or a column of unknown type) belongs to a result received, or now viewed, with the tracked `extra_float_digits` below 1. The typed CTE and `CREATE TABLE` reviews MUST say so instead.
 
 ## Honest limits
 
@@ -30,4 +31,5 @@ With Results focused, an operator copies the displayed rows as a keyed upsert, a
 - Types are bare `pg_type` names: no typmod, and a domain column is described by the server as its base type.
 - A user type must be on the reader's `search_path`; a same-named type found earlier on it would be used instead.
 - `CREATE TABLE` is shape only: no `NOT NULL`, defaults, keys or indexes. It needs at least one displayed row, and names the source table, so it is meant for another database.
-- Values are the server's text under the session's output settings.
+- Values are the server's text under the session's output settings, and literals assume `standard_conforming_strings = on`.
+- A typed `SET extra_float_digits` is not tracked, so its rounding is neither refused nor flagged.

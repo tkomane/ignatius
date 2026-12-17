@@ -5064,6 +5064,9 @@ pub struct Model {
     pub session_intervalstyle: Option<String>,
     /// Server-confirmed session `extra_float_digits` when updated via session controls.
     pub session_extra_float_digits: Option<String>,
+    /// Whether the retained result was received while the tracked
+    /// `extra_float_digits` was below 1, so its float text is rounded.
+    pub result_floats_rounded: bool,
     /// Server-confirmed session `client_min_messages` when updated via session controls.
     pub session_client_min_messages: Option<String>,
     /// Server-confirmed session `quote_all_identifiers` when updated via session controls.
@@ -5560,6 +5563,33 @@ impl Model {
         } else {
             format!("matching {matching} of {retained} rows")
         }
+    }
+
+    /// Whether the tracked `extra_float_digits` makes the server round floats.
+    /// A typed `SET` is not tracked.
+    #[must_use]
+    pub fn extra_float_digits_rounds(&self) -> bool {
+        self.session_extra_float_digits
+            .as_deref()
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .is_some_and(|digits| digits < 1)
+    }
+
+    /// Whether a visible column of the retained result may hold rounded float
+    /// text: the setting was low when it was received or is low now, and the
+    /// column is float-based or of unknown type.
+    #[must_use]
+    pub fn visible_floats_rounded(&self) -> bool {
+        (self.result_floats_rounded || self.extra_float_digits_rounds())
+            && self.visible_result().is_some_and(|set| {
+                self.result_grid
+                    .visible_columns(set.columns.len())
+                    .into_iter()
+                    .any(|column| {
+                        set.column_type(column)
+                            .is_none_or(crate::query::copy_sql::is_float_text_type)
+                    })
+            })
     }
 
     /// The first result set of the last execution, which the grid displays.

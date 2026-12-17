@@ -827,3 +827,63 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
         assert!(compact.outer.height <= 8);
     }
 }
+
+#[test]
+fn table_export_reviews_name_session_text_and_rounded_floats() {
+    use crate::app::model::CopyKind;
+    use crate::query::result::{
+        Execution, ExecutionStatus, JobId, NoticeReport, ResultSet, StatementResult,
+        TransactionState,
+    };
+    use crate::query::value::Cell;
+    use std::time::Duration;
+
+    let mut model = Model::new(80);
+    let mut set = ResultSet::new(vec!["v".to_owned()], 10);
+    assert!(set.set_column_types(vec![Some("float8".to_owned())]));
+    set.push(vec![Cell::Text("3".to_owned())]);
+    model.last_execution = Some(Execution {
+        notice_report: NoticeReport::default(),
+        job: JobId(1),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: None,
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: TransactionState::Autocommit,
+    });
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: JobId(1),
+        source_row: 0,
+        column: 0,
+        bytes: 10,
+        characters: 10,
+    });
+    let review = |model: &mut Model, kind| {
+        model.pending_copy_kind = kind;
+        view(model, Kind::Copy, 200, 30)
+            .rows
+            .iter()
+            .map(|row| row.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let session_text = "Values are the session's text output";
+    let rounded = "extra_float_digits is or was below 1";
+    for kind in [CopyKind::TableUpsertSql, CopyKind::TableTypedValuesCte] {
+        let text = review(&mut model, kind);
+        assert!(text.contains(session_text), "{text}");
+        assert!(text.contains("DateStyle and IntervalStyle"), "{text}");
+        assert!(!text.contains(rounded), "{text}");
+    }
+    assert!(!review(&mut model, CopyKind::TableCreateTableSql).contains(rounded));
+    model.session_extra_float_digits = Some("0".to_owned());
+    for kind in [CopyKind::TableTypedValuesCte, CopyKind::TableCreateTableSql] {
+        let text = review(&mut model, kind);
+        assert!(text.contains(rounded), "{text}");
+    }
+}

@@ -1335,7 +1335,14 @@ ASCII separators when colour or Unicode styling is unavailable.
   defaults, keys or indexes. Pseudo-types (such as `record` and `anyarray`) and
   types that accept no input (such as `pg_node_tree`) are refused. Values are
   the server's text under the session's output settings, so read them back with
-  compatible `DateStyle`, `IntervalStyle` and `lc_monetary` settings.
+  compatible `DateStyle`, `IntervalStyle` and `lc_monetary` settings. The
+  statements quote literals for `standard_conforming_strings = on` and assume
+  it. With `extra_float_digits` below 1, `float4`, `float8` and geometric values
+  are rounded text: the upsert is refused for a result received that way (reset
+  the setting and run the query again) and the other two reviews say so. Only
+  the app's own setting control is tracked, so a typed `SET extra_float_digits`,
+  or a role or database default below 1, loses the same precision without a
+  refusal or caveat, and so do floats inside composite or other user types.
   `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across

@@ -30713,3 +30713,81 @@ fn a_staged_upsert_is_dropped_when_the_key_column_changes() {
     model.selected_column = 1;
     assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
 }
+
+const ROUNDED_FLOAT_REFUSAL: &str = "Cannot upsert: extra_float_digits is or was below 1, so float values are rounded text and would overwrite stored ones. Reset extra_float_digits and re-run the query";
+
+#[test]
+fn table_upsert_refuses_rounded_float_text() {
+    let sql = "SELECT id, v FROM t";
+    let model_with = |type_name: &str, digits: Option<&str>| {
+        let mut model = typed_copy_model(sql, &["id", "v"], &["int4", type_name], &["1", "3"]);
+        model.session_extra_float_digits = digits.map(str::to_owned);
+        model
+    };
+    for type_name in ["float4", "float8", "_float4", "_float8", "point", "_box"] {
+        for digits in ["0", "-15"] {
+            let mut model = model_with(type_name, Some(digits));
+            assert_eq!(
+                refused_copy(&mut model, Action::CopyTableUpsertSql),
+                ROUNDED_FLOAT_REFUSAL,
+                "{type_name} {digits}"
+            );
+        }
+        for digits in [None, Some("1"), Some("3")] {
+            let mut model = model_with(type_name, digits);
+            assert!(
+                staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"),
+                "{type_name} {digits:?}"
+            );
+        }
+    }
+    let mut model = model_with("numeric", Some("0"));
+    assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+    // A float key counts, and so does a column whose type is unknown.
+    let mut model = typed_copy_model(sql, &["id", "v"], &["float8", "text"], &["1", "x"]);
+    model.session_extra_float_digits = Some("0".to_owned());
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        ROUNDED_FLOAT_REFUSAL
+    );
+    let mut model = aliased_copy_model(sql, &["id", "v"], &["1", "3"]);
+    model.session_extra_float_digits = Some("0".to_owned());
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        ROUNDED_FLOAT_REFUSAL
+    );
+    // A hidden float column is not written, so it does not matter.
+    let mut model = model_with("float8", Some("0"));
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    model.selected_column = 0;
+    assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+}
+
+#[test]
+fn table_upsert_remembers_that_a_retained_result_was_fetched_rounded() {
+    let sql = "SELECT id, v FROM t";
+    let mut model = typed_copy_model(sql, &["id", "v"], &["int4", "float8"], &["1", "3"]);
+    model.session_extra_float_digits = Some("0".to_owned());
+    let execution = model.last_execution.clone().expect("execution");
+    model.running_sql = Some(sql.to_owned());
+    finish_statement(&mut model, |job| {
+        let mut execution = execution.clone();
+        execution.job = job;
+        Box::new(execution)
+    });
+    // Resetting the setting does not repair text that was already received.
+    model.session_extra_float_digits = None;
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        ROUNDED_FLOAT_REFUSAL
+    );
+    // Running the query again at the default does.
+    model.running_sql = Some(sql.to_owned());
+    finish_statement(&mut model, |job| {
+        let mut execution = execution.clone();
+        execution.job = job;
+        Box::new(execution)
+    });
+    assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+}

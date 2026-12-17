@@ -854,6 +854,11 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         "Key is the cursor column; its uniqueness is not checked. An unidentified source table becomes \"table_name\".",
                         Token::Text,
                     );
+                    push(
+                        &mut rows,
+                        "Values are the session's text output; DateStyle and IntervalStyle affect how they read back.",
+                        Token::Text,
+                    );
                 }
                 crate::app::model::CopyKind::TableTypedValuesCte => {
                     doc.title = "Confirm copy typed VALUES CTE";
@@ -881,6 +886,18 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         "Types are bare pg_type names from the server; no typmod.",
                         Token::Text,
                     );
+                    push(
+                        &mut rows,
+                        "Values are the session's text output; DateStyle and IntervalStyle affect how they read back.",
+                        Token::Text,
+                    );
+                    if model.visible_floats_rounded() {
+                        push(
+                            &mut rows,
+                            "extra_float_digits is or was below 1: float values are rounded text.",
+                            Token::Warning,
+                        );
+                    }
                 }
                 crate::app::model::CopyKind::TableCreateTableSql => {
                     doc.title = "Confirm copy CREATE TABLE SQL";
@@ -902,6 +919,13 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         "Shape only: no typmod, NOT NULL, defaults, keys or indexes. An unidentified source table becomes \"table_name\".",
                         Token::Text,
                     );
+                    if model.visible_floats_rounded() {
+                        push(
+                            &mut rows,
+                            "extra_float_digits is or was below 1: float values are rounded text.",
+                            Token::Warning,
+                        );
+                    }
                 }
                 crate::app::model::CopyKind::ColumnValues => {
                     doc.title = "Confirm copy column values";
