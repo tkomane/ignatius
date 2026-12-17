@@ -914,7 +914,7 @@ fn editor_power_tool_bindings_are_configurable_and_preserve_typing() {
 
 #[test]
 fn control_shift_uppercase_letter_resolves_bound_action() {
-    let keymap = Keymap::default();
+    let keymap = Keymap::new();
     assert_eq!(
         keymap.resolve(&press(
             KeyCode::Char('F'),
@@ -961,6 +961,32 @@ fn date_style_maintenance_io_and_vacuum_delay_controls_are_named_without_a_defau
         assert_eq!(short_label(&action), label);
         assert!(
             Keymap::new()
+                .bindings()
+                .iter()
+                .all(|binding| binding.action != action),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn object_sample_index_visibility_and_bucket_names_resolve_without_a_default_chord() {
+    let keymap = Keymap::new();
+    for (name, action) in [
+        ("object-select-sample", Action::ObjectSelectSample),
+        ("object-column-indexes", Action::ObjectColumnIndexes),
+        (
+            "object-table-visibility-map",
+            Action::ObjectTableVisibilityMap,
+        ),
+        (
+            "object-column-time-buckets",
+            Action::ObjectColumnTimeBuckets,
+        ),
+    ] {
+        assert_eq!(action_named(name), Some(action.clone()), "{name}");
+        assert!(
+            keymap
                 .bindings()
                 .iter()
                 .all(|binding| binding.action != action),

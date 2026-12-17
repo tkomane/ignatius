@@ -13841,3 +13841,201 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work
     run(10278, "RESET ALL;");
     run(10279, "DROP TABLE ignatius_m124_probe;");
 }
+
+#[test]
+fn object_select_sample_column_indexes_visibility_map_and_time_buckets_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_indexes_sql, build_column_time_buckets_sql, build_select_sample_sql,
+        build_table_visibility_map_sql,
+    };
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::result::Execution;
+
+    const HOSTILE: &str = "we\"ird \"; DROP TABLE orders; --";
+    const SCHEMA: &str = "m125 Sch.\u{e9}\"s";
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| -> Execution {
+        fx.block_on(fx.session.execute(sql, 200, JobId(job)))
+    };
+    let rows = |sql: &str, job: u64| -> (Vec<String>, Vec<Vec<Cell>>) {
+        let exec = run(sql, job);
+        assert_eq!(exec.status, ExecutionStatus::Succeeded, "{sql}: {exec:?}");
+        let set = exec.statements[0].result_set.as_ref().unwrap();
+        (set.columns.clone(), set.rows.clone())
+    };
+    let text = |value: &str| Cell::Text(value.to_owned());
+    let number = |cell: &Cell| -> i64 {
+        let Cell::Text(value) = cell else {
+            panic!("expected a number, got {cell:?}");
+        };
+        value.parse().expect("integer")
+    };
+
+    // The shared fixtures first, outside any transaction.
+    let sample = build_select_sample_sql("public", "orders").expect("sample SQL");
+    let (columns, sampled) = rows(&sample, 10280);
+    assert_eq!(
+        columns,
+        [
+            "order_id",
+            "customer_id",
+            "total",
+            "currency",
+            "note",
+            "created_at"
+        ]
+    );
+    assert!(sampled.len() <= 3);
+    let (_, plan) = rows(&format!("EXPLAIN (FORMAT JSON) {sample}"), 10281);
+    let Cell::Text(json) = &plan[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let doc = PlanDocument::parse(json, false).expect("parse sample plan");
+    assert!(!doc.sample_scan_paths().is_empty(), "{json}");
+    rows(
+        &build_select_sample_sql("public", HOSTILE).expect("hostile sample SQL"),
+        10282,
+    );
+
+    let (_, key) = rows(
+        &build_column_indexes_sql("public", "orders", "order_id").expect("index SQL"),
+        10283,
+    );
+    assert_eq!(key.len(), 1, "{key:?}");
+    assert_eq!(key[0][0], text("orders_pkey"));
+    assert_eq!(key[0][2], text("t"));
+    assert_eq!(key[0][5], text("1"));
+    assert_eq!(key[0][6], text("t"));
+    let (_, none) = rows(
+        &build_column_indexes_sql("public", "orders", "note").expect("index SQL"),
+        10284,
+    );
+    assert!(none.is_empty(), "{none:?}");
+    let (_, hostile_key) = rows(
+        &build_column_indexes_sql("public", HOSTILE, "id").expect("index SQL"),
+        10285,
+    );
+    assert_eq!(hostile_key.len(), 1, "{hostile_key:?}");
+    assert_eq!(hostile_key[0][5], text("1"));
+
+    let (_, map) = rows(
+        &build_table_visibility_map_sql("public", "orders").expect("map SQL"),
+        10286,
+    );
+    assert_eq!(map.len(), 1);
+    assert!(number(&map[0][1]) <= number(&map[0][0]), "{map:?}");
+    let (_, hostile_map) = rows(
+        &build_table_visibility_map_sql("public", HOSTILE).expect("map SQL"),
+        10287,
+    );
+    assert_eq!(hostile_map.len(), 1);
+
+    let (_, buckets) = rows(
+        &build_column_time_buckets_sql(
+            "public",
+            "orders",
+            "created_at",
+            "timestamp with time zone",
+        )
+        .expect("bucket SQL"),
+        10288,
+    );
+    assert!((1..=2).contains(&buckets.len()), "{buckets:?}");
+    assert_eq!(buckets.iter().map(|row| number(&row[1])).sum::<i64>(), 3);
+
+    // The reducer never drafts a sample of a view, and PostgreSQL refuses one.
+    let view_sample = run(
+        &build_select_sample_sql("reporting", "order_totals").expect("sample SQL"),
+        10294,
+    );
+    assert_eq!(
+        view_sample.error.as_ref().map(sqlstate),
+        Some("0A000"),
+        "{view_sample:?}"
+    );
+
+    // Hostile schema, table and column names on a partitioned table and a view,
+    // all inside a transaction that is rolled back.
+    let setup = r#"BEGIN;
+CREATE SCHEMA "m125 Sch.é""s";
+CREATE TABLE "m125 Sch.é""s"."select" ("order" int, "it's ""x""" text, "é.day" date, p int)
+    PARTITION BY RANGE ("order");
+CREATE TABLE "m125 Sch.é""s".part PARTITION OF "m125 Sch.é""s"."select"
+    FOR VALUES FROM (0) TO (1000);
+CREATE INDEX "Idx on.parent" ON "m125 Sch.é""s"."select" ("é.day") INCLUDE (p);
+CREATE INDEX "expr é" ON "m125 Sch.é""s"."select" ("order", (lower("it's ""x"""))) WHERE p > 0;
+INSERT INTO "m125 Sch.é""s"."select"
+    SELECT g, 'v' || g, DATE '2026-01-01' + (g % 3), g FROM generate_series(1, 30) g;
+INSERT INTO "m125 Sch.é""s"."select" ("order", "é.day") VALUES (31, 'infinity'), (32, '-infinity');
+CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."select";"#;
+    // Never drafted for these two (no pages of their own), but the SQL is valid.
+    let setup = [
+        setup.to_owned(),
+        build_table_visibility_map_sql(SCHEMA, "select").expect("map SQL"),
+        build_table_visibility_map_sql(SCHEMA, "Order View").expect("map SQL"),
+    ]
+    .join("\n");
+    let made = run(&setup, 10289);
+    assert_eq!(made.status, ExecutionStatus::Succeeded, "{made:?}");
+
+    let (_, sampled) = rows(
+        &build_select_sample_sql(SCHEMA, "select").expect("sample SQL"),
+        10290,
+    );
+    assert!(sampled.len() <= 32);
+
+    // Used only inside an index expression: no key position.
+    let (_, expression) = rows(
+        &build_column_indexes_sql(SCHEMA, "select", "it's \"x\"").expect("index SQL"),
+        10291,
+    );
+    assert_eq!(expression.len(), 1, "{expression:?}");
+    assert_eq!(expression[0][0], text("expr é"));
+    assert_eq!(expression[0][5], Cell::Null);
+    assert_eq!(expression[0][6], Cell::Null);
+    // Key column of one index; INCLUDE column and predicate column elsewhere.
+    let (_, included) = rows(
+        &build_column_indexes_sql(SCHEMA, "select", "p").expect("index SQL"),
+        10292,
+    );
+    assert_eq!(included.len(), 2, "{included:?}");
+    assert_eq!(included[0][0], text("Idx on.parent"));
+    assert_eq!(included[0][6], text("f"));
+    assert_eq!(included[1][5], Cell::Null);
+    let (_, on_view) = rows(
+        &build_column_indexes_sql(SCHEMA, "Order View", "order").expect("index SQL"),
+        10293,
+    );
+    assert!(on_view.is_empty(), "{on_view:?}");
+
+    let (_, leaf) = rows(
+        &build_table_visibility_map_sql(SCHEMA, "part").expect("map SQL"),
+        10295,
+    );
+    assert_eq!(leaf.len(), 1);
+    for (relation, job) in [("select", 10296), ("Order View", 10297)] {
+        let (_, days) = rows(
+            &build_column_time_buckets_sql(SCHEMA, relation, "é.day", "date").expect("bucket SQL"),
+            job,
+        );
+        assert_eq!(days.len(), 3, "{days:?}");
+        assert_eq!(days[0][0], text("2026-01-03"), "{days:?}");
+        assert_eq!(days.iter().map(|row| number(&row[1])).sum::<i64>(), 30);
+    }
+
+    // A column that does not exist fails rather than returning something else.
+    let missing = run(
+        &build_column_time_buckets_sql(SCHEMA, "select", "created_at", "date").expect("bucket SQL"),
+        10298,
+    );
+    assert_eq!(
+        missing.error.as_ref().map(sqlstate),
+        Some("42703"),
+        "{missing:?}"
+    );
+    let ended = run("ROLLBACK", 10299);
+    assert_eq!(ended.status, ExecutionStatus::Succeeded, "{ended:?}");
+}

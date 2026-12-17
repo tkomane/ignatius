@@ -1159,6 +1159,22 @@ single undoable edit without executing anything against PostgreSQL:
   audit SQL from `pg_catalog.pg_index` for a selected table,
   `object-column-prefix-distribution` drafts 3-char prefix frequency
   distribution audit SQL for a selected column,
+  `object-select-sample` drafts `TABLESAMPLE SYSTEM (1) LIMIT 100` for a
+  table, partitioned table or materialized view. It samples whole pages, so rows
+  are clustered and a small table often returns none,
+  `object-column-indexes` drafts an audit of the indexes that use a selected
+  column as a key or included column, or inside an expression or predicate
+  (`key_position` and `is_key_column` are NULL for the last two). A view or
+  foreign table returns no rows, and indexes created on a single partition are
+  not listed under the partitioned parent,
+  `object-table-visibility-map` drafts page, all-visible page and row estimates
+  for a table or materialized view. The page figures are only as fresh as the
+  last `VACUUM`, `ANALYZE` or DDL, not the live visibility map. It is refused for
+  a partitioned table, which stores no pages of its own (pick a partition),
+  `object-column-time-buckets` drafts the newest 100 days with rows and their
+  counts for a `date` or `timestamp` column. It reads the whole table, days with
+  no rows are absent rather than zero, day boundaries of `timestamptz` follow the
+  session `TimeZone`, and domains over timestamps are refused,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1538,7 +1554,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-dml-activity`, `object-table-column-collations`,
 `object-column-top-lengths`, `object-table-exclusion-constraints`,
 `object-table-generated-columns`, `object-table-partial-indexes`,
-`object-column-prefix-distribution`, `object-vacuum-template`,
+`object-column-prefix-distribution`, `object-select-sample`,
+`object-column-indexes`, `object-table-visibility-map`,
+`object-column-time-buckets`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

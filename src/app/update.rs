@@ -4346,6 +4346,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectColumnPrefixDistribution => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPrefixDistribution)
         }
+        Action::ObjectSelectSample => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::SelectSample)
+        }
+        Action::ObjectColumnIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnIndexes)
+        }
+        Action::ObjectTableVisibilityMap => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableVisibilityMap)
+        }
+        Action::ObjectColumnTimeBuckets => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnTimeBuckets)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -12086,6 +12098,10 @@ enum ObjectQuickSqlKind {
     TableGeneratedColumns,
     TablePartialIndexes,
     ColumnPrefixDistribution,
+    SelectSample,
+    ColumnIndexes,
+    TableVisibilityMap,
+    ColumnTimeBuckets,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -12165,6 +12181,10 @@ impl ObjectQuickSqlKind {
             Self::TableGeneratedColumns => "generated and identity columns",
             Self::TablePartialIndexes => "partial and expression indexes",
             Self::ColumnPrefixDistribution => "column prefix distribution",
+            Self::SelectSample => "block sample SELECT",
+            Self::ColumnIndexes => "column indexes query",
+            Self::TableVisibilityMap => "visibility map estimate query",
+            Self::ColumnTimeBuckets => "rows-per-day buckets query",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -12184,14 +12204,15 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
         build_column_cardinality_sql, build_column_case_conflicts_sql, build_column_distinct_sql,
         build_column_distribution_sql, build_column_duplicates_sql, build_column_empty_vs_null_sql,
-        build_column_length_stats_sql, build_column_list_sql, build_column_minmax_sql,
-        build_column_non_ascii_sql, build_column_null_check_sql, build_column_pattern_profile_sql,
-        build_column_percentiles_sql, build_column_prefix_distribution_sql,
-        build_column_rare_values_sql, build_column_stats_sql, build_column_top_lengths_sql,
+        build_column_indexes_sql, build_column_length_stats_sql, build_column_list_sql,
+        build_column_minmax_sql, build_column_non_ascii_sql, build_column_null_check_sql,
+        build_column_pattern_profile_sql, build_column_percentiles_sql,
+        build_column_prefix_distribution_sql, build_column_rare_values_sql, build_column_stats_sql,
+        build_column_time_buckets_sql, build_column_top_lengths_sql,
         build_column_whitespace_check_sql, build_count_sql, build_create_index_template_sql,
         build_delete_template_sql, build_index_usage_sql, build_insert_template_sql,
         build_qualified_name_sql, build_relation_size_sql, build_select_latest_sql,
-        build_select_preview_sql, build_table_autovacuum_thresholds_sql,
+        build_select_preview_sql, build_select_sample_sql, build_table_autovacuum_thresholds_sql,
         build_table_bloat_estimate_sql, build_table_check_constraints_sql,
         build_table_column_collations_sql, build_table_column_defaults_sql,
         build_table_column_grants_sql, build_table_column_storage_sql, build_table_columns_sql,
@@ -12208,9 +12229,9 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         build_table_replica_identity_sql, build_table_rules_sql, build_table_seq_vs_idx_scans_sql,
         build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
         build_table_triggers_sql, build_table_unindexed_fks_sql, build_table_unused_indexes_sql,
-        build_table_vacuum_status_sql, build_update_template_sql, build_vacuum_template_sql,
-        is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
-        is_trigger_relation,
+        build_table_vacuum_status_sql, build_table_visibility_map_sql, build_update_template_sql,
+        build_vacuum_template_sql, has_visibility_map, is_insertable_relation,
+        is_queryable_relation, is_sized_relation, is_table_relation, is_trigger_relation,
     };
 
     let label = kind.label();
@@ -12224,6 +12245,10 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         .tree
         .selected_column_with_parent()
         .map(|(_, col)| col.name.clone());
+    let selected_col_type = model
+        .tree
+        .selected_column_with_parent()
+        .map(|(_, col)| col.data_type.clone());
     let Some((object, columns)) = model.tree.selected_object_with_columns() else {
         model.buffer_notice = Some(format!(
             "Select an object or column in Objects to insert a {label}."
@@ -12870,6 +12895,48 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else if let Some(col_name) = selected_col.as_deref() {
                 build_column_prefix_distribution_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::SelectSample => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_select_sample_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnIndexes => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_indexes_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableVisibilityMap => {
+            if !has_visibility_map(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_visibility_map_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnTimeBuckets => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let (Some(col_name), Some(data_type)) =
+                (selected_col.as_deref(), selected_col_type.as_deref())
+            {
+                build_column_time_buckets_sql(&object.schema, &object.name, col_name, data_type)
             } else {
                 Err(ObjectSqlError::NoColumns)
             }
@@ -18242,6 +18309,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnPrefixDistribution,
             "Insert 3-char prefix distribution audit SQL for selected column",
+        ),
+        (
+            Action::ObjectSelectSample,
+            "Draft SELECT ... TABLESAMPLE SYSTEM (1) LIMIT 100 for selected table (small tables can return no rows)",
+        ),
+        (
+            Action::ObjectColumnIndexes,
+            "Insert indexes-using-this-column audit SQL for selected column",
+        ),
+        (
+            Action::ObjectTableVisibilityMap,
+            "Insert visibility map and page estimate SQL for selected table (as of last VACUUM, ANALYZE or DDL)",
+        ),
+        (
+            Action::ObjectColumnTimeBuckets,
+            "Insert rows-per-day buckets SQL for selected date or timestamp column (reads the whole table)",
         ),
         (
             Action::ObjectVacuumTemplate,

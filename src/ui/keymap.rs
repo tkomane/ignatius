@@ -851,6 +851,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         "object-column-prefix-distribution",
         Action::ObjectColumnPrefixDistribution,
     ),
+    ("object-select-sample", Action::ObjectSelectSample),
+    ("object-column-indexes", Action::ObjectColumnIndexes),
+    (
+        "object-table-visibility-map",
+        Action::ObjectTableVisibilityMap,
+    ),
+    (
+        "object-column-time-buckets",
+        Action::ObjectColumnTimeBuckets,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2992,6 +3002,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnPrefixDistribution) {
         return "Insert 3-char prefix distribution audit SQL for selected column";
     }
+    if matches!(action, Action::ObjectSelectSample) {
+        return "Draft SELECT ... TABLESAMPLE SYSTEM (1) LIMIT 100 for selected table (small tables can return no rows)";
+    }
+    if matches!(action, Action::ObjectColumnIndexes) {
+        return "Insert indexes-using-this-column audit SQL for selected column";
+    }
+    if matches!(action, Action::ObjectTableVisibilityMap) {
+        return "Insert visibility map and page estimate SQL for selected table (as of last VACUUM, ANALYZE or DDL)";
+    }
+    if matches!(action, Action::ObjectColumnTimeBuckets) {
+        return "Insert rows-per-day buckets SQL for selected date or timestamp column (reads the whole table)";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -3532,6 +3554,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableGeneratedColumns => "Generated columns",
         Action::ObjectTablePartialIndexes => "Partial indexes",
         Action::ObjectColumnPrefixDistribution => "Prefix buckets",
+        Action::ObjectSelectSample => "Sample rows",
+        Action::ObjectColumnIndexes => "Column indexes",
+        Action::ObjectTableVisibilityMap => "Visibility map",
+        Action::ObjectColumnTimeBuckets => "Day buckets",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

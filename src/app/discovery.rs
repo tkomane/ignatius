@@ -852,6 +852,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectTableGeneratedColumns,
         Action::ObjectTablePartialIndexes,
         Action::ObjectColumnPrefixDistribution,
+        Action::ObjectSelectSample,
+        Action::ObjectColumnIndexes,
+        Action::ObjectTableVisibilityMap,
+        Action::ObjectColumnTimeBuckets,
         Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
@@ -1629,7 +1633,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectColumnNonAscii
         | Action::ObjectColumnRareValues
         | Action::ObjectColumnTopLengths
-        | Action::ObjectColumnPrefixDistribution => {
+        | Action::ObjectColumnPrefixDistribution
+        | Action::ObjectColumnIndexes => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1639,7 +1644,27 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
                         crate::query::object_sql::is_queryable_relation(obj.kind)
                     })
         }
+        Action::ObjectTableVisibilityMap => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_object_with_columns()
+                    .is_some_and(|(obj, _)| crate::query::object_sql::has_visibility_map(obj.kind))
+        }
+        Action::ObjectColumnTimeBuckets => {
+            ctx.focus == Focus::Objects
+                && !model.phase.is_busy()
+                && model
+                    .tree
+                    .selected_column_with_parent()
+                    .is_some_and(|(obj, column)| {
+                        crate::query::object_sql::is_queryable_relation(obj.kind)
+                            && crate::query::object_sql::is_temporal_column_type(&column.data_type)
+                    })
+        }
         Action::ObjectTableSize
+        | Action::ObjectSelectSample
         | Action::ObjectTableStats
         | Action::ObjectIndexUsage
         | Action::ObjectAnalyzeTemplate
@@ -2640,7 +2665,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectColumnNonAscii
         | Action::ObjectColumnRareValues
         | Action::ObjectColumnTopLengths
-        | Action::ObjectColumnPrefixDistribution => {
+        | Action::ObjectColumnPrefixDistribution
+        | Action::ObjectColumnIndexes => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -2649,7 +2675,26 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "select a column inside an expanded table or view".to_owned()
             }
         }
+        Action::ObjectTableVisibilityMap => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a table or materialized view".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a table, partition or materialized view in Objects".to_owned()
+            }
+        }
+        Action::ObjectColumnTimeBuckets => {
+            if ctx.focus != Focus::Objects {
+                "focus Objects on a relation column".to_owned()
+            } else if model.phase.is_busy() {
+                "wait for the current query".to_owned()
+            } else {
+                "select a date or timestamp column inside an expanded table or view".to_owned()
+            }
+        }
         Action::ObjectTableSize
+        | Action::ObjectSelectSample
         | Action::ObjectTableStats
         | Action::ObjectIndexUsage
         | Action::ObjectAnalyzeTemplate
@@ -3484,6 +3529,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectTableGeneratedColumns
         | Action::ObjectTablePartialIndexes
         | Action::ObjectColumnPrefixDistribution
+        | Action::ObjectSelectSample
+        | Action::ObjectColumnIndexes
+        | Action::ObjectTableVisibilityMap
+        | Action::ObjectColumnTimeBuckets
         | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows
