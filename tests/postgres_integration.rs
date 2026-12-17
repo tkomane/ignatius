@@ -13691,3 +13691,33 @@ fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_cont
         assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
     }
 }
+
+#[test]
+fn connection_setup_with_every_startup_setting_leaves_no_transaction_open_on_live_postgresql() {
+    use ignatius::query::result::TransactionState;
+
+    let uri = target_or_skip!();
+    let mut target = resolve(
+        Some(&uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_process(),
+        &Config::default().connection,
+    )
+    .expect("target resolves");
+    target.read_only = true;
+    target.statement_timeout = Some(Duration::from_secs(30));
+    target.lock_timeout = Some(Duration::from_secs(5));
+    target.idle_in_transaction_session_timeout = Some(Duration::from_secs(60));
+    target.search_path = Some(vec!["public".to_owned()]);
+    let runtime = runtime();
+    let session = runtime
+        .block_on(session::connect(&target, Duration::from_secs(30)))
+        .expect("connects");
+
+    // The status comes from the server after the statement. Had setup left a
+    // transaction open, this would report it as `Open`. The workbench relies on
+    // a new session being in autocommit.
+    let execution = runtime.block_on(session.execute("SELECT 1", 10, JobId(10252)));
+    assert!(execution.error.is_none(), "{:?}", execution.error);
+    assert_eq!(execution.transaction, TransactionState::Autocommit);
+}

@@ -19,7 +19,8 @@ A `set_config(..., false)` or `RESET` made inside a transaction is transactional
 ### User Story 1 - A session control never reports a value a rollback will undo (`P1`)
 
 1. **Given** an open transaction, **When** any session-setting action is checked, invoked or submitted, **Then** it is unavailable, sends nothing, keeps the cached value and says `End the active transaction (COMMIT or ROLLBACK) before updating <subject>.`
-2. **Given** a session whose transaction state is not yet confirmed (a connection chosen from the picker, at launch or when switching or reconnecting), **When** a session control is invoked, **Then** it is refused with a message that asks for any statement to be run first, and does not claim a transaction is open.
+2. **Given** a session whose transaction state could not be read, **When** a session control is invoked, **Then** it is refused with a message that asks for any statement to be run first, and does not claim a transaction is open.
+3. **Given** a newly opened session, whether at launch, after a switch or after a lost connection, **When** it reports connected, **Then** it is in autocommit and session controls are available.
 
 ### User Story 2 - Live date input order, maintenance workers, IO concurrency and vacuum delay (`P1`)
 

@@ -30070,22 +30070,92 @@ fn session_control_in_autocommit_still_applies_and_a_failed_transaction_keeps_it
     );
 }
 
-#[test]
-fn session_controls_wait_for_a_confirmed_transaction_state_after_a_reconnect() {
-    use crate::query::result::TransactionState;
-
-    let mut model = connected();
-    begin_connection(&mut model, None);
+/// Chooses `orders-dev` in the picker and delivers the new session the way the
+/// runtime does.
+fn connect_from_picker(model: &mut Model) {
+    assert!(update(model, Message::Action(Action::OpenConnectionPicker)).is_empty());
+    for ch in "orders-dev".chars() {
+        update(model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(matches!(
+        update(model, Message::Action(Action::Activate)).as_slice(),
+        [Effect::ConnectProfile { profile: Some(name) }] if name == "orders-dev"
+    ));
     let generation = model.connection_generation;
     update(
-        &mut model,
+        model,
         Message::ForConnection {
             generation,
             message: Box::new(Message::Connected(session())),
         },
     );
-    assert!(model.connection.is_usable());
+}
+
+fn assert_session_controls_open_after_connecting(model: &mut Model, route: &str) {
+    assert!(model.connection.is_usable(), "{route}");
+    assert_eq!(
+        model.transaction,
+        crate::query::result::TransactionState::Autocommit,
+        "{route}"
+    );
+    assert!(update(model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(
+        model.name_prompt.is_some(),
+        "{route}: {:?}",
+        model.buffer_notice
+    );
+}
+
+#[test]
+fn session_controls_work_on_a_connection_chosen_from_the_picker_at_launch() {
+    let mut model = Model::new(100);
+    model.connection_profiles = connection_profiles();
+    assert_eq!(model.connection, ConnectionState::Disconnected);
+
+    connect_from_picker(&mut model);
+
+    assert_session_controls_open_after_connecting(&mut model, "launch");
+}
+
+#[test]
+fn session_controls_work_after_switching_connections() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.connection_profiles = connection_profiles();
+    model.transaction = TransactionState::Open;
+
+    connect_from_picker(&mut model);
+
+    assert_session_controls_open_after_connecting(&mut model, "switch");
+}
+
+#[test]
+fn session_controls_are_refused_after_a_lost_connection_until_reconnected() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.connection_profiles = connection_profiles();
+    update(&mut model, Message::ConnectionLost);
     assert_eq!(model.transaction, TransactionState::Unknown);
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Connect to PostgreSQL before updating session row_security.")
+    );
+
+    connect_from_picker(&mut model);
+
+    assert_session_controls_open_after_connecting(&mut model, "reconnect");
+}
+
+#[test]
+fn session_controls_are_refused_while_the_transaction_state_is_unknown() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.transaction = TransactionState::Unknown;
 
     assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
     assert!(model.name_prompt.is_none());
@@ -30095,17 +30165,6 @@ fn session_controls_wait_for_a_confirmed_transaction_state_after_a_reconnect() {
             "The transaction state is not confirmed yet. Run any statement, for example SELECT 1;, before updating session row_security."
         )
     );
-
-    model.editor.set_text("SELECT 1;");
-    update(&mut model, Message::Action(Action::RunBuffer));
-    let job = model.phase.job().expect("running");
-    update(
-        &mut model,
-        Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"])),
-    );
-    assert_eq!(model.transaction, TransactionState::Autocommit);
-    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
-    assert!(model.name_prompt.is_some());
 }
 
 #[test]

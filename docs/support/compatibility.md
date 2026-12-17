@@ -345,10 +345,9 @@ milliseconds, `ms` or `us` suffix allowed) throttles manual `VACUUM` and
 `work_mem` and the planner and output settings) is refused while a transaction is
 open or failed, because PostgreSQL would revert the change on `ROLLBACK` or
 `ROLLBACK TO SAVEPOINT` while **Connection details** kept showing the new value.
-For a transaction-scoped value, type `SET LOCAL` in the editor. On a
-connection chosen from the picker, at launch or when switching or reconnecting,
-the controls wait until one statement has finished and confirmed the
-transaction state. A value changed by SQL you type (`SET`,
+For a transaction-scoped value, type `SET LOCAL` in the editor. A newly opened
+session is in autocommit; the controls are also refused when the transaction
+state could not be read. A value changed by SQL you type (`SET`,
 `RESET ALL`, `DISCARD ALL`) is not observed: **Connection details** shows the
 value last confirmed by a session control.
 

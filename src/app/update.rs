@@ -331,6 +331,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.result_diff_notice = None;
             }
             model.connection = ConnectionState::Connected(info);
+            // This message is only sent for a newly opened session, and it
+            // carries no transaction status. Setup runs `SET` statements and a
+            // read outside any transaction block, so the backend is idle.
+            // Leaving `Unknown` here would refuse every control that needs
+            // autocommit until a statement had run.
+            model.transaction = crate::query::result::TransactionState::Autocommit;
             model.error = None;
             model.connecting_step = None;
             // The first connected frame after a real attempt is productive:
