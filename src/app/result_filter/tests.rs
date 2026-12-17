@@ -223,18 +223,18 @@ fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_i
             "AND \"amount\" > 100 ",
             "AND \"amount\" BETWEEN 10 AND 50 ",
             "AND \"note\" IS NULL ",
-            "AND \"user name\"::text ILIKE 'O''R%' ESCAPE '\\' ",
-            "AND NOT (COALESCE(\"status\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\' ",
-            "OR COALESCE(\"amount\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\' ",
-            "OR COALESCE(\"note\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\' ",
-            "OR COALESCE(\"user name\"::text, '') ILIKE '%debug\\%%' ESCAPE '\\')"
+            "AND \"user name\"::text ILIKE 'O''R%' ESCAPE E'\\\\' ",
+            "AND NOT (COALESCE(\"status\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\' ",
+            "OR COALESCE(\"amount\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\' ",
+            "OR COALESCE(\"note\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\' ",
+            "OR COALESCE(\"user name\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\')"
         )
     );
 
     let like_escaped = build_filter_where_clause("note:100%_a\\b", &cols).expect("LIKE escapes");
     assert_eq!(
         like_escaped,
-        "WHERE \"note\"::text ILIKE '%100\\%\\_a\\\\b%' ESCAPE '\\'"
+        "WHERE \"note\"::text ILIKE E'%100\\\\%\\\\_a\\\\\\\\b%' ESCAPE E'\\\\'"
     );
 
     let distinct = build_filter_where_clause(
@@ -247,7 +247,7 @@ fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_i
         concat!(
             "WHERE \"status\" IS DISTINCT FROM 'Failed' ",
             "AND \"note\" IS NOT NULL ",
-            "AND \"user name\"::text ILIKE '%end' ESCAPE '\\' ",
+            "AND \"user name\"::text ILIKE '%end' ESCAPE E'\\\\' ",
             "AND \"status\"::text = ''"
         )
     );
@@ -256,7 +256,7 @@ fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_i
     let deduped = build_filter_where_clause("id:=7 alice", &dup_cols).expect("deduped cols");
     assert_eq!(
         deduped,
-        "WHERE \"id\" = '7' AND (\"id\"::text ILIKE '%alice%' ESCAPE '\\' OR \"name\"::text ILIKE '%alice%' ESCAPE '\\')"
+        "WHERE \"id\" = '7' AND (\"id\"::text ILIKE '%alice%' ESCAPE E'\\\\' OR \"name\"::text ILIKE '%alice%' ESCAPE E'\\\\')"
     );
 }
 

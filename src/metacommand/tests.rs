@@ -688,3 +688,9 @@ fn help_command_and_result_set_cover_supported_commands() {
         );
     }
 }
+
+#[test]
+fn a_catalog_pattern_holding_a_backslash_is_one_portable_literal() {
+    assert_eq!(like_literal(r"a\'b*"), r"E'a\\''b%' ESCAPE '!'");
+    assert_eq!(like_literal("a*"), "'a%' ESCAPE '!'");
+}

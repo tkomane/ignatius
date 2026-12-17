@@ -7,6 +7,7 @@
 //! evaluated with PII heuristics, and formatted deterministically into aligned
 //! tabular overviews, structured JSON, or executable masking SQL views.
 
+use crate::query::identifiers::quote_literal;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -204,7 +205,8 @@ impl MaskRule {
         match self {
             Self::Email => {
                 format!(
-                    "CASE WHEN {col} IS NULL THEN NULL ELSE REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@.*)$', '\\1***\\2') END"
+                    "CASE WHEN {col} IS NULL THEN NULL ELSE REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@.*)$', {}) END",
+                    quote_literal(r"\1***\2")
                 )
             }
             Self::Phone => {
@@ -218,15 +220,10 @@ impl MaskRule {
                 )
             }
             Self::HashHex { salt } => {
-                let escaped_salt = salt.replace('\'', "''");
-                format!(
-                    "CASE WHEN {col} IS NULL THEN NULL ELSE MD5({col}::text || '{escaped_salt}') END"
-                )
+                let salt = quote_literal(salt);
+                format!("CASE WHEN {col} IS NULL THEN NULL ELSE MD5({col}::text || {salt}) END")
             }
-            Self::Redact { text } => {
-                let escaped_text = text.replace('\'', "''");
-                format!("'{escaped_text}'")
-            }
+            Self::Redact { text } => quote_literal(text),
             Self::Nullify => "NULL".to_string(),
             Self::RandomNumber { min, max } => {
                 format!(

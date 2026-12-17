@@ -24061,7 +24061,7 @@ fn results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertRowJsonbLiteral)).is_empty());
     assert_eq!(model.focus, Focus::Editor);
     assert!(model.editor.text().ends_with("::jsonb"));
-    assert!(model.editor.text().contains("O''Reilly\\trow2"));
+    assert!(model.editor.text().contains("O''Reilly\\\\trow2"));
     assert!(!model.editor.text().contains("hidden_2"));
 
     // 3. CopyTableAsTsv respects OSC 52 opt-in and emits bounded TSV over visible columns.
@@ -25325,7 +25325,7 @@ fn object_publications_extended_stats_index_io_and_column_whitespace_work_cleanl
         ),
         (
             Action::ObjectColumnWhitespaceCheck,
-            "count(*) FILTER (WHERE \"event note\"::text ~ '^\\s') AS leading_space_rows",
+            "count(*) FILTER (WHERE \"event note\"::text ~ E'^\\\\s') AS leading_space_rows",
         ),
     ] {
         model.editor.set_text("");
@@ -25443,7 +25443,7 @@ fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_clea
     assert!(update(&mut model, Message::Action(Action::InsertCellIlikeClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'"
+        "WHERE \"tag\" ILIKE E'%100\\\\%\\\\_A\\\\\\\\B''s%' ESCAPE E'\\\\'"
     );
     model.focus = Focus::Editor;
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
@@ -25463,7 +25463,7 @@ fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_clea
     assert_eq!(model.focus, Focus::Editor);
     assert_eq!(
         model.editor.text(),
-        "WITH vals(\"tag\") AS (\n    SELECT * FROM unnest(ARRAY['100%_A\\B''s', 'O''Reilly'])\n)\nSELECT * FROM vals;"
+        "WITH vals(\"tag\") AS (\n    SELECT * FROM unnest(ARRAY[E'100%_A\\\\B''s', 'O''Reilly'])\n)\nSELECT * FROM vals;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert!(model.editor.text().is_empty());
@@ -25507,7 +25507,10 @@ fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_clea
     assert_eq!(lit_effects.len(), 1);
     match &lit_effects[0] {
         Effect::CopyValue { payload } => {
-            assert_eq!(payload.clone().into_inner(), "'100%_A\\B''s', 'O''Reilly'");
+            assert_eq!(
+                payload.clone().into_inner(),
+                "E'100%_A\\\\B''s', 'O''Reilly'"
+            );
         }
         other => panic!("expected Effect::CopyValue, got {other:?}"),
     }
@@ -27153,7 +27156,7 @@ fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_
     );
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" NOT ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'"
+        "WHERE \"tag\" NOT ILIKE E'%100\\\\%\\\\_A\\\\\\\\B''s%' ESCAPE E'\\\\'"
     );
     model.focus = Focus::Editor;
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
@@ -27179,7 +27182,7 @@ fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_
     assert_eq!(model.focus, Focus::Editor);
     assert_eq!(
         model.editor.text(),
-        "WITH vals(\"tag\") AS (\n    VALUES ('100%_A\\B''s'), ('O''Reilly')\n)\nSELECT * FROM vals;"
+        "WITH vals(\"tag\") AS (\n    VALUES (E'100%_A\\\\B''s'), ('O''Reilly')\n)\nSELECT * FROM vals;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert!(model.editor.text().is_empty());
@@ -28476,7 +28479,7 @@ fn results_cell_like_not_like_row_ascii_and_table_psql_work_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertCellLikeClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" LIKE '%alpha''1%' ESCAPE '\\'"
+        "WHERE \"tag\" LIKE '%alpha''1%' ESCAPE E'\\\\'"
     );
     model.focus = Focus::Editor;
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
@@ -28487,7 +28490,7 @@ fn results_cell_like_not_like_row_ascii_and_table_psql_work_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertCellNotLikeClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" NOT LIKE '%Bob\nLine%' ESCAPE '\\'"
+        "WHERE \"tag\" NOT LIKE '%Bob\nLine%' ESCAPE E'\\\\'"
     );
 
     model.focus = Focus::Results;
@@ -28602,7 +28605,7 @@ fn results_cell_prefix_suffix_and_psql_expanded_work_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertCellPrefixClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" LIKE 'alpha''1%' ESCAPE '\\'"
+        "WHERE \"tag\" LIKE 'alpha''1%' ESCAPE E'\\\\'"
     );
     model.focus = Focus::Editor;
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
@@ -28612,7 +28615,7 @@ fn results_cell_prefix_suffix_and_psql_expanded_work_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertCellSuffixClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" LIKE '%alpha''1' ESCAPE '\\'"
+        "WHERE \"tag\" LIKE '%alpha''1' ESCAPE E'\\\\'"
     );
 
     model.focus = Focus::Results;
@@ -28724,7 +28727,7 @@ fn results_cell_iprefix_isuffix_and_copy_stdin_draft_and_stage_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertCellIprefixClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" ILIKE 'alpha''1%' ESCAPE '\\'"
+        "WHERE \"tag\" ILIKE 'alpha''1%' ESCAPE E'\\\\'"
     );
     model.focus = Focus::Editor;
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
@@ -28735,7 +28738,7 @@ fn results_cell_iprefix_isuffix_and_copy_stdin_draft_and_stage_cleanly() {
     assert!(update(&mut model, Message::Action(Action::InsertCellIsuffixClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "WHERE \"tag\" ILIKE '%alpha''1' ESCAPE '\\'"
+        "WHERE \"tag\" ILIKE '%alpha''1' ESCAPE E'\\\\'"
     );
     model.selected_row = 2;
     assert!(update(&mut model, Message::Action(Action::InsertCellIprefixClause)).is_empty());

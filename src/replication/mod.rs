@@ -662,11 +662,11 @@ impl ReplicationReport {
 /// operator review before running it.
 #[must_use]
 pub fn drop_slot_sql(slot_name: &str) -> String {
-    let escaped = slot_name.replace('\'', "''");
+    let slot = crate::query::identifiers::quote_literal(slot_name);
     format!(
         "-- WARNING: Dropping a replication slot permanently stops WAL retention for that consumer.\n\
          -- Verify active state, retained bytes, and downstream subscribers before running.\n\
-         SELECT pg_catalog.pg_drop_replication_slot('{escaped}');\n"
+         SELECT pg_catalog.pg_drop_replication_slot({slot});\n"
     )
 }
 

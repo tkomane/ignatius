@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Security: With `standard_conforming_strings` off, a stored value holding a backslash could close a client-built literal and run as SQL. A Data Browser page request did this with no review, and `LIKE` drafts, result-filter drafts, exports, reviewed DDL and `COPY` options had the same flaw. Every client-built literal holding a backslash is now written as an `E'...'` string.
+- Fixed: `COPY` with a `\N` NULL marker, the column whitespace check and the email mask expression kept their backslashes only with `standard_conforming_strings` on.
 - Fixed: With `extra_float_digits` below 1 the server sends rounded floats, and `insert-row-update-sql` and `insert-row-upsert-sql` could draft them back over stored values, or `insert-row-delete-sql` could match another row by a rounded float key. These drafts, and the new `copy-table-upsert-sql`, are now refused; reset the setting and run the query again. The draft defect predates the M122 to M126 milestones.
 - Fixed: The reviewed result-cell `UPDATE` is refused when a primary-key column is float-based and the result was received with `extra_float_digits` below 1. The rounded key could match, and update, a different row. This predates the M122 to M126 milestones.
 - Fixed: Data Browser `UPDATE` and `DELETE` drafts are refused for a page read on the session connection with `extra_float_digits` below 1, when the key or the written cell is float-based. This predates the M122 to M126 milestones.

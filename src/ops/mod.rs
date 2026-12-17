@@ -375,8 +375,8 @@ pub fn build_unlisten_sql(channel: &str) -> String {
 pub fn build_notify_sql(channel: &str, payload: Option<&str>) -> String {
     let clean_channel = channel.trim_matches('"');
     if let Some(p) = payload {
-        let escaped = p.replace('\'', "''");
-        format!("NOTIFY \"{clean_channel}\", '{escaped}';")
+        let payload = crate::query::identifiers::quote_literal(p);
+        format!("NOTIFY \"{clean_channel}\", {payload};")
     } else {
         format!("NOTIFY \"{clean_channel}\";")
     }

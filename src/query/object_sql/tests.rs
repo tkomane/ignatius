@@ -799,13 +799,11 @@ fn table_publications_extended_stats_index_io_and_column_whitespace_sql_quote_an
     assert!(index_io.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
 
     let ws = build_column_whitespace_check_sql("O'Brien", "my\"tbl", "full\"note").unwrap();
-    assert!(
-        ws.contains(
-            "count(*) FILTER (WHERE \"full\"\"note\"::text ~ '^\\s') AS leading_space_rows"
-        )
-    );
     assert!(ws.contains(
-        "count(*) FILTER (WHERE \"full\"\"note\"::text ~ '[^\\x01-\\x7F]') AS non_ascii_rows"
+        "count(*) FILTER (WHERE \"full\"\"note\"::text ~ E'^\\\\s') AS leading_space_rows"
+    ));
+    assert!(ws.contains(
+        "count(*) FILTER (WHERE \"full\"\"note\"::text ~ E'[^\\\\x01-\\\\x7F]') AS non_ascii_rows"
     ));
     assert!(ws.contains("FROM \"O'Brien\".\"my\"\"tbl\";"));
 

@@ -1,5 +1,6 @@
 //! Pure domain models and deterministic PRNG fixture generation for synthetic database seeding.
 
+use crate::query::identifiers::quote_literal;
 use crate::sync::TableKey;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -429,7 +430,7 @@ impl ColumnGenerator {
                     .choose(choices)
                     .map(String::as_str)
                     .unwrap_or("DEFAULT");
-                format!("'{}'", choice.replace('\'', "''"))
+                quote_literal(choice)
             }
             SeedStrategy::ForeignKeySample { parent_table, .. } => {
                 if let Some(pool) = pk_pools.get(parent_table)
@@ -442,10 +443,19 @@ impl ColumnGenerator {
                     "1".to_string()
                 }
             }
-            SeedStrategy::ConstantText { text } => {
-                format!("'{}'", text.replace('\'', "''"))
-            }
+            SeedStrategy::ConstantText { text } => quote_literal(text),
         }
+    }
+}
+
+/// The value inside a generated literal, for the data exports.
+fn bare_value(literal: &str) -> String {
+    match literal
+        .strip_prefix("E'")
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
+        Some(escaped) => escaped.replace("\\\\", "\\"),
+        None => literal.trim_matches('\'').to_string(),
     }
 }
 
@@ -552,7 +562,7 @@ impl FixtureReport {
             for row in &table.rows {
                 let mut map = serde_json::Map::new();
                 for (col, val) in table.columns.iter().zip(row.iter()) {
-                    let clean_val = val.trim_matches('\'').to_string();
+                    let clean_val = bare_value(val);
                     map.insert(col.clone(), serde_json::Value::String(clean_val));
                 }
                 let mut obj = serde_json::Map::new();
@@ -580,11 +590,11 @@ impl FixtureReport {
                 let clean_row: Vec<String> = row
                     .iter()
                     .map(|v| {
-                        let inner = v.trim_matches('\'');
+                        let inner = bare_value(v);
                         if inner.contains(',') || inner.contains('"') {
                             format!("\"{}\"", inner.replace('"', "\"\""))
                         } else {
-                            inner.to_string()
+                            inner
                         }
                     })
                     .collect();

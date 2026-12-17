@@ -412,8 +412,8 @@ pub fn build_routine_call_sql(
                 {
                     formatted_args.push(format!("{trimmed}::{}", param.data_type));
                 } else {
-                    let escaped = trimmed.replace('\'', "''");
-                    formatted_args.push(format!("'{escaped}'::{}", param.data_type));
+                    let literal = crate::query::identifiers::quote_literal(trimmed);
+                    formatted_args.push(format!("{literal}::{}", param.data_type));
                 }
             }
             None => {

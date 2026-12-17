@@ -8,6 +8,7 @@
 
 use crate::query::copy_sql::MAX_COPY_SQL_BYTES;
 use crate::query::identifiers::quote_identifier;
+use crate::query::identifiers::quote_literal;
 use crate::query::result::ResultSet;
 use crate::query::value::{Cell, sanitize_for_display};
 use std::collections::HashSet;
@@ -546,25 +547,10 @@ fn unquote_value(raw: &str) -> String {
     out
 }
 
-fn escape_sql_text_literal(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 2);
-    out.push('\'');
-    for ch in raw.chars() {
-        if ch == '\'' {
-            out.push_str("''");
-        } else {
-            out.push(ch);
-        }
-    }
-    out.push('\'');
-    out
-}
-
 fn escape_sql_like_pattern(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         match ch {
-            '\'' => out.push_str("''"),
             '\\' => out.push_str("\\\\"),
             '%' => out.push_str("\\%"),
             '_' => out.push_str("\\_"),
@@ -572,6 +558,15 @@ fn escape_sql_like_pattern(raw: &str) -> String {
         }
     }
     out
+}
+
+/// `<column> ILIKE <pattern> ESCAPE <backslash>`, with both literals portable.
+fn ilike(column: &str, pattern: &str) -> String {
+    format!(
+        "{column}::text ILIKE {} ESCAPE {}",
+        quote_literal(pattern),
+        quote_literal("\\")
+    )
 }
 
 fn format_sql_number(value: f64) -> String {
@@ -586,32 +581,21 @@ fn build_column_sql_predicate(quoted_col: &str, op: &ColumnFilterOp) -> String {
         ColumnFilterOp::IsEmpty => format!("{quoted_col}::text = ''"),
         ColumnFilterOp::IsNotEmpty => format!("{quoted_col}::text <> ''"),
         ColumnFilterOp::Equals(val) => {
-            format!("{quoted_col} = {}", escape_sql_text_literal(val))
+            format!("{quoted_col} = {}", quote_literal(val))
         }
         ColumnFilterOp::NotEquals(val) => {
-            format!(
-                "{quoted_col} IS DISTINCT FROM {}",
-                escape_sql_text_literal(val)
-            )
+            format!("{quoted_col} IS DISTINCT FROM {}", quote_literal(val))
         }
         ColumnFilterOp::StartsWith(prefix) => {
-            format!(
-                "{quoted_col}::text ILIKE '{}%' ESCAPE '\\'",
-                escape_sql_like_pattern(prefix)
-            )
+            ilike(quoted_col, &format!("{}%", escape_sql_like_pattern(prefix)))
         }
         ColumnFilterOp::EndsWith(suffix) => {
-            format!(
-                "{quoted_col}::text ILIKE '%{}' ESCAPE '\\'",
-                escape_sql_like_pattern(suffix)
-            )
+            ilike(quoted_col, &format!("%{}", escape_sql_like_pattern(suffix)))
         }
-        ColumnFilterOp::Contains(needle) => {
-            format!(
-                "{quoted_col}::text ILIKE '%{}%' ESCAPE '\\'",
-                escape_sql_like_pattern(needle)
-            )
-        }
+        ColumnFilterOp::Contains(needle) => ilike(
+            quoted_col,
+            &format!("%{}%", escape_sql_like_pattern(needle)),
+        ),
         ColumnFilterOp::Numeric { cmp, value } => {
             let symbol = match cmp {
                 NumericCmp::Gt => ">",
@@ -754,7 +738,7 @@ pub fn build_filter_where_clause(raw: &str, columns: &[String]) -> Result<String
             let escaped = escape_sql_like_pattern(&token.unquoted);
             let parts: Vec<String> = all_quoted_cols
                 .iter()
-                .map(|qcol| format!("{qcol}::text ILIKE '%{escaped}%' ESCAPE '\\'"))
+                .map(|qcol| ilike(qcol, &format!("%{escaped}%")))
                 .collect();
             if parts.len() == 1 {
                 clauses.push(parts.into_iter().next().unwrap_or_default());
@@ -776,7 +760,13 @@ pub fn build_filter_where_clause(raw: &str, columns: &[String]) -> Result<String
             let escaped = escape_sql_like_pattern(&needle);
             let parts: Vec<String> = all_quoted_cols
                 .iter()
-                .map(|qcol| format!("COALESCE({qcol}::text, '') ILIKE '%{escaped}%' ESCAPE '\\'"))
+                .map(|qcol| {
+                    format!(
+                        "COALESCE({qcol}::text, '') ILIKE {} ESCAPE {}",
+                        quote_literal(&format!("%{escaped}%")),
+                        quote_literal("\\")
+                    )
+                })
                 .collect();
             clauses.push(format!("NOT ({})", parts.join(" OR ")));
             continue;
@@ -820,7 +810,7 @@ pub fn build_filter_where_clause(raw: &str, columns: &[String]) -> Result<String
         let escaped = escape_sql_like_pattern(&token.unquoted);
         let parts: Vec<String> = all_quoted_cols
             .iter()
-            .map(|qcol| format!("{qcol}::text ILIKE '%{escaped}%' ESCAPE '\\'"))
+            .map(|qcol| ilike(qcol, &format!("%{escaped}%")))
             .collect();
         if parts.len() == 1 {
             clauses.push(parts.into_iter().next().unwrap_or_default());

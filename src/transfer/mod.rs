@@ -4,6 +4,7 @@
 //! and `COPY ... TO STDOUT`, CSV/TSV delimiter detection and sample parsing,
 //! column type inference, and command-line generators for `pg_dump` and `pg_restore`.
 
+use crate::query::identifiers::quote_literal;
 use std::fmt;
 
 #[cfg(test)]
@@ -325,24 +326,28 @@ pub fn build_copy_from_sql(options: &ImportOptions) -> String {
             let quote_char = options.quote as char;
             let escape_char = options.escape as char;
             format!(
-                "COPY {target}{cols} FROM STDIN WITH (FORMAT csv, DELIMITER '{delim_char}', HEADER {}, NULL '{}', QUOTE '{quote_char}', ESCAPE '{escape_char}')",
+                "COPY {target}{cols} FROM STDIN WITH (FORMAT csv, DELIMITER {}, HEADER {}, NULL {}, QUOTE {}, ESCAPE {})",
+                quote_literal(&delim_char.to_string()),
                 options.has_header,
-                escape_sql_literal(&options.null_string)
+                quote_literal(&options.null_string),
+                quote_literal(&quote_char.to_string()),
+                quote_literal(&escape_char.to_string())
             )
         }
         TransferFormat::Tsv => {
             format!(
-                "COPY {target}{cols} FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL '{}')",
-                escape_sql_literal(&options.null_string)
+                "COPY {target}{cols} FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL {})",
+                quote_literal(&options.null_string)
             )
         }
         TransferFormat::Jsonl | TransferFormat::SqlInsert => {
             // For JSONL or SQL insert, intermediate row streaming or COPY text staging is used
             let delim_char = options.delimiter as char;
             format!(
-                "COPY {target}{cols} FROM STDIN WITH (FORMAT csv, DELIMITER '{delim_char}', HEADER {}, NULL '{}')",
+                "COPY {target}{cols} FROM STDIN WITH (FORMAT csv, DELIMITER {}, HEADER {}, NULL {})",
+                quote_literal(&delim_char.to_string()),
                 options.has_header,
-                escape_sql_literal(&options.null_string)
+                quote_literal(&options.null_string)
             )
         }
     }
@@ -376,23 +381,27 @@ pub fn build_copy_to_sql(options: &ExportOptions) -> String {
             let quote_char = options.quote as char;
             let escape_char = options.escape as char;
             format!(
-                "COPY {source} TO STDOUT WITH (FORMAT csv, DELIMITER '{delim_char}', HEADER {}, NULL '{}', QUOTE '{quote_char}', ESCAPE '{escape_char}')",
+                "COPY {source} TO STDOUT WITH (FORMAT csv, DELIMITER {}, HEADER {}, NULL {}, QUOTE {}, ESCAPE {})",
+                quote_literal(&delim_char.to_string()),
                 options.has_header,
-                escape_sql_literal(&options.null_string)
+                quote_literal(&options.null_string),
+                quote_literal(&quote_char.to_string()),
+                quote_literal(&escape_char.to_string())
             )
         }
         TransferFormat::Tsv => {
             format!(
-                "COPY {source} TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL '{}')",
-                escape_sql_literal(&options.null_string)
+                "COPY {source} TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL {})",
+                quote_literal(&options.null_string)
             )
         }
         TransferFormat::Jsonl | TransferFormat::SqlInsert => {
             let delim_char = options.delimiter as char;
             format!(
-                "COPY {source} TO STDOUT WITH (FORMAT csv, DELIMITER '{delim_char}', HEADER {}, NULL '{}')",
+                "COPY {source} TO STDOUT WITH (FORMAT csv, DELIMITER {}, HEADER {}, NULL {})",
+                quote_literal(&delim_char.to_string()),
                 options.has_header,
-                escape_sql_literal(&options.null_string)
+                quote_literal(&options.null_string)
             )
         }
     }
@@ -697,10 +706,6 @@ pub fn build_pg_restore_command(
     }
 
     ("pg_restore".to_owned(), args, env)
-}
-
-fn escape_sql_literal(s: &str) -> String {
-    s.replace('\'', "''")
 }
 
 /// Renders a transfer result summary as JSON.

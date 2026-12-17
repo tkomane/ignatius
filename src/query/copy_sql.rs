@@ -5,6 +5,7 @@
 //! serialized as compact JSON with explicit bounds and NUL-byte checks.
 
 use crate::query::identifiers::quote_identifier;
+use crate::query::identifiers::quote_literal;
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 use std::collections::HashSet;
 
@@ -28,7 +29,7 @@ fn ensure_within_copy_limit(payload: &str, message: &'static str) -> Result<(), 
     }
 }
 
-/// Escapes a raw string into a PostgreSQL single-quoted literal (`'...'`).
+/// Escapes a raw string into a portable PostgreSQL string literal.
 ///
 /// Refuses NUL bytes (which PostgreSQL text queries cannot represent) and
 /// payloads exceeding [`MAX_COPY_SQL_BYTES`].
@@ -39,16 +40,7 @@ fn escape_sql_literal(raw: &str) -> Result<String, &'static str> {
     if raw.len() > MAX_COPY_SQL_BYTES {
         return Err("cell value exceeds the 1 MiB limit");
     }
-    let mut out = String::with_capacity(raw.len() + 2);
-    out.push('\'');
-    for ch in raw.chars() {
-        if ch == '\'' {
-            out.push_str("''");
-        } else {
-            out.push(ch);
-        }
-    }
-    out.push('\'');
+    let out = quote_literal(raw);
     if out.len() > MAX_COPY_SQL_BYTES {
         return Err("escaped SQL literal exceeds the 1 MiB limit");
     }
@@ -285,15 +277,16 @@ fn build_cell_pattern_predicate(
             '\\' => escaped.push_str("\\\\"),
             '%' => escaped.push_str("\\%"),
             '_' => escaped.push_str("\\_"),
-            '\'' => escaped.push_str("''"),
             other => escaped.push(other),
         }
     }
     let lead = if leading_wildcard { "%" } else { "" };
     let trail = if trailing_wildcard { "%" } else { "" };
     let sql = format!(
-        "WHERE {} {op} '{lead}{escaped}{trail}' ESCAPE '\\'",
-        quote_identifier(column)
+        "WHERE {} {op} {} ESCAPE {}",
+        quote_identifier(column),
+        quote_literal(&format!("{lead}{escaped}{trail}")),
+        quote_literal("\\")
     );
     ensure_within_copy_limit(
         &sql,

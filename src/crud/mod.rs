@@ -849,7 +849,7 @@ fn quote_literal(value: &str) -> Result<String, Diagnostic> {
         )
         .next_action("remove NUL bytes from the value and try again"));
     }
-    Ok(format!("'{}'", value.replace('\'', "''")))
+    Ok(crate::query::identifiers::quote_literal(value))
 }
 
 fn format_optional_literal(value: Option<&str>) -> Result<String, Diagnostic> {

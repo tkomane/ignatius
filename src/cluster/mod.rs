@@ -10,6 +10,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::query::identifiers::quote_literal;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -1340,10 +1341,6 @@ fn is_simple_ascii_ident(ident: &str) -> bool {
     };
     (first.is_ascii_lowercase() || first == '_')
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
-fn quote_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
 }
 
 fn quote_qualified_name(name: &str) -> String {
