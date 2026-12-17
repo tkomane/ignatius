@@ -1341,8 +1341,15 @@ pub fn build_column_time_buckets_sql(
     }
     let target = qualified_table(schema, name);
     let col = quote_identifier(column);
+    // `date_trunc` turns a date into a session-zone `timestamptz`.
+    let bucket = if data_type.trim().eq_ignore_ascii_case("date") {
+        col.clone()
+    } else {
+        format!("date_trunc('day', {col})")
+    };
+    // `isfinite` drops NULL and both infinities, which are not days.
     check_byte_cap(format!(
-        "SELECT date_trunc('day', {col}) AS bucket,\n       count(*) AS row_count\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
+        "SELECT {bucket} AS bucket,\n       count(*) AS row_count\nFROM {target}\nWHERE isfinite({col})\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
     ))
 }
 

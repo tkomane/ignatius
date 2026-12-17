@@ -18324,7 +18324,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         ),
         (
             Action::ObjectColumnTimeBuckets,
-            "Insert rows-per-day date_trunc buckets SQL for selected date or timestamp column (reads the whole table)",
+            "Insert rows-per-day buckets SQL for selected date or timestamp column (reads the whole table)",
         ),
         (
             Action::ObjectVacuumTemplate,

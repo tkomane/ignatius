@@ -1452,9 +1452,15 @@ fn column_time_buckets_sql_gates_on_temporal_types() {
             "{refused}"
         );
     }
+    // A date is its own bucket: date_trunc would return a session-zone timestamp.
+    // Infinite values are not days and would otherwise sort first.
     assert_eq!(
-        build_column_time_buckets_sql("public", "orders", "created_at", "date").unwrap(),
-        "SELECT date_trunc('day', \"created_at\") AS bucket,\n       count(*) AS row_count\nFROM \"public\".\"orders\"\nWHERE \"created_at\" IS NOT NULL\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
+        build_column_time_buckets_sql("public", "orders", "created_at", " DATE ").unwrap(),
+        "SELECT \"created_at\" AS bucket,\n       count(*) AS row_count\nFROM \"public\".\"orders\"\nWHERE isfinite(\"created_at\")\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
+    );
+    assert_eq!(
+        build_column_time_buckets_sql("public", "orders", "created_at", "timestamptz").unwrap(),
+        "SELECT date_trunc('day', \"created_at\") AS bucket,\n       count(*) AS row_count\nFROM \"public\".\"orders\"\nWHERE isfinite(\"created_at\")\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
     );
     let hostile =
         build_column_time_buckets_sql(HOSTILE_SCHEMA, HOSTILE_TABLE, HOSTILE_COLUMN, "date")
@@ -1463,10 +1469,7 @@ fn column_time_buckets_sql_gates_on_temporal_types() {
         hostile.contains(&format!("FROM {HOSTILE_RELATION}\n")),
         "{hostile}"
     );
-    assert!(
-        hostile.contains(r#"date_trunc('day', "it's ""x""") AS bucket"#),
-        "{hostile}"
-    );
+    assert!(hostile.contains(r#""it's ""x""" AS bucket"#), "{hostile}");
     assert_eq!(
         build_column_time_buckets_sql("public", "orders", "", "date"),
         Err(ObjectSqlError::EmptyIdentifier { what: "column" })

@@ -30425,7 +30425,13 @@ fn object_select_sample_column_indexes_visibility_map_and_time_buckets_draft_and
         ),
         (
             Action::ObjectColumnTimeBuckets,
-            build_column_time_buckets_sql("public", "orders", "created_at", "date").unwrap(),
+            build_column_time_buckets_sql(
+                "public",
+                "orders",
+                "created_at",
+                "timestamp with time zone",
+            )
+            .unwrap(),
             "rows-per-day buckets query",
         ),
     ] {

@@ -3012,7 +3012,7 @@ fn description_of(action: &Action) -> &'static str {
         return "Insert visibility map and page estimate SQL for selected table (as of last VACUUM, ANALYZE or DDL)";
     }
     if matches!(action, Action::ObjectColumnTimeBuckets) {
-        return "Insert rows-per-day date_trunc buckets SQL for selected date or timestamp column (reads the whole table)";
+        return "Insert rows-per-day buckets SQL for selected date or timestamp column (reads the whole table)";
     }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";

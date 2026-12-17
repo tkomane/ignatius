@@ -13969,15 +13969,23 @@ CREATE INDEX "Idx on.parent" ON "m125 Sch.é""s"."select" ("é.day") INCLUDE (p)
 CREATE INDEX "expr é" ON "m125 Sch.é""s"."select" ("order", (lower("it's ""x"""))) WHERE p > 0;
 INSERT INTO "m125 Sch.é""s"."select"
     SELECT g, 'v' || g, DATE '2026-01-01' + (g % 3), g FROM generate_series(1, 30) g;
+INSERT INTO "m125 Sch.é""s"."select" ("order", "é.day") VALUES (31, 'infinity'), (32, '-infinity');
 CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."select";"#;
-    let made = run(setup, 10289);
+    // Never drafted for these two (no pages of their own), but the SQL is valid.
+    let setup = [
+        setup.to_owned(),
+        build_table_visibility_map_sql(SCHEMA, "select").expect("map SQL"),
+        build_table_visibility_map_sql(SCHEMA, "Order View").expect("map SQL"),
+    ]
+    .join("\n");
+    let made = run(&setup, 10289);
     assert_eq!(made.status, ExecutionStatus::Succeeded, "{made:?}");
 
     let (_, sampled) = rows(
         &build_select_sample_sql(SCHEMA, "select").expect("sample SQL"),
         10290,
     );
-    assert!(sampled.len() <= 30);
+    assert!(sampled.len() <= 32);
 
     // Used only inside an index expression: no key position.
     let (_, expression) = rows(
@@ -14008,22 +14016,13 @@ CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."sel
         10295,
     );
     assert_eq!(leaf.len(), 1);
-    // Never drafted for these two (no pages of their own), but the SQL is valid.
-    let both = [
-        build_table_visibility_map_sql(SCHEMA, "select").expect("map SQL"),
-        build_table_visibility_map_sql(SCHEMA, "Order View").expect("map SQL"),
-    ]
-    .join("\n");
-    let unpaged = run(&both, 10283);
-    assert_eq!(unpaged.status, ExecutionStatus::Succeeded, "{unpaged:?}");
-    assert_eq!(unpaged.statements.len(), 2);
-
     for (relation, job) in [("select", 10296), ("Order View", 10297)] {
         let (_, days) = rows(
             &build_column_time_buckets_sql(SCHEMA, relation, "é.day", "date").expect("bucket SQL"),
             job,
         );
         assert_eq!(days.len(), 3, "{days:?}");
+        assert_eq!(days[0][0], text("2026-01-03"), "{days:?}");
         assert_eq!(days.iter().map(|row| number(&row[1])).sum::<i64>(), 30);
     }
 

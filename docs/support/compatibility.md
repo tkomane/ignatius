@@ -1521,8 +1521,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   only (a partitioned table stores no pages), and its page figures are estimates
   stored by the last `VACUUM`, `ANALYZE` or DDL. `object-column-time-buckets`
   accepts built-in `date` and `timestamp` columns (not domains or arrays), reads
-  the whole table, returns the newest 100 days that have rows, and cuts
-  `timestamptz` days in the session `TimeZone`.
+  the whole table, returns the newest 100 days that have rows, leaves out
+  NULL, `infinity` and `-infinity`, buckets a `date` column on the date itself,
+  and cuts `timestamptz` days in the session `TimeZone`.
   Object, dependency and filtered History palette entries insert their SQL
   text exactly. Terminal paste converts CR and CRLF to LF.
   INSERT templates omit stored and virtual generated columns and

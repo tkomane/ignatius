@@ -27,4 +27,4 @@ With Objects focused, an operator drafts a block sample of a table, an audit of 
 - The block sample reads whole pages, so rows are clustered and a small table often returns none.
 - The column index audit reports definitions, not scan statistics. A view or foreign table returns no rows, indexes created on one partition are not listed under the parent, and `key_position` and `is_key_column` are NULL for expression or predicate use.
 - Visibility map figures are estimates as of the last `VACUUM`, `ANALYZE` or DDL.
-- Time buckets read the whole table, omit days with no rows, return at most the newest 100 days, and follow the session `TimeZone` for `timestamptz`.
+- Time buckets read the whole table, omit days with no rows and `infinity` or `-infinity` values, bucket a `date` column on the date itself, return at most the newest 100 days, and follow the session `TimeZone` for `timestamptz`.
