@@ -29681,6 +29681,82 @@ fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_clea
     }
 }
 
+#[test]
+fn statement_concurrently_not_valid_if_exists_and_if_not_exists_toggle_cleanly() {
+    let mut model = connected();
+    model.focus = Focus::Editor;
+
+    for (action, before, after, added, removed) in [
+        (
+            Action::ToggleStatementConcurrently,
+            "CREATE INDEX i ON t (a);",
+            "CREATE INDEX CONCURRENTLY i ON t (a);",
+            "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block.",
+            "Removed CONCURRENTLY from active statement (not executed); a plain CREATE INDEX blocks writes to the table.",
+        ),
+        (
+            Action::ToggleStatementConcurrently,
+            "-- DROP INDEX\nDROP INDEX i;",
+            "-- DROP INDEX\nDROP INDEX CONCURRENTLY i;",
+            "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block.",
+            "Removed CONCURRENTLY from active statement (not executed); a plain DROP INDEX blocks reads and writes on the table.",
+        ),
+        (
+            Action::ToggleStatementConcurrently,
+            "REINDEX TABLE t;",
+            "REINDEX TABLE CONCURRENTLY t;",
+            "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block.",
+            "Removed CONCURRENTLY from active statement (not executed); a plain REINDEX blocks writes to the table and most reads.",
+        ),
+        (
+            Action::ToggleStatementConcurrently,
+            "REFRESH MATERIALIZED VIEW m;",
+            "REFRESH MATERIALIZED VIEW CONCURRENTLY m;",
+            "Added CONCURRENTLY to active statement (not executed).",
+            "Removed CONCURRENTLY from active statement (not executed); a plain refresh blocks reads of the materialized view.",
+        ),
+        (
+            Action::ToggleStatementNotValid,
+            "ALTER TABLE t ADD CHECK (a > 0);",
+            "ALTER TABLE t ADD CHECK (a > 0) NOT VALID;",
+            "Added NOT VALID to active ALTER TABLE statement (not executed); existing rows stay unchecked until VALIDATE CONSTRAINT.",
+            "Removed NOT VALID from active ALTER TABLE statement (not executed); every existing row is now checked while the lock is held.",
+        ),
+        (
+            Action::ToggleStatementIfExists,
+            "DROP TABLE t;",
+            "DROP TABLE IF EXISTS t;",
+            "Added IF EXISTS to active DROP statement (not executed).",
+            "Removed IF EXISTS from active DROP statement (not executed).",
+        ),
+        (
+            Action::ToggleStatementIfNotExists,
+            "CREATE TABLE t (a int);",
+            "CREATE TABLE IF NOT EXISTS t (a int);",
+            "Added IF NOT EXISTS to active CREATE statement (not executed); an existing object is kept as is, not compared.",
+            "Removed IF NOT EXISTS from active CREATE statement (not executed).",
+        ),
+    ] {
+        for (start, end, notice) in [(before, after, added), (after, before, removed)] {
+            model.editor.set_text(start);
+            model.editor.set_cursor(0);
+            model.buffer_notice = None;
+            assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+            assert_eq!(model.editor.text(), end, "{action:?}");
+            assert_eq!(model.buffer_notice.as_deref(), Some(notice), "{action:?}");
+            assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+            assert_eq!(model.editor.text(), start, "{action:?}");
+        }
+
+        model.editor.set_text("SELECT 1;");
+        model.editor.set_cursor(0);
+        model.buffer_notice = None;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "SELECT 1;", "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}
+
 fn aliased_copy_model(sql: &str, columns: &[&str], row: &[&str]) -> Model {
     let mut model = copy_model(Vec::new());
     let mut set = ResultSet::new(columns.iter().map(|c| (*c).to_owned()).collect(), 100);

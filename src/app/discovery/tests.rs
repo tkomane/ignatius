@@ -1206,6 +1206,10 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
         Action::WrapStatementInColumnNulls,
         Action::ToggleStatementIntersectAll,
         Action::ToggleStatementExceptAll,
+        Action::ToggleStatementConcurrently,
+        Action::ToggleStatementNotValid,
+        Action::ToggleStatementIfExists,
+        Action::ToggleStatementIfNotExists,
         Action::WrapStatementInTransaction,
         Action::DeleteStatement,
         Action::StripStatementComments,
@@ -1420,6 +1424,22 @@ fn statement_transforms_are_discoverable_offline_under_editor_group() {
     assert!(!action_is_available(
         &model,
         &Action::ToggleStatementExceptAll
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementConcurrently
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementNotValid
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementIfExists
+    ));
+    assert!(!action_is_available(
+        &model,
+        &Action::ToggleStatementIfNotExists
     ));
     assert!(!action_is_available(
         &model,

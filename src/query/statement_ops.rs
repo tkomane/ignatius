@@ -4,7 +4,7 @@ use crate::query::format::{MAX_FORMAT_BYTES, format_sql};
 use crate::query::highlight::{TokenKind, is_word_byte, tokens};
 use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};
 use crate::query::statements::{
-    ends_in_line_comment, skip_block_comment, skip_dollar_quoted, skip_double_quoted,
+    Statement, ends_in_line_comment, skip_block_comment, skip_dollar_quoted, skip_double_quoted,
     skip_line_comment, skip_single_quoted, statement_at, terminated,
 };
 use std::ops::Range;
@@ -186,6 +186,22 @@ pub enum StatementOpError {
     NotExceptAllToggleable,
     /// Top-level `EXCEPT` uses `DISTINCT`, mixed `ALL`, or intervening comments.
     ComplexExceptClause,
+    /// Statement is not one that takes `CONCURRENTLY`.
+    NotConcurrentlyToggleable,
+    /// `CONCURRENTLY` cannot be added or removed without guessing at the statement.
+    ComplexConcurrentlyClause,
+    /// Statement is not an `ALTER TABLE ... ADD` of a `CHECK` or `FOREIGN KEY` constraint.
+    NotNotValidToggleable,
+    /// `NOT VALID` cannot be added or removed without guessing at the statement.
+    ComplexNotValidClause,
+    /// Statement is not a `DROP` that takes `IF EXISTS`.
+    NotIfExistsToggleable,
+    /// A comment sits inside `IF EXISTS`.
+    ComplexIfExistsClause,
+    /// Statement is not a `CREATE` that takes `IF NOT EXISTS`.
+    NotIfNotExistsToggleable,
+    /// The index is unnamed, or a comment sits inside `IF NOT EXISTS`.
+    ComplexIfNotExistsClause,
 }
 
 impl StatementOpError {
@@ -445,6 +461,38 @@ impl StatementOpError {
             }
             Self::ComplexExceptClause => {
                 "Statement uses EXCEPT DISTINCT, mixed EXCEPT/EXCEPT ALL, or comments between EXCEPT and ALL; edit it directly."
+                    .to_owned()
+            }
+            Self::NotConcurrentlyToggleable => {
+                "Toggle CONCURRENTLY supports CREATE [UNIQUE] INDEX, DROP INDEX, REFRESH MATERIALIZED VIEW, or REINDEX INDEX/TABLE/SCHEMA/DATABASE statements."
+                    .to_owned()
+            }
+            Self::ComplexConcurrentlyClause => {
+                "Statement has a REINDEX option list, several index names, CASCADE, WITH NO DATA, or a comment next to CONCURRENTLY; edit it directly."
+                    .to_owned()
+            }
+            Self::NotNotValidToggleable => {
+                "Toggle NOT VALID supports ALTER TABLE ... ADD [CONSTRAINT name] CHECK or FOREIGN KEY statements."
+                    .to_owned()
+            }
+            Self::ComplexNotValidClause => {
+                "Statement has several ALTER TABLE actions, a NOT VALID that is not last, or a comment inside NOT VALID; edit it directly."
+                    .to_owned()
+            }
+            Self::NotIfExistsToggleable => {
+                "Toggle IF EXISTS supports DROP TABLE, VIEW, MATERIALIZED VIEW, FOREIGN TABLE, INDEX, SEQUENCE, SCHEMA, FUNCTION, PROCEDURE, ROUTINE, AGGREGATE, TYPE, DOMAIN, EXTENSION, TRIGGER, POLICY, RULE, ROLE, USER, COLLATION, STATISTICS, PUBLICATION, or DATABASE statements."
+                    .to_owned()
+            }
+            Self::ComplexIfExistsClause => {
+                "Statement has a comment inside IF EXISTS; edit it directly."
+                    .to_owned()
+            }
+            Self::NotIfNotExistsToggleable => {
+                "Toggle IF NOT EXISTS supports CREATE TABLE, FOREIGN TABLE, INDEX, SEQUENCE, SCHEMA, EXTENSION, or MATERIALIZED VIEW statements; views, functions, and procedures use OR REPLACE instead."
+                    .to_owned()
+            }
+            Self::ComplexIfNotExistsClause => {
+                "Statement has an unnamed index or a comment inside IF NOT EXISTS; edit it directly."
                     .to_owned()
             }
         }
@@ -3879,3 +3927,348 @@ pub fn toggle_statement_skip_locked_at(
 
 #[cfg(test)]
 mod tests;
+
+/// The statement under `cursor`, bounded and non-empty.
+fn ddl_statement_at(sql: &str, cursor: usize) -> Result<Statement, StatementOpError> {
+    if sql.len() > MAX_STATEMENT_OP_BYTES {
+        return Err(StatementOpError::TooLarge);
+    }
+    let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
+    if stmt.is_effectively_empty() {
+        return Err(StatementOpError::NoStatement);
+    }
+    Ok(stmt)
+}
+
+/// Replaces `stmt` with `replacement`, leaving the caret at `offset` inside it.
+fn ddl_edit(
+    sql: &str,
+    stmt: &Statement,
+    replacement: String,
+    offset: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
+    Ok(StatementEdit {
+        range: stmt.start..stmt.end,
+        replacement,
+        cursor: stmt.start + offset,
+        changed: true,
+    })
+}
+
+fn word_at(toks: &[DepthZeroToken], index: usize) -> Option<&str> {
+    toks.get(index).and_then(|tok| tok.word.as_deref())
+}
+
+fn is_whitespace_gap(slice: &str, from: usize, to: usize) -> bool {
+    slice[from..to]
+        .bytes()
+        .all(|byte| byte.is_ascii_whitespace())
+}
+
+/// Removes `run` when it directly follows `toks[anchor]`, otherwise inserts it
+/// there. Returns the edited slice, the caret offset in it, and whether the run
+/// was added.
+fn toggle_keyword_run_after(
+    slice: &str,
+    toks: &[DepthZeroToken],
+    anchor: usize,
+    run: &[&str],
+    complex: StatementOpError,
+) -> Result<(String, usize, bool), StatementOpError> {
+    let at = toks[anchor].end;
+    let present = run
+        .iter()
+        .enumerate()
+        .all(|(offset, word)| word_at(toks, anchor + 1 + offset) == Some(*word));
+    let mut edited = slice.to_owned();
+    if present {
+        let span = &toks[anchor..=anchor + run.len()];
+        if !span
+            .windows(2)
+            .all(|pair| is_whitespace_gap(slice, pair[0].end, pair[1].start))
+        {
+            return Err(complex);
+        }
+        edited.replace_range(at..toks[anchor + run.len()].end, "");
+        Ok((edited, at, false))
+    } else {
+        let inserted = format!(" {}", run.join(" "));
+        edited.insert_str(at, &inserted);
+        Ok((edited, at + inserted.len(), true))
+    }
+}
+
+/// A statement form that takes `CONCURRENTLY`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcurrentlyTarget {
+    CreateIndex,
+    DropIndex,
+    Reindex,
+    RefreshMaterializedView,
+}
+
+/// The form of `statement` and the token `CONCURRENTLY` follows.
+fn concurrently_head(toks: &[DepthZeroToken]) -> Option<(ConcurrentlyTarget, usize)> {
+    use ConcurrentlyTarget::{CreateIndex, DropIndex, RefreshMaterializedView, Reindex};
+    match (word_at(toks, 0), word_at(toks, 1), word_at(toks, 2)) {
+        (Some("CREATE"), Some("INDEX"), _) => Some((CreateIndex, 1)),
+        (Some("CREATE"), Some("UNIQUE"), Some("INDEX")) => Some((CreateIndex, 2)),
+        (Some("DROP"), Some("INDEX"), _) => Some((DropIndex, 1)),
+        (Some("REINDEX"), Some("INDEX" | "TABLE" | "SCHEMA" | "DATABASE"), _) => Some((Reindex, 1)),
+        (Some("REFRESH"), Some("MATERIALIZED"), Some("VIEW")) => Some((RefreshMaterializedView, 2)),
+        _ => None,
+    }
+}
+
+/// Which `CONCURRENTLY` form a single statement is, if it is one.
+#[must_use]
+pub fn concurrently_target(statement: &str) -> Option<ConcurrentlyTarget> {
+    concurrently_head(&scan_depth_zero_tokens(statement)).map(|(target, _)| target)
+}
+
+/// Toggles `CONCURRENTLY` on the active `CREATE INDEX`, `DROP INDEX`,
+/// `REFRESH MATERIALIZED VIEW`, or `REINDEX` statement.
+///
+/// This is a text edit: it knows nothing about the session transaction state
+/// (the index forms fail inside a transaction block), partitioned tables, or the
+/// unique index a concurrent refresh needs.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotConcurrentlyToggleable`], or
+/// [`StatementOpError::ComplexConcurrentlyClause`].
+pub fn toggle_statement_concurrently_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    let stmt = ddl_statement_at(sql, cursor)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let toks = scan_depth_zero_tokens(slice);
+    let complex = StatementOpError::ComplexConcurrentlyClause;
+    let word = |index| word_at(&toks, index);
+    let Some((_, anchor)) = concurrently_head(&toks) else {
+        let option_list = word(0) == Some("REINDEX")
+            && toks
+                .get(1)
+                .is_some_and(|tok| &slice[tok.start..tok.end] == "(");
+        return Err(if option_list {
+            complex
+        } else {
+            StatementOpError::NotConcurrentlyToggleable
+        });
+    };
+    // A second `CONCURRENTLY` elsewhere means the shape is not one of the above.
+    if (0..toks.len()).any(|index| index != anchor + 1 && word(index) == Some("CONCURRENTLY")) {
+        return Err(complex);
+    }
+    if word(anchor + 1) != Some("CONCURRENTLY") {
+        let several_or_cascade = word(0) == Some("DROP")
+            && toks.iter().any(|tok| {
+                &slice[tok.start..tok.end] == "," || tok.word.as_deref() == Some("CASCADE")
+            });
+        let without_data = word(0) == Some("REFRESH")
+            && toks
+                .iter()
+                .rev()
+                .take(3)
+                .map(|tok| tok.word.as_deref())
+                .eq([Some("DATA"), Some("NO"), Some("WITH")]);
+        if several_or_cascade || without_data {
+            return Err(complex);
+        }
+    }
+    let (edited, offset, _) =
+        toggle_keyword_run_after(slice, &toks, anchor, &["CONCURRENTLY"], complex)?;
+    ddl_edit(sql, &stmt, edited, offset)
+}
+
+/// The token after the table name in `ALTER TABLE [IF EXISTS] [ONLY] name [*]`.
+fn alter_table_action_at(slice: &str, toks: &[DepthZeroToken]) -> usize {
+    let is = |index: usize, text: &str| {
+        toks.get(index)
+            .is_some_and(|tok| &slice[tok.start..tok.end] == text)
+    };
+    let mut index = 2;
+    if word_at(toks, index) == Some("IF") && word_at(toks, index + 1) == Some("EXISTS") {
+        index += 2;
+    }
+    if word_at(toks, index) == Some("ONLY") {
+        index += 1;
+    }
+    if is(index, "(") {
+        // `ONLY (name)`: the name sits inside the parentheses.
+        index += 2;
+    } else {
+        index += 1;
+        while is(index, ".") {
+            index += 2;
+        }
+    }
+    if is(index, "*") {
+        index += 1;
+    }
+    index
+}
+
+/// Toggles a trailing `NOT VALID` on the active `ALTER TABLE ... ADD CHECK` or
+/// `ADD FOREIGN KEY` statement.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotNotValidToggleable`], or
+/// [`StatementOpError::ComplexNotValidClause`].
+pub fn toggle_statement_not_valid_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    let stmt = ddl_statement_at(sql, cursor)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let toks = scan_depth_zero_tokens(slice);
+    let word = |index| word_at(&toks, index);
+    let constraint_kind = |index| matches!(word(index), Some("CHECK" | "FOREIGN"));
+    // `ADD` must start the action: further on it can be a constraint's name.
+    let action = alter_table_action_at(slice, &toks);
+    let adds_constraint = word(action) == Some("ADD")
+        && (constraint_kind(action + 1)
+            || (word(action + 1) == Some("CONSTRAINT") && constraint_kind(action + 3)));
+    if word(0) != Some("ALTER") || word(1) != Some("TABLE") || !adds_constraint {
+        return Err(StatementOpError::NotNotValidToggleable);
+    }
+    let complex = StatementOpError::ComplexNotValidClause;
+    let not_valid = |index| word(index) == Some("NOT") && word(index + 1) == Some("VALID");
+    let tail = toks.len().saturating_sub(2);
+    if toks.iter().any(|tok| &slice[tok.start..tok.end] == ",") || (0..tail).any(not_valid) {
+        return Err(complex);
+    }
+    let mut edited = slice.to_owned();
+    let offset = if not_valid(tail) {
+        // A comment on either side of `NOT` would be deleted with the clause,
+        // or would swallow what follows it.
+        let from = toks[tail - 1].end;
+        if !is_whitespace_gap(slice, from, toks[tail].start)
+            || !is_whitespace_gap(slice, toks[tail].end, toks[tail + 1].start)
+        {
+            return Err(complex);
+        }
+        edited.replace_range(from..toks[tail + 1].end, "");
+        from
+    } else {
+        let at = toks[toks.len() - 1].end;
+        edited.insert_str(at, " NOT VALID");
+        // An unterminated literal or parenthesis would absorb the clause.
+        let after = scan_depth_zero_tokens(&edited);
+        let landed = after.len() == toks.len() + 2
+            && word_at(&after, toks.len()) == Some("NOT")
+            && word_at(&after, toks.len() + 1) == Some("VALID");
+        if !landed {
+            return Err(StatementOpError::NotNotValidToggleable);
+        }
+        at + " NOT VALID".len()
+    };
+    ddl_edit(sql, &stmt, edited, offset)
+}
+
+/// Toggles `IF EXISTS` on the active `DROP` statement.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotIfExistsToggleable`], or
+/// [`StatementOpError::ComplexIfExistsClause`].
+pub fn toggle_statement_if_exists_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    let stmt = ddl_statement_at(sql, cursor)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let toks = scan_depth_zero_tokens(slice);
+    let word = |index| word_at(&toks, index);
+    if word(0) != Some("DROP") {
+        return Err(StatementOpError::NotIfExistsToggleable);
+    }
+    let anchor = match (word(1), word(2)) {
+        (Some("MATERIALIZED"), Some("VIEW")) | (Some("FOREIGN"), Some("TABLE")) => 2,
+        (Some("INDEX"), Some("CONCURRENTLY")) => 2,
+        (Some("USER"), Some("MAPPING")) => return Err(StatementOpError::NotIfExistsToggleable),
+        (
+            Some(
+                "TABLE" | "VIEW" | "INDEX" | "SEQUENCE" | "SCHEMA" | "FUNCTION" | "PROCEDURE"
+                | "ROUTINE" | "AGGREGATE" | "TYPE" | "DOMAIN" | "EXTENSION" | "TRIGGER" | "POLICY"
+                | "RULE" | "ROLE" | "USER" | "COLLATION" | "STATISTICS" | "PUBLICATION"
+                | "DATABASE",
+            ),
+            _,
+        ) => 1,
+        _ => return Err(StatementOpError::NotIfExistsToggleable),
+    };
+    let (edited, offset, _) = toggle_keyword_run_after(
+        slice,
+        &toks,
+        anchor,
+        &["IF", "EXISTS"],
+        StatementOpError::ComplexIfExistsClause,
+    )?;
+    ddl_edit(sql, &stmt, edited, offset)
+}
+
+/// Toggles `IF NOT EXISTS` on the active `CREATE` statement.
+///
+/// # Errors
+///
+/// Returns [`StatementOpError::TooLarge`], [`StatementOpError::NoStatement`],
+/// [`StatementOpError::NotIfNotExistsToggleable`], or
+/// [`StatementOpError::ComplexIfNotExistsClause`].
+pub fn toggle_statement_if_not_exists_at(
+    sql: &str,
+    cursor: usize,
+) -> Result<StatementEdit, StatementOpError> {
+    let stmt = ddl_statement_at(sql, cursor)?;
+    let slice = &sql[stmt.start..stmt.end];
+    let toks = scan_depth_zero_tokens(slice);
+    let word = |index| word_at(&toks, index);
+    let refused = StatementOpError::NotIfNotExistsToggleable;
+    if word(0) != Some("CREATE") {
+        return Err(refused);
+    }
+    let complex = StatementOpError::ComplexIfNotExistsClause;
+    let mut modifiers = 0;
+    while modifiers < 2
+        && matches!(
+            word(1 + modifiers),
+            Some("GLOBAL" | "LOCAL" | "TEMP" | "TEMPORARY" | "UNLOGGED")
+        )
+    {
+        modifiers += 1;
+    }
+    let sequence_modifiers = modifiers == 0
+        || (modifiers == 1 && matches!(word(1), Some("TEMP" | "TEMPORARY" | "UNLOGGED")));
+    let index_at = if word(1) == Some("UNIQUE") { 2 } else { 1 };
+    let anchor = if word(index_at) == Some("INDEX") {
+        let anchor = if word(index_at + 1) == Some("CONCURRENTLY") {
+            index_at + 1
+        } else {
+            index_at
+        };
+        // PostgreSQL requires a name after `IF NOT EXISTS`.
+        if word(anchor + 1) == Some("ON") {
+            return Err(complex);
+        }
+        anchor
+    } else if word(1 + modifiers) == Some("TABLE")
+        || (sequence_modifiers && word(1 + modifiers) == Some("SEQUENCE"))
+    {
+        1 + modifiers
+    } else {
+        match (word(1), word(2)) {
+            (Some("FOREIGN"), Some("TABLE")) | (Some("MATERIALIZED"), Some("VIEW")) => 2,
+            (Some("SCHEMA" | "EXTENSION"), _) => 1,
+            _ => return Err(refused),
+        }
+    };
+    let (edited, offset, _) =
+        toggle_keyword_run_after(slice, &toks, anchor, &["IF", "NOT", "EXISTS"], complex)?;
+    ddl_edit(sql, &stmt, edited, offset)
+}
