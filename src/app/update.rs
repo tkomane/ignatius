@@ -2470,6 +2470,10 @@ enum StatementTransformKind {
     WrapInColumnNulls,
     ToggleIntersectAll,
     ToggleExceptAll,
+    ToggleConcurrently,
+    ToggleNotValid,
+    ToggleIfExists,
+    ToggleIfNotExists,
     WrapInTransaction,
     DeleteStatement,
     StripComments,
@@ -2657,6 +2661,18 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::ToggleExceptAll => {
             crate::query::statement_ops::toggle_statement_except_all_at(source, cursor)
         }
+        StatementTransformKind::ToggleConcurrently => {
+            crate::query::statement_ops::toggle_statement_concurrently_at(source, cursor)
+        }
+        StatementTransformKind::ToggleNotValid => {
+            crate::query::statement_ops::toggle_statement_not_valid_at(source, cursor)
+        }
+        StatementTransformKind::ToggleIfExists => {
+            crate::query::statement_ops::toggle_statement_if_exists_at(source, cursor)
+        }
+        StatementTransformKind::ToggleIfNotExists => {
+            crate::query::statement_ops::toggle_statement_if_not_exists_at(source, cursor)
+        }
         StatementTransformKind::WrapInTransaction => {
             crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
         }
@@ -2722,6 +2738,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         && edit.replacement.len() > edit.range.len();
     let added_except_all = matches!(kind, StatementTransformKind::ToggleExceptAll)
         && edit.replacement.len() > edit.range.len();
+    let added_ddl_keywords = edit.replacement.len() > edit.range.len();
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2989,6 +3006,38 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             } else {
                 "Switched top-level EXCEPT ALL to EXCEPT in active SQL query (not executed)."
                     .to_owned()
+            }
+        }
+        StatementTransformKind::ToggleConcurrently => {
+            if added_ddl_keywords {
+                "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block."
+                    .to_owned()
+            } else {
+                "Removed CONCURRENTLY from active statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleNotValid => {
+            if added_ddl_keywords {
+                "Added NOT VALID to active ALTER TABLE statement (not executed); existing rows stay unchecked until VALIDATE CONSTRAINT."
+                    .to_owned()
+            } else {
+                "Removed NOT VALID from active ALTER TABLE statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleIfExists => {
+            if added_ddl_keywords {
+                "Added IF EXISTS to active DROP statement (not executed)."
+                    .to_owned()
+            } else {
+                "Removed IF EXISTS from active DROP statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleIfNotExists => {
+            if added_ddl_keywords {
+                "Added IF NOT EXISTS to active CREATE statement (not executed); an existing object is kept as is, not compared."
+                    .to_owned()
+            } else {
+                "Removed IF NOT EXISTS from active CREATE statement (not executed).".to_owned()
             }
         }
         StatementTransformKind::WrapInTransaction => {
@@ -4441,6 +4490,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleStatementExceptAll => {
             apply_statement_transform(model, StatementTransformKind::ToggleExceptAll)
+        }
+        Action::ToggleStatementConcurrently => {
+            apply_statement_transform(model, StatementTransformKind::ToggleConcurrently)
+        }
+        Action::ToggleStatementNotValid => {
+            apply_statement_transform(model, StatementTransformKind::ToggleNotValid)
+        }
+        Action::ToggleStatementIfExists => {
+            apply_statement_transform(model, StatementTransformKind::ToggleIfExists)
+        }
+        Action::ToggleStatementIfNotExists => {
+            apply_statement_transform(model, StatementTransformKind::ToggleIfNotExists)
         }
         Action::WrapStatementInTransaction => {
             apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
@@ -18301,6 +18362,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ToggleStatementExceptAll,
             "Toggle top-level EXCEPT and EXCEPT ALL in active query",
+        ),
+        (
+            Action::ToggleStatementConcurrently,
+            "Toggle CONCURRENTLY on the active CREATE INDEX, DROP INDEX, REINDEX, or REFRESH MATERIALIZED VIEW",
+        ),
+        (
+            Action::ToggleStatementNotValid,
+            "Toggle NOT VALID on the active ALTER TABLE ... ADD CHECK or FOREIGN KEY constraint",
+        ),
+        (
+            Action::ToggleStatementIfExists,
+            "Toggle IF EXISTS on the active DROP statement",
+        ),
+        (
+            Action::ToggleStatementIfNotExists,
+            "Toggle IF NOT EXISTS on the active CREATE statement",
         ),
         (
             Action::WrapStatementInTransaction,

@@ -13505,3 +13505,78 @@ fn row_wraps_read_whole_rows_when_a_column_shares_their_alias() {
         ]
     );
 }
+
+#[test]
+fn statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_against_live_postgresql()
+ {
+    use ignatius::query::result::TransactionState;
+    use ignatius::query::statement_ops::{
+        StatementEdit, StatementOpError, toggle_statement_concurrently_at,
+        toggle_statement_if_exists_at, toggle_statement_if_not_exists_at,
+        toggle_statement_not_valid_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+    let ok = |sql: &str, job: u64| {
+        let done = run(sql, job);
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done
+    };
+    let refused = |sql: &str, job: u64, code: &str| {
+        let done = run(sql, job);
+        assert_eq!(
+            sqlstate(done.error.as_ref().expect("server refusal")),
+            code,
+            "{sql}"
+        );
+    };
+    let toggled = |toggle: fn(&str, usize) -> Result<StatementEdit, StatementOpError>,
+                   sql: &str| { toggle(sql, 0).expect("toggles").replacement };
+
+    ok("CREATE TEMP TABLE ignatius_m122_nv (id int)", 10220);
+    ok("INSERT INTO ignatius_m122_nv VALUES (-1)", 10221);
+    let check = "ALTER TABLE ignatius_m122_nv ADD CONSTRAINT ignatius_m122_nv_chk CHECK (id > 0)";
+    refused(check, 10222, "23514");
+    let unvalidated = toggled(toggle_statement_not_valid_at, check);
+    assert_eq!(toggled(toggle_statement_not_valid_at, &unvalidated), check);
+    ok(&unvalidated, 10223);
+    let state = ok(
+        "SELECT convalidated FROM pg_catalog.pg_constraint \
+         WHERE conname = 'ignatius_m122_nv_chk' \
+         AND conrelid = 'ignatius_m122_nv'::pg_catalog.regclass",
+        10224,
+    );
+    assert_eq!(
+        state.statements[0].result_set.as_ref().unwrap().rows,
+        [vec![Cell::Text("f".to_owned())]]
+    );
+
+    let create = "CREATE TEMP TABLE ignatius_m122_nv (id int)";
+    refused(create, 10225, "42P07");
+    ok(&toggled(toggle_statement_if_not_exists_at, create), 10226);
+
+    let drop = "DROP TABLE ignatius_m122_missing_table";
+    refused(drop, 10227, "42P01");
+    ok(&toggled(toggle_statement_if_exists_at, drop), 10228);
+
+    // PostgreSQL may build a temporary table's index without concurrency, so
+    // this proves only that the drafted syntax is accepted in autocommit.
+    let index = "CREATE INDEX ignatius_m122_nv_idx ON ignatius_m122_nv (id)";
+    let concurrent = toggled(toggle_statement_concurrently_at, index);
+    let built = ok(&concurrent, 10229);
+    assert_eq!(built.transaction, TransactionState::Autocommit);
+    ok(
+        &toggled(
+            toggle_statement_concurrently_at,
+            "DROP INDEX ignatius_m122_nv_idx",
+        ),
+        10230,
+    );
+    // Control: a transaction block refuses it, so the calls above were not
+    // wrapped in one.
+    ok("BEGIN", 10231);
+    refused(&concurrent, 10232, "25001");
+    ok("ROLLBACK", 10233);
+}

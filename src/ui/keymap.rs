@@ -353,6 +353,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ToggleStatementExceptAll,
     ),
     (
+        "toggle-statement-concurrently",
+        Action::ToggleStatementConcurrently,
+    ),
+    (
+        "toggle-statement-not-valid",
+        Action::ToggleStatementNotValid,
+    ),
+    (
+        "toggle-statement-if-exists",
+        Action::ToggleStatementIfExists,
+    ),
+    (
+        "toggle-statement-if-not-exists",
+        Action::ToggleStatementIfNotExists,
+    ),
+    (
         "wrap-statement-in-transaction",
         Action::WrapStatementInTransaction,
     ),
@@ -2680,6 +2696,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ToggleStatementExceptAll) {
         return "Toggle top-level EXCEPT and EXCEPT ALL in active query";
     }
+    if matches!(action, Action::ToggleStatementConcurrently) {
+        return "Toggle CONCURRENTLY on the active CREATE INDEX, DROP INDEX, REINDEX, or REFRESH MATERIALIZED VIEW";
+    }
+    if matches!(action, Action::ToggleStatementNotValid) {
+        return "Toggle NOT VALID on the active ALTER TABLE ... ADD CHECK or FOREIGN KEY constraint";
+    }
+    if matches!(action, Action::ToggleStatementIfExists) {
+        return "Toggle IF EXISTS on the active DROP statement";
+    }
+    if matches!(action, Action::ToggleStatementIfNotExists) {
+        return "Toggle IF NOT EXISTS on the active CREATE statement";
+    }
     if matches!(action, Action::WrapStatementInTransaction) {
         return "Wrap the active SQL statement in BEGIN ... ROLLBACK";
     }
@@ -3213,6 +3241,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::WrapStatementInColumnNulls => "Column NULLs",
         Action::ToggleStatementIntersectAll => "INTERSECT ALL",
         Action::ToggleStatementExceptAll => "EXCEPT ALL",
+        Action::ToggleStatementConcurrently => "CONCURRENTLY",
+        Action::ToggleStatementNotValid => "NOT VALID",
+        Action::ToggleStatementIfExists => "IF EXISTS",
+        Action::ToggleStatementIfNotExists => "IF NOT EXISTS",
         Action::WrapStatementInTransaction => "Wrap in tx",
         Action::DeleteStatement => "Delete stmt",
         Action::StripStatementComments => "Strip comments",

@@ -473,6 +473,14 @@ pub enum Action {
     ToggleStatementIntersectAll,
     /// Toggle top-level `EXCEPT` and `EXCEPT ALL` in the active SQL query.
     ToggleStatementExceptAll,
+    /// Toggle `CONCURRENTLY` in the active index or materialized view statement.
+    ToggleStatementConcurrently,
+    /// Toggle `NOT VALID` on the active `ALTER TABLE` constraint statement.
+    ToggleStatementNotValid,
+    /// Toggle `IF EXISTS` on the active `DROP` statement.
+    ToggleStatementIfExists,
+    /// Toggle `IF NOT EXISTS` on the active `CREATE` statement.
+    ToggleStatementIfNotExists,
     /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
     WrapStatementInTransaction,
     /// Delete only the active SQL statement under the cursor cleanly.
@@ -1259,6 +1267,10 @@ impl Action {
             Self::WrapStatementInColumnNulls,
             Self::ToggleStatementIntersectAll,
             Self::ToggleStatementExceptAll,
+            Self::ToggleStatementConcurrently,
+            Self::ToggleStatementNotValid,
+            Self::ToggleStatementIfExists,
+            Self::ToggleStatementIfNotExists,
             Self::WrapStatementInTransaction,
             Self::DeleteStatement,
             Self::StripStatementComments,
