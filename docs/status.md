@@ -4,6 +4,18 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Query Plan diagnostic jumps: heap fetches, lossy bitmap, worker shortfall and never executed (`170`, M124) - 17 December 2026
+
+Milestone M124 (`170`) adds four local jumps over a retained query plan: `plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`, `plan-jump-worker-shortfall` and `plan-jump-never-executed`.
+
+- **Implementation**: predicates and path lists in `src/query/plan.rs`, view jumps in `src/app/plan.rs`, wired through actions, keymap, discovery and the reducer. The lossy jump also counts blocks reported per parallel worker.
+- **Limits**: each jump reports only what the plan JSON carries, and the empty notices say so. These fields need `EXPLAIN ANALYZE`. A Gather run more than once reports only its last execution, and a truncated plan is searched only across its retained nodes.
+- **Verification**:
+  - Live PostgreSQL 18.7: `plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work_against_live_postgresql` passed.
+  - Full suite (`cargo --locked xtask verify`): `3,375` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and use in a real terminal.
+
 ## Session settings refused inside transactions, plus DateStyle, maintenance worker, IO and vacuum delay controls (`169`, M123) - 17 December 2026
 
 Milestone M123 (`169`) closes a stale-value defect and adds four session controls: `set-datestyle-order`, `set-parallel-maintenance-workers`, `set-effective-io-concurrency` and `set-vacuum-cost-delay`.

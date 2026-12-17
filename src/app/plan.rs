@@ -456,6 +456,30 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next node with heap fetches.
+    pub fn jump_to_next_heap_fetches(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.heap_fetch_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next node with lossy heap blocks.
+    pub fn jump_to_next_lossy_bitmap(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.lossy_bitmap_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next node with a worker shortfall.
+    pub fn jump_to_next_worker_shortfall(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.worker_shortfall_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next never-executed node.
+    pub fn jump_to_next_never_executed(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.never_executed_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {

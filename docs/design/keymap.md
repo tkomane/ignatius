@@ -1224,6 +1224,11 @@ nodes, `plan-jump-worktable-scan` cycles across `WorkTable Scan` nodes,
 `plan-jump-anti-join` cycles across Anti Join (`Anti` / `Right Anti`) nodes,
 `plan-jump-semi-join` cycles across Semi Join (`Semi` / `Right Semi`) nodes,
 `plan-jump-outer-join` cycles across Outer Join (`Left` / `Right` / `Full`) nodes,
+`plan-jump-heap-fetches` cycles across nodes reporting heap fetches,
+`plan-jump-lossy-bitmap` cycles across nodes reporting lossy heap blocks,
+`plan-jump-worker-shortfall` cycles across executed Gather nodes that launched
+fewer workers than planned, `plan-jump-never-executed` cycles across nodes with
+`Actual Loops` 0 (all four need `EXPLAIN ANALYZE`),
 `plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
 `plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
 Index Recheck (expanding collapsed ancestors), `plan-expand-all` /

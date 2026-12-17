@@ -1279,3 +1279,139 @@ fn anti_semi_outer_join_paths_and_tree_export_work_cleanly() {
     huge_doc.root.children.push(big_child);
     assert!(huge_doc.render_tree().is_err());
 }
+
+// Real `EXPLAIN (ANALYZE, BUFFERS OFF, FORMAT JSON)` output from PostgreSQL 18.7.
+const HEAP_FETCHES_PLAN: &str = include_str!("testdata/heap_fetches.json");
+const LOSSY_BITMAP_PLAN: &str = include_str!("testdata/lossy_bitmap.json");
+const WORKER_SHORTFALL_PLAN: &str = include_str!("testdata/worker_shortfall.json");
+const NEVER_EXECUTED_PLAN: &str = include_str!("testdata/never_executed.json");
+const NEVER_EXECUTED_GATHER_PLAN: &str = include_str!("testdata/never_executed_gather.json");
+const PARALLEL_LOSSY_PLAN: &str = include_str!("testdata/parallel_lossy_bitmap.json");
+
+fn diagnostic_paths(doc: &PlanDocument) -> [Vec<Vec<usize>>; 4] {
+    [
+        doc.heap_fetch_paths(),
+        doc.lossy_bitmap_paths(),
+        doc.worker_shortfall_paths(),
+        doc.never_executed_paths(),
+    ]
+}
+
+#[test]
+fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_predicates() {
+    let parse = |json| PlanDocument::parse(json, true).expect("real plan");
+    let none = Vec::<Vec<usize>>::new;
+
+    let heap = parse(HEAP_FETCHES_PLAN);
+    assert_eq!(
+        diagnostic_paths(&heap),
+        [vec![vec![]], none(), none(), none()]
+    );
+    assert_eq!(heap.root.heap_fetches(), Some(99.0));
+
+    let lossy = parse(LOSSY_BITMAP_PLAN);
+    assert_eq!(
+        diagnostic_paths(&lossy),
+        [none(), vec![vec![0]], none(), none()]
+    );
+    assert_eq!(lossy.root.children[0].lossy_heap_blocks(), Some(1548.0));
+
+    let shortfall = parse(WORKER_SHORTFALL_PLAN);
+    assert_eq!(
+        diagnostic_paths(&shortfall),
+        [none(), none(), vec![vec![0]], none()]
+    );
+    assert_eq!(shortfall.root.children[0].worker_shortfall(), Some((2, 0)));
+
+    let never = parse(NEVER_EXECUTED_PLAN);
+    assert_eq!(
+        diagnostic_paths(&never),
+        [none(), none(), none(), vec![vec![0]]]
+    );
+
+    // A Gather that never ran reports 2 planned and 0 launched. That is not a shortfall.
+    let gather = parse(NEVER_EXECUTED_GATHER_PLAN);
+    assert!(gather.worker_shortfall_paths().is_empty());
+    assert_eq!(
+        gather.never_executed_paths(),
+        vec![vec![0], vec![0, 0], vec![0, 0, 0], vec![0, 0, 0, 0]]
+    );
+
+    // Real parallel plan: the leader read nothing, so the node says 0 and each
+    // worker reports its own count under `Workers`.
+    let parallel = parse(PARALLEL_LOSSY_PLAN);
+    assert_eq!(parallel.lossy_bitmap_paths(), vec![vec![0, 0, 0]]);
+    let bitmap = &parallel.root.children[0].children[0].children[0];
+    assert_eq!(bitmap.lossy_heap_blocks(), Some(2578.0));
+    assert!(
+        bitmap
+            .facts
+            .iter()
+            .any(|fact| { fact.label == "Lossy Heap Blocks (workers)" && fact.value == "2578" }),
+        "{:?}",
+        bitmap.facts
+    );
+
+    // Synthetic negatives: values PostgreSQL does not emit, or absent fields.
+    for facts in [
+        r#""Heap Fetches":0,"Lossy Heap Blocks":0,"Actual Loops":1"#,
+        r#""Actual Loops":1"#,
+        r#""Heap Fetches":"n/a","Lossy Heap Blocks":"n/a","Workers Planned":"n/a","Workers Launched":"n/a","Actual Loops":1"#,
+        r#""Heap Fetches":-1,"Lossy Heap Blocks":-1,"Workers Planned":2,"Workers Launched":-1,"Actual Loops":1"#,
+        r#""Heap Fetches":"NaN","Lossy Heap Blocks":"NaN","Actual Loops":1"#,
+        r#""Workers Planned":2,"Workers Launched":2,"Actual Loops":1"#,
+        r#""Workers Planned":2,"Workers Launched":3,"Actual Loops":1"#,
+        r#""Workers Planned":2,"Actual Loops":1"#,
+        r#""Workers Planned":2"#,
+    ] {
+        let json = format!(r#"[{{"Plan":{{"Node Type":"Gather",{facts}}}}}]"#);
+        let doc = PlanDocument::parse(&json, true).expect("synthetic plan");
+        assert_eq!(
+            diagnostic_paths(&doc),
+            [none(), none(), none(), none()],
+            "{facts}"
+        );
+    }
+}
+
+#[test]
+fn plan_diagnostic_flags_and_metrics_render() {
+    // Synthetic: one tree carrying all four facts plus a hostile relation name.
+    let json = concat!(
+        r#"[{"Plan":{"Node Type":"Gather","Workers Planned":2,"Workers Launched":1,"Actual Rows":5,"Actual Loops":1,"Plans":["#,
+        r#"{"Node Type":"Index Only Scan","Relation Name":"orders","Index Name":"orders_pkey","Heap Fetches":7,"Actual Rows":5,"Actual Loops":1},"#,
+        r#"{"Node Type":"Bitmap Heap Scan","Relation Name":"we\"ird \u001b[31m\"; DROP TABLE orders; --","Exact Heap Blocks":3,"Lossy Heap Blocks":2,"Actual Rows":0,"Actual Loops":0}]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, true).expect("synthetic plan");
+    let tree = doc.render_tree().expect("tree");
+    let line = |needle: &str| {
+        tree.lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing: {tree}"))
+    };
+    assert!(line("Gather").contains("worker-shortfall"), "{tree}");
+    assert!(line("Index Only Scan").contains("heap-fetches"), "{tree}");
+    let bitmap = line("Bitmap Heap Scan");
+    assert!(bitmap.contains("lossy-bitmap"), "{bitmap}");
+    assert!(bitmap.contains("never-executed"), "{bitmap}");
+
+    for text in [
+        tree.clone(),
+        doc.render_markdown().expect("markdown"),
+        doc.render_csv().expect("csv"),
+    ] {
+        assert!(!text.contains('\x1b'), "{text}");
+        assert!(text.contains("DROP TABLE orders"), "{text}");
+    }
+
+    let metrics = doc.count_metrics();
+    assert_eq!(metrics.len(), 47);
+    for key in [
+        "heap_fetch_nodes",
+        "lossy_bitmaps",
+        "worker_shortfalls",
+        "never_executed",
+    ] {
+        assert!(metrics.contains(&(key, 1)), "{key}");
+    }
+}

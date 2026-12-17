@@ -1,0 +1,42 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Result",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 0.01,
+      "Total Cost": 1.04,
+      "Plan Rows": 3,
+      "Plan Width": 8,
+      "Actual Startup Time": 0.003,
+      "Actual Total Time": 0.004,
+      "Actual Rows": 0.00,
+      "Actual Loops": 1,
+      "Disabled": false,
+      "One-Time Filter": "((current_setting('server_version_num'::text))::integer < 0)",
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Relation Name": "orders",
+          "Alias": "orders",
+          "Startup Cost": 0.01,
+          "Total Cost": 1.04,
+          "Plan Rows": 3,
+          "Plan Width": 8,
+          "Actual Startup Time": 0.000,
+          "Actual Total Time": 0.000,
+          "Actual Rows": 0,
+          "Actual Loops": 0,
+          "Disabled": false
+        }
+      ]
+    },
+    "Planning Time": 0.242,
+    "Triggers": [
+    ],
+    "Execution Time": 0.045
+  }
+]

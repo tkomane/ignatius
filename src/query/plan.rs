@@ -485,6 +485,30 @@ impl PlanDocument {
         self.matching_paths(PlanNode::is_outer_join)
     }
 
+    /// Depth-first paths of every retained node that fetched from the heap during an index-only scan.
+    #[must_use]
+    pub fn heap_fetch_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_heap_fetches)
+    }
+
+    /// Depth-first paths of every retained node that reports lossy bitmap heap blocks.
+    #[must_use]
+    pub fn lossy_bitmap_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_lossy_bitmap)
+    }
+
+    /// Depth-first paths of every retained executed node that launched fewer workers than planned.
+    #[must_use]
+    pub fn worker_shortfall_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::has_worker_shortfall)
+    }
+
+    /// Depth-first paths of every retained node that was never executed (`Actual Loops` 0).
+    #[must_use]
+    pub fn never_executed_paths(&self) -> Vec<Vec<usize>> {
+        self.matching_paths(PlanNode::is_never_executed)
+    }
+
     /// Renders a deterministic, sanitized, bounded (`<= MAX_PLAN_JSON_BYTES`) plain-text
     /// detail block for the node at `path`.
     pub fn render_node_detail(&self, path: &[usize]) -> Result<String, &'static str> {
@@ -624,7 +648,7 @@ impl PlanDocument {
         Ok(out)
     }
 
-    fn count_metrics(&self) -> [(&'static str, usize); 43] {
+    fn count_metrics(&self) -> [(&'static str, usize); 47] {
         [
             ("seq_scans", self.seq_scan_paths().len()),
             ("index_scans", self.index_scan_paths().len()),
@@ -669,6 +693,10 @@ impl PlanDocument {
             ("anti_joins", self.anti_join_paths().len()),
             ("semi_joins", self.semi_join_paths().len()),
             ("outer_joins", self.outer_join_paths().len()),
+            ("heap_fetch_nodes", self.heap_fetch_paths().len()),
+            ("lossy_bitmaps", self.lossy_bitmap_paths().len()),
+            ("worker_shortfalls", self.worker_shortfall_paths().len()),
+            ("never_executed", self.never_executed_paths().len()),
         ]
     }
 
@@ -1826,6 +1854,18 @@ fn node_flags(doc: &PlanDocument, node: &PlanNode, path: &[usize]) -> Vec<&'stat
     if node.is_outer_join() {
         flags.push("outer-join");
     }
+    if node.has_heap_fetches() {
+        flags.push("heap-fetches");
+    }
+    if node.has_lossy_bitmap() {
+        flags.push("lossy-bitmap");
+    }
+    if node.has_worker_shortfall() {
+        flags.push("worker-shortfall");
+    }
+    if node.is_never_executed() {
+        flags.push("never-executed");
+    }
     if node.is_parallel_node() {
         flags.push("parallel");
     }
@@ -2218,6 +2258,76 @@ impl PlanNode {
                 .is_ok_and(|batches| batches > 1),
             _ => false,
         })
+    }
+
+    /// The first fact with exactly this label, trimmed.
+    fn fact_value(&self, label: &str) -> Option<&str> {
+        self.facts
+            .iter()
+            .find(|fact| fact.label == label)
+            .map(|fact| fact.value.trim())
+    }
+
+    fn positive_fact(&self, label: &str) -> Option<f64> {
+        self.fact_value(label)?
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite() && *value > 0.0)
+    }
+
+    /// `Heap Fetches` reported by an Index Only Scan, when positive (`EXPLAIN ANALYZE` only).
+    #[must_use]
+    pub fn heap_fetches(&self) -> Option<f64> {
+        self.positive_fact("Heap Fetches")
+    }
+
+    /// Whether this node reports positive `Heap Fetches`.
+    #[must_use]
+    pub fn has_heap_fetches(&self) -> bool {
+        self.heap_fetches().is_some()
+    }
+
+    /// Lossy heap blocks reported for this node, when positive (`EXPLAIN ANALYZE` only).
+    ///
+    /// Adds the node's own `Lossy Heap Blocks` to the counts reported per worker
+    /// under `Workers`. A server that reports no worker counts leaves only the
+    /// node's own figure.
+    #[must_use]
+    pub fn lossy_heap_blocks(&self) -> Option<f64> {
+        let total = self.positive_fact("Lossy Heap Blocks").unwrap_or(0.0)
+            + self.positive_fact(WORKER_LOSSY_FACT).unwrap_or(0.0);
+        (total.is_finite() && total > 0.0).then_some(total)
+    }
+
+    /// Whether this node reports positive `Lossy Heap Blocks`.
+    #[must_use]
+    pub fn has_lossy_bitmap(&self) -> bool {
+        self.lossy_heap_blocks().is_some()
+    }
+
+    /// `(planned, launched)` when an executed node launched fewer workers than planned.
+    ///
+    /// A node that never ran also reports `Workers Launched` 0, so it does not count.
+    #[must_use]
+    pub fn worker_shortfall(&self) -> Option<(u64, u64)> {
+        if !self.actual_loops.is_some_and(|loops| loops > 0.0) {
+            return None;
+        }
+        let planned = self.fact_value("Workers Planned")?.parse::<u64>().ok()?;
+        let launched = self.fact_value("Workers Launched")?.parse::<u64>().ok()?;
+        (launched < planned).then_some((planned, launched))
+    }
+
+    /// Whether this node launched fewer workers than planned.
+    #[must_use]
+    pub fn has_worker_shortfall(&self) -> bool {
+        self.worker_shortfall().is_some()
+    }
+
+    /// Whether PostgreSQL reported that this node never ran (`Actual Loops` 0).
+    #[must_use]
+    pub fn is_never_executed(&self) -> bool {
+        self.actual_loops.is_some_and(|loops| loops == 0.0)
     }
 
     /// Total rows discarded by filter or index recheck predicates on this node, when positive.
@@ -2835,6 +2945,23 @@ fn json_nesting_within_bound(json: &str) -> bool {
     !quoted
 }
 
+/// Label of the one derived fact: the sum of the per-worker lossy block counts.
+const WORKER_LOSSY_FACT: &str = "Lossy Heap Blocks (workers)";
+
+fn worker_lossy_fact(object: &Map<String, Value>) -> Option<PlanFact> {
+    let total: f64 = object
+        .get("Workers")?
+        .as_array()?
+        .iter()
+        .filter_map(|worker| worker.get("Lossy Heap Blocks")?.as_f64())
+        .filter(|blocks| blocks.is_finite() && *blocks > 0.0)
+        .sum();
+    (total.is_finite() && total > 0.0).then(|| PlanFact {
+        label: WORKER_LOSSY_FACT.to_owned(),
+        value: total.to_string(),
+    })
+}
+
 fn facts(object: &Map<String, Value>) -> Vec<PlanFact> {
     DISPLAY_FACTS
         .iter()
@@ -2850,6 +2977,7 @@ fn facts(object: &Map<String, Value>) -> Vec<PlanFact> {
                 value,
             })
         })
+        .chain(worker_lossy_fact(object))
         .collect()
 }
 

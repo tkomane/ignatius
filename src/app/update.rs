@@ -3964,6 +3964,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpAntiJoin => plan_jump_anti_join(model),
         Action::PlanJumpSemiJoin => plan_jump_semi_join(model),
         Action::PlanJumpOuterJoin => plan_jump_outer_join(model),
+        Action::PlanJumpHeapFetches => plan_jump_heap_fetches(model),
+        Action::PlanJumpLossyBitmap => plan_jump_lossy_bitmap(model),
+        Action::PlanJumpWorkerShortfall => plan_jump_worker_shortfall(model),
+        Action::PlanJumpNeverExecuted => plan_jump_never_executed(model),
         Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
@@ -13327,6 +13331,31 @@ fn plan_jump_filtered(
     Vec::new()
 }
 
+/// As [`plan_jump_filtered`], for jumps over measured fields. An empty search of
+/// a truncated plan says nothing about the nodes that were not retained.
+fn plan_jump_measured(
+    model: &mut Model,
+    no_doc_notice: &str,
+    empty_notice: &str,
+    fallback_label: &str,
+    prefix: &str,
+    jump: fn(&mut crate::app::plan::PlanView) -> Option<(usize, usize)>,
+) -> Vec<Effect> {
+    let empty_notice = if model.plan.document().is_some_and(|plan| plan.truncated) {
+        format!("{empty_notice} The plan is truncated; only retained nodes were searched.")
+    } else {
+        empty_notice.to_owned()
+    };
+    plan_jump_filtered(
+        model,
+        no_doc_notice,
+        &empty_notice,
+        fallback_label,
+        prefix,
+        jump,
+    )
+}
+
 fn plan_jump_merge_join(model: &mut Model) -> Vec<Effect> {
     plan_jump_filtered(
         model,
@@ -13654,6 +13683,50 @@ fn plan_jump_outer_join(model: &mut Model) -> Vec<Effect> {
         "Outer Join",
         "Outer Join",
         crate::app::plan::PlanView::jump_to_next_outer_join,
+    )
+}
+
+fn plan_jump_heap_fetches(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to heap fetches.",
+        "No heap fetches are reported in this query plan (EXPLAIN ANALYZE only).",
+        "Index Only Scan",
+        "Heap fetches",
+        crate::app::plan::PlanView::jump_to_next_heap_fetches,
+    )
+}
+
+fn plan_jump_lossy_bitmap(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to lossy bitmap scans.",
+        "No lossy heap blocks are reported in this query plan (EXPLAIN ANALYZE only).",
+        "Bitmap Heap Scan",
+        "Lossy bitmap",
+        crate::app::plan::PlanView::jump_to_next_lossy_bitmap,
+    )
+}
+
+fn plan_jump_worker_shortfall(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to worker shortfalls.",
+        "No worker shortfall is reported in this query plan (EXPLAIN ANALYZE only).",
+        "Gather",
+        "Worker shortfall",
+        crate::app::plan::PlanView::jump_to_next_worker_shortfall,
+    )
+}
+
+fn plan_jump_never_executed(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to never-executed nodes.",
+        "No never-executed nodes are reported in this query plan (EXPLAIN ANALYZE only).",
+        "Plan node",
+        "Never executed",
+        crate::app::plan::PlanView::jump_to_next_never_executed,
     )
 }
 
@@ -17226,6 +17299,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::PlanJumpOuterJoin,
             "Jump to the next Outer Join (Left/Right/Full) node in the active query plan",
+        ),
+        (
+            Action::PlanJumpHeapFetches,
+            "Jump to the next Index Only Scan node with heap fetches in the active query plan",
+        ),
+        (
+            Action::PlanJumpLossyBitmap,
+            "Jump to the next Bitmap Heap Scan node with lossy heap blocks in the active query plan",
+        ),
+        (
+            Action::PlanJumpWorkerShortfall,
+            "Jump to the next Gather node that launched fewer workers than planned in the active query plan",
+        ),
+        (
+            Action::PlanJumpNeverExecuted,
+            "Jump to the next never-executed node (Actual Loops 0) in the active query plan",
         ),
         (
             Action::ToggleColumnStats,

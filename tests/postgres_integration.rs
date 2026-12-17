@@ -13724,3 +13724,120 @@ fn connection_setup_with_every_startup_setting_leaves_no_transaction_open_on_liv
     assert!(execution.error.is_none(), "{:?}", execution.error);
     assert_eq!(execution.transaction, TransactionState::Autocommit);
 }
+
+/// Reads one `EXPLAIN (ANALYZE, FORMAT JSON)` plan and checks that one diagnostic jump lands on it.
+#[allow(clippy::type_complexity)]
+fn assert_plan_diagnostic_jump(
+    fx: &Fixture,
+    id: u64,
+    sql: &str,
+    jump: fn(&mut ignatius::app::plan::PlanView) -> Option<(usize, usize)>,
+    predicate: fn(&ignatius::query::plan::PlanNode) -> bool,
+    flag: &str,
+) -> ignatius::query::plan::PlanNode {
+    let execution = fx.block_on(fx.session.execute(sql, 10, JobId(id)));
+    assert_eq!(
+        execution.status,
+        ExecutionStatus::Succeeded,
+        "{execution:?}"
+    );
+    let Cell::Text(json) = &execution.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let doc = ignatius::query::plan::PlanDocument::parse(json, true).expect("parse plan");
+    let mut view = ignatius::app::plan::PlanView::default();
+    view.ready(doc.clone());
+    assert!(jump(&mut view).is_some(), "{flag}: {json}");
+    let node = view.selected_node().expect("selected node").clone();
+    assert!(predicate(&node), "{flag}: {json}");
+    let tree = doc.render_tree().expect("tree");
+    assert!(tree.contains(flag), "{tree}");
+    node
+}
+
+#[test]
+fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work_against_live_postgresql()
+ {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanNode;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |id: u64, sql: &str| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(id)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{sql}: {execution:?}"
+        );
+    };
+
+    assert_plan_diagnostic_jump(
+        &fx,
+        10260,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT order_id FROM public.orders WHERE pg_catalog.current_setting('server_version_num')::int < 0;",
+        PlanView::jump_to_next_never_executed,
+        PlanNode::is_never_executed,
+        "never-executed",
+    );
+
+    // Temp tables are never autovacuumed, so no page is all-visible and every row
+    // needs a heap fetch.
+    run(
+        10261,
+        "CREATE TEMP TABLE ignatius_m124_probe AS SELECT g AS id, repeat('x', 100) AS pad FROM generate_series(1, 120000) AS g;",
+    );
+    run(
+        10262,
+        "CREATE INDEX ignatius_m124_probe_idx ON ignatius_m124_probe (id);",
+    );
+    run(10263, "SET enable_seqscan = off;");
+    run(10264, "SET enable_bitmapscan = off;");
+    let node = assert_plan_diagnostic_jump(
+        &fx,
+        10265,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT id FROM ignatius_m124_probe WHERE id < 100;",
+        PlanView::jump_to_next_heap_fetches,
+        PlanNode::has_heap_fetches,
+        "heap-fetches",
+    );
+    assert!(node.is_index_only_scan(), "{node:?}");
+
+    run(10266, "RESET enable_bitmapscan;");
+    run(10267, "SET enable_indexscan = off;");
+    run(10268, "SET enable_indexonlyscan = off;");
+    run(10269, "SET work_mem = '64kB';");
+    let node = assert_plan_diagnostic_jump(
+        &fx,
+        10270,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(pad) FROM ignatius_m124_probe WHERE id > 0;",
+        PlanView::jump_to_next_lossy_bitmap,
+        PlanNode::has_lossy_bitmap,
+        "lossy-bitmap",
+    );
+    assert!(node.is_bitmap_scan(), "{node:?}");
+
+    run(10271, "RESET ALL;");
+    // No worker slots at all, so a planned Gather cannot launch any.
+    run(10272, "SET parallel_setup_cost = 0;");
+    run(10273, "SET parallel_tuple_cost = 0;");
+    run(10274, "SET min_parallel_table_scan_size = 0;");
+    run(10275, "SET max_parallel_workers_per_gather = 2;");
+    run(10276, "SET max_parallel_workers = 0;");
+    let node = assert_plan_diagnostic_jump(
+        &fx,
+        10277,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(*) FROM pg_catalog.pg_attribute;",
+        PlanView::jump_to_next_worker_shortfall,
+        PlanNode::has_worker_shortfall,
+        "worker-shortfall",
+    );
+    assert!(node.is_gather_node(), "{node:?}");
+    assert!(
+        node.worker_shortfall()
+            .is_some_and(|(planned, launched)| launched < planned),
+        "{node:?}"
+    );
+    run(10278, "RESET ALL;");
+    run(10279, "DROP TABLE ignatius_m124_probe;");
+}

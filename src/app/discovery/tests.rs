@@ -276,6 +276,10 @@ fn plan_actions_are_discoverable_only_for_one_ready_non_explain_statement() {
         Action::PlanJumpAntiJoin,
         Action::PlanJumpSemiJoin,
         Action::PlanJumpOuterJoin,
+        Action::PlanJumpHeapFetches,
+        Action::PlanJumpLossyBitmap,
+        Action::PlanJumpWorkerShortfall,
+        Action::PlanJumpNeverExecuted,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -2588,5 +2592,53 @@ fn session_controls_need_a_confirmed_autocommit_state() {
     model.transaction = TransactionState::Autocommit;
     for action in &actions {
         assert!(action_is_available(&model, action), "{action:?}");
+    }
+}
+
+#[test]
+fn plan_diagnostic_jumps_are_offered_only_when_the_plan_reports_the_fact() {
+    let cases = [
+        (
+            Action::PlanJumpHeapFetches,
+            include_str!("../../query/plan/testdata/heap_fetches.json"),
+            "an Index Only Scan node with heap fetches (EXPLAIN ANALYZE)",
+        ),
+        (
+            Action::PlanJumpLossyBitmap,
+            include_str!("../../query/plan/testdata/lossy_bitmap.json"),
+            "a Bitmap Heap Scan node with lossy heap blocks (EXPLAIN ANALYZE)",
+        ),
+        (
+            Action::PlanJumpWorkerShortfall,
+            include_str!("../../query/plan/testdata/worker_shortfall.json"),
+            "a Gather node that launched fewer workers than planned (EXPLAIN ANALYZE)",
+        ),
+        (
+            Action::PlanJumpNeverExecuted,
+            include_str!("../../query/plan/testdata/never_executed.json"),
+            "a never-executed query plan node (EXPLAIN ANALYZE)",
+        ),
+    ];
+    let plain = r#"[{"Plan":{"Node Type":"Seq Scan","Total Cost":1.0,"Plan Rows":1}}]"#;
+    for (action, json, requirement) in cases {
+        let mut model = Model::new(100);
+        connected(&mut model);
+        assert!(!action_is_available(&model, &action));
+        assert_eq!(
+            action_prerequisite(&model, &action).as_deref(),
+            Some("a ready query plan")
+        );
+        model
+            .plan
+            .ready(crate::query::plan::PlanDocument::parse(plain, false).expect("plain"));
+        assert!(!action_is_available(&model, &action));
+        assert_eq!(
+            action_prerequisite(&model, &action).as_deref(),
+            Some(requirement)
+        );
+        model
+            .plan
+            .ready(crate::query::plan::PlanDocument::parse(json, true).expect("real plan"));
+        assert!(action_is_available(&model, &action));
     }
 }
