@@ -792,6 +792,22 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
         Action::ObjectTableColumnCollations,
     ),
     ("object-column-top-lengths", Action::ObjectColumnTopLengths),
+    (
+        "object-table-exclusion-constraints",
+        Action::ObjectTableExclusionConstraints,
+    ),
+    (
+        "object-table-generated-columns",
+        Action::ObjectTableGeneratedColumns,
+    ),
+    (
+        "object-table-partial-indexes",
+        Action::ObjectTablePartialIndexes,
+    ),
+    (
+        "object-column-prefix-distribution",
+        Action::ObjectColumnPrefixDistribution,
+    ),
     ("object-vacuum-template", Action::ObjectVacuumTemplate),
     (
         "object-create-index-template",
@@ -2873,6 +2889,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::ObjectColumnTopLengths) {
         return "Insert longest column values audit SQL";
     }
+    if matches!(action, Action::ObjectTableExclusionConstraints) {
+        return "Insert EXCLUDE constraints audit SQL for selected table";
+    }
+    if matches!(action, Action::ObjectTableGeneratedColumns) {
+        return "Insert generated and identity columns audit SQL for selected table";
+    }
+    if matches!(action, Action::ObjectTablePartialIndexes) {
+        return "Insert partial and expression indexes audit SQL for selected table";
+    }
+    if matches!(action, Action::ObjectColumnPrefixDistribution) {
+        return "Insert 3-char prefix distribution audit SQL for selected column";
+    }
     if matches!(action, Action::ObjectVacuumTemplate) {
         return "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table";
     }
@@ -3393,6 +3421,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::ObjectTableDmlActivity => "DML activity",
         Action::ObjectTableColumnCollations => "Column collations",
         Action::ObjectColumnTopLengths => "Top value lengths",
+        Action::ObjectTableExclusionConstraints => "Exclusion constraints",
+        Action::ObjectTableGeneratedColumns => "Generated columns",
+        Action::ObjectTablePartialIndexes => "Partial indexes",
+        Action::ObjectColumnPrefixDistribution => "Prefix buckets",
         Action::ObjectVacuumTemplate => "Vacuum SQL",
         Action::ObjectCreateIndexTemplate => "Create index",
         Action::ObjectCountRows => "Count rows SQL",

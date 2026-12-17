@@ -28201,6 +28201,111 @@ fn object_check_constraints_dml_activity_column_collations_and_column_top_length
 }
 
 #[test]
+fn object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_draft_and_undo_cleanly()
+ {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let mut model = connected();
+    let mut table = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".to_owned(),
+        name: "orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    table.expanded = true;
+    table.loaded = true;
+    table.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "currency".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![table];
+    model.tree.selected = 1;
+
+    for (action, snippet) in [
+        (
+            Action::ObjectTableExclusionConstraints,
+            "AND con.contype = 'x'",
+        ),
+        (Action::ObjectTableGeneratedColumns, "AS generated_kind"),
+        (Action::ObjectTablePartialIndexes, "AS is_partial"),
+        (
+            Action::ObjectColumnPrefixDistribution,
+            "SELECT left(\"currency\"::text, 3) AS prefix",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}");
+        assert_eq!(model.focus, Focus::Editor);
+        assert!(
+            model.editor.text().contains(snippet),
+            "{}",
+            model.editor.text()
+        );
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty());
+    }
+
+    let mut view = Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::View,
+        schema: "public".to_owned(),
+        name: "v_orders".to_owned(),
+        readable: true,
+        detail: None,
+    }));
+    view.expanded = true;
+    view.loaded = true;
+    view.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+        name: "currency".to_owned(),
+        data_type: "text".to_owned(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    }))];
+    model.tree.roots = vec![view];
+    model.tree.selected = 1;
+    model.editor.set_text("");
+    model.focus = Focus::Objects;
+    assert!(
+        update(
+            &mut model,
+            Message::Action(Action::ObjectColumnPrefixDistribution)
+        )
+        .is_empty()
+    );
+    assert!(
+        model
+            .editor
+            .text()
+            .contains("GROUP BY left(\"currency\"::text, 3)")
+    );
+
+    model.tree.selected = 0;
+    for action in [
+        Action::ObjectTableExclusionConstraints,
+        Action::ObjectTableGeneratedColumns,
+        Action::ObjectTablePartialIndexes,
+        Action::ObjectColumnPrefixDistribution,
+    ] {
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "-- intact", "{action:?}");
+        assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}
+
+#[test]
 fn results_cell_gt_lt_row_sql_values_and_table_ascii_work_cleanly() {
     use crate::query::result::{Execution, ExecutionStatus, ResultSet, StatementResult};
     use crate::query::value::Cell;

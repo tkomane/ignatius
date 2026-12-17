@@ -1217,6 +1217,54 @@ pub fn build_column_top_lengths_sql(
     ))
 }
 
+/// Builds a `pg_catalog.pg_constraint` `EXCLUDE` (`contype = 'x'`) constraints audit query for `"schema"."name"`.
+pub fn build_table_exclusion_constraints_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT con.conname AS constraint_name,\n       idx.relname AS index_name,\n       am.amname AS access_method,\n       con.condeferrable AS is_deferrable,\n       con.condeferred AS is_deferred,\n       con.convalidated AS is_validated,\n       pg_catalog.pg_get_constraintdef(con.oid, true) AS definition\nFROM pg_catalog.pg_constraint con\nLEFT JOIN pg_catalog.pg_class idx ON idx.oid = con.conindid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = idx.relam\nWHERE con.conrelid = {regclass}\n  AND con.contype = 'x'\nORDER BY con.conname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` + `pg_catalog.pg_attrdef` generated and identity columns audit query for `"schema"."name"`.
+pub fn build_table_generated_columns_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum AS ordinal_position,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       CASE a.attgenerated\n           WHEN 's' THEN 'stored'\n           WHEN 'v' THEN 'virtual'\n           ELSE 'none'\n       END AS generated_kind,\n       CASE a.attidentity\n           WHEN 'a' THEN 'always'\n           WHEN 'd' THEN 'by default'\n           ELSE 'none'\n       END AS identity_kind,\n       pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS generation_expr\nFROM pg_catalog.pg_attribute a\nLEFT JOIN pg_catalog.pg_attrdef ad\n  ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\n  AND (a.attgenerated <> '' OR a.attidentity <> '')\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` partial and expression indexes audit query for `"schema"."name"`.
+pub fn build_table_partial_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       am.amname AS access_method,\n       i.indisunique AS is_unique,\n       (i.indpred IS NOT NULL) AS is_partial,\n       (i.indexprs IS NOT NULL) AS is_expression,\n       pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS predicate,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(ic.oid)) AS index_size,\n       pg_catalog.pg_get_indexdef(ic.oid) AS definition\nFROM pg_catalog.pg_index i\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nJOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE i.indrelid = {regclass}\n  AND (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL)\nORDER BY ic.relname ASC;"
+    ))
+}
+
+/// Builds a non-null 3-character prefix frequency distribution query for `(schema, name, column)`.
+pub fn build_column_prefix_distribution_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT left({col}::text, 3) AS prefix,\n       count(*) AS row_count,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY left({col}::text, 3)\nORDER BY row_count DESC, prefix ASC\nLIMIT 25;"
+    ))
+}
+
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {
     let mut out = String::new();
     for ch in column.chars() {

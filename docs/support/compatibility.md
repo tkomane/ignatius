@@ -1366,7 +1366,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
   `object-column-rare-values`, `object-table-check-constraints`,
   `object-table-dml-activity`, `object-table-column-collations`,
-  `object-column-top-lengths`, `object-vacuum-template`,
+  `object-column-top-lengths`, `object-table-exclusion-constraints`,
+  `object-table-generated-columns`, `object-table-partial-indexes`,
+  `object-column-prefix-distribution`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
   the active editor as a single undo step without executing SQL
@@ -1379,7 +1381,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-column-whitespace-check`, `object-column-case-conflicts`,
   `object-column-cardinality`, `object-column-pattern-profile`,
   `object-column-empty-vs-null`, `object-column-non-ascii`,
-  `object-column-rare-values`, and `object-column-top-lengths` operate on a
+  `object-column-rare-values`, `object-column-top-lengths`, and
+  `object-column-prefix-distribution` operate on a
   selected column row (using its parent object), `object-table-size`,
   `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
@@ -1403,8 +1406,10 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-hot-updates`,
   `object-table-not-valid-constraints`,
   `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
-  `object-table-check-constraints`, `object-table-dml-activity`, and
-  `object-table-column-collations` operate on tables
+  `object-table-check-constraints`, `object-table-dml-activity`,
+  `object-table-column-collations`, `object-table-exclusion-constraints`,
+  `object-table-generated-columns`, and
+  `object-table-partial-indexes` operate on tables
   and partitioned tables, and `object-table-triggers`, `object-table-grants`,
   `object-table-columns`, `object-table-rules`, `object-table-dependencies`,
   `object-table-comments`, `object-table-referencing-views`,

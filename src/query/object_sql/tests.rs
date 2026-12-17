@@ -1251,3 +1251,65 @@ fn check_constraints_dml_activity_column_collations_and_column_top_lengths_valid
         Err(ObjectSqlError::ExceedsByteCap { .. })
     ));
 }
+
+#[test]
+fn table_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_quote_and_reject_safely()
+ {
+    let excl = build_table_exclusion_constraints_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(excl.contains("FROM pg_catalog.pg_constraint con"));
+    assert!(excl.contains("AND con.contype = 'x'"));
+    assert!(excl.contains("am.amname AS access_method"));
+    assert!(excl.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let gen_cols = build_table_generated_columns_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(gen_cols.contains("FROM pg_catalog.pg_attribute a"));
+    assert!(gen_cols.contains("WHEN 's' THEN 'stored'"));
+    assert!(gen_cols.contains("WHEN 'a' THEN 'always'"));
+    assert!(gen_cols.contains("AND (a.attgenerated <> '' OR a.attidentity <> '')"));
+    assert!(gen_cols.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let partial = build_table_partial_indexes_sql("O'Brien", "my\"tbl").unwrap();
+    assert!(partial.contains("FROM pg_catalog.pg_index i"));
+    assert!(partial.contains("(i.indpred IS NOT NULL) AS is_partial"));
+    assert!(partial.contains("(i.indexprs IS NOT NULL) AS is_expression"));
+    assert!(partial.contains("AND (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL)"));
+    assert!(partial.contains("'\"O''Brien\".\"my\"\"tbl\"'::pg_catalog.regclass"));
+
+    let prefix = build_column_prefix_distribution_sql("O'Brien", "my\"tbl", "note\"col").unwrap();
+    assert!(prefix.contains("SELECT left(\"note\"\"col\"::text, 3) AS prefix"));
+    assert!(prefix.contains("WHERE \"note\"\"col\" IS NOT NULL"));
+    assert!(prefix.contains("GROUP BY left(\"note\"\"col\"::text, 3)"));
+    assert!(prefix.contains("LIMIT 25;"));
+    assert!(prefix.contains("FROM \"O'Brien\".\"my\"\"tbl\""));
+
+    assert_eq!(
+        build_table_exclusion_constraints_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_table_exclusion_constraints_sql("public", "bad\0rel"),
+        Err(ObjectSqlError::EmbeddedNul { what: "object" })
+    );
+    assert_eq!(
+        build_table_generated_columns_sql("public", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "object" })
+    );
+    assert_eq!(
+        build_table_partial_indexes_sql("", "orders"),
+        Err(ObjectSqlError::EmptyIdentifier { what: "schema" })
+    );
+    assert_eq!(
+        build_column_prefix_distribution_sql("public", "orders", ""),
+        Err(ObjectSqlError::EmptyIdentifier { what: "column" })
+    );
+    assert_eq!(
+        build_column_prefix_distribution_sql("public", "orders", "bad\0col"),
+        Err(ObjectSqlError::EmbeddedNul { what: "column" })
+    );
+
+    let giant_col = "c".repeat(MAX_OBJECT_SQL_BYTES);
+    assert!(matches!(
+        build_column_prefix_distribution_sql("public", "orders", &giant_col),
+        Err(ObjectSqlError::ExceedsByteCap { .. })
+    ));
+}
