@@ -830,6 +830,14 @@ without executing SQL automatically:
   ambiguous star mix, or would be named twice. Hiding that column lets the copy
   actions and keyed `UPDATE` and upsert drafts proceed; a keyed `DELETE` names
   only its key column.
+- `copy-table-upsert-sql` writes the visible rows as one `INSERT ... ON
+  CONFLICT` statement keyed by the cursor column, whose uniqueness is not
+  checked. It follows the source column rule above and also refuses a NULL or
+  repeated key. `copy-table-typed-values-cte` writes a `VALUES` CTE whose first
+  row casts to the server column types. `copy-table-create-table-sql` writes the
+  result shape as `CREATE TABLE`: the source table and its column names when
+  every visible column maps to it, otherwise `"table_name"` with the result
+  labels. None of them has a default chord.
 - `copy-row-csv`, `copy-row-tsv`, `copy-row-markdown`, `copy-row-yaml`,
   `copy-row-html`, `copy-row-toml`, `copy-row-xml`, `copy-row-sql-values`,
   `copy-row-ascii`, `copy-row-psql-expanded`, `copy-row-copy-stdin`, `copy-table-markdown`, `copy-table-csv`,
@@ -1491,7 +1499,8 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `copy-table-columnar-json`, `copy-table-html`, `copy-table-sql-values`,
 `copy-table-toml`, `copy-table-xml`, `copy-table-ascii`,
 `copy-table-psql`, `copy-table-psql-expanded`, `copy-table-copy-stdin`,
-`copy-column-values`,
+`copy-table-upsert-sql`, `copy-table-typed-values-cte`,
+`copy-table-create-table-sql`, `copy-column-values`,
 `copy-column-distinct-values`, `copy-column-json-array`,
 `copy-column-sql-literals`, `copy-column-markdown-list`, `copy-column-stats`,
 `insert-values-cte`,

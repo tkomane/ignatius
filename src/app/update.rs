@@ -4046,6 +4046,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyTableCopyStdin => {
             begin_copy_retained(model, crate::app::model::CopyKind::TableCopyStdin)
         }
+        Action::CopyTableUpsertSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableUpsertSql)
+        }
+        Action::CopyTableTypedValuesCte => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableTypedValuesCte)
+        }
+        Action::CopyTableCreateTableSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableCreateTableSql)
+        }
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
         }
@@ -10401,6 +10410,9 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TablePsql
             | crate::app::model::CopyKind::TablePsqlExpanded
             | crate::app::model::CopyKind::TableCopyStdin
+            | crate::app::model::CopyKind::TableUpsertSql
+            | crate::app::model::CopyKind::TableTypedValuesCte
+            | crate::app::model::CopyKind::TableCreateTableSql
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -10527,6 +10539,27 @@ fn project_visible_table(
     Some((cols, projected_rows, total_visible))
 }
 
+/// The server type of each visible column, by result position.
+fn visible_column_types<'a>(
+    model: &Model,
+    set: &'a crate::query::ResultSet,
+) -> Vec<Option<&'a str>> {
+    model
+        .result_grid
+        .visible_columns(set.columns.len())
+        .into_iter()
+        .map(|column| set.column_type(column))
+        .collect()
+}
+
+fn table_export_refusal(reason: &'static str) -> CopyBuildError {
+    if reason == crate::query::copy_sql::TABLE_EXPORT_TOO_LARGE {
+        CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1)
+    } else {
+        CopyBuildError::Refused(reason.to_owned())
+    }
+}
+
 fn build_retained_copy_text(
     model: &Model,
     kind: crate::app::model::CopyKind,
@@ -10555,6 +10588,9 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TablePsql
             | crate::app::model::CopyKind::TablePsqlExpanded
             | crate::app::model::CopyKind::TableCopyStdin
+            | crate::app::model::CopyKind::TableUpsertSql
+            | crate::app::model::CopyKind::TableTypedValuesCte
+            | crate::app::model::CopyKind::TableCreateTableSql
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -10674,6 +10710,55 @@ fn build_retained_copy_text(
                     &row_refs,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
+            }
+            // These three report a builder refusal in its own words, not as a
+            // size limit, so they return before the shared error mapping.
+            crate::app::model::CopyKind::TableUpsertSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let key = visible
+                    .iter()
+                    .position(|&column| column == model.selected_column)
+                    .ok_or(CopyBuildError::Unavailable)?;
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                return crate::query::copy_sql::build_table_upsert_sql(
+                    target,
+                    &names,
+                    &row_refs,
+                    key,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+                .map(|(text, _, _)| text)
+                .map_err(table_export_refusal);
+            }
+            crate::app::model::CopyKind::TableTypedValuesCte => {
+                return crate::query::copy_sql::build_typed_values_cte(
+                    &cols,
+                    &visible_column_types(model, set),
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+                .map(|(text, _, _)| text)
+                .map_err(table_export_refusal);
+            }
+            crate::app::model::CopyKind::TableCreateTableSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                // A new table may take result labels as its column names, but it
+                // must not then claim to be the source table.
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .unwrap_or_else(|_| (None, cols.clone()));
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                return crate::query::copy_sql::build_result_create_table_sql(
+                    target,
+                    &names,
+                    &visible_column_types(model, set),
+                )
+                .map_err(table_export_refusal);
             }
             _ => unreachable!("table copy kind checked above"),
         };
@@ -10865,6 +10950,9 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TablePsql
         | crate::app::model::CopyKind::TablePsqlExpanded
         | crate::app::model::CopyKind::TableCopyStdin
+        | crate::app::model::CopyKind::TableUpsertSql
+        | crate::app::model::CopyKind::TableTypedValuesCte
+        | crate::app::model::CopyKind::TableCreateTableSql
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -14398,7 +14486,9 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableAscii
                 | crate::app::model::CopyKind::TablePsql
                 | crate::app::model::CopyKind::TablePsqlExpanded
-                | crate::app::model::CopyKind::TableCopyStdin) => {
+                | crate::app::model::CopyKind::TableCopyStdin
+                | crate::app::model::CopyKind::TableTypedValuesCte
+                | crate::app::model::CopyKind::TableCreateTableSql) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -14406,7 +14496,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::ColumnInList
                 | crate::app::model::CopyKind::ColumnJsonArray
                 | crate::app::model::CopyKind::ColumnSqlLiterals
-                | crate::app::model::CopyKind::ColumnMarkdownList) => {
+                | crate::app::model::CopyKind::ColumnMarkdownList
+                | crate::app::model::CopyKind::TableUpsertSql) => {
                     if model.selected_column != candidate.column {
                         return None;
                     }
@@ -17687,6 +17778,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyTableCopyStdin,
             "Copy visible rows as PostgreSQL COPY FROM STDIN block via OSC 52",
+        ),
+        (
+            Action::CopyTableUpsertSql,
+            "Copy visible rows as keyed INSERT ... ON CONFLICT upsert (cursor column is the key) via OSC 52",
+        ),
+        (
+            Action::CopyTableTypedValuesCte,
+            "Copy visible rows as a VALUES CTE typed by server column types via OSC 52",
+        ),
+        (
+            Action::CopyTableCreateTableSql,
+            "Copy result shape as CREATE TABLE with server column types (no constraints) via OSC 52",
         ),
         (
             Action::CopyColumnJsonArray,

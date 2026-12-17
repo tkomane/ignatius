@@ -739,6 +739,36 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "PostgreSQL COPY FROM STDIN block",
         ),
         (
+            crate::app::model::CopyKind::TableUpsertSql,
+            "Confirm copy table UPSERT SQL",
+            "Send visible retained rows as a PostgreSQL INSERT ... ON CONFLICT",
+        ),
+        (
+            crate::app::model::CopyKind::TableUpsertSql,
+            "Confirm copy table UPSERT SQL",
+            "Key is the cursor column; its uniqueness is not checked.",
+        ),
+        (
+            crate::app::model::CopyKind::TableTypedValuesCte,
+            "Confirm copy typed VALUES CTE",
+            "Send visible retained rows as a typed PostgreSQL VALUES CTE",
+        ),
+        (
+            crate::app::model::CopyKind::TableTypedValuesCte,
+            "Confirm copy typed VALUES CTE",
+            "Types are bare pg_type names from the server; no typmod.",
+        ),
+        (
+            crate::app::model::CopyKind::TableCreateTableSql,
+            "Confirm copy CREATE TABLE SQL",
+            "Send the visible result shape as a PostgreSQL CREATE TABLE",
+        ),
+        (
+            crate::app::model::CopyKind::TableCreateTableSql,
+            "Confirm copy CREATE TABLE SQL",
+            "Shape only: no typmod, NOT NULL, defaults, keys or indexes.",
+        ),
+        (
             crate::app::model::CopyKind::ColumnSqlLiterals,
             "Confirm copy column SQL literals",
             "distinct non-NULL literal(s)",

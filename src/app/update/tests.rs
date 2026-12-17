@@ -30506,3 +30506,210 @@ fn object_select_sample_column_indexes_visibility_map_and_time_buckets_draft_and
         "Cannot insert rows-per-day buckets query: no loaded columns are available for this object.",
     );
 }
+
+fn typed_copy_model(sql: &str, columns: &[&str], types: &[&str], row: &[&str]) -> Model {
+    let mut model = aliased_copy_model(sql, columns, row);
+    let set = model.last_execution.as_mut().expect("execution").statements[0]
+        .result_set
+        .as_mut()
+        .expect("result");
+    assert!(set.set_column_types(types.iter().map(|t| Some((*t).to_owned())).collect()));
+    model
+}
+
+fn refused_copy(model: &mut Model, action: Action) -> String {
+    assert!(update(model, Message::Action(action.clone())).is_empty());
+    assert!(model.pending_copy.is_none(), "{action:?}");
+    match &model.clipboard_notice {
+        Some(crate::app::model::ClipboardNotice::Refused { reason }) => reason.clone(),
+        other => panic!("{action:?}: expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn table_upsert_and_create_table_name_source_columns_not_result_aliases() {
+    let sql = "SELECT b AS a, a AS b FROM t";
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableUpsertSql),
+        "INSERT INTO \"t\" (\"b\", \"a\")\nVALUES\n  ('1', 'x')\nON CONFLICT (\"b\") DO UPDATE\nSET \"a\" = EXCLUDED.\"a\";"
+    );
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    model.selected_column = 1;
+    assert!(
+        staged_copy_text(&mut model, Action::CopyTableUpsertSql)
+            .ends_with("ON CONFLICT (\"a\") DO UPDATE\nSET \"b\" = EXCLUDED.\"b\";")
+    );
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableCreateTableSql),
+        "CREATE TABLE \"t\" (\n    \"b\" \"int8\",\n    \"a\" \"text\"\n);"
+    );
+}
+
+#[test]
+fn table_upsert_refuses_and_create_table_falls_back_when_a_column_is_not_a_source_column() {
+    for (sql, refusal) in [
+        (
+            "SELECT a + 1 AS a, b FROM t",
+            "Cannot name source columns: result column \"a\" does not map to one plain column of the source table",
+        ),
+        (
+            "SELECT a, a AS b FROM t",
+            "Cannot name source columns: source column \"a\" is selected more than once",
+        ),
+    ] {
+        let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+        assert_eq!(
+            refused_copy(&mut model, Action::CopyTableUpsertSql),
+            refusal
+        );
+        assert_eq!(
+            staged_copy_text(&mut model, Action::CopyTableCreateTableSql),
+            "CREATE TABLE \"table_name\" (\n    \"a\" \"int8\",\n    \"b\" \"text\"\n);",
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn table_exports_use_the_placeholder_without_one_source_relation() {
+    for sql in [
+        Some("SELECT a, b FROM t JOIN u ON true"),
+        Some("SELECT a, b FROM t UNION SELECT c, d FROM u"),
+        Some("WITH c AS (SELECT 1) SELECT a, b FROM c"),
+        Some("SELECT 1 AS a, 2 AS b"),
+        None,
+    ] {
+        for (action, start) in [
+            (
+                Action::CopyTableUpsertSql,
+                "INSERT INTO \"table_name\" (\"a\", \"b\")\n",
+            ),
+            (
+                Action::CopyTableCreateTableSql,
+                "CREATE TABLE \"table_name\" (\n    \"a\" \"int4\",\n    \"b\" \"int4\"\n);",
+            ),
+        ] {
+            let mut model = typed_copy_model("", &["a", "b"], &["int4", "int4"], &["1", "2"]);
+            model.last_sql = sql.map(str::to_owned);
+            let text = staged_copy_text(&mut model, action);
+            assert!(text.starts_with(start), "{sql:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn table_exports_follow_the_audited_lexer() {
+    for action in [Action::CopyTableUpsertSql, Action::CopyTableCreateTableSql] {
+        let mut model = typed_copy_model("SELECT a -- c\rFROM real_t", &["a"], &["int4"], &["1"]);
+        let text = staged_copy_text(&mut model, action.clone());
+        assert!(text.contains(" \"real_t\" ("), "{action:?}: {text}");
+
+        let sql = "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'";
+        let mut model = typed_copy_model(sql, &["a", "tag"], &["int4", "name"], &["1", "x"]);
+        model.selected_column = 1;
+        assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+        model.selected_column = 0;
+        let text = staged_copy_text(&mut model, action.clone());
+        assert!(text.contains(" \"real_t\" ("), "{action:?}: {text}");
+        assert!(text.contains("\"a\""), "{text}");
+        assert!(!text.contains("decoy") && !text.contains("tag"), "{text}");
+    }
+    let sql = "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'";
+    let mut model = typed_copy_model(sql, &["a", "tag"], &["int4", "name"], &["1", "x"]);
+    assert!(refused_copy(&mut model, Action::CopyTableUpsertSql).contains("\"tag\""));
+}
+
+#[test]
+fn typed_values_cte_ignores_the_source_mapping() {
+    let sql = "SELECT b AS a, a AS b FROM t";
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableTypedValuesCte),
+        "WITH sample (\"a\", \"b\") AS (\n    VALUES\n        ('1'::\"int8\", 'x'::\"text\")\n)\nSELECT *\nFROM sample;"
+    );
+    let mut model = aliased_copy_model(sql, &["a", "b"], &["1", "x"]);
+    for action in [
+        Action::CopyTableTypedValuesCte,
+        Action::CopyTableCreateTableSql,
+    ] {
+        assert_eq!(
+            refused_copy(&mut model, action),
+            "column types are unavailable for this result"
+        );
+    }
+}
+
+#[test]
+fn table_exports_honour_hidden_columns() {
+    let sql = "SELECT y AS a, z AS b, x AS c FROM t";
+    let columns = ["a", "b", "c"];
+    let types = ["int8", "bool", "text"];
+    let hidden_b = || {
+        let mut model = typed_copy_model(sql, &columns, &types, &["1", "t", "v"]);
+        model.selected_column = 1;
+        assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+        model.selected_column = 2;
+        model
+    };
+    assert_eq!(
+        staged_copy_text(&mut hidden_b(), Action::CopyTableUpsertSql),
+        "INSERT INTO \"t\" (\"y\", \"x\")\nVALUES\n  ('1', 'v')\nON CONFLICT (\"x\") DO UPDATE\nSET \"y\" = EXCLUDED.\"y\";"
+    );
+    assert_eq!(
+        staged_copy_text(&mut hidden_b(), Action::CopyTableCreateTableSql),
+        "CREATE TABLE \"t\" (\n    \"y\" \"int8\",\n    \"x\" \"text\"\n);"
+    );
+    assert_eq!(
+        staged_copy_text(&mut hidden_b(), Action::CopyTableTypedValuesCte),
+        "WITH sample (\"a\", \"c\") AS (\n    VALUES\n        ('1'::\"int8\", 'v'::\"text\")\n)\nSELECT *\nFROM sample;"
+    );
+
+    let mut model = hidden_b();
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyTableUpsertSql)).is_empty());
+    assert!(model.pending_copy.is_none());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+}
+
+#[test]
+fn table_exports_report_size_and_key_refusals_differently() {
+    let huge = "x".repeat(crate::query::copy_sql::MAX_COPY_SQL_BYTES + 1);
+    for action in [Action::CopyTableUpsertSql, Action::CopyTableTypedValuesCte] {
+        let mut model = typed_copy_model("SELECT a FROM t", &["a"], &["text"], &[&huge]);
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(model.pending_copy.is_none(), "{action:?}");
+        assert!(
+            matches!(
+                model.clipboard_notice,
+                Some(crate::app::model::ClipboardNotice::TooLarge { .. })
+            ),
+            "{action:?}: {:?}",
+            model.clipboard_notice
+        );
+    }
+    let mut model = typed_copy_model("SELECT a FROM t", &["a"], &["text"], &["x\0y"]);
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        "cell value contains a NUL byte"
+    );
+}
+
+#[test]
+fn a_staged_upsert_is_dropped_when_the_key_column_changes() {
+    // Same-length names give both keys the same byte and character counts.
+    let mut model = typed_copy_model(
+        "SELECT a, b FROM t",
+        &["a", "b"],
+        &["int4", "int4"],
+        &["1", "2"],
+    );
+    assert!(update(&mut model, Message::Action(Action::CopyTableUpsertSql)).is_empty());
+    assert!(model.pending_copy.is_some());
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}

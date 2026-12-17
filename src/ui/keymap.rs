@@ -488,6 +488,15 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("copy-table-psql", Action::CopyTablePsql),
     ("copy-table-psql-expanded", Action::CopyTablePsqlExpanded),
     ("copy-table-copy-stdin", Action::CopyTableCopyStdin),
+    ("copy-table-upsert-sql", Action::CopyTableUpsertSql),
+    (
+        "copy-table-typed-values-cte",
+        Action::CopyTableTypedValuesCte,
+    ),
+    (
+        "copy-table-create-table-sql",
+        Action::CopyTableCreateTableSql,
+    ),
     ("copy-column-json-array", Action::CopyColumnJsonArray),
     ("copy-column-sql-literals", Action::CopyColumnSqlLiterals),
     ("copy-column-markdown-list", Action::CopyColumnMarkdownList),
@@ -2246,6 +2255,15 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::CopyTableCopyStdin) {
         return "Copy visible rows as PostgreSQL COPY FROM STDIN block via OSC 52";
     }
+    if matches!(action, Action::CopyTableUpsertSql) {
+        return "Copy visible rows as keyed INSERT ... ON CONFLICT upsert (cursor column is the key) via OSC 52";
+    }
+    if matches!(action, Action::CopyTableTypedValuesCte) {
+        return "Copy visible rows as a VALUES CTE typed by server column types via OSC 52";
+    }
+    if matches!(action, Action::CopyTableCreateTableSql) {
+        return "Copy result shape as CREATE TABLE with server column types (no constraints) via OSC 52";
+    }
     if matches!(action, Action::CopyColumnJsonArray) {
         return "Copy visible Results column values as JSON array via OSC 52";
     }
@@ -3377,6 +3395,9 @@ const fn short_label(action: &Action) -> &'static str {
         Action::CopyTablePsql => "Copy table psql",
         Action::CopyTablePsqlExpanded => "Copy table \\x",
         Action::CopyTableCopyStdin => "Table COPY SQL",
+        Action::CopyTableUpsertSql => "Table UPSERT SQL",
+        Action::CopyTableTypedValuesCte => "Typed VALUES CTE",
+        Action::CopyTableCreateTableSql => "CREATE TABLE SQL",
         Action::CopyColumnJsonArray => "Copy col JSON",
         Action::CopyColumnSqlLiterals => "Copy literals",
         Action::CopyColumnMarkdownList => "Col MD list",

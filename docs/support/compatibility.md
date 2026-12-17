@@ -1321,7 +1321,22 @@ ASCII separators when colour or Unicode styling is unavailable.
   one plain column of that table or would be named twice. A keyed `DELETE`
   names only its key column. With no single source relation (such as a
   join, set operation, CTE or no `FROM`) they keep the `"table_name"`
-  placeholder beside the result labels. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
+  placeholder beside the result labels. Feature 172 adds
+  `copy-table-upsert-sql` (keyed by the cursor column, same source column rule),
+  `copy-table-typed-values-cte` and `copy-table-create-table-sql` (which falls
+  back to `"table_name"` and the result labels instead of refusing), all over at
+  most 200 displayed rows with hidden columns left out. Their limits: the upsert
+  key is assumed unique and PostgreSQL rejects the statement when no matching
+  unique index exists, or when a column is generated or `GENERATED ALWAYS`
+  identity. Types are bare `pg_type` names with no typmod, so `numeric(12,2)`
+  becomes `numeric`, and a domain column is described as its base type. A user
+  type must be on the reader's `search_path`, and a same-named type found
+  earlier on it would be used instead. `CREATE TABLE` carries no `NOT NULL`,
+  defaults, keys or indexes. Pseudo-types (such as `record` and `anyarray`) and
+  types that accept no input (such as `pg_node_tree`) are refused. Values are
+  the server's text under the session's output settings, so read them back with
+  compatible `DateStyle`, `IntervalStyle` and `lc_monetary` settings.
+  `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
   visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL

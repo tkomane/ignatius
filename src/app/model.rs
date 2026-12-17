@@ -3984,6 +3984,12 @@ pub enum CopyKind {
     TablePsqlExpanded,
     /// Visible retained result rows formatted as a PostgreSQL `COPY ... FROM STDIN;` text block.
     TableCopyStdin,
+    /// Visible retained result rows as a keyed PostgreSQL `INSERT ... ON CONFLICT` statement.
+    TableUpsertSql,
+    /// Visible retained result rows as a `VALUES` CTE whose first row casts to the server types.
+    TableTypedValuesCte,
+    /// The visible result shape as a PostgreSQL `CREATE TABLE` statement.
+    TableCreateTableSql,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
