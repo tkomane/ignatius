@@ -29209,6 +29209,119 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_end_to_end
 }
 
 #[test]
+fn plan_anti_semi_outer_join_jumps_and_tree_copy_work_end_to_end() {
+    let mut model = connected();
+    for action in [
+        Action::PlanJumpAntiJoin,
+        Action::PlanJumpSemiJoin,
+        Action::PlanJumpOuterJoin,
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains("query plan")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTree)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+    model.clipboard_notice = None;
+
+    let simple_json = r#"[{"Plan":{"Node Type":"Seq Scan","Total Cost":1.0,"Plan Rows":1}}]"#;
+    model.plan.ready(
+        crate::query::plan::PlanDocument::parse(simple_json, false).expect("valid simple plan"),
+    );
+    for (action, expected) in [
+        (Action::PlanJumpAntiJoin, "No Anti Join"),
+        (Action::PlanJumpSemiJoin, "No Semi Join"),
+        (Action::PlanJumpOuterJoin, "No Outer Join"),
+    ] {
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|n| n.contains(expected)),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+    }
+
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Hash Join","Join Type":"Left","Total Cost":25.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Hash Join","Join Type":"Anti","Total Cost":15.0,"Plan Rows":5},"#,
+        r#"{"Node Type":"Nested Loop","Join Type":"Semi","Total Cost":8.0,"Plan Rows":4}"#,
+        r#"]}}]"#,
+    );
+    let doc = crate::query::plan::PlanDocument::parse(json, false).expect("valid plan");
+    model.plan.ready(doc.clone());
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpAntiJoin)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![0]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Anti Join 1/1: Hash Join.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpSemiJoin)).is_empty());
+    assert_eq!(model.plan.selected_path, vec![1]);
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Semi Join 1/1: Nested Loop.")
+    );
+
+    assert!(update(&mut model, Message::Action(Action::PlanJumpOuterJoin)).is_empty());
+    assert!(model.plan.selected_path.is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Outer Join 1/1: Hash Join.")
+    );
+
+    model.clipboard_osc52 = false;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTree)).is_empty());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Disabled)
+    );
+    assert!(model.pending_copy.is_none());
+
+    model.clipboard_osc52 = true;
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTree)).is_empty());
+    assert_eq!(
+        model.pending_copy_kind,
+        crate::app::model::CopyKind::PlanTree
+    );
+    assert!(model.pending_copy.is_some());
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::CopyValue { payload } => {
+            let text = payload.clone().into_inner();
+            assert_eq!(text, doc.render_tree().unwrap());
+            assert!(text.contains("|-- "), "{text}");
+            assert!(text.contains("`-- "), "{text}");
+            assert!(text.contains("outer-join"), "{text}");
+            assert!(text.contains("anti-join"), "{text}");
+            assert!(text.contains("semi-join"), "{text}");
+        }
+        other => panic!("expected Effect::CopyValue, got {other:?}"),
+    }
+
+    assert!(update(&mut model, Message::Action(Action::CopyPlanTree)).is_empty());
+    model.connection_generation += 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+#[test]
 fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_cleanly() {
     let mut model = connected();
     model.focus = Focus::Editor;

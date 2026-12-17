@@ -522,3 +522,40 @@ fn plan_view_jumps_across_index_only_scan_gather_and_merge_append() {
     assert_eq!(view.jump_to_next_merge_append(), Some((1, 1)));
     assert!(view.selected_path.is_empty());
 }
+
+#[test]
+fn plan_view_jumps_across_anti_semi_and_outer_joins() {
+    let json = concat!(
+        r#"[{"Plan":{"#,
+        r#""Node Type":"Hash Join","Join Type":"Left","Total Cost":25.0,"Plan Rows":10,"#,
+        r#""Plans":["#,
+        r#"{"Node Type":"Hash Join","Join Type":"Anti","Total Cost":15.0,"Plan Rows":5},"#,
+        r#"{"Node Type":"Hash Join","Join Type":"Semi","Total Cost":8.0,"Plan Rows":4}"#,
+        r#"]}}]"#,
+    );
+    let doc = PlanDocument::parse(json, false).expect("parse plan");
+    let mut view = PlanView::default();
+    view.ready(doc);
+
+    view.collapsed.insert(Vec::new());
+    assert_eq!(view.jump_to_next_anti_join(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![0]);
+    assert!(view.collapsed.is_empty());
+
+    assert_eq!(view.jump_to_next_semi_join(), Some((1, 1)));
+    assert_eq!(view.selected_path, vec![1]);
+
+    assert_eq!(view.jump_to_next_outer_join(), Some((1, 1)));
+    assert!(view.selected_path.is_empty());
+
+    let plain_doc = PlanDocument::parse(
+        r#"[{"Plan":{"Node Type":"Seq Scan","Total Cost":1.0,"Plan Rows":1}}]"#,
+        false,
+    )
+    .expect("plain");
+    let mut empty_view = PlanView::default();
+    empty_view.ready(plain_doc);
+    assert_eq!(empty_view.jump_to_next_anti_join(), None);
+    assert_eq!(empty_view.jump_to_next_semi_join(), None);
+    assert_eq!(empty_view.jump_to_next_outer_join(), None);
+}

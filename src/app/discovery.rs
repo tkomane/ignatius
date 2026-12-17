@@ -488,6 +488,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpIndexOnlyScan,
         Action::PlanJumpGather,
         Action::PlanJumpMergeAppend,
+        Action::PlanJumpAntiJoin,
+        Action::PlanJumpSemiJoin,
+        Action::PlanJumpOuterJoin,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -506,6 +509,7 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyPlanXml,
         Action::CopyPlanHtml,
         Action::CopyPlanAscii,
+        Action::CopyPlanTree,
         Action::CopyValue,
         Action::CopyRowAsJson,
         Action::InsertRowSql,
@@ -946,7 +950,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyPlanToml
         | Action::CopyPlanXml
         | Action::CopyPlanHtml
-        | Action::CopyPlanAscii => model.plan.document().is_some(),
+        | Action::CopyPlanAscii
+        | Action::CopyPlanTree => model.plan.document().is_some(),
         Action::CopyPlanNode => model.plan.selected_node().is_some(),
         Action::PlanExpandAll => {
             model.plan.document().is_some() && !model.plan.collapsed.is_empty()
@@ -1103,6 +1108,18 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.merge_append_paths().is_empty()),
+        Action::PlanJumpAntiJoin => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.anti_join_paths().is_empty()),
+        Action::PlanJumpSemiJoin => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.semi_join_paths().is_empty()),
+        Action::PlanJumpOuterJoin => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.outer_join_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -1919,7 +1936,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyPlanToml
         | Action::CopyPlanXml
         | Action::CopyPlanHtml
-        | Action::CopyPlanAscii => "a ready query plan".to_owned(),
+        | Action::CopyPlanAscii
+        | Action::CopyPlanTree => "a ready query plan".to_owned(),
         Action::PlanExpandAll => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -2191,6 +2209,27 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "a ready query plan".to_owned()
             } else {
                 "a Merge Append query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpAntiJoin => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "an Anti Join query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpSemiJoin => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Semi Join query plan node".to_owned()
+            }
+        }
+        Action::PlanJumpOuterJoin => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "an Outer Join query plan node".to_owned()
             }
         }
         Action::PlanJumpDiskSpill => {
@@ -3250,6 +3289,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpIndexOnlyScan
         | Action::PlanJumpGather
         | Action::PlanJumpMergeAppend
+        | Action::PlanJumpAntiJoin
+        | Action::PlanJumpSemiJoin
+        | Action::PlanJumpOuterJoin
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll
@@ -3268,6 +3310,7 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyPlanXml
         | Action::CopyPlanHtml
         | Action::CopyPlanAscii
+        | Action::CopyPlanTree
         | Action::ExportRows => "Results",
         Action::StartFilter
         | Action::ReloadObjects

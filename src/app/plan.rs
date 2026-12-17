@@ -438,6 +438,24 @@ impl PlanView {
         self.jump_to_next_in(targets)
     }
 
+    /// Cycles depth-first (with wrap-around) to the next Anti Join node.
+    pub fn jump_to_next_anti_join(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.anti_join_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next Semi Join node.
+    pub fn jump_to_next_semi_join(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.semi_join_paths();
+        self.jump_to_next_in(targets)
+    }
+
+    /// Cycles depth-first (with wrap-around) to the next Outer Join node.
+    pub fn jump_to_next_outer_join(&mut self) -> Option<(usize, usize)> {
+        let targets = self.document()?.outer_join_paths();
+        self.jump_to_next_in(targets)
+    }
+
     /// Returns the 0-based preorder index of the selected node within the active plan, if valid.
     #[must_use]
     pub fn selected_preorder_index(&self) -> Option<usize> {
