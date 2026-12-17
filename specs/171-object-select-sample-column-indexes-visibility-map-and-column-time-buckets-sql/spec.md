@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/m125-object-select-sample-column-indexes-visibility-map-and-time-buckets`
 **Created**: 2026-12-17
-**Status**: Implemented, full verify and hosted CI pending
+**Status**: Complete
 
 ## Overview
 

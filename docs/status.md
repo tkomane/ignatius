@@ -4,6 +4,18 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Tree quick SQL: sample, column indexes, visibility map and day buckets (`171`, M125) - 17 December 2026
+
+Milestone M125 (`171`) adds four non-executing Object Tree builders: `object-select-sample`, `object-column-indexes`, `object-table-visibility-map` and `object-column-time-buckets`.
+
+- **Implementation**: builders in `src/query/object_sql.rs`, wired through actions, keymap, discovery and the reducer. Time buckets leave out `infinity` values and bucket `date` columns on the date itself. The visibility map query is refused for partitioned tables.
+- **Limits**: visibility map figures are stored estimates, only as fresh as the last vacuum or analyze. The time bucket query reads the whole table.
+- **Verification**:
+  - Live PostgreSQL 18.7: `object_select_sample_column_indexes_visibility_map_and_time_buckets_execute_against_live_postgresql` passed.
+  - Full suite (`cargo --locked xtask verify`): `3,384` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and use in a real terminal.
+
 ## Query Plan diagnostic jumps: heap fetches, lossy bitmap, worker shortfall and never executed (`170`, M124) - 17 December 2026
 
 Milestone M124 (`170`) adds four local jumps over a retained query plan: `plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`, `plan-jump-worker-shortfall` and `plan-jump-never-executed`.
