@@ -2287,13 +2287,16 @@ impl PlanNode {
         self.heap_fetches().is_some()
     }
 
-    /// `Lossy Heap Blocks` reported on this node, when positive (`EXPLAIN ANALYZE` only).
+    /// Lossy heap blocks reported for this node, when positive (`EXPLAIN ANALYZE` only).
     ///
-    /// Per-worker counts under `Workers` are not retained, so blocks that only
-    /// parallel workers read are not included.
+    /// Adds the node's own `Lossy Heap Blocks` to the counts reported per worker
+    /// under `Workers`. A server that reports no worker counts leaves only the
+    /// node's own figure.
     #[must_use]
     pub fn lossy_heap_blocks(&self) -> Option<f64> {
-        self.positive_fact("Lossy Heap Blocks")
+        let total = self.positive_fact("Lossy Heap Blocks").unwrap_or(0.0)
+            + self.positive_fact(WORKER_LOSSY_FACT).unwrap_or(0.0);
+        (total.is_finite() && total > 0.0).then_some(total)
     }
 
     /// Whether this node reports positive `Lossy Heap Blocks`.
@@ -2942,6 +2945,23 @@ fn json_nesting_within_bound(json: &str) -> bool {
     !quoted
 }
 
+/// Label of the one derived fact: the sum of the per-worker lossy block counts.
+const WORKER_LOSSY_FACT: &str = "Lossy Heap Blocks (workers)";
+
+fn worker_lossy_fact(object: &Map<String, Value>) -> Option<PlanFact> {
+    let total: f64 = object
+        .get("Workers")?
+        .as_array()?
+        .iter()
+        .filter_map(|worker| worker.get("Lossy Heap Blocks")?.as_f64())
+        .filter(|blocks| blocks.is_finite() && *blocks > 0.0)
+        .sum();
+    (total.is_finite() && total > 0.0).then(|| PlanFact {
+        label: WORKER_LOSSY_FACT.to_owned(),
+        value: total.to_string(),
+    })
+}
+
 fn facts(object: &Map<String, Value>) -> Vec<PlanFact> {
     DISPLAY_FACTS
         .iter()
@@ -2957,6 +2977,7 @@ fn facts(object: &Map<String, Value>) -> Vec<PlanFact> {
                 value,
             })
         })
+        .chain(worker_lossy_fact(object))
         .collect()
 }
 

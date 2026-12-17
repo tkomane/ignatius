@@ -13665,7 +13665,7 @@ fn plan_jump_heap_fetches(model: &mut Model) -> Vec<Effect> {
     plan_jump_filtered(
         model,
         "Open a ready query plan before jumping to heap fetches.",
-        "No Index Only Scan node reports heap fetches in this query plan (EXPLAIN ANALYZE only).",
+        "No heap fetches are reported in this query plan (EXPLAIN ANALYZE only).",
         "Index Only Scan",
         "Heap fetches",
         crate::app::plan::PlanView::jump_to_next_heap_fetches,
@@ -13676,7 +13676,7 @@ fn plan_jump_lossy_bitmap(model: &mut Model) -> Vec<Effect> {
     plan_jump_filtered(
         model,
         "Open a ready query plan before jumping to lossy bitmap scans.",
-        "No Bitmap Heap Scan node reports lossy heap blocks in this query plan (EXPLAIN ANALYZE only).",
+        "No lossy heap blocks are reported in this query plan (EXPLAIN ANALYZE only).",
         "Bitmap Heap Scan",
         "Lossy bitmap",
         crate::app::plan::PlanView::jump_to_next_lossy_bitmap,
@@ -13687,7 +13687,7 @@ fn plan_jump_worker_shortfall(model: &mut Model) -> Vec<Effect> {
     plan_jump_filtered(
         model,
         "Open a ready query plan before jumping to worker shortfalls.",
-        "No Gather node launched fewer workers than planned in this query plan (EXPLAIN ANALYZE only).",
+        "No worker shortfall is reported in this query plan (EXPLAIN ANALYZE only).",
         "Gather",
         "Worker shortfall",
         crate::app::plan::PlanView::jump_to_next_worker_shortfall,
@@ -13698,7 +13698,7 @@ fn plan_jump_never_executed(model: &mut Model) -> Vec<Effect> {
     plan_jump_filtered(
         model,
         "Open a ready query plan before jumping to never-executed nodes.",
-        "No never-executed nodes in this query plan (EXPLAIN ANALYZE only).",
+        "No never-executed nodes are reported in this query plan (EXPLAIN ANALYZE only).",
         "Plan node",
         "Never executed",
         crate::app::plan::PlanView::jump_to_next_never_executed,

@@ -1337,10 +1337,20 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_predicates
         vec![vec![0], vec![0, 0], vec![0, 0, 0], vec![0, 0, 0, 0]]
     );
 
-    // Known limit: when parallel workers did the lossy reads, PostgreSQL reports
-    // them under `Workers` and the node's own count is 0.
-    assert!(PARALLEL_LOSSY_PLAN.contains(r#""Lossy Heap Blocks": 1266"#));
-    assert!(parse(PARALLEL_LOSSY_PLAN).lossy_bitmap_paths().is_empty());
+    // Real parallel plan: the leader read nothing, so the node says 0 and each
+    // worker reports its own count under `Workers`.
+    let parallel = parse(PARALLEL_LOSSY_PLAN);
+    assert_eq!(parallel.lossy_bitmap_paths(), vec![vec![0, 0, 0]]);
+    let bitmap = &parallel.root.children[0].children[0].children[0];
+    assert_eq!(bitmap.lossy_heap_blocks(), Some(2578.0));
+    assert!(
+        bitmap
+            .facts
+            .iter()
+            .any(|fact| { fact.label == "Lossy Heap Blocks (workers)" && fact.value == "2578" }),
+        "{:?}",
+        bitmap.facts
+    );
 
     // Synthetic negatives: values PostgreSQL does not emit, or absent fields.
     for facts in [

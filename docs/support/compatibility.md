@@ -1058,11 +1058,11 @@ shortfall means fewer workers were available at run time, and a never-executed
 node may be correct (`LIMIT` reached, empty outer side, false one-time filter).
 A node that never ran is not counted as a worker shortfall.
 
-Known limit, observed on PostgreSQL 18.7: a parallel Bitmap Heap Scan reports
-each worker's lossy blocks under `Workers`, which Ignatius does not read. When
-only workers read lossy blocks, the node's own count is 0 and
-`plan-jump-lossy-bitmap` says no node reports lossy heap blocks although the scan
-was lossy.
+PostgreSQL 18.7 reports a parallel Bitmap Heap Scan's lossy blocks per worker
+under `Workers`. `plan-jump-lossy-bitmap` adds them to the node's own count and
+shows the sum as `Lossy Heap Blocks (workers)`. A server that reports no worker
+counts may leave a lossy parallel scan unreported, so an empty notice means only
+that the plan reports none.
 
 ## Server notice retention
 
