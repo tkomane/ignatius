@@ -4,6 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Statement CONCURRENTLY, NOT VALID, IF EXISTS & IF NOT EXISTS Toggles (`168`, M122) - 17 December 2026
+
+Milestone M122 (`168`) adds four single-statement DDL safety toggles: `toggle-statement-concurrently`, `toggle-statement-not-valid`, `toggle-statement-if-exists` and `toggle-statement-if-not-exists`. Each is one undoable editor edit and nothing is executed.
+
+- **Implementation**: Added the four builders in `src/query/statement_ops.rs` on the existing depth-zero scanner and wired `Action::{ToggleStatementConcurrently, ToggleStatementNotValid, ToggleStatementIfExists, ToggleStatementIfNotExists}` across `message.rs`, `ui/keymap.rs`, `discovery.rs` and `update.rs`. A statement shape that is not clearly supported is refused. Removing `CONCURRENTLY` says what the plain form blocks, and removing `NOT VALID` says existing rows are checked.
+- **Limits**: These are text edits. They do not know the session's transaction state, whether a table is partitioned, or whether a materialized view has the unique index that a concurrent refresh needs.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`38 passed`).
+  - Live PostgreSQL 18.7: `statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_against_live_postgresql` passed. The `CONCURRENTLY` step ran on a temporary table, so it shows the syntax is accepted and nothing about concurrent behaviour.
+  - Full suite (`cargo --locked xtask verify`): `3,353` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and palette use in a real terminal.
+
 ## Post-M121 audit fixes: export column mapping, query wraps, and lexer agreement with PostgreSQL - 17 December 2026
 
 An independent review of M117-M121 and two pre-merge reviews of the fixes found defects that the milestones' own tests had passed. Fixed on `fix/m117-m121-audit-findings`:
