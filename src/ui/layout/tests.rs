@@ -5671,8 +5671,12 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
     model.session_quote_all_identifiers = Some("on".to_owned());
     model.session_check_function_bodies = Some("off".to_owned());
     model.session_row_security = Some("off".to_owned());
+    model.session_datestyle = Some("ISO, DMY".to_owned());
+    model.session_parallel_maintenance_workers = Some("713".to_owned());
+    model.session_effective_io_concurrency = Some("977".to_owned());
+    model.session_vacuum_cost_delay = Some("37ms".to_owned());
     model.connection_details = true;
-    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 96);
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 100);
     for expected in [
         "Backend",
         "PID 4242 (PostgreSQL 18.7)",
@@ -5771,6 +5775,14 @@ fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_
         "Quote idents",
         "Check fn bodies",
         "Row security",
+        "Date style",
+        "ISO, DMY",
+        "Par maint workers",
+        "713",
+        "IO concurrency",
+        "977",
+        "Vacuum delay",
+        "37ms",
         "off",
         "on",
         "0",

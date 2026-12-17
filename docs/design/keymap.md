@@ -909,8 +909,13 @@ without executing SQL automatically:
 From the Command Palette (or configurable `[keys]` bindings), `set-search-path`
 opens a session prompt (prefilled with the selected schema in Objects or the
 current `search_path`) that validates schema names and updates PostgreSQL's
-session `search_path` safely via `SET search_path TO ...`. Its read-back keeps
-`SET TRANSACTION` available before the first query.
+session `search_path` safely via `SET search_path TO ...`.
+
+Every session-setting control below, `set-search-path` included, needs
+autocommit. It is refused while a transaction is open or failed, or before the
+state has been confirmed, because PostgreSQL reverts such a change on
+`ROLLBACK` or `ROLLBACK TO SAVEPOINT`. For a transaction-scoped value, type
+`SET LOCAL` in the editor.
 
 Also in `Session`, `begin-transaction`, `commit-transaction`,
 `rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, and
@@ -921,7 +926,7 @@ Also in `Session`, `begin-transaction`, `commit-transaction`,
 `rollback-transaction` and `rollback-to-savepoint` stay directly available to
 recover `[TX FAILED]` sessions. `set-statement-timeout`, `set-lock-timeout`, and
 `set-idle-in-tx-timeout` update live session timeouts (`0..=24h`) with `SHOW`
-read-back whenever not busy or failed, while `toggle-read-only` switches session
+read-back in `Autocommit` when not busy, and `toggle-read-only` switches session
 `READ ONLY` / `READ WRITE` in `Autocommit` (requiring explicit review before
 disabling read-only on `[PROD]`). `set-session-isolation` updates session default
 `default_transaction_isolation` and `begin-transaction-isolation` starts an explicit
@@ -930,7 +935,7 @@ in `Autocommit` via Command Palette pickers with `SHOW` read-back, surfacing an
 `[iso: RR]` or `[iso: SER]` header badge while active and elevated.
 `set-session-timezone` and `set-application-name` update or reset live session
 `TimeZone` and `application_name` via parameterized `pg_catalog.set_config(...)`
-/ `RESET` with `SHOW` read-back whenever not busy or in a failed transaction.
+/ `RESET` with `SHOW` read-back in `Autocommit` when not busy.
 `set-session-role` switches or resets effective session `ROLE` (`SET ROLE` /
 `RESET ROLE` with `SELECT current_user::text` read-back), `set-work-mem`
 updates or resets session `work_mem` (`64kB..16GB`, normalized across `kB`/`MB`/`GB`),
@@ -956,6 +961,8 @@ and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
 `set-bytea-output`, `set-intervalstyle`, `set-extra-float-digits`,
 `set-client-min-messages`, `set-quote-all-identifiers`,
 `set-check-function-bodies`, `set-row-security`,
+`set-datestyle-order`, `set-parallel-maintenance-workers`,
+`set-effective-io-concurrency`, `set-vacuum-cost-delay`,
 `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
 and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 (`on`/`off`), `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
@@ -986,6 +993,9 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `client_min_messages` (`debug5`..`debug1`/`log`/`notice`/`warning`/`error`),
 `quote_all_identifiers` (`on`/`off`), `check_function_bodies` (`on`/`off`),
 `row_security` (`on`/`off`),
+`DateStyle` input order (`MDY`/`DMY`/`YMD`, output stays ISO),
+`max_parallel_maintenance_workers` (`0..=1024`),
+`effective_io_concurrency` (`0..=1000`), `vacuum_cost_delay` (`0..=100` ms),
 `max_parallel_workers_per_gather` (`0..=64`),
 `join_collapse_limit` (`1..=1000`), `from_collapse_limit` (`1..=1000`),
 `geqo_threshold` (`2..=1000`), `maintenance_work_mem` (`1MB..=64GB`),
@@ -1004,6 +1014,7 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `JIT exprs`, `JIT deform`, `GEQO bias`, `GEQO seed`,
 `Sync commit`, `Bytea output`, `Interval style`, `Float digits`,
 `Client msgs`, `Quote idents`, `Check fn bodies`, `Row security`,
+`Date style`, `Par maint workers`, `IO concurrency`, `Vacuum delay`,
 `Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
 `Seq page cost`, and `Random page cost` rows in **Connection details**.
 
@@ -1484,6 +1495,7 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `set-geqo-selection-bias`, `set-geqo-seed`,
 `set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`, `set-extra-float-digits`,
 `set-client-min-messages`, `set-quote-all-identifiers`, `set-check-function-bodies`, `set-row-security`,
+`set-datestyle-order`, `set-parallel-maintenance-workers`, `set-effective-io-concurrency`, `set-vacuum-cost-delay`,
 `set-maintenance-work-mem`,
 `set-effective-cache-size`, `set-seq-page-cost`, `set-random-page-cost`,
 `toggle-read-only`,

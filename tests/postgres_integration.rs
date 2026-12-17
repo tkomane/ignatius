@@ -13580,3 +13580,147 @@ fn statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_
     refused(&concurrent, 10232, "25001");
     ok("ROLLBACK", 10233);
 }
+
+#[test]
+fn session_setting_made_inside_a_transaction_is_reverted_by_rollback_on_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        assert!(execution.error.is_none(), "{sql}: {:?}", execution.error);
+        execution
+    };
+    let shown = |job: u64| {
+        run("SHOW row_security", job).statements[0]
+            .result_set
+            .as_ref()
+            .expect("SHOW returns a row")
+            .rows
+            .clone()
+    };
+    let turn_off = || {
+        assert_eq!(
+            fx.block_on(
+                fx.session
+                    .set_planner_guc(SessionPlannerGuc::RowSecurity, Some("off"))
+            ),
+            Ok("off".to_owned())
+        );
+    };
+
+    let baseline = shown(10240);
+    assert_eq!(baseline, [vec![Cell::Text("on".to_owned())]]);
+
+    run("BEGIN", 10241);
+    turn_off();
+    run("ROLLBACK", 10242);
+    assert_eq!(shown(10243), baseline);
+
+    run("BEGIN", 10244);
+    run("SAVEPOINT s", 10245);
+    turn_off();
+    run("ROLLBACK TO SAVEPOINT s", 10246);
+    assert_eq!(shown(10247), baseline);
+    run("ROLLBACK", 10248);
+}
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let set = |kind: SessionPlannerGuc, value: Option<&str>| {
+        fx.block_on(fx.session.set_planner_guc(kind, value))
+    };
+    let ambiguous_date = |job: u64| {
+        let execution = fx.block_on(fx.session.execute(
+            "SELECT '01/02/2026'::date::text",
+            10,
+            JobId(job),
+        ));
+        assert!(execution.error.is_none(), "{:?}", execution.error);
+        execution.statements[0]
+            .result_set
+            .as_ref()
+            .expect("one row")
+            .rows
+            .clone()
+    };
+
+    assert_eq!(
+        set(SessionPlannerGuc::DateStyle, Some("dmy")),
+        Ok("ISO, DMY".to_owned())
+    );
+    assert_eq!(
+        ambiguous_date(10250),
+        [vec![Cell::Text("2026-02-01".to_owned())]]
+    );
+    assert_eq!(
+        set(SessionPlannerGuc::DateStyle, Some("mdy")),
+        Ok("ISO, MDY".to_owned())
+    );
+    assert_eq!(
+        ambiguous_date(10251),
+        [vec![Cell::Text("2026-01-02".to_owned())]]
+    );
+    assert!(set(SessionPlannerGuc::DateStyle, None).is_ok());
+
+    // RESET is only checked for success: the defaults differ by server version.
+    for (kind, value, shown) in [
+        (SessionPlannerGuc::ParallelMaintenanceWorkers, "4", "4"),
+        (SessionPlannerGuc::EffectiveIoConcurrency, "32", "32"),
+        (SessionPlannerGuc::VacuumCostDelay, "2", "2ms"),
+        (SessionPlannerGuc::VacuumCostDelay, "500us", "500us"),
+        // Finer than four decimals of a millisecond.
+        (SessionPlannerGuc::VacuumCostDelay, "0.04us", "0.04us"),
+        (SessionPlannerGuc::VacuumCostDelay, "1.23456", "1234.56us"),
+    ] {
+        assert_eq!(set(kind, Some(value)), Ok(shown.to_owned()), "{kind:?}");
+        assert!(set(kind, None).is_ok(), "{kind:?}");
+    }
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::DateStyle, "german"),
+        (SessionPlannerGuc::ParallelMaintenanceWorkers, "1025"),
+        (SessionPlannerGuc::EffectiveIoConcurrency, "1001"),
+        (SessionPlannerGuc::VacuumCostDelay, "2s"),
+    ] {
+        let err = set(kind, Some(bad)).expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}
+
+#[test]
+fn connection_setup_with_every_startup_setting_leaves_no_transaction_open_on_live_postgresql() {
+    use ignatius::query::result::TransactionState;
+
+    let uri = target_or_skip!();
+    let mut target = resolve(
+        Some(&uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_process(),
+        &Config::default().connection,
+    )
+    .expect("target resolves");
+    target.read_only = true;
+    target.statement_timeout = Some(Duration::from_secs(30));
+    target.lock_timeout = Some(Duration::from_secs(5));
+    target.idle_in_transaction_session_timeout = Some(Duration::from_secs(60));
+    target.search_path = Some(vec!["public".to_owned()]);
+    let runtime = runtime();
+    let session = runtime
+        .block_on(session::connect(&target, Duration::from_secs(30)))
+        .expect("connects");
+
+    // The status comes from the server after the statement. Had setup left a
+    // transaction open, this would report it as `Open`. The workbench relies on
+    // a new session being in autocommit.
+    let execution = runtime.block_on(session.execute("SELECT 1", 10, JobId(10252)));
+    assert!(execution.error.is_none(), "{:?}", execution.error);
+    assert_eq!(execution.transaction, TransactionState::Autocommit);
+}

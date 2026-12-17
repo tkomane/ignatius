@@ -136,6 +136,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_quote_all_identifiers = None;
     model.session_check_function_bodies = None;
     model.session_row_security = None;
+    model.session_datestyle = None;
+    model.session_parallel_maintenance_workers = None;
+    model.session_effective_io_concurrency = None;
+    model.session_vacuum_cost_delay = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -327,6 +331,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.result_diff_notice = None;
             }
             model.connection = ConnectionState::Connected(info);
+            // This message is only sent for a newly opened session, and it
+            // carries no transaction status. Setup runs `SET` statements and a
+            // read outside any transaction block, so the backend is idle.
+            // Leaving `Unknown` here would refuse every control that needs
+            // autocommit until a statement had run.
+            model.transaction = crate::query::result::TransactionState::Autocommit;
             model.error = None;
             model.connecting_step = None;
             // The first connected frame after a real attempt is productive:
@@ -2113,6 +2123,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::RowSecurity => {
                             model.session_row_security = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::DateStyle => {
+                            model.session_datestyle = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+                            model.session_parallel_maintenance_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+                            model.session_effective_io_concurrency = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+                            model.session_vacuum_cost_delay = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4874,6 +4896,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         ),
         Action::SetRowSecurity => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RowSecurity)
+        }
+        Action::SetDatestyleOrder => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::DateStyle)
+        }
+        Action::SetParallelMaintenanceWorkers => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers,
+        ),
+        Action::SetEffectiveIoConcurrency => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EffectiveIoConcurrency,
+        ),
+        Action::SetVacuumCostDelay => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::VacuumCostDelay)
         }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
@@ -9917,23 +9953,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     Vec::new()
                 }
                 crate::app::model::NamePurpose::SetSearchPath => {
-                    if !model.connection.is_usable() {
-                        model.buffer_notice =
-                            Some("Connect to PostgreSQL before updating search_path.".to_owned());
-                        return Vec::new();
-                    }
-                    if model.is_tx_or_query_busy() {
-                        model.buffer_notice = Some(
-                            "Wait for the active operation to finish before updating search_path."
-                                .to_owned(),
-                        );
-                        return Vec::new();
-                    }
-                    if model.transaction == crate::query::result::TransactionState::Failed {
-                        model.buffer_notice = Some(
-                            "Run ROLLBACK in the failed transaction before updating search_path."
-                                .to_owned(),
-                        );
+                    if let Some(reason) = session_setting_guard(model, "search_path") {
+                        model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
                     match crate::connection::parse_search_path(&name) {
@@ -9948,7 +9969,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionTimeout(kind) => {
-                    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+                    if let Some(reason) = session_setting_guard(model, kind.setting_name()) {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -9965,7 +9986,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionTimezone => {
-                    if let Some(reason) = session_setting_guard(model, "session TimeZone", false) {
+                    if let Some(reason) = session_setting_guard(model, "session TimeZone") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -9981,9 +10002,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetApplicationName => {
-                    if let Some(reason) =
-                        session_setting_guard(model, "session application_name", false)
-                    {
+                    if let Some(reason) = session_setting_guard(model, "session application_name") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -10000,7 +10019,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionRole => {
-                    if let Some(reason) = session_setting_guard(model, "session ROLE", false) {
+                    if let Some(reason) = session_setting_guard(model, "session ROLE") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -10016,7 +10035,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetWorkMem => {
-                    if let Some(reason) = session_setting_guard(model, "session work_mem", false) {
+                    if let Some(reason) = session_setting_guard(model, "session work_mem") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -10033,7 +10052,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 crate::app::model::NamePurpose::SetPlannerGuc(kind) => {
                     if let Some(reason) =
-                        session_setting_guard(model, &format!("session {}", kind.guc_name()), false)
+                        session_setting_guard(model, &format!("session {}", kind.guc_name()))
                     {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
@@ -10111,6 +10130,10 @@ fn confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return dispatch_tx_control(model, crate::query::tx::TxOperation::Commit);
             }
             if is_read_only_disable {
+                if let Some(reason) = session_setting_guard(model, "session read-only mode") {
+                    model.buffer_notice = Some(reason);
+                    return Vec::new();
+                }
                 return vec![Effect::SetSessionReadOnly {
                     generation: model.connection_generation,
                     read_only: false,
@@ -10297,18 +10320,8 @@ fn begin_copy(model: &mut Model) -> Vec<Effect> {
 /// Opens the session `search_path` prompt, prefilled from a selected schema node
 /// in Objects when applicable or the current `SessionInfo::search_path`.
 fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
-    if !model.connection.is_usable() {
-        model.buffer_notice = Some("Connect to PostgreSQL before updating search_path.".to_owned());
-        return Vec::new();
-    }
-    if model.is_tx_or_query_busy() {
-        model.buffer_notice =
-            Some("Wait for the active operation to finish before updating search_path.".to_owned());
-        return Vec::new();
-    }
-    if model.transaction == crate::query::result::TransactionState::Failed {
-        model.buffer_notice =
-            Some("Run ROLLBACK in the failed transaction before updating search_path.".to_owned());
+    if let Some(reason) = session_setting_guard(model, "search_path") {
+        model.buffer_notice = Some(reason);
         return Vec::new();
     }
     let current = model
@@ -16688,6 +16701,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_quote_all_identifiers = None;
     model.session_check_function_bodies = None;
     model.session_row_security = None;
+    model.session_datestyle = None;
+    model.session_parallel_maintenance_workers = None;
+    model.session_effective_io_concurrency = None;
+    model.session_vacuum_cost_delay = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -17787,6 +17804,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetRowSecurity,
             "Set session row_security (on or off)",
+        ),
+        (
+            Action::SetDatestyleOrder,
+            "Set session DateStyle input order (MDY, DMY, or YMD; ISO output)",
+        ),
+        (
+            Action::SetParallelMaintenanceWorkers,
+            "Set session max_parallel_maintenance_workers (0 to 1024)",
+        ),
+        (
+            Action::SetEffectiveIoConcurrency,
+            "Set session effective_io_concurrency (0 to 1000)",
+        ),
+        (
+            Action::SetVacuumCostDelay,
+            "Set session vacuum_cost_delay in milliseconds (0 to 100)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -19115,8 +19148,7 @@ fn begin_tx_action(model: &mut Model, action: Action) -> Vec<Effect> {
             dispatch_tx_control(model, crate::query::tx::TxOperation::Begin)
         }
         Action::BeginTransactionWithIsolation => {
-            if let Some(reason) = session_setting_guard(model, "transaction isolation level", true)
-            {
+            if let Some(reason) = session_setting_guard(model, "transaction isolation level") {
                 model.buffer_notice = Some(reason);
                 return Vec::new();
             }
@@ -19327,7 +19359,14 @@ fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics
     model.error_expanded = false;
 }
 
-fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool) -> Option<String> {
+/// Why a session setting cannot be changed now, or `None` when it can.
+///
+/// PostgreSQL reverts a `SET` or `RESET` made inside a transaction on
+/// `ROLLBACK` and on `ROLLBACK TO SAVEPOINT`, so every session control needs a
+/// confirmed autocommit state: the value it reports back must stay true.
+fn session_setting_guard(model: &Model, subject: &str) -> Option<String> {
+    use crate::query::result::TransactionState;
+
     if !model.connection.is_usable() {
         return Some(format!("Connect to PostgreSQL before updating {subject}."));
     }
@@ -19336,25 +19375,25 @@ fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool)
             "Wait for the active operation to finish before updating {subject}."
         ));
     }
-    if model.transaction == crate::query::result::TransactionState::Failed {
-        return Some(format!(
-            "Run ROLLBACK in the failed transaction before updating {subject}."
-        ));
-    }
-    if require_autocommit && model.transaction != crate::query::result::TransactionState::Autocommit
-    {
-        return Some(format!(
+    match model.transaction {
+        TransactionState::Autocommit => None,
+        TransactionState::Open => Some(format!(
             "End the active transaction (COMMIT or ROLLBACK) before updating {subject}."
-        ));
+        )),
+        TransactionState::Failed => Some(format!(
+            "Run ROLLBACK in the failed transaction before updating {subject}."
+        )),
+        TransactionState::Unknown => Some(format!(
+            "The transaction state is not confirmed yet. Run any statement, for example SELECT 1;, before updating {subject}."
+        )),
     }
-    None
 }
 
 fn begin_set_session_timeout(
     model: &mut Model,
     kind: crate::connection::SessionTimeoutKind,
 ) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+    if let Some(reason) = session_setting_guard(model, kind.setting_name()) {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19372,7 +19411,7 @@ fn begin_set_session_timeout(
 }
 
 fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session read-only mode", true) {
+    if let Some(reason) = session_setting_guard(model, "session read-only mode") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19397,7 +19436,7 @@ fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_session_isolation(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session isolation level", true) {
+    if let Some(reason) = session_setting_guard(model, "session isolation level") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19411,7 +19450,7 @@ fn dispatch_set_session_isolation(
     model: &mut Model,
     level: crate::query::tx::IsolationLevel,
 ) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session isolation level", true) {
+    if let Some(reason) = session_setting_guard(model, "session isolation level") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19437,7 +19476,7 @@ fn dispatch_begin_with_isolation(
 }
 
 fn begin_set_session_timezone(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session TimeZone", false) {
+    if let Some(reason) = session_setting_guard(model, "session TimeZone") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19448,7 +19487,7 @@ fn begin_set_session_timezone(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session application_name", false) {
+    if let Some(reason) = session_setting_guard(model, "session application_name") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19459,7 +19498,7 @@ fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_session_role(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session ROLE", false) {
+    if let Some(reason) = session_setting_guard(model, "session ROLE") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19470,7 +19509,7 @@ fn begin_set_session_role(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_work_mem(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session work_mem", false) {
+    if let Some(reason) = session_setting_guard(model, "session work_mem") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19484,9 +19523,7 @@ fn begin_set_planner_guc(
     model: &mut Model,
     kind: crate::connection::SessionPlannerGuc,
 ) -> Vec<Effect> {
-    if let Some(reason) =
-        session_setting_guard(model, &format!("session {}", kind.guc_name()), false)
-    {
+    if let Some(reason) = session_setting_guard(model, &format!("session {}", kind.guc_name())) {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19652,6 +19689,16 @@ fn begin_set_planner_guc(
             model.session_check_function_bodies.as_deref()
         }
         crate::connection::SessionPlannerGuc::RowSecurity => model.session_row_security.as_deref(),
+        crate::connection::SessionPlannerGuc::DateStyle => model.session_datestyle.as_deref(),
+        crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+            model.session_parallel_maintenance_workers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+            model.session_effective_io_concurrency.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+            model.session_vacuum_cost_delay.as_deref()
+        }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
         kind, current,

@@ -4,6 +4,18 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Session settings refused inside transactions, plus DateStyle, maintenance worker, IO and vacuum delay controls (`169`, M123) - 17 December 2026
+
+Milestone M123 (`169`) closes a stale-value defect and adds four session controls: `set-datestyle-order`, `set-parallel-maintenance-workers`, `set-effective-io-concurrency` and `set-vacuum-cost-delay`.
+
+- **Behaviour change (owner decision)**: every session control is now refused while a transaction is open, failed or unknown. PostgreSQL reverts such a change on `ROLLBACK` or `ROLLBACK TO SAVEPOINT` while Connection details kept showing it. Use `SET LOCAL` in the editor for a transaction-scoped value.
+- **Also fixed**: a newly opened session is treated as autocommit, so the controls work immediately after connecting, switching or reconnecting. `vacuum_cost_delay` is sent unrounded.
+- **Limits**: `DateStyle` changes input order only and keeps ISO output. A value changed by typed `SET`, `RESET ALL` or `DISCARD ALL` is still not observed. A setting still in flight does not count as busy, so a `BEGIN` sent immediately after it could in principle overtake it. Other cost settings still round to four decimals. No further user-settable settings are left to add on PostgreSQL 14-18 without version gating.
+- **Verification**:
+  - Full suite (`cargo --locked xtask verify`): `3,369` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), `effective_io_concurrency` on a server without `posix_fadvise`, and use in a real terminal.
+
 ## Statement CONCURRENTLY, NOT VALID, IF EXISTS & IF NOT EXISTS Toggles (`168`, M122) - 17 December 2026
 
 Milestone M122 (`168`) adds four single-statement DDL safety toggles: `toggle-statement-concurrently`, `toggle-statement-not-valid`, `toggle-statement-if-exists` and `toggle-statement-if-not-exists`. Each is one undoable editor edit and nothing is executed.
@@ -37,7 +49,8 @@ Known gaps left open:
 - With `standard_conforming_strings = off`, the client and server can disagree about statement boundaries. Classification is advisory; database privileges remain the control.
 - Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
 - An unquoted keyword alias such as `AS group` makes column mapping refuse.
-- A session setting applied inside a transaction can still show after `ROLLBACK`. The owner chose to refuse such changes; that ships with M123.
+- A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.
+- Existing table exports report every builder refusal as "too large".
 - The editor line-comment toggle still treats only line feed as a line break.
 - The live COPY test replays the data rows but checks the column header as text.
 

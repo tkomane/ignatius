@@ -744,6 +744,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetQuoteAllIdentifiers,
         Action::SetCheckFunctionBodies,
         Action::SetRowSecurity,
+        Action::SetDatestyleOrder,
+        Action::SetParallelMaintenanceWorkers,
+        Action::SetEffectiveIoConcurrency,
+        Action::SetVacuumCostDelay,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1841,12 +1845,12 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetClientMinMessages
         | Action::SetQuoteAllIdentifiers
         | Action::SetCheckFunctionBodies
-        | Action::SetRowSecurity => {
-            model.connection.is_usable()
-                && !model.is_tx_or_query_busy()
-                && model.transaction != TransactionState::Failed
-        }
-        Action::ToggleReadOnly
+        | Action::SetRowSecurity
+        | Action::SetDatestyleOrder
+        | Action::SetParallelMaintenanceWorkers
+        | Action::SetEffectiveIoConcurrency
+        | Action::SetVacuumCostDelay
+        | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction
         | Action::BeginTransactionWithIsolation => {
@@ -2968,22 +2972,21 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetClientMinMessages
         | Action::SetQuoteAllIdentifiers
         | Action::SetCheckFunctionBodies
-        | Action::SetRowSecurity => {
-            if let Some(reason) = connection {
-                reason.to_owned()
-            } else if model.is_tx_or_query_busy() {
-                "wait for the current operation to finish".to_owned()
-            } else {
-                "run ROLLBACK before changing session settings".to_owned()
-            }
-        }
-        Action::ToggleReadOnly | Action::SetSessionIsolation => {
+        | Action::SetRowSecurity
+        | Action::SetDatestyleOrder
+        | Action::SetParallelMaintenanceWorkers
+        | Action::SetEffectiveIoConcurrency
+        | Action::SetVacuumCostDelay
+        | Action::ToggleReadOnly
+        | Action::SetSessionIsolation => {
             if let Some(reason) = connection {
                 reason.to_owned()
             } else if model.is_tx_or_query_busy() {
                 "wait for the current operation to finish".to_owned()
             } else if model.transaction == TransactionState::Failed {
                 "transaction failed; run ROLLBACK first".to_owned()
+            } else if model.transaction == TransactionState::Unknown {
+                "transaction state not confirmed; run any statement first".to_owned()
             } else {
                 "end the active transaction (COMMIT or ROLLBACK) first".to_owned()
             }
@@ -3563,6 +3566,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetQuoteAllIdentifiers
         | Action::SetCheckFunctionBodies
         | Action::SetRowSecurity
+        | Action::SetDatestyleOrder
+        | Action::SetParallelMaintenanceWorkers
+        | Action::SetEffectiveIoConcurrency
+        | Action::SetVacuumCostDelay
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

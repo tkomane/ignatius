@@ -29970,3 +29970,339 @@ fn keyed_row_drafts_refuse_a_key_or_set_column_that_is_not_a_source_column() {
         );
     }
 }
+
+#[test]
+fn session_controls_are_refused_inside_an_open_transaction() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.session_row_security = Some("on".to_owned());
+    model.session_work_mem = Some("4MB".to_owned());
+    model.transaction = TransactionState::Open;
+    for (action, subject) in [
+        (Action::SetRowSecurity, "session row_security"),
+        (Action::SetWorkMem, "session work_mem"),
+        (Action::SetStatementTimeout, "statement_timeout"),
+        (Action::SetLockTimeout, "lock_timeout"),
+        (Action::SetSessionTimezone, "session TimeZone"),
+        (Action::SetApplicationName, "session application_name"),
+        (Action::SetSessionRole, "session ROLE"),
+        (Action::SetSearchPath, "search_path"),
+    ] {
+        model.buffer_notice = None;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}: {effects:?}");
+        assert!(model.name_prompt.is_none(), "{action:?}");
+        assert_eq!(
+            model.buffer_notice,
+            Some(format!(
+                "End the active transaction (COMMIT or ROLLBACK) before updating {subject}."
+            )),
+            "{action:?}"
+        );
+    }
+    assert_eq!(model.session_row_security.as_deref(), Some("on"));
+    assert_eq!(model.session_work_mem.as_deref(), Some("4MB"));
+}
+
+#[test]
+fn session_control_submit_is_refused_when_a_transaction_opened_meanwhile() {
+    use crate::query::result::TransactionState;
+
+    for (action, typed) in [
+        (Action::SetRowSecurity, "off"),
+        (Action::SetSearchPath, "analytics"),
+    ] {
+        let mut model = connected();
+        model.session_row_security = Some("on".to_owned());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        let prompt = model.name_prompt.as_mut().expect("prompt opens");
+        prompt.typed = typed.to_owned();
+        model.transaction = TransactionState::Open;
+
+        let effects = update(&mut model, Message::Action(Action::Activate));
+
+        assert!(effects.is_empty(), "{action:?}: {effects:?}");
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("End the active transaction")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+        assert_eq!(model.session_row_security.as_deref(), Some("on"));
+    }
+}
+
+#[test]
+fn session_control_in_autocommit_still_applies_and_a_failed_transaction_keeps_its_message() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    model.name_prompt.as_mut().expect("prompt opens").typed = "off".to_owned();
+    let generation = model.connection_generation;
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        effects,
+        vec![Effect::SetPlannerGuc {
+            generation,
+            kind: crate::connection::SessionPlannerGuc::RowSecurity,
+            value: Some("off".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation,
+            kind: crate::connection::SessionPlannerGuc::RowSecurity,
+            result: Box::new(Ok("off".to_owned())),
+        },
+    );
+    assert_eq!(model.session_row_security.as_deref(), Some("off"));
+
+    model.transaction = TransactionState::Failed;
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Run ROLLBACK in the failed transaction before updating session row_security.")
+    );
+}
+
+/// Chooses `orders-dev` in the picker and delivers the new session the way the
+/// runtime does.
+fn connect_from_picker(model: &mut Model) {
+    assert!(update(model, Message::Action(Action::OpenConnectionPicker)).is_empty());
+    for ch in "orders-dev".chars() {
+        update(model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(matches!(
+        update(model, Message::Action(Action::Activate)).as_slice(),
+        [Effect::ConnectProfile { profile: Some(name) }] if name == "orders-dev"
+    ));
+    let generation = model.connection_generation;
+    update(
+        model,
+        Message::ForConnection {
+            generation,
+            message: Box::new(Message::Connected(session())),
+        },
+    );
+}
+
+fn assert_session_controls_open_after_connecting(model: &mut Model, route: &str) {
+    assert!(model.connection.is_usable(), "{route}");
+    assert_eq!(
+        model.transaction,
+        crate::query::result::TransactionState::Autocommit,
+        "{route}"
+    );
+    assert!(update(model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(
+        model.name_prompt.is_some(),
+        "{route}: {:?}",
+        model.buffer_notice
+    );
+}
+
+#[test]
+fn session_controls_work_on_a_connection_chosen_from_the_picker_at_launch() {
+    let mut model = Model::new(100);
+    model.connection_profiles = connection_profiles();
+    assert_eq!(model.connection, ConnectionState::Disconnected);
+
+    connect_from_picker(&mut model);
+
+    assert_session_controls_open_after_connecting(&mut model, "launch");
+}
+
+#[test]
+fn session_controls_work_after_switching_connections() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.connection_profiles = connection_profiles();
+    model.transaction = TransactionState::Open;
+
+    connect_from_picker(&mut model);
+
+    assert_session_controls_open_after_connecting(&mut model, "switch");
+}
+
+#[test]
+fn session_controls_are_refused_after_a_lost_connection_until_reconnected() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.connection_profiles = connection_profiles();
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.transaction, TransactionState::Unknown);
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Connect to PostgreSQL before updating session row_security.")
+    );
+
+    connect_from_picker(&mut model);
+
+    assert_session_controls_open_after_connecting(&mut model, "reconnect");
+}
+
+#[test]
+fn session_controls_are_refused_while_the_transaction_state_is_unknown() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.transaction = TransactionState::Unknown;
+
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some(
+            "The transaction state is not confirmed yet. Run any statement, for example SELECT 1;, before updating session row_security."
+        )
+    );
+}
+
+#[test]
+fn read_only_disable_review_rechecks_the_transaction_before_applying() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    let mut info = session();
+    info.environment = Environment::Production;
+    info.read_only = true;
+    model.connection = ConnectionState::Connected(info);
+    assert!(update(&mut model, Message::Action(Action::ToggleReadOnly)).is_empty());
+    assert!(model.pending_read_only_disable);
+    model.transaction = TransactionState::Open;
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(model.pending_run.is_none());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("End the active transaction"))
+    );
+}
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 29;
+
+    for (action, kind, typed, shown) in [
+        (
+            Action::SetDatestyleOrder,
+            SessionPlannerGuc::DateStyle,
+            "ISO, DMY",
+            "ISO, DMY",
+        ),
+        (
+            Action::SetParallelMaintenanceWorkers,
+            SessionPlannerGuc::ParallelMaintenanceWorkers,
+            "4",
+            "4",
+        ),
+        (
+            Action::SetEffectiveIoConcurrency,
+            SessionPlannerGuc::EffectiveIoConcurrency,
+            "32",
+            "32",
+        ),
+        (
+            Action::SetVacuumCostDelay,
+            SessionPlannerGuc::VacuumCostDelay,
+            "2",
+            "2ms",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = typed.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 29,
+                kind,
+                value: Some(typed.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 29,
+                kind,
+                result: Box::new(Ok(shown.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_datestyle.as_deref(), Some("ISO, DMY"));
+    assert_eq!(
+        model.session_parallel_maintenance_workers.as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        model.session_effective_io_concurrency.as_deref(),
+        Some("32")
+    );
+    assert_eq!(model.session_vacuum_cost_delay.as_deref(), Some("2ms"));
+
+    // A stale reply does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 28,
+            kind: SessionPlannerGuc::DateStyle,
+            result: Box::new(Ok("ISO, MDY".to_owned())),
+        },
+    );
+    assert_eq!(model.session_datestyle.as_deref(), Some("ISO, DMY"));
+
+    // The prefill is the server's SHOW text, and resubmits unchanged.
+    assert!(update(&mut model, Message::Action(Action::SetVacuumCostDelay)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "2ms");
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 29,
+            kind: SessionPlannerGuc::VacuumCostDelay,
+            value: Some("2".to_owned()),
+        }]
+    );
+
+    // Invalid input sends nothing; empty input resets.
+    assert!(update(&mut model, Message::Action(Action::SetDatestyleOrder)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed = "german".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Invalid DateStyle"))
+    );
+    assert!(update(&mut model, Message::Action(Action::SetDatestyleOrder)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 29,
+            kind: SessionPlannerGuc::DateStyle,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_datestyle, None);
+    assert_eq!(model.session_parallel_maintenance_workers, None);
+    assert_eq!(model.session_effective_io_concurrency, None);
+    assert_eq!(model.session_vacuum_cost_delay, None);
+}

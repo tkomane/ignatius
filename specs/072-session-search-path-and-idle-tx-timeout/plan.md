@@ -15,4 +15,6 @@
    Hold the user SQL gate through the live `SET search_path` and its
    `SHOW search_path` read-back. Verify that a separate `SET TRANSACTION` can follow
    the palette action and that PostgreSQL restores the original value on
-   rollback. Keep authoritative effective namespace binding in Feature 012.
+   rollback. Keep authoritative effective namespace binding in Feature 012. Feature 169 now
+   refuses the palette action while a transaction is open; the session call itself
+   is unchanged.

@@ -1964,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 92), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 96), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2562,6 +2562,54 @@ pub(crate) fn render_connection_details(
                 "Row security",
                 sanitize_for_display(row_security),
                 theme.style(if row_security == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(datestyle) = &model.session_datestyle {
+            push_detail(
+                &mut lines,
+                "Date style",
+                sanitize_for_display(datestyle),
+                theme.style(if datestyle == "ISO, MDY" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(workers) = &model.session_parallel_maintenance_workers {
+            push_detail(
+                &mut lines,
+                "Par maint workers",
+                sanitize_for_display(workers),
+                theme.style(if workers != "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(concurrency) = &model.session_effective_io_concurrency {
+            push_detail(
+                &mut lines,
+                "IO concurrency",
+                sanitize_for_display(concurrency),
+                theme.style(if concurrency != "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(delay) = &model.session_vacuum_cost_delay {
+            push_detail(
+                &mut lines,
+                "Vacuum delay",
+                sanitize_for_display(delay),
+                theme.style(if delay == "0" {
                     Token::Text
                 } else {
                     Token::Warning

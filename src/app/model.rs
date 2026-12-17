@@ -3296,7 +3296,7 @@ impl NamePrompt {
                 crate::query::value::sanitize_for_display(current_search_path)
             ),
             purpose: NamePurpose::SetSearchPath,
-            note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; reverts on ROLLBACK if inside a transaction."
+            note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; refused while a transaction is open."
                 .to_owned(),
             export_format: None,
             prepare_picker: None,
@@ -3556,6 +3556,22 @@ impl NamePrompt {
                     "Enter on/off for {} (or empty/default to RESET).",
                     kind.guc_name()
                 )
+            }
+            crate::connection::SessionPlannerGuc::DateStyle => {
+                "Enter MDY, DMY, or YMD for DateStyle input order; output stays ISO (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+                "Enter integer 0..=1024 for max_parallel_maintenance_workers (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+                "Enter integer 0..=1000 for effective_io_concurrency (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+                "Enter 0..=100 milliseconds for vacuum_cost_delay (or empty/default to RESET)."
+                    .to_owned()
             }
             crate::connection::SessionPlannerGuc::GeqoSelectionBias => format!(
                 "Enter 1.5..=2.0 for {} (or empty/default to RESET).",
@@ -5050,6 +5066,14 @@ pub struct Model {
     pub session_check_function_bodies: Option<String>,
     /// Server-confirmed session `row_security` when updated via session controls.
     pub session_row_security: Option<String>,
+    /// Server-confirmed session `DateStyle` when updated via session controls.
+    pub session_datestyle: Option<String>,
+    /// Server-confirmed session `max_parallel_maintenance_workers` when updated via session controls.
+    pub session_parallel_maintenance_workers: Option<String>,
+    /// Server-confirmed session `effective_io_concurrency` when updated via session controls.
+    pub session_effective_io_concurrency: Option<String>,
+    /// Server-confirmed session `vacuum_cost_delay` when updated via session controls.
+    pub session_vacuum_cost_delay: Option<String>,
     /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
     pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
     /// Whether a session default isolation update is currently in flight.

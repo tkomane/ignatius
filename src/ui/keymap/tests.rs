@@ -927,3 +927,44 @@ fn control_shift_uppercase_letter_resolves_bound_action() {
         Some(Action::RunBuffer)
     );
 }
+
+#[test]
+fn date_style_maintenance_io_and_vacuum_delay_controls_are_named_without_a_default_chord() {
+    for (name, action, description, label) in [
+        (
+            "set-datestyle-order",
+            Action::SetDatestyleOrder,
+            "Set session DateStyle input order (MDY, DMY, or YMD; ISO output)",
+            "Date style",
+        ),
+        (
+            "set-parallel-maintenance-workers",
+            Action::SetParallelMaintenanceWorkers,
+            "Set session max_parallel_maintenance_workers (0 to 1024)",
+            "Par maint workers",
+        ),
+        (
+            "set-effective-io-concurrency",
+            Action::SetEffectiveIoConcurrency,
+            "Set session effective_io_concurrency (0 to 1000)",
+            "IO concurrency",
+        ),
+        (
+            "set-vacuum-cost-delay",
+            Action::SetVacuumCostDelay,
+            "Set session vacuum_cost_delay in milliseconds (0 to 100)",
+            "Vacuum delay",
+        ),
+    ] {
+        assert_eq!(action_named(name), Some(action.clone()));
+        assert_eq!(description_of(&action), description);
+        assert_eq!(short_label(&action), label);
+        assert!(
+            Keymap::new()
+                .bindings()
+                .iter()
+                .all(|binding| binding.action != action),
+            "{name}"
+        );
+    }
+}

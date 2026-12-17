@@ -215,8 +215,8 @@ redacted reason. Active `statement_timeout`, `lock_timeout`, and
 `idle_in_transaction_session_timeout` bounds also surface in the connection
 picker, **Connection and auth details**, and `ignatius doctor`. Inside the TUI,
 `set-statement-timeout`, `set-lock-timeout`, and `set-idle-in-tx-timeout` update
-the live session timeout (`0..=24h`) with `SHOW` read-back whenever not busy or
-in a failed transaction, and `toggle-read-only` switches session `READ ONLY` /
+the live session timeout (`0..=24h`) with `SHOW` read-back in `Autocommit` when
+not busy, and `toggle-read-only` switches session `READ ONLY` /
 `READ WRITE` in `Autocommit` (requiring explicit confirmation before switching
 off read-only on `[PROD]`, and reporting server/replica read-only enforcement
 honestly via `pg_is_in_recovery()`). Additionally, in `Autocommit`,
@@ -260,6 +260,8 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
   `set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`,
   `set-extra-float-digits`, `set-client-min-messages`,
   `set-quote-all-identifiers`, `set-check-function-bodies`, `set-row-security`,
+  `set-datestyle-order`, `set-parallel-maintenance-workers`,
+  `set-effective-io-concurrency`, `set-vacuum-cost-delay`,
   `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
   and `set-random-page-cost` validate boolean aliases
   (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
@@ -323,6 +325,34 @@ non-`0.01`, `parallel_setup_cost` is non-`1000`, `parallel_tuple_cost` is
 non-`0.1`, `jit_above_cost` is non-`100000`, random page cost
 is non-`4`, or seq page cost is non-`1`).
 
+**Date style, maintenance workers, IO concurrency and vacuum delay**:
+`set-datestyle-order` changes only how PostgreSQL reads ambiguous date input
+(`MDY`, `DMY` or `YMD`, with an optional `ISO`). Output stays ISO: a server or
+role default with another output style is replaced by ISO while the override is
+set, and such a default shown as the prefill is not accepted back unchanged.
+`set-parallel-maintenance-workers` (`0..=1024`) affects `CREATE INDEX` and
+`VACUUM` run in this session, still capped by `max_parallel_workers` and
+`max_worker_processes`. `set-effective-io-concurrency` (`0..=1000`) is a hint.
+The [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/runtime-config-resource.html)
+says that where `posix_fadvise` is missing any non-zero value is an error; the
+[PostgreSQL 18 page](https://www.postgresql.org/docs/18/runtime-config-resource.html)
+does not say so (both checked 2026-12-17). A server error is shown as is. `set-vacuum-cost-delay` (`0..=100`
+milliseconds, `ms` or `us` suffix allowed) throttles manual `VACUUM` and
+`ANALYZE` in this session only; autovacuum uses `autovacuum_vacuum_cost_delay`.
+**Connection details** rows are `Date style`, `Par maint workers`,
+`IO concurrency` and `Vacuum delay`. PG 14-18 in hosted CI, 18.7 locally.
+
+**Session settings need autocommit**: every live session-setting control
+(`set-search-path`, the three timeouts, TimeZone, `application_name`, `ROLE`,
+`work_mem` and the planner and output settings) is refused while a transaction is
+open or failed, because PostgreSQL would revert the change on `ROLLBACK` or
+`ROLLBACK TO SAVEPOINT` while **Connection details** kept showing the new value.
+For a transaction-scoped value, type `SET LOCAL` in the editor. A newly opened
+session is in autocommit; the controls are also refused when the transaction
+state could not be read. A value changed by SQL you type (`SET`,
+`RESET ALL`, `DISCARD ALL`) is not observed: **Connection details** shows the
+value last confirmed by a session control.
+
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
 quoted identifiers) via `--search-path`, URI or keyword/service `search_path`,
@@ -332,8 +362,8 @@ segments or control characters and applies `SET search_path TO ...` using
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
 current `search_path`) and refuses updates while disconnected, busy, or inside
-a failed transaction. The live editor confirms the setting with
-`SHOW search_path`, preserving isolation setup before the first query. Internal
+an open or failed transaction. The live editor confirms the setting with
+`SHOW search_path`. Internal
 object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,

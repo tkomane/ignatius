@@ -12,7 +12,7 @@ When troubleshooting privilege boundaries (`SET ROLE` / `RESET ROLE`) or tuning 
 
 ### User Story 1 - Switch or Reset Effective Session ROLE Live (Priority: P1)
 
-An operator connected to PostgreSQL (and not busy or inside a failed transaction) runs `set-session-role` from the Command Palette or `[keys]`. Entering a role name within `MAX_ROLE_NAME_BYTES = 63` runs `SET ROLE <quoted_ident>` under `user_sql_gate` (while empty input, `none`, `default`, or `reset` runs `RESET ROLE`), reads back `SELECT current_user::text`, updates `Model::session_role`, and surfaces `Effective role` in **Connection details** (highlighted with `Token::Warning` whenever it differs from the login role) without altering editor SQL or history.
+An operator connected to PostgreSQL (not busy, and in autocommit (Feature 169: refused while a transaction is open)) runs `set-session-role` from the Command Palette or `[keys]`. Entering a role name within `MAX_ROLE_NAME_BYTES = 63` runs `SET ROLE <quoted_ident>` under `user_sql_gate` (while empty input, `none`, `default`, or `reset` runs `RESET ROLE`), reads back `SELECT current_user::text`, updates `Model::session_role`, and surfaces `Effective role` in **Connection details** (highlighted with `Token::Warning` whenever it differs from the login role) without altering editor SQL or history.
 
 ### User Story 2 - Adjust or Reset Live Session `work_mem` Safely (Priority: P1)
 

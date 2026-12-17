@@ -12,7 +12,7 @@ When inspecting timestamptz results across regions or tagging interactive sessio
 
 ### User Story 1 - Update or Reset Session TimeZone Live Without Touching Draft SQL (Priority: P1)
 
-An operator connected to PostgreSQL (and not busy or inside a failed transaction) runs `set-session-timezone` from the Command Palette or `[keys]`. Entering an IANA/POSIX time zone such as `America/New_York`, `UTC`, or `UTC+2` executes parameterized `pg_catalog.set_config('TimeZone', $1, false)` serialized under `user_sql_gate`, reads back `SHOW TimeZone`, stores it on `Model::session_timezone`, and surfaces it in **Connection details** without touching the editor draft or history; submitting an empty string, `default`, or `reset` runs `RESET TimeZone`.
+An operator connected to PostgreSQL (not busy, and in autocommit (Feature 169: refused while a transaction is open)) runs `set-session-timezone` from the Command Palette or `[keys]`. Entering an IANA/POSIX time zone such as `America/New_York`, `UTC`, or `UTC+2` executes parameterized `pg_catalog.set_config('TimeZone', $1, false)` serialized under `user_sql_gate`, reads back `SHOW TimeZone`, stores it on `Model::session_timezone`, and surfaces it in **Connection details** without touching the editor draft or history; submitting an empty string, `default`, or `reset` runs `RESET TimeZone`.
 
 ### User Story 2 - Update or Reset Session `application_name` Live (Priority: P1)
 

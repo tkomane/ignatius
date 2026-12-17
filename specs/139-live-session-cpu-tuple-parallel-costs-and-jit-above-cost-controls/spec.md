@@ -12,7 +12,7 @@ When tuning planner cost calibration and JIT compilation cutoffs live alongside 
 
 ### User Story 1 - Live Session CPU Tuple, Parallel Setup/Tuple & JIT Threshold Tuning (`P1`)
 
-When connected and idle outside failed transactions, invoking `set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`, or `set-jit-above-cost` validates bounded cost / `-1` disable inputs and `RESET` (`""`, `default`, `reset`) locally before applying them to the live PostgreSQL session, updating the conditional rows inside **Connection details**, and clearing cached values on disconnect or target switch.
+When connected, idle and in autocommit (Feature 169: refused while a transaction is open), invoking `set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`, or `set-jit-above-cost` validates bounded cost / `-1` disable inputs and `RESET` (`""`, `default`, `reset`) locally before applying them to the live PostgreSQL session, updating the conditional rows inside **Connection details**, and clearing cached values on disconnect or target switch.
 
 ## Requirements
 

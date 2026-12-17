@@ -3043,3 +3043,163 @@ fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_val
         }
     }
 }
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_validate_and_reset() {
+    for (kind, guc, prompt, title) in [
+        (
+            SessionPlannerGuc::DateStyle,
+            "DateStyle",
+            "Date style: ",
+            "Set DateStyle input order",
+        ),
+        (
+            SessionPlannerGuc::ParallelMaintenanceWorkers,
+            "max_parallel_maintenance_workers",
+            "Par maint workers: ",
+            "Set max_parallel_maintenance_workers",
+        ),
+        (
+            SessionPlannerGuc::EffectiveIoConcurrency,
+            "effective_io_concurrency",
+            "IO concurrency: ",
+            "Set effective_io_concurrency",
+        ),
+        (
+            SessionPlannerGuc::VacuumCostDelay,
+            "vacuum_cost_delay",
+            "Vacuum delay (ms): ",
+            "Set vacuum_cost_delay",
+        ),
+    ] {
+        assert_eq!(kind.guc_name(), guc);
+        assert_eq!(kind.label(), guc);
+        assert_eq!(kind.prompt_label(), prompt);
+        assert_eq!(kind.prompt_title(), title);
+        for reset in ["", "  ", "default", "RESET"] {
+            assert_eq!(kind.parse_input(reset), Ok(None), "{guc} {reset:?}");
+        }
+        for control in ["1\n", "1\0"] {
+            assert_eq!(
+                kind.parse_input(control),
+                Err(format!("{guc} must not contain control characters")),
+            );
+        }
+    }
+
+    for (input, order) in [
+        ("dmy", "ISO, DMY"),
+        (" DMY ", "ISO, DMY"),
+        ("ISO, DMY", "ISO, DMY"),
+        ("iso,dmy", "ISO, DMY"),
+        ("dmy iso", "ISO, DMY"),
+        ("ymd", "ISO, YMD"),
+        ("MDY", "ISO, MDY"),
+    ] {
+        assert_eq!(
+            parse_datestyle_order_input(input),
+            Ok(Some(order.to_owned())),
+            "{input:?}"
+        );
+    }
+    for input in [
+        "german",
+        "sql, dmy",
+        "iso",
+        "dmy, mdy",
+        "iso, dmy, ymd",
+        "iso, iso, dmy",
+        ",",
+        "euro",
+        "us",
+        "dmy; DROP TABLE x",
+        "'dmy'",
+        "dmy--",
+        "$$dmy$$",
+        "\"dmy\"",
+        "dmy\n",
+        "dmy\0",
+    ] {
+        assert!(parse_datestyle_order_input(input).is_err(), "{input:?}");
+    }
+
+    let workers = SessionPlannerGuc::ParallelMaintenanceWorkers;
+    for input in ["0", "4", "1024"] {
+        assert_eq!(workers.parse_input(input), Ok(Some(input.to_owned())));
+    }
+    for input in ["1025", "-1", "2.5", "4;", "4 -- x", "0x10", "+4"] {
+        assert!(workers.parse_input(input).is_err(), "{input:?}");
+    }
+
+    let concurrency = SessionPlannerGuc::EffectiveIoConcurrency;
+    for input in ["0", "32", "1000"] {
+        assert_eq!(concurrency.parse_input(input), Ok(Some(input.to_owned())));
+    }
+    for input in ["1001", "-1", "32kB"] {
+        assert!(concurrency.parse_input(input).is_err(), "{input:?}");
+    }
+
+    // The suffixed forms are what SHOW prints, so a prefill resubmits cleanly.
+    for (input, milliseconds) in [
+        ("0", "0"),
+        ("2", "2"),
+        ("0.5", "0.5"),
+        ("2ms", "2"),
+        ("2 ms", "2"),
+        ("500us", "0.5"),
+        ("1us", "0.001"),
+        ("100ms", "100"),
+        ("100", "100"),
+    ] {
+        assert_eq!(
+            parse_vacuum_cost_delay_input(input),
+            Ok(Some(milliseconds.to_owned())),
+            "{input:?}"
+        );
+    }
+    for input in [
+        "101",
+        "-1",
+        "2s",
+        "2min",
+        "2MS",
+        "NaN",
+        "inf",
+        "ms",
+        "default ms",
+        "2ms; RESET ALL",
+        "'2'",
+    ] {
+        assert_eq!(
+            parse_vacuum_cost_delay_input(input),
+            Err(
+                "Invalid vacuum_cost_delay: use 0..=100 (milliseconds) or empty/default to RESET"
+                    .to_owned()
+            ),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn vacuum_cost_delay_is_not_rounded_before_it_is_sent() {
+    for (input, milliseconds) in [("1.23456", 1.23456), ("0.04us", 0.00004)] {
+        let sent = parse_vacuum_cost_delay_input(input)
+            .expect("in range")
+            .expect("not a reset");
+        let value: f64 = sent.parse().expect("milliseconds");
+        assert!(
+            (value - milliseconds).abs() <= milliseconds * 1e-12,
+            "{input:?} was sent as {sent:?}"
+        );
+        assert_eq!(
+            parse_vacuum_cost_delay_input(&sent),
+            Ok(Some(sent.clone())),
+            "the session parses the value again"
+        );
+    }
+    assert_eq!(
+        parse_vacuum_cost_delay_input("-0"),
+        Ok(Some("0".to_owned()))
+    );
+}

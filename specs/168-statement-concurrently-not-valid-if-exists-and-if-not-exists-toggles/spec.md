@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/m122-statement-concurrently-not-valid-if-exists-and-if-not-exists-toggles`
 **Created**: 2026-12-17
-**Status**: Implemented; hosted CI pending
+**Status**: Complete
 
 ## Overview
 
