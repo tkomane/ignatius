@@ -8,7 +8,7 @@ before trusting anything else.
 
 An independent review of M117-M121 and two pre-merge reviews of the fixes found defects that the milestones' own tests had passed. Fixed on `fix/m117-m121-audit-findings`:
 
-- **Wrong columns in generated SQL.** COPY, INSERT, and keyed UPDATE, DELETE and upsert drafts named a table's columns after result aliases. They now map through the source projection, and refuse when a column cannot be mapped.
+- **Wrong columns in generated SQL.** COPY, INSERT, and keyed UPDATE, DELETE and upsert drafts named a table's columns after result aliases. With one source relation they now map through the source projection and refuse when a column cannot be mapped; joins, CTEs and queries without `FROM` still draft with the `"table_name"` placeholder and result labels. A single-table query with a computed column, which used to draft with the placeholder, is now refused.
 - **Column NULL profile.** It now keeps duplicate column names and column order (`json_each(to_json(...)) WITH ORDINALITY`), and labels its count `null_or_json_null_count` because JSON `null` and SQL `NULL` are not distinguished. A query with no rows returns no profile rows.
 - **Read-only query wraps** refuse a data-modifying `WITH`. `PREPARE` and the `EXPLAIN` wraps still accept one.
 - **Lexer and write classification.** Plain strings ending in `e` + quote (for example `name'...'`) are no longer read as escape strings, `--` comments end at carriage return as well as line feed, and a column named `sub` no longer captures six query wraps. Several of these predate M117 and could make a statement that writes be classified as a read.
@@ -25,6 +25,8 @@ Known gaps left open:
 - Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
 - An unquoted keyword alias such as `AS group` makes column mapping refuse.
 - A session setting applied inside a transaction can still show after `ROLLBACK`. The owner chose to refuse such changes; that ships with M123.
+- The editor line-comment toggle still treats only line feed as a line break.
+- The live COPY test replays the data rows but checks the column header as text.
 
 ## Results Cell Case-Insensitive Prefix & Suffix ILIKE and COPY FROM STDIN Export (`167`, M121) - 17 December 2026
 
