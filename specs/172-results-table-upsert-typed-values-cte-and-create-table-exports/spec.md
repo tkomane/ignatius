@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/m126-results-table-upsert-typed-values-cte-and-create-table-exports`
 **Created**: 2026-12-17
-**Status**: Implemented, full verify and hosted CI pending
+**Status**: Complete
 
 ## Overview
 
