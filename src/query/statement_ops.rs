@@ -2,10 +2,10 @@
 
 use crate::query::format::{MAX_FORMAT_BYTES, format_sql};
 use crate::query::highlight::{TokenKind, is_word_byte, tokens};
-use crate::query::identifiers::unquoted_identifier_end;
+use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};
 use crate::query::statements::{
-    skip_block_comment, skip_dollar_quoted, skip_double_quoted, skip_line_comment,
-    skip_single_quoted, statement_at,
+    ends_in_line_comment, skip_block_comment, skip_dollar_quoted, skip_double_quoted,
+    skip_line_comment, skip_single_quoted, statement_at, terminated,
 };
 use std::ops::Range;
 
@@ -80,7 +80,7 @@ pub enum StatementOpError {
     NotReturningToggleable,
     /// Statement already uses a custom `RETURNING` projection.
     ComplexReturningClause,
-    /// Query head cannot be wrapped in `jsonb_agg(to_jsonb(sub))`.
+    /// Query head cannot be wrapped in `jsonb_agg(to_jsonb(sub.*))`.
     NotWrappableInJsonAgg,
     /// Statement cannot be wrapped inside a PL/pgSQL `DO` block.
     NotWrappableInDoBlock,
@@ -116,9 +116,9 @@ pub enum StatementOpError {
     ComplexFetchClause,
     /// Statement head cannot be wrapped in `EXPLAIN (ANALYZE, BUFFERS)`.
     NotWrappableInExplainAnalyzeBuffers,
-    /// Query head cannot be wrapped in `SELECT to_jsonb(sub) AS row_json`.
+    /// Query head cannot be wrapped in `SELECT to_jsonb(sub.*) AS row_json`.
     NotWrappableInRowJson,
-    /// Query head cannot be wrapped in `count(DISTINCT sub)`.
+    /// Query head cannot be wrapped in `count(DISTINCT sub.*)`.
     NotWrappableInDistinctCount,
     /// Statement head does not support toggling `OFFSET 100`.
     NotOffsetToggleable,
@@ -203,7 +203,7 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInCount => {
-                "Wrap in count(*) supports SELECT, VALUES, or WITH queries.".to_owned()
+                "Wrap in count(*) supports SELECT, VALUES, or read-only WITH queries.".to_owned()
             }
             Self::NotLimitable => {
                 "Toggle LIMIT supports SELECT, VALUES, or WITH queries.".to_owned()
@@ -217,10 +217,10 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInSubquery => {
-                "Wrap in subquery supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in subquery supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInTempTable => {
-                "Wrap in TEMP TABLE supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in TEMP TABLE supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInTransaction => {
                 "Active statement cannot be wrapped in BEGIN ... ROLLBACK.".to_owned()
@@ -247,19 +247,19 @@ impl StatementOpError {
                 "Statement already has a custom RETURNING clause; edit it directly.".to_owned()
             }
             Self::NotWrappableInJsonAgg => {
-                "Wrap in jsonb_agg supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in jsonb_agg supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInDoBlock => {
                 "Active statement cannot be wrapped in a PL/pgSQL DO block.".to_owned()
             }
             Self::NotWrappableInExists => {
-                "Wrap in EXISTS supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in EXISTS supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInTempView => {
-                "Wrap in TEMP VIEW supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in TEMP VIEW supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInMaterializedCte => {
-                "Wrap in MATERIALIZED CTE supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in MATERIALIZED CTE supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotForUpdateToggleable => {
@@ -271,11 +271,11 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInNotMaterializedCte => {
-                "Wrap in NOT MATERIALIZED CTE supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in NOT MATERIALIZED CTE supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotWrappableInRowNumber => {
-                "Wrap with row_number() supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap with row_number() supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInPrepare => {
                 "Wrap in PREPARE supports SELECT, VALUES, WITH, TABLE, INSERT, UPDATE, DELETE, or MERGE statements."
@@ -289,10 +289,10 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInNotExists => {
-                "Wrap in NOT EXISTS supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in NOT EXISTS supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInJsonPretty => {
-                "Wrap in jsonb_pretty supports SELECT, VALUES, WITH, or TABLE queries.".to_owned()
+                "Wrap in jsonb_pretty supports SELECT, VALUES, TABLE, or read-only WITH queries.".to_owned()
             }
             Self::NotWrappableInExplainJson => {
                 "Wrap in EXPLAIN (FORMAT JSON) supports SELECT, WITH, VALUES, TABLE, INSERT, UPDATE, DELETE, MERGE, REFRESH, or EXECUTE statements."
@@ -310,11 +310,11 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInRowJson => {
-                "Only SELECT, VALUES, WITH, or TABLE queries can be wrapped in to_jsonb(sub)."
+                "Only SELECT, VALUES, TABLE, or read-only WITH queries can be wrapped in to_jsonb(sub.*)."
                     .to_owned()
             }
             Self::NotWrappableInDistinctCount => {
-                "Only SELECT, VALUES, WITH, or TABLE queries can be wrapped in count(DISTINCT sub)."
+                "Only SELECT, VALUES, TABLE, or read-only WITH queries can be wrapped in count(DISTINCT sub.*)."
                     .to_owned()
             }
             Self::NotOffsetToggleable => {
@@ -329,11 +329,11 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInResultChecksum => {
-                "Wrap in result checksum supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in result checksum supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotWrappableInDeclareCursor => {
-                "Wrap in DECLARE CURSOR supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in DECLARE CURSOR supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotForShareToggleable => {
@@ -344,11 +344,11 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInDuplicateRows => {
-                "Wrap in duplicate rows supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in duplicate rows supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotWrappableInTempTableDrop => {
-                "Wrap in TEMP TABLE ON COMMIT DROP supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in TEMP TABLE ON COMMIT DROP supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotForNoKeyUpdateToggleable => {
@@ -360,11 +360,11 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInSampleRows => {
-                "Wrap in sample rows supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in sample rows supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotWrappableInDistinctRows => {
-                "Wrap in distinct rows supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in distinct rows supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotForKeyShareToggleable => {
@@ -380,7 +380,7 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInFirstRow => {
-                "Wrap in first row supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in first row supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotUnionAllToggleable => {
@@ -428,7 +428,7 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotWrappableInColumnNulls => {
-                "Wrap in column NULL profile supports SELECT, VALUES, WITH, or TABLE queries."
+                "Wrap in column NULL profile supports SELECT, VALUES, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::NotIntersectAllToggleable => {
@@ -497,8 +497,8 @@ fn line_spans(sql: &str) -> Vec<LineSpan> {
     let mut start = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            let content_end = if i > start && bytes[i - 1] == b'\r' {
+        if bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
+            let content_end = if bytes[i] == b'\n' && i > start && bytes[i - 1] == b'\r' {
                 i - 1
             } else {
                 i
@@ -802,44 +802,47 @@ fn wrap_query_statement_at(
         || is_dml
         || keyword.eq_ignore_ascii_case("REFRESH")
         || keyword.eq_ignore_ascii_case("EXECUTE");
+    // PREPARE and EXPLAIN take data-modifying statements by design. Every other
+    // wrap reads rows, so it takes a `WITH` only when that changes no data.
+    let is_read_with = is_with && !with_modifies_data(body);
     match kind {
         WrapKind::Cte if !is_select_or_values => {
             return Err(StatementOpError::NotWrappableInCte);
         }
-        WrapKind::Count if !(is_select_or_values || is_with) => {
+        WrapKind::Count if !(is_select_or_values || is_read_with) => {
             return Err(StatementOpError::NotWrappableInCount);
         }
-        WrapKind::Subquery if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::Subquery if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInSubquery);
         }
-        WrapKind::TempTable if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::TempTable if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInTempTable);
         }
-        WrapKind::JsonAgg if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::JsonAgg if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInJsonAgg);
         }
-        WrapKind::Exists if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::Exists if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInExists);
         }
-        WrapKind::TempView if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::TempView if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInTempView);
         }
-        WrapKind::MaterializedCte if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::MaterializedCte if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInMaterializedCte);
         }
-        WrapKind::NotMaterializedCte if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::NotMaterializedCte if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInNotMaterializedCte);
         }
-        WrapKind::RowNumber if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::RowNumber if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInRowNumber);
         }
         WrapKind::Prepare if !(is_select_or_values || is_with || is_table || is_dml) => {
             return Err(StatementOpError::NotWrappableInPrepare);
         }
-        WrapKind::NotExists if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::NotExists if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInNotExists);
         }
-        WrapKind::JsonPretty if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::JsonPretty if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInJsonPretty);
         }
         WrapKind::ExplainJson if !is_explain_target => {
@@ -848,37 +851,37 @@ fn wrap_query_statement_at(
         WrapKind::ExplainAnalyzeBuffers if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainAnalyzeBuffers);
         }
-        WrapKind::RowJson if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::RowJson if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInRowJson);
         }
-        WrapKind::DistinctCount if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::DistinctCount if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDistinctCount);
         }
         WrapKind::ExplainAnalyzeJson if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainAnalyzeJson);
         }
-        WrapKind::ResultChecksum if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::ResultChecksum if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInResultChecksum);
         }
-        WrapKind::DeclareCursor if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::DeclareCursor if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDeclareCursor);
         }
         WrapKind::ExplainVerboseSettings if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainVerboseSettings);
         }
-        WrapKind::DuplicateRows if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::DuplicateRows if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDuplicateRows);
         }
-        WrapKind::TempTableDrop if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::TempTableDrop if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInTempTableDrop);
         }
         WrapKind::ExplainAnalyzeVerbose if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainAnalyzeVerbose);
         }
-        WrapKind::SampleRows if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::SampleRows if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInSampleRows);
         }
-        WrapKind::DistinctRows if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::DistinctRows if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInDistinctRows);
         }
         WrapKind::ExplainCostsOff if !is_explain_target => {
@@ -887,7 +890,7 @@ fn wrap_query_statement_at(
         WrapKind::ExplainWal if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainWal);
         }
-        WrapKind::FirstRow if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::FirstRow if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInFirstRow);
         }
         WrapKind::ExplainYaml if !is_explain_target => {
@@ -911,7 +914,7 @@ fn wrap_query_statement_at(
         WrapKind::ExplainBuffers if !is_explain_target => {
             return Err(StatementOpError::NotWrappableInExplainBuffers);
         }
-        WrapKind::ColumnNulls if !(is_select_or_values || is_with || is_table) => {
+        WrapKind::ColumnNulls if !(is_select_or_values || is_read_with || is_table) => {
             return Err(StatementOpError::NotWrappableInColumnNulls);
         }
         _ => {}
@@ -954,7 +957,7 @@ fn wrap_query_statement_at(
         ),
         WrapKind::JsonAgg => (
             format!(
-                "{leading_comments}SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+                "{leading_comments}SELECT COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb) AS rows_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -996,7 +999,7 @@ fn wrap_query_statement_at(
         ),
         WrapKind::JsonPretty => (
             format!(
-                "{leading_comments}SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+                "{leading_comments}SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -1010,13 +1013,13 @@ fn wrap_query_statement_at(
         ),
         WrapKind::RowJson => (
             format!(
-                "{leading_comments}SELECT to_jsonb(sub) AS row_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+                "{leading_comments}SELECT to_jsonb(sub.*) AS row_json{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
         WrapKind::DistinctCount => (
             format!(
-                "{leading_comments}SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+                "{leading_comments}SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -1026,7 +1029,7 @@ fn wrap_query_statement_at(
         ),
         WrapKind::ResultChecksum => (
             format!(
-                "{leading_comments}SELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5{eol}FROM ({eol}{indented_body}{eol}) AS sub"
+                "{leading_comments}SELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub.*::text), '' ORDER BY sub.*::text), '')) AS result_md5{eol}FROM ({eol}{indented_body}{eol}) AS sub"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -1042,7 +1045,7 @@ fn wrap_query_statement_at(
         ),
         WrapKind::DuplicateRows => (
             format!(
-                "{leading_comments}SELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}GROUP BY to_jsonb(sub){eol}HAVING count(*) > 1{eol}ORDER BY duplicate_count DESC"
+                "{leading_comments}SELECT to_jsonb(sub.*) AS row_json, count(*) AS duplicate_count{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}GROUP BY to_jsonb(sub.*){eol}HAVING count(*) > 1{eol}ORDER BY duplicate_count DESC"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -1115,7 +1118,7 @@ fn wrap_query_statement_at(
         ),
         WrapKind::ColumnNulls => (
             format!(
-                "{leading_comments}SELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) = 'null') AS null_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) <> 'null') AS non_null_rows{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}CROSS JOIN LATERAL jsonb_each(to_jsonb(sub)) AS kv(key, value){eol}GROUP BY kv.key{eol}ORDER BY null_rows DESC, kv.key"
+                "{leading_comments}SELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE json_typeof(kv.value) = 'null') AS null_or_json_null_count, count(*) FILTER (WHERE json_typeof(kv.value) <> 'null') AS other_value_count{eol}FROM ({eol}{indented_body}{eol}) AS sub{eol}CROSS JOIN LATERAL json_each(to_json(sub.*)) WITH ORDINALITY AS kv(key, value, ordinality){eol}GROUP BY kv.ordinality, kv.key{eol}ORDER BY kv.ordinality"
             ),
             leading_comments.len() + "SELECT ".len(),
         ),
@@ -1139,7 +1142,7 @@ pub fn wrap_statement_in_cte_at(
     wrap_query_statement_at(sql, cursor, WrapKind::Cte)
 }
 
-/// Wraps a `SELECT`, `VALUES`, or `WITH` statement under `cursor` in `SELECT count(*) AS row_count FROM (...) AS sub`.
+/// Wraps a `SELECT`, `VALUES`, or read-only `WITH` statement under `cursor` in `SELECT count(*) AS row_count FROM (...) AS sub`.
 pub fn wrap_statement_in_count_at(
     sql: &str,
     cursor: usize,
@@ -1147,7 +1150,7 @@ pub fn wrap_statement_in_count_at(
     wrap_query_statement_at(sql, cursor, WrapKind::Count)
 }
 
-/// Wraps a `SELECT`, `VALUES`, `WITH`, or `TABLE` statement under `cursor` in `SELECT * FROM (...) AS sub`.
+/// Wraps a `SELECT`, `VALUES`, read-only `WITH`, or `TABLE` statement under `cursor` in `SELECT * FROM (...) AS sub`.
 pub fn wrap_statement_in_subquery_at(
     sql: &str,
     cursor: usize,
@@ -1155,7 +1158,7 @@ pub fn wrap_statement_in_subquery_at(
     wrap_query_statement_at(sql, cursor, WrapKind::Subquery)
 }
 
-/// Wraps a `SELECT`, `VALUES`, `WITH`, or `TABLE` statement under `cursor` in `CREATE TEMP TABLE tmp_result AS ...`.
+/// Wraps a `SELECT`, `VALUES`, read-only `WITH`, or `TABLE` statement under `cursor` in `CREATE TEMP TABLE tmp_result AS ...`.
 pub fn wrap_statement_in_temp_table_at(
     sql: &str,
     cursor: usize,
@@ -1163,8 +1166,8 @@ pub fn wrap_statement_in_temp_table_at(
     wrap_query_statement_at(sql, cursor, WrapKind::TempTable)
 }
 
-/// Wraps a `SELECT`, `VALUES`, `WITH`, or `TABLE` statement under `cursor` in
-/// `SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json FROM (...) AS sub`.
+/// Wraps a `SELECT`, `VALUES`, read-only `WITH`, or `TABLE` statement under `cursor` in
+/// `SELECT COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb) AS rows_json FROM (...) AS sub`.
 pub fn wrap_statement_in_json_agg_at(
     sql: &str,
     cursor: usize,
@@ -1263,7 +1266,7 @@ pub fn wrap_statement_in_not_exists_at(
     wrap_query_statement_at(sql, cursor, WrapKind::NotExists)
 }
 
-/// Wrap the active query statement in `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`.
+/// Wrap the active query statement in `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`.
 ///
 /// # Errors
 ///
@@ -1302,7 +1305,7 @@ pub fn wrap_statement_in_explain_analyze_buffers_at(
     wrap_query_statement_at(sql, cursor, WrapKind::ExplainAnalyzeBuffers)
 }
 
-/// Wrap the active query statement in `SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`.
+/// Wrap the active query statement in `SELECT to_jsonb(sub.*) AS row_json FROM (...) AS sub`.
 ///
 /// # Errors
 ///
@@ -1315,7 +1318,7 @@ pub fn wrap_statement_in_row_json_at(
     wrap_query_statement_at(sql, cursor, WrapKind::RowJson)
 }
 
-/// Wrap the active query statement in `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`.
+/// Wrap the active query statement in `SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`.
 ///
 /// # Errors
 ///
@@ -1575,7 +1578,8 @@ pub fn wrap_statement_in_explain_buffers_at(
     wrap_query_statement_at(sql, cursor, WrapKind::ExplainBuffers)
 }
 
-/// Wrap the active query statement in a per-column NULL profile using `jsonb_each(to_jsonb(sub))`.
+/// Wrap the active query statement in a per-column NULL profile using
+/// `json_each(to_json(sub.*))`. A data-modifying `WITH` is refused.
 ///
 /// # Errors
 ///
@@ -1665,12 +1669,12 @@ pub fn duplicate_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit,
         (
             end,
             sql[stmt.start..end].to_owned(),
-            format!("{};", &sql[stmt.start..stmt.end]),
+            terminated(&sql[stmt.start..stmt.end], eol),
         )
     } else {
         (
             stmt.end,
-            format!("{};", &sql[stmt.start..stmt.end]),
+            terminated(&sql[stmt.start..stmt.end], eol),
             sql[stmt.start..stmt.end].to_owned(),
         )
     };
@@ -1693,7 +1697,7 @@ fn split_leading_line_comments(slice: &str) -> (&str, &str) {
     while pos < bytes.len() {
         let next_nl = bytes[pos..]
             .iter()
-            .position(|&b| b == b'\n')
+            .position(|&b| matches!(b, b'\n' | b'\r'))
             .map_or(bytes.len(), |rel| pos + rel + 1);
         let line = slice[pos..next_nl].trim();
         if line.is_empty() || line.starts_with("--") {
@@ -1713,9 +1717,7 @@ fn first_sql_keyword(body: &str) -> Option<&str> {
         if bytes[i].is_ascii_whitespace() {
             i += 1;
         } else if bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-') {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
+            i = skip_line_comment(body, i);
         } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
             i += 2;
             let mut depth = 1usize;
@@ -1754,7 +1756,7 @@ pub fn extract_statement_for_copy(
     }
     let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
     let text = if stmt.terminated {
-        format!("{};", stmt.text)
+        terminated(&stmt.text, if sql.contains("\r\n") { "\r\n" } else { "\n" })
     } else {
         stmt.text
     };
@@ -1875,25 +1877,19 @@ fn scan_top_level_tokens(slice: &str) -> Vec<TopToken<'_>> {
     out
 }
 
-fn ends_with_line_comment(slice: &str) -> bool {
-    let last_line = slice.rsplit('\n').next().unwrap_or(slice);
-    let bytes = last_line.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' => i = skip_single_quoted(last_line, i),
-            b'e' | b'E'
-                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
-            {
-                i = skip_single_quoted(last_line, i + 1);
-            }
-            b'"' => i = skip_double_quoted(last_line, i),
-            b'-' if bytes.get(i + 1) == Some(&b'-') => return true,
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(last_line, i),
-            _ => i += 1,
-        }
+/// Ends a trailing `--` comment that an edit left in front of remaining text, so
+/// removing a clause cannot turn what follows it into part of the comment.
+fn close_comment(sql: &str, mut edit: StatementEdit) -> StatementEdit {
+    let after = &sql[edit.range.end..];
+    if edit.changed
+        && !after.is_empty()
+        && !after.starts_with(['\n', '\r'])
+        && ends_in_line_comment(&format!("{}{}", &sql[..edit.range.start], edit.replacement))
+    {
+        edit.replacement
+            .push_str(if sql.contains("\r\n") { "\r\n" } else { "\n" });
     }
-    false
+    edit
 }
 
 /// Appends `LIMIT 100` to an active `SELECT`, `VALUES`, or `WITH` statement,
@@ -1981,7 +1977,7 @@ pub fn toggle_statement_limit_at(
         rebuilt.push_str(&slice[..cut_start]);
         rebuilt.push_str(&slice[val_tok.end..]);
         rebuilt
-    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+    } else if slice.contains('\n') || ends_in_line_comment(slice) {
         format!("{slice}{eol}LIMIT {DEFAULT_STATEMENT_LIMIT}")
     } else {
         format!("{slice} LIMIT {DEFAULT_STATEMENT_LIMIT}")
@@ -1990,12 +1986,15 @@ pub fn toggle_statement_limit_at(
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
     let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + rel_cursor,
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + rel_cursor,
+            changed,
+        },
+    ))
 }
 
 /// Wraps the active SQL statement under `cursor` in `BEGIN; ... ROLLBACK;`.
@@ -2062,7 +2061,8 @@ pub fn wrap_statement_in_transaction_at(
     };
 
     let trimmed_body = body.trim();
-    let replacement = format!("{leading_comments}BEGIN;{eol}{trimmed_body};{eol}ROLLBACK;");
+    let closed_body = terminated(trimmed_body, eol);
+    let replacement = format!("{leading_comments}BEGIN;{eol}{closed_body}{eol}ROLLBACK;");
     ensure_post_edit_within_limit(sql.len(), range_end - stmt.start, replacement.len())?;
     let relative_cursor = leading_comments.len() + "BEGIN;".len() + eol.len();
     Ok(StatementEdit {
@@ -2167,7 +2167,7 @@ pub fn strip_statement_comments_at(
             }
             b'-' if bytes.get(i + 1) == Some(&b'-') => {
                 line_had_comment = true;
-                while i < bytes.len() && bytes[i] != b'\n' {
+                while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
                     i += 1;
                 }
             }
@@ -2181,7 +2181,7 @@ pub fn strip_statement_comments_at(
                 }
                 i = end;
             }
-            b'\n' => {
+            b @ (b'\n' | b'\r') if b == b'\n' || bytes.get(i + 1) != Some(&b'\n') => {
                 flush_line(
                     &mut lines,
                     &mut cur_line,
@@ -2479,12 +2479,15 @@ pub fn toggle_statement_explain_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + leading_comments.len(),
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + leading_comments.len(),
+            changed,
+        },
+    ))
 }
 
 fn consume_line_break_at(bytes: &[u8], i: usize) -> Option<usize> {
@@ -2618,12 +2621,15 @@ pub fn toggle_statement_distinct_at(
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
     let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + rel_cursor,
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + rel_cursor,
+            changed,
+        },
+    ))
 }
 
 /// Toggles a trailing `RETURNING *` clause on an active `INSERT`, `UPDATE`, `DELETE`, or `MERGE` statement.
@@ -2682,7 +2688,7 @@ pub fn toggle_statement_returning_at(
             }
         }
         format!("{}{}", &slice[..cut_start], &slice[star_tok.end..])
-    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+    } else if slice.contains('\n') || ends_in_line_comment(slice) {
         format!("{slice}{eol}RETURNING *")
     } else {
         format!("{slice} RETURNING *")
@@ -2691,12 +2697,15 @@ pub fn toggle_statement_returning_at(
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
     let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + rel_cursor,
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + rel_cursor,
+            changed,
+        },
+    ))
 }
 
 /// Wraps the active statement under `cursor` in a collision-safe PL/pgSQL `DO` block.
@@ -2769,7 +2778,7 @@ pub fn wrap_statement_in_do_block_at(
         })
         .collect::<Vec<_>>()
         .join(eol);
-    if ends_with_line_comment(trimmed_body) {
+    if ends_in_line_comment(trimmed_body) {
         indented_body.push_str(eol);
         indented_body.push_str("  ;");
     } else {
@@ -2878,7 +2887,7 @@ fn scan_depth_zero_tokens(statement: &str) -> Vec<DepthZeroToken> {
                 }
                 i = end;
             }
-            b if b.is_ascii_alphabetic() || b == b'_' => {
+            b if is_identifier_start(b) => {
                 let end = unquoted_identifier_end(bytes, i);
                 if depth == 0 {
                     out.push(DepthZeroToken {
@@ -2905,6 +2914,50 @@ fn scan_depth_zero_tokens(statement: &str) -> Vec<DepthZeroToken> {
     }
 
     out
+}
+
+/// Whether a `WITH` statement changes data, in a CTE body or in the statement
+/// that follows the list. Matching on position keeps `FOR UPDATE`, literals and
+/// columns named after these keywords readable.
+fn with_modifies_data(statement: &str) -> bool {
+    let is_dml = |token: Option<&DepthZeroToken>| {
+        matches!(
+            token.and_then(|t| t.word.as_deref()),
+            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
+        )
+    };
+    let mut pending = vec![statement];
+    while let Some(sql) = pending.pop() {
+        let tokens = scan_depth_zero_tokens(sql);
+        // A statement wrapped in parentheses is still that statement.
+        if let Some(open) = tokens.first().filter(|t| &sql[t.start..t.end] == "(") {
+            let close = tokens.get(1).map_or(sql.len(), |t| t.start);
+            pending.push(&sql[open.end..close]);
+        }
+        for (index, open) in tokens.iter().enumerate() {
+            // Only a CTE body follows `AS (` or `AS [NOT] MATERIALIZED (`.
+            let opens_body = &sql[open.start..open.end] == "("
+                && index > 0
+                && matches!(
+                    tokens[index - 1].word.as_deref(),
+                    Some("AS" | "MATERIALIZED")
+                );
+            if !opens_body {
+                continue;
+            }
+            // The next depth-zero token is the matching parenthesis.
+            let close = tokens.get(index + 1);
+            let body = &sql[open.end..close.map_or(sql.len(), |t| t.start)];
+            let first = scan_depth_zero_tokens(body);
+            if is_dml(first.first()) || is_dml(tokens.get(index + 2)) {
+                return true;
+            }
+            if first.first().and_then(|t| t.word.as_deref()) == Some("WITH") {
+                pending.push(body);
+            }
+        }
+    }
+    false
 }
 
 /// Toggle a trailing `FOR UPDATE SKIP LOCKED` clause on the active query statement.
@@ -3068,12 +3121,15 @@ fn toggle_statement_row_lock_at(
         let cut_start = stmt.start + prev_end + between_trimmed_len;
         let cut_end = stmt.start + top_tokens.last().map_or(for_start, |t| t.end);
 
-        return Ok(StatementEdit {
-            range: cut_start..cut_end,
-            replacement: String::new(),
-            cursor: cut_start,
-            changed: true,
-        });
+        return Ok(close_comment(
+            sql,
+            StatementEdit {
+                range: cut_start..cut_end,
+                replacement: String::new(),
+                cursor: cut_start,
+                changed: true,
+            },
+        ));
     }
 
     let Some(last_tok) = top_tokens.last() else {
@@ -3089,12 +3145,15 @@ fn toggle_statement_row_lock_at(
     ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
     let new_cursor = insert_at + addition.len();
 
-    Ok(StatementEdit {
-        range: insert_at..insert_at,
-        replacement: addition,
-        cursor: new_cursor,
-        changed: true,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: insert_at..insert_at,
+            replacement: addition,
+            cursor: new_cursor,
+            changed: true,
+        },
+    ))
 }
 
 /// Toggles an `ON CONFLICT DO NOTHING` clause on the active `INSERT` statement.
@@ -3178,12 +3237,15 @@ pub fn toggle_statement_on_conflict_do_nothing_at(
         let cut_start = stmt.start + prev_end + between_trimmed_len;
         let cut_end = stmt.start + nothing_end;
 
-        return Ok(StatementEdit {
-            range: cut_start..cut_end,
-            replacement: String::new(),
-            cursor: cut_start,
-            changed: true,
-        });
+        return Ok(close_comment(
+            sql,
+            StatementEdit {
+                range: cut_start..cut_end,
+                replacement: String::new(),
+                cursor: cut_start,
+                changed: true,
+            },
+        ));
     }
 
     let eol = if sql.contains("\r\n") { "\r\n" } else { "\n" };
@@ -3201,7 +3263,7 @@ pub fn toggle_statement_on_conflict_do_nothing_at(
         let anchor = prev_tok.end + trimmed_comment_len;
         let insert_at = stmt.start + anchor;
         let is_multiline = stmt.text[..top_tokens[ret_idx].start].contains('\n')
-            || ends_with_line_comment(&stmt.text[..anchor]);
+            || ends_in_line_comment(&stmt.text[..anchor]);
         let addition = if is_multiline {
             format!("{eol}ON CONFLICT DO NOTHING")
         } else {
@@ -3222,12 +3284,15 @@ pub fn toggle_statement_on_conflict_do_nothing_at(
 
     ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
     let addition_len = addition.len();
-    Ok(StatementEdit {
-        range: insert_at..insert_at,
-        replacement: addition,
-        cursor: insert_at + addition_len,
-        changed: true,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: insert_at..insert_at,
+            replacement: addition,
+            cursor: insert_at + addition_len,
+            changed: true,
+        },
+    ))
 }
 
 /// Toggles `FETCH FIRST 100 ROWS ONLY` on the active `SELECT`, `VALUES`, `WITH`,
@@ -3339,7 +3404,7 @@ pub fn toggle_statement_fetch_first_at(
         rebuilt.push_str(&slice[..cut_start]);
         rebuilt.push_str(&slice[only_end..]);
         rebuilt
-    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+    } else if slice.contains('\n') || ends_in_line_comment(slice) {
         format!("{slice}{eol}FETCH FIRST {DEFAULT_STATEMENT_LIMIT} ROWS ONLY")
     } else {
         format!("{slice} FETCH FIRST {DEFAULT_STATEMENT_LIMIT} ROWS ONLY")
@@ -3348,12 +3413,15 @@ pub fn toggle_statement_fetch_first_at(
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
     let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + rel_cursor,
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + rel_cursor,
+            changed,
+        },
+    ))
 }
 
 /// Toggle `OFFSET 100` on the active SQL query under `cursor` while preserving
@@ -3455,7 +3523,7 @@ pub fn toggle_statement_offset_at(
         rebuilt.push_str(&slice[..cut_start]);
         rebuilt.push_str(&slice[offset_end..]);
         rebuilt
-    } else if slice.contains('\n') || ends_with_line_comment(slice) {
+    } else if slice.contains('\n') || ends_in_line_comment(slice) {
         format!("{slice}{eol}OFFSET {DEFAULT_STATEMENT_LIMIT}")
     } else {
         format!("{slice} OFFSET {DEFAULT_STATEMENT_LIMIT}")
@@ -3464,12 +3532,15 @@ pub fn toggle_statement_offset_at(
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
     let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + rel_cursor,
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + rel_cursor,
+            changed,
+        },
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3575,12 +3646,15 @@ fn toggle_set_op_all_at(
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
     let first_op_start = set_ops[0].0.min(replacement.len());
-    Ok(StatementEdit {
-        range: stmt.start..stmt.end,
-        replacement,
-        cursor: stmt.start + first_op_start,
-        changed,
-    })
+    Ok(close_comment(
+        sql,
+        StatementEdit {
+            range: stmt.start..stmt.end,
+            replacement,
+            cursor: stmt.start + first_op_start,
+            changed,
+        },
+    ))
 }
 
 /// Toggles top-level `UNION` and `UNION ALL` keywords in the active query statement.
@@ -3707,12 +3781,15 @@ fn toggle_row_lock_suffix_at(
             let insert_at = stmt.start + prev_tok.end;
             let addition = " NOWAIT";
             ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
-            Ok(StatementEdit {
-                range: insert_at..insert_at,
-                replacement: addition.to_owned(),
-                cursor: insert_at + addition.len(),
-                changed: true,
-            })
+            Ok(close_comment(
+                sql,
+                StatementEdit {
+                    range: insert_at..insert_at,
+                    replacement: addition.to_owned(),
+                    cursor: insert_at + addition.len(),
+                    changed: true,
+                },
+            ))
         }
         (RowLockSuffix::Nowait, [Some("NOWAIT")]) => {
             let nowait_tok = &top_tokens[for_idx + 1 + lock_len];
@@ -3722,23 +3799,29 @@ fn toggle_row_lock_suffix_at(
             }
             let cut_start = stmt.start + prev_tok.end;
             let cut_end = stmt.start + nowait_tok.end;
-            Ok(StatementEdit {
-                range: cut_start..cut_end,
-                replacement: String::new(),
-                cursor: cut_start,
-                changed: true,
-            })
+            Ok(close_comment(
+                sql,
+                StatementEdit {
+                    range: cut_start..cut_end,
+                    replacement: String::new(),
+                    cursor: cut_start,
+                    changed: true,
+                },
+            ))
         }
         (RowLockSuffix::SkipLocked, []) => {
             let insert_at = stmt.start + prev_tok.end;
             let addition = " SKIP LOCKED";
             ensure_post_edit_within_limit(sql.len(), 0, addition.len())?;
-            Ok(StatementEdit {
-                range: insert_at..insert_at,
-                replacement: addition.to_owned(),
-                cursor: insert_at + addition.len(),
-                changed: true,
-            })
+            Ok(close_comment(
+                sql,
+                StatementEdit {
+                    range: insert_at..insert_at,
+                    replacement: addition.to_owned(),
+                    cursor: insert_at + addition.len(),
+                    changed: true,
+                },
+            ))
         }
         (RowLockSuffix::SkipLocked, [Some("SKIP"), Some("LOCKED")]) => {
             let skip_tok = &top_tokens[for_idx + 1 + lock_len];
@@ -3752,12 +3835,15 @@ fn toggle_row_lock_suffix_at(
             }
             let cut_start = stmt.start + prev_tok.end;
             let cut_end = stmt.start + locked_tok.end;
-            Ok(StatementEdit {
-                range: cut_start..cut_end,
-                replacement: String::new(),
-                cursor: cut_start,
-                changed: true,
-            })
+            Ok(close_comment(
+                sql,
+                StatementEdit {
+                    range: cut_start..cut_end,
+                    replacement: String::new(),
+                    cursor: cut_start,
+                    changed: true,
+                },
+            ))
         }
         _ => Err(StatementOpError::ComplexLockClause),
     }

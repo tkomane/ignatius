@@ -4182,6 +4182,8 @@ pub enum ClipboardNotice {
     TooLarge { bytes: usize },
     /// The retained result or selection changed while confirmation was open.
     Stale,
+    /// The requested text could not be generated truthfully.
+    Refused { reason: String },
     /// The terminal write completed, but acceptance remains unknowable.
     Sent { bytes: usize, characters: usize },
 }
@@ -4204,6 +4206,7 @@ impl ClipboardNotice {
                 "The selected result changed before confirmation; nothing was sent. Select the current cell and try again."
                     .into()
             }
+            Self::Refused { reason } => format!("{reason}; nothing was sent."),
             Self::Sent { bytes, characters } => format!(
                 "Sent {bytes} bytes ({characters} characters) through the terminal; clipboard acceptance is unconfirmed."
             ),

@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::quote_identifier;
+use crate::query::statements::closed_single_quoted;
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 
 /// Default number of rows requested per keyset page.
@@ -885,22 +886,24 @@ fn validate_filter_predicate(predicate: &str) -> Result<(), Diagnostic> {
         .next_action("remove SQL comments from the filter expression"));
     }
 
-    let mut in_single_quote = false;
     let mut paren_depth: usize = 0;
-    let mut chars = predicate.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if in_single_quote {
-            if ch == '\'' {
-                if chars.peek() == Some(&'\'') {
-                    let _ = chars.next();
-                } else {
-                    in_single_quote = false;
-                }
-            }
-            continue;
-        }
+    let mut chars = predicate.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
         match ch {
-            '\'' => in_single_quote = true,
+            // Strings end where the server ends them, escape strings included.
+            '\'' => {
+                let Some(end) = closed_single_quoted(predicate, index) else {
+                    return Err(Diagnostic::new(
+                        DiagnosticKind::Usage,
+                        "filter predicate has an unterminated string literal",
+                        "validating filter predicate",
+                    )
+                    .next_action(
+                        "close all single-quoted string literals in the filter expression",
+                    ));
+                };
+                while chars.next_if(|&(next, _)| next < end).is_some() {}
+            }
             '(' => paren_depth += 1,
             ')' => {
                 if paren_depth == 0 {
@@ -917,14 +920,6 @@ fn validate_filter_predicate(predicate: &str) -> Result<(), Diagnostic> {
         }
     }
 
-    if in_single_quote {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "filter predicate has an unterminated string literal",
-            "validating filter predicate",
-        )
-        .next_action("close all single-quoted string literals in the filter expression"));
-    }
     if paren_depth != 0 {
         return Err(Diagnostic::new(
             DiagnosticKind::Usage,

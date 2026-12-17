@@ -12,7 +12,7 @@ Extending single-statement offline editing in `src/query/statement_ops.rs`, Feat
 
 ### User Story 1 - EXPLAIN BUFFERS, Column NULL Profile, INTERSECT ALL & EXCEPT ALL (`P1`)
 
-When positioning the cursor on a single SQL statement in the editor, an operator can offline-wrap explainable statements in `EXPLAIN (BUFFERS)` while preserving leading comments and refusing DDL or nested `EXPLAIN` statements, wrap readable queries in a `jsonb_each(to_jsonb(sub))` per-column `NULL` profile query while refusing DDL or DML, or toggle top-level `INTERSECT` / `INTERSECT ALL` and `EXCEPT` / `EXCEPT ALL` set operators while preserving nested subqueries, neighboring statements, and refusing `DISTINCT`, mixed chains, or comment-split operators.
+When positioning the cursor on a single SQL statement in the editor, an operator can offline-wrap explainable statements in `EXPLAIN (BUFFERS)` while preserving leading comments and refusing DDL or nested `EXPLAIN` statements, wrap readable queries in a `json_each(to_json(sub.*))` per-column profile query (columns in result order, SQL `NULL` and JSON `null` counted together as `null_or_json_null_count`, no profile rows for an empty result) while refusing DDL or DML including a data-modifying `WITH`, or toggle top-level `INTERSECT` / `INTERSECT ALL` and `EXCEPT` / `EXCEPT ALL` set operators while preserving nested subqueries, neighboring statements, and refusing `DISTINCT`, mixed chains, or comment-split operators.
 
 ## Requirements
 

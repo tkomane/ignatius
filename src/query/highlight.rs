@@ -100,7 +100,7 @@ pub fn tokens(sql: &str) -> Vec<Token> {
             b'-' if bytes.get(i + 1) == Some(&b'-') => {
                 let end = statements::skip_line_comment(sql, i);
                 // The newline that ends the comment is not part of it.
-                let end = if sql[i..end].ends_with('\n') {
+                let end = if sql[i..end].ends_with(['\n', '\r']) {
                     end - 1
                 } else {
                     end

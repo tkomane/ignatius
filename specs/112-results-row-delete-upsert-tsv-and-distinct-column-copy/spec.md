@@ -12,7 +12,7 @@ When working with retained PostgreSQL result rows alongside `UPDATE`, `INSERT`, 
 
 ### User Story 1 - Keyed Row DELETE & ON CONFLICT UPSERT SQL Drafts (`P1`)
 
-When focused on Results with a retained non-plan result and visible row/columns, `insert-row-delete-sql` and `insert-row-upsert-sql` project visible columns/row values, infer the qualified target table from the retained SQL (or `target_table` placeholder when complex), key on the selected visible column, insert the quoted/escaped draft into the active editor as a single undoable edit without executing SQL, and switch focus to Editor.
+When focused on Results with a retained non-plan result and visible row/columns, `insert-row-delete-sql` and `insert-row-upsert-sql` project visible columns/row values, infer the qualified target table from the retained SQL (or the `"table_name"` placeholder when there is no single source relation), name that table's columns rather than result aliases, refuse a named column that is not one plain column of it, key on the selected visible column, insert the quoted/escaped draft into the active editor as a single undoable edit without executing SQL, and switch focus to Editor.
 
 ### User Story 2 - Sanitized Row TSV & Deduplicated Column Values OSC 52 Copy (`P1`)
 

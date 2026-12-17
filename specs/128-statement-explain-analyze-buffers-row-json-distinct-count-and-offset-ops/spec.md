@@ -6,7 +6,7 @@
 
 ## Overview
 
-When authoring and diagnosing PostgreSQL statements offline alongside `wrap-statement-in-explain-json`, `wrap-statement-in-json-pretty`, `wrap-statement-in-count`, and `toggle-statement-fetch-first`, operators routinely need actual buffer-aware execution plans via `EXPLAIN (ANALYZE, BUFFERS)`, per-row JSONB conversion (`SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`), deduplicated vs total row cardinality checks (`SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`), and composable pagination toggling via `OFFSET 100` without touching neighboring statements. Feature `128` adds `wrap-statement-in-explain-analyze-buffers`, `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`, and `toggle-statement-offset`.
+When authoring and diagnosing PostgreSQL statements offline alongside `wrap-statement-in-explain-json`, `wrap-statement-in-json-pretty`, `wrap-statement-in-count`, and `toggle-statement-fetch-first`, operators routinely need actual buffer-aware execution plans via `EXPLAIN (ANALYZE, BUFFERS)`, per-row JSONB conversion (`SELECT to_jsonb(sub.*) AS row_json FROM (...) AS sub`), deduplicated vs total row cardinality checks (`SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`), and composable pagination toggling via `OFFSET 100` without touching neighboring statements. Feature `128` adds `wrap-statement-in-explain-analyze-buffers`, `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`, and `toggle-statement-offset`.
 
 ## User Scenarios and Testing
 

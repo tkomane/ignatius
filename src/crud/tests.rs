@@ -413,3 +413,20 @@ fn browse_page_renderers_produce_plain_ascii_and_distinguish_null() {
     let round_trip: BrowsePage = serde_json::from_str(&json).expect("valid BrowsePage JSON");
     assert_eq!(round_trip, page);
 }
+
+#[test]
+fn filter_predicate_reads_escape_strings_as_the_server_does() {
+    let mut req = sample_request();
+    // The server closes `E'\''` after the escaped quote, so this closes the
+    // filter's parentheses and reopens them.
+    for payload in ["status = E'\\'' ) OR ( E'\\''", "status = E'a\\'"] {
+        req.filter_predicate = Some(payload.to_owned());
+        let err = build_keyset_browse_sql(&req)
+            .expect_err(&format!("expected filter rejection for {payload}"));
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+    }
+    for payload in ["status = E'it\\'s ) fine'", "name'\\' = status"] {
+        req.filter_predicate = Some(payload.to_owned());
+        build_keyset_browse_sql(&req).unwrap_or_else(|err| panic!("{payload}: {err:?}"));
+    }
+}

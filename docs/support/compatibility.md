@@ -427,7 +427,13 @@ Deliberate differences:
 - **Command tags.** The driver exposes a row count rather than the full tag text,
   so a completed statement reads "3 rows affected" rather than "INSERT 0 3".
 - **Statement boundaries** assume `standard_conforming_strings = on`, the default
-  since PostgreSQL 9.1. Backslash escapes are honoured only inside `E'...'`.
+  since PostgreSQL 9.1. Backslash escapes are honoured only inside `E'...'`,
+  where the `E` is a token of its own (`name'...'` and `LIKE'...'` are not
+  escape strings), including the segments continued onto later lines. A `--`
+  comment ends at a carriage return or a line feed.
+  Known limitation: statement classification and the editor lexers assume
+  `standard_conforming_strings = on`; with it off, client and server can
+  disagree about statement boundaries.
   Dollar tags follow PostgreSQL's identifier byte rules with exact case
   matching. A dollar sign inside an unquoted identifier remains part of
   that identifier.
@@ -526,7 +532,7 @@ literal search/replace with zero disk I/O and zero database calls:
   sub`), `wrap-statement-in-subquery` (`SELECT`/`VALUES`/`WITH`/`TABLE` into
   `SELECT * FROM (...) AS sub`), `wrap-statement-in-temp-table`
   `CREATE TEMP TABLE tmp_result AS`), `wrap-statement-in-json-agg`
-  (`SELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json FROM (...)
+  (`SELECT COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb) AS rows_json FROM (...)
   AS sub`), `wrap-statement-in-do-block` (wrapping eligible statements in a
   collision-safe `DO $$ ... $$;` block while refusing transaction-control and
   `VACUUM`/`CLUSTER`/`REINDEX`), `wrap-statement-in-exists` (wrapping
@@ -550,7 +556,7 @@ literal search/replace with zero disk I/O and zero database calls:
   `wrap-statement-in-not-exists` (wrapping queries in
   `SELECT NOT EXISTS (...) AS is_empty`), `wrap-statement-in-json-pretty`
   (wrapping queries in
-  `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`),
+  `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`),
   `wrap-statement-in-explain-json` (wrapping explainable non-`EXPLAIN`
   statements in `EXPLAIN (FORMAT JSON)`), `toggle-statement-fetch-first`
   (toggling trailing `FETCH FIRST 100 ROWS ONLY` on queries and stripping
@@ -559,9 +565,9 @@ literal search/replace with zero disk I/O and zero database calls:
   `wrap-statement-in-explain-analyze-buffers` (wrapping explainable
   non-`EXPLAIN` statements in `EXPLAIN (ANALYZE, BUFFERS)`),
   `wrap-statement-in-row-json` (wrapping queries in
-  `SELECT to_jsonb(sub) AS row_json FROM (...) AS sub`),
+  `SELECT to_jsonb(sub.*) AS row_json FROM (...) AS sub`),
   `wrap-statement-in-distinct-count` (wrapping queries in
-  `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`),
+  `SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`),
   `wrap-statement-in-explain-analyze-json` (wrapping eligible statements in
   `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`), `wrap-statement-in-result-checksum`
   (wrapping read queries in deterministic `row_count` and `result_md5`
@@ -571,7 +577,7 @@ literal search/replace with zero disk I/O and zero database calls:
   on eligible `SELECT` statements without conflicting row locks or `FETCH`),
   `wrap-statement-in-explain-verbose-settings` (wrapping eligible statements in
   `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`), `wrap-statement-in-duplicate-rows`
-  (wrapping read queries in `SELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count ... HAVING count(*) > 1`),
+  (wrapping read queries in `SELECT to_jsonb(sub.*) AS row_json, count(*) AS duplicate_count ... HAVING count(*) > 1`),
   `wrap-statement-in-temp-table-drop` (wrapping read queries in
   `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`),
   `toggle-statement-for-no-key-update` (toggling trailing `FOR NO KEY UPDATE`
@@ -610,7 +616,10 @@ literal search/replace with zero disk I/O and zero database calls:
   KEY SHARE` row lock while refusing `NOWAIT` or table-targeted lock clauses),
   `wrap-statement-in-explain-buffers` (wrapping eligible statements in
   `EXPLAIN (BUFFERS)`), `wrap-statement-in-column-nulls` (wrapping eligible
-  read queries in a `jsonb_each(to_jsonb(sub))` per-column `NULL` profile),
+  read queries in a `json_each(to_json(sub.*))` per-column profile in column
+  order, where `null_or_json_null_count` counts SQL `NULL` and JSON `null`
+  alike and `other_value_count` counts the rest, refusing a data-modifying `WITH`; a query that returns no rows yields
+  no profile rows, not one row per column with a zero count),
   `toggle-statement-intersect-all` (toggling top-level `INTERSECT` and
   `INTERSECT ALL` on eligible set queries while refusing `INTERSECT DISTINCT` or
   mixed operators), `toggle-statement-except-all` (toggling top-level `EXCEPT`
@@ -643,6 +652,9 @@ literal search/replace with zero disk I/O and zero database calls:
   (`1 MiB`) as single undoable edits while preserving neighboring SQL and
   LF/CRLF line endings. `copy-statement-sql` routes the active statement strictly
   through the opt-in `[clipboard] osc52 = true` value-free confirmation review.
+  Wraps that read a query (count, subquery, temporary table and view, CTE,
+  cursor and the rest of that family) refuse a data-modifying `WITH`;
+  `PREPARE` and `EXPLAIN` wraps accept it.
 
 ## Prompted named parameters
 
@@ -1244,7 +1256,14 @@ ASCII separators when colour or Unicode styling is unavailable.
   VALUES (...)` using a safely inferred single-table target or `"table_name"`
   placeholder) insert escaped SQL into the active editor as one undo step
   without executing SQL, quoting identifiers and refusing NUL bytes or payloads
-  over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
+  over 1 MiB. `insert-row-sql`, `copy-table-insert-sql`, `copy-row-copy-stdin`,
+  `copy-table-copy-stdin` and the keyed `insert-row-update-sql`,
+  `insert-row-delete-sql` and `insert-row-upsert-sql` drafts name the source
+  table's columns, not result aliases, and refuse when a named column is not
+  one plain column of that table or would be named twice. A keyed `DELETE`
+  names only its key column. With no single source relation (such as a
+  join, set operation, CTE or no `FROM`) they keep the `"table_name"`
+  placeholder beside the result labels. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
   visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL

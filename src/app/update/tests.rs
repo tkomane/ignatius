@@ -22054,7 +22054,7 @@ fn statement_count_wrap_case_and_duplicate_work_offline_as_single_undo() {
         model
             .buffer_notice
             .as_deref()
-            .is_some_and(|n| n.contains("SELECT, VALUES, or WITH"))
+            .is_some_and(|n| n.contains("SELECT, VALUES, or read-only WITH"))
     );
 }
 
@@ -22249,11 +22249,11 @@ fn statement_distinct_returning_json_agg_and_do_block_work_offline_as_single_und
     );
     assert_eq!(model.editor.text(), "INSERT INTO items VALUES (1);");
 
-    // 3. WrapStatementInJsonAgg wraps query in jsonb_agg(to_jsonb(sub)) as one undo step.
+    // 3. WrapStatementInJsonAgg wraps query in jsonb_agg(to_jsonb(sub.*)) as one undo step.
     model.editor.set_text("SELECT id FROM items;");
     model.editor.set_cursor(0);
     assert!(update(&mut model, Message::Action(Action::WrapStatementInJsonAgg)).is_empty());
-    assert!(model.editor.text().contains("jsonb_agg(to_jsonb(sub))"));
+    assert!(model.editor.text().contains("jsonb_agg(to_jsonb(sub.*))"));
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(model.editor.text(), "SELECT id FROM items;");
 
@@ -25065,7 +25065,7 @@ fn statement_not_exists_json_pretty_explain_json_and_fetch_first_work_offline() 
     );
     assert_eq!(
         model.editor.text(),
-        "SELECT 1;\nSELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json\nFROM (\n  SELECT id FROM jobs\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\nSELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json\nFROM (\n  SELECT id FROM jobs\n) AS sub;\nSELECT 2;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(model.editor.text(), base);
@@ -25544,7 +25544,7 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_off
     assert!(update(&mut model, Message::Action(Action::WrapStatementInRowJson)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "SELECT 1;\nSELECT to_jsonb(sub) AS row_json\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\nSELECT to_jsonb(sub.*) AS row_json\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(model.editor.text(), base);
@@ -25558,7 +25558,7 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_off
     );
     assert_eq!(
         model.editor.text(),
-        "SELECT 1;\nSELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\nSELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(model.editor.text(), base);
@@ -25623,7 +25623,7 @@ fn statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_offl
     );
     assert_eq!(
         model.editor.text(),
-        "SELECT 1;\nSELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\nSELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub.*::text), '' ORDER BY sub.*::text), '')) AS result_md5\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub;\nSELECT 2;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(model.editor.text(), base);
@@ -25700,7 +25700,7 @@ fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_
     );
     assert_eq!(
         model.editor.text(),
-        "SELECT 1;\nSELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub\nGROUP BY to_jsonb(sub)\nHAVING count(*) > 1\nORDER BY duplicate_count DESC;\nSELECT 2;"
+        "SELECT 1;\nSELECT to_jsonb(sub.*) AS row_json, count(*) AS duplicate_count\nFROM (\n  SELECT id FROM jobs LIMIT 50\n) AS sub\nGROUP BY to_jsonb(sub.*)\nHAVING count(*) > 1\nORDER BY duplicate_count DESC;\nSELECT 2;"
     );
     assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
     assert_eq!(model.editor.text(), base);
@@ -29582,7 +29582,7 @@ fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_clea
     );
     assert_eq!(
         model.editor.text(),
-        "SELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) = 'null') AS null_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) <> 'null') AS non_null_rows\nFROM (\n  SELECT 1 AS a\n) AS sub\nCROSS JOIN LATERAL jsonb_each(to_jsonb(sub)) AS kv(key, value)\nGROUP BY kv.key\nORDER BY null_rows DESC, kv.key;\nSELECT 2;"
+        "SELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE json_typeof(kv.value) = 'null') AS null_or_json_null_count, count(*) FILTER (WHERE json_typeof(kv.value) <> 'null') AS other_value_count\nFROM (\n  SELECT 1 AS a\n) AS sub\nCROSS JOIN LATERAL json_each(to_json(sub.*)) WITH ORDINALITY AS kv(key, value, ordinality)\nGROUP BY kv.ordinality, kv.key\nORDER BY kv.ordinality;\nSELECT 2;"
     );
     assert_eq!(
         model.buffer_notice.as_deref(),
@@ -29678,5 +29678,219 @@ fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_clea
         assert!(update(&mut model, Message::Action(action.clone())).is_empty());
         assert_eq!(model.editor.text(), bad_sql, "{action:?}");
         assert!(model.buffer_notice.is_some(), "{action:?}");
+    }
+}
+
+fn aliased_copy_model(sql: &str, columns: &[&str], row: &[&str]) -> Model {
+    let mut model = copy_model(Vec::new());
+    let mut set = ResultSet::new(columns.iter().map(|c| (*c).to_owned()).collect(), 100);
+    set.push(row.iter().map(|v| Cell::Text((*v).to_owned())).collect());
+    model.last_execution.as_mut().expect("execution").statements[0].result_set = Some(set);
+    model
+        .result_grid
+        .reset_for_result(&model.visible_result().expect("result").columns.clone());
+    model.selected_column = 0;
+    model.selected_row = 0;
+    model.clipboard_osc52 = true;
+    model.last_sql = Some(sql.to_owned());
+    model
+}
+
+fn staged_copy_text(model: &mut Model, action: Action) -> String {
+    assert!(update(model, Message::Action(action)).is_empty());
+    match update(model, Message::Action(Action::Activate)).as_slice() {
+        [Effect::CopyValue { payload }] => payload.clone().into_inner(),
+        other => panic!(
+            "expected Effect::CopyValue, got {other:?}; notice {:?}",
+            model.clipboard_notice
+        ),
+    }
+}
+
+#[test]
+fn generated_copy_and_insert_name_source_columns_not_result_aliases() {
+    let swapped = "SELECT last_name AS first_name, first_name AS last_name FROM people;";
+    let columns = ["first_name", "last_name"];
+    let row = ["Lovelace", "Ada"];
+    for (action, expected) in [
+        (
+            Action::CopyTableCopyStdin,
+            "COPY \"people\" (\"last_name\", \"first_name\") FROM STDIN;\nLovelace\tAda\n\\.",
+        ),
+        (
+            Action::CopyRowCopyStdin,
+            "COPY \"people\" (\"last_name\", \"first_name\") FROM STDIN;\nLovelace\tAda\n\\.",
+        ),
+        (
+            Action::CopyTableAsInsertSql,
+            "INSERT INTO \"people\" (\"last_name\", \"first_name\")\nVALUES\n  ('Lovelace', 'Ada');",
+        ),
+    ] {
+        let mut model = aliased_copy_model(swapped, &columns, &row);
+        assert_eq!(
+            staged_copy_text(&mut model, action.clone()),
+            expected,
+            "{action:?}"
+        );
+    }
+
+    let mut model = aliased_copy_model(swapped, &columns, &row);
+    assert!(update(&mut model, Message::Action(Action::InsertRowSql)).is_empty());
+    assert_eq!(
+        model.editor.text(),
+        "INSERT INTO \"people\" (\"last_name\", \"first_name\") VALUES ('Lovelace', 'Ada');"
+    );
+
+    let mut model = aliased_copy_model(
+        "SELECT o.note AS customer_note FROM public.orders o",
+        &["customer_note"],
+        &["fragile"],
+    );
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyRowCopyStdin),
+        "COPY \"public\".\"orders\" (\"note\") FROM STDIN;\nfragile\n\\."
+    );
+}
+
+#[test]
+fn generated_copy_and_insert_refuse_columns_that_are_not_source_columns() {
+    for (sql, columns, named) in [
+        (
+            "SELECT id, upper(name) AS shout FROM people",
+            ["id", "shout"],
+            "\"shout\"",
+        ),
+        (
+            "SELECT id, 'x' AS tag FROM people",
+            ["id", "tag"],
+            "\"tag\"",
+        ),
+        (
+            "SELECT id, null AS gap FROM people",
+            ["id", "gap"],
+            "\"gap\"",
+        ),
+        (
+            "SELECT *, id AS again FROM people",
+            ["id", "again"],
+            "\"id\"",
+        ),
+        (
+            "SELECT id, id AS again FROM people",
+            ["id", "again"],
+            "\"id\"",
+        ),
+    ] {
+        for action in [
+            Action::CopyTableCopyStdin,
+            Action::CopyRowCopyStdin,
+            Action::CopyTableAsInsertSql,
+        ] {
+            let mut model = aliased_copy_model(sql, &columns, &["1", "2"]);
+            assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+            assert!(model.pending_copy.is_none(), "{sql} {action:?}");
+            let message = model
+                .clipboard_notice
+                .as_ref()
+                .expect("refusal notice")
+                .message();
+            assert!(
+                message.contains("Cannot name source columns") && message.contains(named),
+                "{sql} {action:?}: {message}"
+            );
+        }
+
+        let mut model = aliased_copy_model(sql, &columns, &["1", "2"]);
+        assert!(update(&mut model, Message::Action(Action::InsertRowSql)).is_empty());
+        assert_eq!(model.editor.text(), "", "{sql}");
+        let notice = model.buffer_notice.clone().expect("refusal notice");
+        assert!(
+            notice.contains("Cannot name source columns") && notice.contains(named),
+            "{sql}: {notice}"
+        );
+    }
+
+    // A column that cannot be mapped does not matter while it is hidden.
+    let mut model = aliased_copy_model(
+        "SELECT id AS key, upper(name) AS shout FROM people",
+        &["key", "shout"],
+        &["1", "ADA"],
+    );
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableCopyStdin),
+        "COPY \"people\" (\"id\") FROM STDIN;\n1\n\\."
+    );
+}
+
+fn drafted_keyed_sql(
+    sql: &str,
+    columns: &[&str],
+    row: &[&str],
+    selected: usize,
+    action: Action,
+) -> (String, String) {
+    let mut model = aliased_copy_model(sql, columns, row);
+    model.selected_column = selected;
+    assert!(update(&mut model, Message::Action(action)).is_empty());
+    (
+        model.editor.text().to_owned(),
+        model.buffer_notice.clone().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn keyed_row_drafts_key_and_set_source_columns_not_result_aliases() {
+    let swapped = "SELECT last_name AS first_name, first_name AS last_name FROM people;";
+    for (action, expected) in [
+        (
+            Action::InsertRowDeleteSql,
+            "DELETE FROM \"people\"\nWHERE \"last_name\" = 'Lovelace';",
+        ),
+        (
+            Action::InsertRowUpdateSql,
+            "UPDATE \"people\"\nSET \"first_name\" = 'Ada'\nWHERE \"last_name\" = 'Lovelace';",
+        ),
+        (
+            Action::InsertRowUpsertSql,
+            "INSERT INTO \"people\" (\"last_name\", \"first_name\")\nVALUES ('Lovelace', 'Ada')\nON CONFLICT (\"last_name\") DO UPDATE\nSET \"first_name\" = EXCLUDED.\"first_name\";",
+        ),
+    ] {
+        let (text, _) = drafted_keyed_sql(
+            swapped,
+            &["first_name", "last_name"],
+            &["Lovelace", "Ada"],
+            0,
+            action.clone(),
+        );
+        assert_eq!(text, expected, "{action:?}");
+    }
+}
+
+#[test]
+fn keyed_row_drafts_refuse_a_key_or_set_column_that_is_not_a_source_column() {
+    let sql = "SELECT id, upper(name) AS shout FROM people";
+    let draft = |selected: usize, action: Action| {
+        drafted_keyed_sql(sql, &["id", "shout"], &["1", "ADA"], selected, action)
+    };
+
+    // DELETE writes only the key column, so another column cannot block it.
+    let (text, _) = draft(0, Action::InsertRowDeleteSql);
+    assert_eq!(text, "DELETE FROM \"people\"\nWHERE \"id\" = '1';");
+
+    for (selected, action) in [
+        (0, Action::InsertRowUpdateSql),
+        (0, Action::InsertRowUpsertSql),
+        (1, Action::InsertRowDeleteSql),
+        (1, Action::InsertRowUpdateSql),
+        (1, Action::InsertRowUpsertSql),
+    ] {
+        let (text, notice) = draft(selected, action.clone());
+        assert_eq!(text, "", "{selected} {action:?}");
+        assert!(
+            notice.contains("Cannot name source columns") && notice.contains("\"shout\""),
+            "{selected} {action:?}: {notice}"
+        );
     }
 }

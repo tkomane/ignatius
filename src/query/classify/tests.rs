@@ -260,3 +260,50 @@ fn deeply_nested_explain_is_classified_without_recursing() {
     let sql = format!("{}SELECT 1", "EXPLAIN ANALYZE ".repeat(10_000));
     assert_eq!(impact(&sql), Impact::Write);
 }
+
+#[test]
+fn a_mis_read_string_cannot_hide_a_write_from_the_guard() {
+    for sql in [
+        "SELECT name'\\'; DELETE FROM t; -- '",
+        "SELECT date'\\'; DELETE FROM t; -- '",
+        "SELECT x FROM y WHERE x LIKE'\\'; DELETE FROM t; -- '",
+        "SELECT E'a'\n'\\''; DELETE FROM t; -- '",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+    // A comment marker inside a string is not a comment, so it cannot hide the
+    // rest of a WITH statement.
+    for sql in [
+        "WITH x AS (SELECT '--') DELETE FROM t",
+        "WITH x AS (SELECT $$--$$) DELETE FROM t",
+        "WITH x AS (SELECT '/*') DELETE FROM t",
+        "WITH x AS (SELECT 1 AS \"--\") DELETE FROM t",
+        "WITH x AS (SELECT name'\\'), d AS (DELETE FROM t RETURNING *) SELECT * FROM d -- '",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+}
+
+#[test]
+fn a_comment_beside_a_keyword_or_inside_a_string_cannot_hide_a_write() {
+    for sql in [
+        "WITH d AS (DELETE/**/FROM t RETURNING *) SELECT * FROM d",
+        "WITH d AS (DELETE-- note\nFROM t RETURNING *) SELECT * FROM d",
+        "EXPLAIN ANALYZE WITH x AS (SELECT '--') DELETE FROM t",
+        "EXPLAIN (ANALYZE) WITH x AS (SELECT '/*') DELETE FROM t",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+}
+
+#[test]
+fn a_comment_ended_by_a_carriage_return_cannot_hide_a_write() {
+    for sql in [
+        "SELECT 1 --c\r; DELETE FROM t",
+        "EXPLAIN ANALYZE --c\rDELETE FROM t",
+        "--c\rDELETE FROM t",
+        "WITH a AS (SELECT 1 --c\r), d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+}

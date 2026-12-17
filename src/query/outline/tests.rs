@@ -113,3 +113,10 @@ fn preview_bounds_respect_line_limit_and_multibyte_utf8_boundaries() {
     let outline = extract_outline(&multi_line_sql);
     assert!(outline.items[0].preview_lines.len() <= MAX_OUTLINE_PREVIEW_LINES);
 }
+
+#[test]
+fn a_leading_comment_ended_by_a_carriage_return_is_read_alone() {
+    let outline = extract_outline("-- @name: probe\rSELECT 1");
+    assert_eq!(outline.items[0].name.as_deref(), Some("probe"));
+    assert_eq!(outline.items[0].summary, "SELECT 1");
+}

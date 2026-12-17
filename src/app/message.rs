@@ -381,7 +381,7 @@ pub enum Action {
     WrapStatementInSubquery,
     /// Wrap the active query in `CREATE TEMP TABLE tmp_result AS ...`.
     WrapStatementInTempTable,
-    /// Wrap the active query in `COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)`.
+    /// Wrap the active query in `COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)`.
     WrapStatementInJsonAgg,
     /// Wrap the active statement in a PL/pgSQL `DO` block.
     WrapStatementInDoBlock,
@@ -403,7 +403,7 @@ pub enum Action {
     ToggleStatementOnConflictDoNothing,
     /// Wrap the active query in `SELECT NOT EXISTS (...) AS is_empty`.
     WrapStatementInNotExists,
-    /// Wrap the active query in `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb))`.
+    /// Wrap the active query in `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb))`.
     WrapStatementInJsonPretty,
     /// Wrap the active SQL statement in `EXPLAIN (FORMAT JSON)`.
     WrapStatementInExplainJson,
@@ -411,9 +411,9 @@ pub enum Action {
     ToggleStatementFetchFirst,
     /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS)`.
     WrapStatementInExplainAnalyzeBuffers,
-    /// Wrap the active SQL query in `SELECT to_jsonb(sub) AS row_json`.
+    /// Wrap the active SQL query in `SELECT to_jsonb(sub.*) AS row_json`.
     WrapStatementInRowJson,
-    /// Wrap the active SQL query in `SELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows`.
+    /// Wrap the active SQL query in `SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows`.
     WrapStatementInDistinctCount,
     /// Toggle `OFFSET 100` on the active SQL query.
     ToggleStatementOffset,

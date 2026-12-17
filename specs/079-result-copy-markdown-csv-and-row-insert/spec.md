@@ -17,7 +17,7 @@ Operators analyzing retained PostgreSQL query results frequently need to paste a
 
 ### User Story 1 - Generate Single-Row INSERT SQL in the Editor (Priority: P1)
 
-An operator focused on a retained result row triggers **Insert row SQL** (`insert-row-sql`). Ignatius infers the target relation safely when the source SQL is a simple single-table query (`parse_update_source`), or falls back to `"table_name"` for joins/CTEs/ad-hoc expressions, escapes identifiers and literals, distinguishes SQL `NULL` (`NULL`) from empty strings (`''`), and inserts the `INSERT` statement into the active SQL editor as one undo step without executing SQL.
+An operator focused on a retained result row triggers **Insert row SQL** (`insert-row-sql`). Ignatius infers the target relation safely when the source SQL is a simple single-table query (`parse_update_source`), or falls back to `"table_name"` for joins/CTEs and other statements without one source relation (with one, it names that relation's columns rather than result aliases and refuses expressions or constants), escapes identifiers and literals, distinguishes SQL `NULL` (`NULL`) from empty strings (`''`), and inserts the `INSERT` statement into the active SQL editor as one undo step without executing SQL.
 
 **Why this priority**: Turning an inspected row into a reproducible seed or replay script is high-value while preserving 100% offline, human-in-the-loop safety.
 
