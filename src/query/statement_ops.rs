@@ -3999,11 +3999,40 @@ fn toggle_keyword_run_after(
     }
 }
 
+/// A statement form that takes `CONCURRENTLY`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcurrentlyTarget {
+    CreateIndex,
+    DropIndex,
+    Reindex,
+    RefreshMaterializedView,
+}
+
+/// The form of `statement` and the token `CONCURRENTLY` follows.
+fn concurrently_head(toks: &[DepthZeroToken]) -> Option<(ConcurrentlyTarget, usize)> {
+    use ConcurrentlyTarget::{CreateIndex, DropIndex, RefreshMaterializedView, Reindex};
+    match (word_at(toks, 0), word_at(toks, 1), word_at(toks, 2)) {
+        (Some("CREATE"), Some("INDEX"), _) => Some((CreateIndex, 1)),
+        (Some("CREATE"), Some("UNIQUE"), Some("INDEX")) => Some((CreateIndex, 2)),
+        (Some("DROP"), Some("INDEX"), _) => Some((DropIndex, 1)),
+        (Some("REINDEX"), Some("INDEX" | "TABLE" | "SCHEMA" | "DATABASE"), _) => Some((Reindex, 1)),
+        (Some("REFRESH"), Some("MATERIALIZED"), Some("VIEW")) => Some((RefreshMaterializedView, 2)),
+        _ => None,
+    }
+}
+
+/// Which `CONCURRENTLY` form a single statement is, if it is one.
+#[must_use]
+pub fn concurrently_target(statement: &str) -> Option<ConcurrentlyTarget> {
+    concurrently_head(&scan_depth_zero_tokens(statement)).map(|(target, _)| target)
+}
+
 /// Toggles `CONCURRENTLY` on the active `CREATE INDEX`, `DROP INDEX`,
 /// `REFRESH MATERIALIZED VIEW`, or `REINDEX` statement.
 ///
-/// This is a text edit: it knows nothing about the session transaction state,
-/// partitioned tables, or the unique index a concurrent refresh needs.
+/// This is a text edit: it knows nothing about the session transaction state
+/// (the index forms fail inside a transaction block), partitioned tables, or the
+/// unique index a concurrent refresh needs.
 ///
 /// # Errors
 ///
@@ -4019,19 +4048,16 @@ pub fn toggle_statement_concurrently_at(
     let toks = scan_depth_zero_tokens(slice);
     let complex = StatementOpError::ComplexConcurrentlyClause;
     let word = |index| word_at(&toks, index);
-    let anchor = match (word(0), word(1), word(2)) {
-        (Some("CREATE" | "DROP"), Some("INDEX"), _)
-        | (Some("REINDEX"), Some("INDEX" | "TABLE" | "SCHEMA" | "DATABASE"), _) => 1,
-        (Some("CREATE"), Some("UNIQUE"), Some("INDEX"))
-        | (Some("REFRESH"), Some("MATERIALIZED"), Some("VIEW")) => 2,
-        (Some("REINDEX"), None, _)
-            if toks
+    let Some((_, anchor)) = concurrently_head(&toks) else {
+        let option_list = word(0) == Some("REINDEX")
+            && toks
                 .get(1)
-                .is_some_and(|tok| &slice[tok.start..tok.end] == "(") =>
-        {
-            return Err(complex);
-        }
-        _ => return Err(StatementOpError::NotConcurrentlyToggleable),
+                .is_some_and(|tok| &slice[tok.start..tok.end] == "(");
+        return Err(if option_list {
+            complex
+        } else {
+            StatementOpError::NotConcurrentlyToggleable
+        });
     };
     // A second `CONCURRENTLY` elsewhere means the shape is not one of the above.
     if (0..toks.len()).any(|index| index != anchor + 1 && word(index) == Some("CONCURRENTLY")) {

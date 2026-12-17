@@ -25,7 +25,9 @@ Also refused: `REINDEX (...)` option lists; a `CONCURRENTLY` anywhere other than
 
 ## Limits
 
-These are text edits. They do not know the session transaction state (`CONCURRENTLY` fails inside a transaction block), whether a table is partitioned, or whether a materialized view has the unique index a concurrent refresh needs. `NOT VALID` skips the check of existing rows and no `VALIDATE CONSTRAINT` is drafted. `IF EXISTS` says nothing about `CASCADE`, dependencies or privileges. `IF NOT EXISTS` keeps an existing object without comparing it, and PostgreSQL still rejects it on `CREATE SCHEMA` with schema elements.
+These are text edits. They do not know the session transaction state (`CREATE INDEX`, `DROP INDEX` and `REINDEX` with `CONCURRENTLY` fail inside a transaction block), whether a table is partitioned, or whether a materialized view has the unique index a concurrent refresh needs. `NOT VALID` skips the check of existing rows and no `VALIDATE CONSTRAINT` is drafted. `IF EXISTS` says nothing about `CASCADE`, dependencies or privileges. `IF NOT EXISTS` keeps an existing object without comparing it, and PostgreSQL still rejects it on `CREATE SCHEMA` with schema elements.
+
+Removing `CONCURRENTLY` reports what the plain form blocks: `CREATE INDEX` blocks writes to the table, `REINDEX` blocks writes and most reads, `DROP INDEX` blocks reads and writes on the table, and `REFRESH MATERIALIZED VIEW` blocks reads of the view. Removing `NOT VALID` reports that every existing row is now checked while the lock is held.
 
 ## Requirements
 

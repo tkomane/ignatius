@@ -2157,6 +2157,25 @@ fn toggle_statement_concurrently_adds_removes_and_refuses() {
     ] {
         ddl_round_trips(toggle, without, with);
     }
+    for (statement, target) in [
+        (
+            "CREATE UNIQUE INDEX i ON t (a)",
+            ConcurrentlyTarget::CreateIndex,
+        ),
+        ("-- c\rDROP INDEX i", ConcurrentlyTarget::DropIndex),
+        ("REINDEX SCHEMA s", ConcurrentlyTarget::Reindex),
+        (
+            "REFRESH MATERIALIZED VIEW m",
+            ConcurrentlyTarget::RefreshMaterializedView,
+        ),
+    ] {
+        assert_eq!(
+            concurrently_target(statement),
+            Some(target),
+            "{statement:?}"
+        );
+    }
+    assert_eq!(concurrently_target("DROP TABLE t"), None);
     for (before, marked) in [
         (
             "create index concurrently i on t (a)",

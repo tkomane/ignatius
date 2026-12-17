@@ -2483,6 +2483,32 @@ enum StatementTransformKind {
     Duplicate,
 }
 
+/// What the toggled `CONCURRENTLY` statement now does to other sessions.
+fn concurrently_notice(statement: &str, added: bool) -> String {
+    use crate::query::statement_ops::{ConcurrentlyTarget, concurrently_target};
+
+    let target = concurrently_target(statement);
+    if added {
+        // A concurrent refresh is allowed inside a transaction block.
+        return if target == Some(ConcurrentlyTarget::RefreshMaterializedView) {
+            "Added CONCURRENTLY to active statement (not executed).".to_owned()
+        } else {
+            "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block."
+                .to_owned()
+        };
+    }
+    let plain = match target {
+        Some(ConcurrentlyTarget::CreateIndex) => "CREATE INDEX blocks writes to the table",
+        Some(ConcurrentlyTarget::DropIndex) => "DROP INDEX blocks reads and writes on the table",
+        Some(ConcurrentlyTarget::Reindex) => "REINDEX blocks writes to the table and most reads",
+        Some(ConcurrentlyTarget::RefreshMaterializedView) => {
+            "refresh blocks reads of the materialized view"
+        }
+        None => return "Removed CONCURRENTLY from active statement (not executed).".to_owned(),
+    };
+    format!("Removed CONCURRENTLY from active statement (not executed); a plain {plain}.")
+}
+
 fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) -> Vec<Effect> {
     let source = model.editor.text();
     let cursor = model.editor.cursor();
@@ -3009,19 +3035,15 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             }
         }
         StatementTransformKind::ToggleConcurrently => {
-            if added_ddl_keywords {
-                "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block."
-                    .to_owned()
-            } else {
-                "Removed CONCURRENTLY from active statement (not executed).".to_owned()
-            }
+            concurrently_notice(&replacement, added_ddl_keywords)
         }
         StatementTransformKind::ToggleNotValid => {
             if added_ddl_keywords {
                 "Added NOT VALID to active ALTER TABLE statement (not executed); existing rows stay unchecked until VALIDATE CONSTRAINT."
                     .to_owned()
             } else {
-                "Removed NOT VALID from active ALTER TABLE statement (not executed).".to_owned()
+                "Removed NOT VALID from active ALTER TABLE statement (not executed); every existing row is now checked while the lock is held."
+                    .to_owned()
             }
         }
         StatementTransformKind::ToggleIfExists => {

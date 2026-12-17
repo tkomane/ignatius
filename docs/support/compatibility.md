@@ -628,9 +628,10 @@ literal search/replace with zero disk I/O and zero database calls:
   `toggle-statement-concurrently`, `toggle-statement-not-valid`,
   `toggle-statement-if-exists`, and `toggle-statement-if-not-exists` (DDL text
   edits that run nothing and refuse other statement shapes; they do not know the
-  transaction state, partitioning, or whether a materialized view has the unique
-  index a concurrent refresh needs; `NOT VALID` leaves existing rows unchecked
-  and `IF NOT EXISTS` does not compare an existing definition),
+  transaction state (concurrent `CREATE INDEX`, `DROP INDEX` and `REINDEX` fail
+  inside a transaction block), partitioning, or whether a materialized view has
+  the unique index a concurrent refresh needs; `NOT VALID` leaves existing rows
+  unchecked and `IF NOT EXISTS` does not compare an existing definition),
   `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
   `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
   `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
