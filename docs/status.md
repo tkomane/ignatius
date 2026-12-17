@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Object Exclusion Constraints, Generated Columns, Partial Indexes & Column Prefix Distribution SQL (`166`, M120) - 17 December 2026
+
+Milestone M120 (`166`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 schema and data quality audits: `EXCLUDE` constraints (`object-table-exclusion-constraints`), generated and identity columns (`object-table-generated-columns`), partial and expression indexes (`object-table-partial-indexes`), and 3-char column prefix frequency distribution (`object-column-prefix-distribution`).
+
+- **Implementation**: Added `build_table_exclusion_constraints_sql`, `build_table_generated_columns_sql`, `build_table_partial_indexes_sql`, and `build_column_prefix_distribution_sql` in `src/query/object_sql.rs` (`src/query/object_sql/tests.rs`); wired `Action::{ObjectTableExclusionConstraints, ObjectTableGeneratedColumns, ObjectTablePartialIndexes, ObjectColumnPrefixDistribution}` and `ObjectQuickSqlKind::{TableExclusionConstraints, TableGeneratedColumns, TablePartialIndexes, ColumnPrefixDistribution}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with identifier/regclass escaping, 1 MiB bounds, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`33 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_draft_and_undo_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four audits against `public.orders` (`JobId(10159)..=JobId(10162)`) and verifying top prefix `"ZAR"` on `public.orders(currency)`.
+  - Full suite (`cargo --locked xtask verify`): `3,310` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
 ## Query Plan Anti Join, Semi Join & Outer Join Jumps + Tree Copy (`165`, M119) - 17 December 2026
 
 Milestone M119 (`165`) adds `Join Type` retention in `DISPLAY_FACTS`, local depth-first navigation across Anti Join (`plan-jump-anti-join`, matching `Anti` / `Right Anti`), Semi Join (`plan-jump-semi-join`, matching `Semi` / `Right Semi`), and Outer Join (`plan-jump-outer-join`, matching `Left` / `Right` / `Full`) nodes, and opt-in OSC 52 indented ASCII tree export (`copy-plan-tree`).

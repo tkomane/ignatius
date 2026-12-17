@@ -13133,3 +13133,89 @@ fn plan_anti_semi_outer_join_jumps_and_tree_copy_work_against_live_postgresql() 
     let outer_tree = outer_doc.render_tree().expect("outer tree");
     assert!(outer_tree.contains("outer-join"), "{outer_tree}");
 }
+
+#[test]
+fn object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_prefix_distribution_sql, build_table_exclusion_constraints_sql,
+        build_table_generated_columns_sql, build_table_partial_indexes_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let excl_sql =
+        build_table_exclusion_constraints_sql("public", "orders").expect("exclusion SQL");
+    let gen_sql = build_table_generated_columns_sql("public", "orders").expect("generated SQL");
+    let partial_sql = build_table_partial_indexes_sql("public", "orders").expect("partial SQL");
+    let prefix_sql =
+        build_column_prefix_distribution_sql("public", "orders", "currency").expect("prefix SQL");
+
+    let excl_exec = fx.block_on(fx.session.execute(&excl_sql, 50, JobId(10159)));
+    assert_eq!(
+        excl_exec.status,
+        ExecutionStatus::Succeeded,
+        "{excl_exec:?}"
+    );
+    let excl_cols: Vec<&str> = excl_exec.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .columns
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(excl_cols.contains(&"constraint_name"), "{excl_cols:?}");
+    assert!(excl_cols.contains(&"access_method"), "{excl_cols:?}");
+    assert!(excl_cols.contains(&"definition"), "{excl_cols:?}");
+
+    let gen_exec = fx.block_on(fx.session.execute(&gen_sql, 50, JobId(10160)));
+    assert_eq!(gen_exec.status, ExecutionStatus::Succeeded, "{gen_exec:?}");
+    let gen_cols: Vec<&str> = gen_exec.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .columns
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(gen_cols.contains(&"column_name"), "{gen_cols:?}");
+    assert!(gen_cols.contains(&"generated_kind"), "{gen_cols:?}");
+    assert!(gen_cols.contains(&"identity_kind"), "{gen_cols:?}");
+    assert!(gen_cols.contains(&"generation_expr"), "{gen_cols:?}");
+
+    let partial_exec = fx.block_on(fx.session.execute(&partial_sql, 50, JobId(10161)));
+    assert_eq!(
+        partial_exec.status,
+        ExecutionStatus::Succeeded,
+        "{partial_exec:?}"
+    );
+    let partial_cols: Vec<&str> = partial_exec.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .columns
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(partial_cols.contains(&"index_name"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"is_partial"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"is_expression"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"predicate"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"definition"), "{partial_cols:?}");
+
+    let prefix_exec = fx.block_on(fx.session.execute(&prefix_sql, 50, JobId(10162)));
+    assert_eq!(
+        prefix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{prefix_exec:?}"
+    );
+    let prefix_rs = prefix_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(!prefix_rs.rows.is_empty());
+    let prefix_cols: Vec<&str> = prefix_rs.columns.iter().map(String::as_str).collect();
+    assert!(prefix_cols.contains(&"prefix"), "{prefix_cols:?}");
+    assert!(prefix_cols.contains(&"row_count"), "{prefix_cols:?}");
+    assert!(prefix_cols.contains(&"pct"), "{prefix_cols:?}");
+    assert_eq!(prefix_rs.rows[0][0], Cell::Text("ZAR".to_owned()));
+}

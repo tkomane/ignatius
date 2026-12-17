@@ -4225,6 +4225,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectColumnTopLengths => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnTopLengths)
         }
+        Action::ObjectTableExclusionConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableExclusionConstraints)
+        }
+        Action::ObjectTableGeneratedColumns => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableGeneratedColumns)
+        }
+        Action::ObjectTablePartialIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePartialIndexes)
+        }
+        Action::ObjectColumnPrefixDistribution => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPrefixDistribution)
+        }
         Action::ObjectVacuumTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
         }
@@ -11904,6 +11916,10 @@ enum ObjectQuickSqlKind {
     TableDmlActivity,
     TableColumnCollations,
     ColumnTopLengths,
+    TableExclusionConstraints,
+    TableGeneratedColumns,
+    TablePartialIndexes,
+    ColumnPrefixDistribution,
     VacuumTemplate,
     CreateIndexTemplate,
     CountRows,
@@ -11979,6 +11995,10 @@ impl ObjectQuickSqlKind {
             Self::TableDmlActivity => "DML activity",
             Self::TableColumnCollations => "column collations",
             Self::ColumnTopLengths => "longest column values",
+            Self::TableExclusionConstraints => "EXCLUDE constraints",
+            Self::TableGeneratedColumns => "generated and identity columns",
+            Self::TablePartialIndexes => "partial and expression indexes",
+            Self::ColumnPrefixDistribution => "column prefix distribution",
             Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
             Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
@@ -12000,28 +12020,31 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         build_column_distribution_sql, build_column_duplicates_sql, build_column_empty_vs_null_sql,
         build_column_length_stats_sql, build_column_list_sql, build_column_minmax_sql,
         build_column_non_ascii_sql, build_column_null_check_sql, build_column_pattern_profile_sql,
-        build_column_percentiles_sql, build_column_rare_values_sql, build_column_stats_sql,
-        build_column_top_lengths_sql, build_column_whitespace_check_sql, build_count_sql,
-        build_create_index_template_sql, build_delete_template_sql, build_index_usage_sql,
-        build_insert_template_sql, build_qualified_name_sql, build_relation_size_sql,
-        build_select_latest_sql, build_select_preview_sql, build_table_autovacuum_thresholds_sql,
+        build_column_percentiles_sql, build_column_prefix_distribution_sql,
+        build_column_rare_values_sql, build_column_stats_sql, build_column_top_lengths_sql,
+        build_column_whitespace_check_sql, build_count_sql, build_create_index_template_sql,
+        build_delete_template_sql, build_index_usage_sql, build_insert_template_sql,
+        build_qualified_name_sql, build_relation_size_sql, build_select_latest_sql,
+        build_select_preview_sql, build_table_autovacuum_thresholds_sql,
         build_table_bloat_estimate_sql, build_table_check_constraints_sql,
         build_table_column_collations_sql, build_table_column_defaults_sql,
         build_table_column_grants_sql, build_table_column_storage_sql, build_table_columns_sql,
         build_table_comments_sql, build_table_constraints_sql, build_table_dependencies_sql,
         build_table_disabled_triggers_sql, build_table_dml_activity_sql,
-        build_table_duplicate_indexes_sql, build_table_extended_stats_sql,
-        build_table_foreign_keys_sql, build_table_freeze_age_sql, build_table_grants_sql,
-        build_table_hot_updates_sql, build_table_index_io_sql, build_table_indexes_sql,
-        build_table_inheritance_sql, build_table_invalid_indexes_sql, build_table_io_stats_sql,
-        build_table_locks_sql, build_table_not_valid_constraints_sql, build_table_options_sql,
-        build_table_partitions_sql, build_table_policies_sql, build_table_publications_sql,
-        build_table_referencing_views_sql, build_table_replica_identity_sql, build_table_rules_sql,
-        build_table_seq_vs_idx_scans_sql, build_table_sequences_sql, build_table_stats_sql,
-        build_table_toast_sql, build_table_triggers_sql, build_table_unindexed_fks_sql,
-        build_table_unused_indexes_sql, build_table_vacuum_status_sql, build_update_template_sql,
-        build_vacuum_template_sql, is_insertable_relation, is_queryable_relation,
-        is_sized_relation, is_table_relation, is_trigger_relation,
+        build_table_duplicate_indexes_sql, build_table_exclusion_constraints_sql,
+        build_table_extended_stats_sql, build_table_foreign_keys_sql, build_table_freeze_age_sql,
+        build_table_generated_columns_sql, build_table_grants_sql, build_table_hot_updates_sql,
+        build_table_index_io_sql, build_table_indexes_sql, build_table_inheritance_sql,
+        build_table_invalid_indexes_sql, build_table_io_stats_sql, build_table_locks_sql,
+        build_table_not_valid_constraints_sql, build_table_options_sql,
+        build_table_partial_indexes_sql, build_table_partitions_sql, build_table_policies_sql,
+        build_table_publications_sql, build_table_referencing_views_sql,
+        build_table_replica_identity_sql, build_table_rules_sql, build_table_seq_vs_idx_scans_sql,
+        build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
+        build_table_triggers_sql, build_table_unindexed_fks_sql, build_table_unused_indexes_sql,
+        build_table_vacuum_status_sql, build_update_template_sql, build_vacuum_template_sql,
+        is_insertable_relation, is_queryable_relation, is_sized_relation, is_table_relation,
+        is_trigger_relation,
     };
 
     let label = kind.label();
@@ -12643,6 +12666,44 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 })
             } else if let Some(col_name) = selected_col.as_deref() {
                 build_column_top_lengths_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableExclusionConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_exclusion_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableGeneratedColumns => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_generated_columns_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TablePartialIndexes => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_partial_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnPrefixDistribution => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_prefix_distribution_sql(&object.schema, &object.name, col_name)
             } else {
                 Err(ObjectSqlError::NoColumns)
             }
@@ -17876,6 +17937,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::ObjectColumnTopLengths,
             "Insert longest column values audit SQL (top 25 by character and octet length)",
+        ),
+        (
+            Action::ObjectTableExclusionConstraints,
+            "Insert EXCLUDE constraints audit SQL for selected table",
+        ),
+        (
+            Action::ObjectTableGeneratedColumns,
+            "Insert generated and identity columns audit SQL for selected table",
+        ),
+        (
+            Action::ObjectTablePartialIndexes,
+            "Insert partial and expression indexes audit SQL for selected table",
+        ),
+        (
+            Action::ObjectColumnPrefixDistribution,
+            "Insert 3-char prefix distribution audit SQL for selected column",
         ),
         (
             Action::ObjectVacuumTemplate,

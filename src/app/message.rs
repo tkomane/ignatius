@@ -933,6 +933,14 @@ pub enum Action {
     ObjectTableColumnCollations,
     /// Draft a longest column values audit query by character/octet length for the selected column.
     ObjectColumnTopLengths,
+    /// Draft an `EXCLUDE` constraints audit query for the selected table.
+    ObjectTableExclusionConstraints,
+    /// Draft a generated and identity columns audit query for the selected table.
+    ObjectTableGeneratedColumns,
+    /// Draft a partial and expression indexes audit query for the selected table.
+    ObjectTablePartialIndexes,
+    /// Draft a 3-char prefix distribution audit query for the selected column.
+    ObjectColumnPrefixDistribution,
     /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
     ObjectVacuumTemplate,
     /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
@@ -1473,6 +1481,10 @@ impl Action {
             Self::ObjectTableDmlActivity,
             Self::ObjectTableColumnCollations,
             Self::ObjectColumnTopLengths,
+            Self::ObjectTableExclusionConstraints,
+            Self::ObjectTableGeneratedColumns,
+            Self::ObjectTablePartialIndexes,
+            Self::ObjectColumnPrefixDistribution,
             Self::ObjectVacuumTemplate,
             Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,

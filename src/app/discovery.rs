@@ -832,6 +832,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::ObjectTableDmlActivity,
         Action::ObjectTableColumnCollations,
         Action::ObjectColumnTopLengths,
+        Action::ObjectTableExclusionConstraints,
+        Action::ObjectTableGeneratedColumns,
+        Action::ObjectTablePartialIndexes,
+        Action::ObjectColumnPrefixDistribution,
         Action::ObjectVacuumTemplate,
         Action::ObjectCreateIndexTemplate,
         Action::ObjectCountRows,
@@ -1584,7 +1588,8 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectColumnEmptyVsNull
         | Action::ObjectColumnNonAscii
         | Action::ObjectColumnRareValues
-        | Action::ObjectColumnTopLengths => {
+        | Action::ObjectColumnTopLengths
+        | Action::ObjectColumnPrefixDistribution => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -1653,7 +1658,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::ObjectTableSeqVsIdxScans
         | Action::ObjectTableCheckConstraints
         | Action::ObjectTableDmlActivity
-        | Action::ObjectTableColumnCollations => {
+        | Action::ObjectTableColumnCollations
+        | Action::ObjectTableExclusionConstraints
+        | Action::ObjectTableGeneratedColumns
+        | Action::ObjectTablePartialIndexes => {
             ctx.focus == Focus::Objects
                 && !model.phase.is_busy()
                 && model
@@ -2558,7 +2566,8 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectColumnEmptyVsNull
         | Action::ObjectColumnNonAscii
         | Action::ObjectColumnRareValues
-        | Action::ObjectColumnTopLengths => {
+        | Action::ObjectColumnTopLengths
+        | Action::ObjectColumnPrefixDistribution => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a relation column".to_owned()
             } else if model.phase.is_busy() {
@@ -2626,7 +2635,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::ObjectTableSeqVsIdxScans
         | Action::ObjectTableCheckConstraints
         | Action::ObjectTableDmlActivity
-        | Action::ObjectTableColumnCollations => {
+        | Action::ObjectTableColumnCollations
+        | Action::ObjectTableExclusionConstraints
+        | Action::ObjectTableGeneratedColumns
+        | Action::ObjectTablePartialIndexes => {
             if ctx.focus != Focus::Objects {
                 "focus Objects on a table or partitioned table".to_owned()
             } else if model.phase.is_busy() {
@@ -3380,6 +3392,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::ObjectTableDmlActivity
         | Action::ObjectTableColumnCollations
         | Action::ObjectColumnTopLengths
+        | Action::ObjectTableExclusionConstraints
+        | Action::ObjectTableGeneratedColumns
+        | Action::ObjectTablePartialIndexes
+        | Action::ObjectColumnPrefixDistribution
         | Action::ObjectVacuumTemplate
         | Action::ObjectCreateIndexTemplate
         | Action::ObjectCountRows

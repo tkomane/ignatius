@@ -1128,6 +1128,14 @@ single undoable edit without executing anything against PostgreSQL:
   determinism metadata SQL for a selected table,
   `object-column-top-lengths` drafts longest non-null values audit SQL by
   character and octet length for a selected column,
+  `object-table-exclusion-constraints` drafts `EXCLUDE` constraints audit SQL
+  from `pg_catalog.pg_constraint` for a selected table,
+  `object-table-generated-columns` drafts generated and identity columns audit
+  SQL from `pg_catalog.pg_attribute` and `pg_catalog.pg_attrdef` for a selected
+  table, `object-table-partial-indexes` drafts partial and expression indexes
+  audit SQL from `pg_catalog.pg_index` for a selected table,
+  `object-column-prefix-distribution` drafts 3-char prefix frequency
+  distribution audit SQL for a selected column,
   `object-vacuum-template` drafts `VACUUM (VERBOSE,
   ANALYZE) "schema"."name";` for a selected table or materialized view, and
   `object-create-index-template` drafts a
@@ -1498,7 +1506,9 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
 `object-column-rare-values`, `object-table-check-constraints`,
 `object-table-dml-activity`, `object-table-column-collations`,
-`object-column-top-lengths`, `object-vacuum-template`,
+`object-column-top-lengths`, `object-table-exclusion-constraints`,
+`object-table-generated-columns`, `object-table-partial-indexes`,
+`object-column-prefix-distribution`, `object-vacuum-template`,
 `object-create-index-template`,
 `object-insert-name`, `object-copy-name`.
 

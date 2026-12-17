@@ -2011,6 +2011,22 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         &Action::ObjectTableColumnCollations
     ));
     assert!(action_is_available(&model, &Action::ObjectColumnTopLengths));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableExclusionConstraints
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTableGeneratedColumns
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectTablePartialIndexes
+    ));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnPrefixDistribution
+    ));
     assert_eq!(
         palette_group(&Action::ObjectTableAutovacuumThresholds),
         "Objects"
@@ -2052,6 +2068,19 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         "Objects"
     );
     assert_eq!(palette_group(&Action::ObjectColumnTopLengths), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectTableExclusionConstraints),
+        "Objects"
+    );
+    assert_eq!(
+        palette_group(&Action::ObjectTableGeneratedColumns),
+        "Objects"
+    );
+    assert_eq!(palette_group(&Action::ObjectTablePartialIndexes), "Objects");
+    assert_eq!(
+        palette_group(&Action::ObjectColumnPrefixDistribution),
+        "Objects"
+    );
     assert!(action_is_available(&model, &Action::ObjectVacuumTemplate));
     assert!(action_is_available(
         &model,
@@ -2245,6 +2274,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableDmlActivity,
         Action::ObjectTableColumnCollations,
         Action::ObjectColumnTopLengths,
+        Action::ObjectTableExclusionConstraints,
+        Action::ObjectTableGeneratedColumns,
+        Action::ObjectTablePartialIndexes,
+        Action::ObjectColumnPrefixDistribution,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
