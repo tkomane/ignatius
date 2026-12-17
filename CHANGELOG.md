@@ -8,6 +8,14 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Security: A `--` comment now ends at a carriage return as well as a line feed, as PostgreSQL reads it, so a write after a lone carriage return can no longer be hidden from the statement guard. A parenthesised data-modifying `WITH` is also refused by the read query wraps.
+- Fixed: Transaction wrap, duplicate statement, copy statement and the clause-removing toggles no longer move a `;` or other text onto a trailing `--` comment.
+- Known limitations: Statement classification and the editor lexers assume `standard_conforming_strings = on`; with it off, client and server can disagree about statement boundaries.
+- Security: Some statements could be classified as reads, or split as one statement, while PostgreSQL ran a write inside them: a quote after a word ending in `e` (such as `name'\'`) was read as an `E'...'` escape string, the continued lines of an escape string were not, `--` or `/*` inside a quoted string hid the rest of a `WITH` statement, and a comment used as the only separator (`DELETE/**/FROM`) joined two words. The same lexing let a browse filter close its wrapping parentheses and could make a generated `DELETE` name the wrong table.
+- Fixed: The row-JSON, JSON aggregate, pretty JSON, distinct count, result checksum and duplicate row wraps read whole rows (`sub.*`), so a column named `sub` no longer replaces the row and gives wrong results.
+- Fixed: Generated `COPY ... FROM STDIN;` and `INSERT` statements (`copy-row-copy-stdin`, `copy-table-copy-stdin`, `copy-table-insert-sql`, `insert-row-sql`) and keyed row drafts (`insert-row-update-sql`, `insert-row-delete-sql`, `insert-row-upsert-sql`) name the source table's columns instead of result aliases, which could load values into swapped columns, change or delete the wrong rows, or name columns that do not exist. A column that is not one plain column of that table, or that would be named twice, is now refused.
+- Fixed: The column NULL profile (`wrap-statement-in-column-nulls`) keeps duplicate column names separate and in column order, works when a column is named `sub`, labels the count of SQL NULL and JSON `null` as `null_or_json_null_count`, and refuses a data-modifying `WITH`.
+- Fixed: The other query wraps that read rows (count, subquery, temporary table and view, CTE, cursor and the rest of that family) also refuse a data-modifying `WITH`. `PREPARE` and `EXPLAIN` wraps still accept it.
 - New: Results Grid case-insensitive prefix & suffix `ILIKE` cell predicates (`insert-cell-iprefix-clause`, `insert-cell-isuffix-clause`), single-row `COPY ... FROM STDIN;` export (`copy-row-copy-stdin`), and bounded multi-row `COPY ... FROM STDIN;` export (`copy-table-copy-stdin`) in [167](specs/167-results-cell-iprefix-isuffix-and-copy-stdin-export/spec.md).
 - New: Object Tree `EXCLUDE` constraints audit (`object-table-exclusion-constraints`), generated & identity columns audit (`object-table-generated-columns`), partial & expression indexes audit (`object-table-partial-indexes`), and 3-char column prefix frequency distribution (`object-column-prefix-distribution`) SQL builders in [166](specs/166-object-exclusion-constraints-generated-columns-partial-indexes-and-column-prefix-distribution-sql/spec.md).
 - New: Query Plan Anti Join (`plan-jump-anti-join`, matching `Anti` / `Right Anti`), Semi Join (`plan-jump-semi-join`, matching `Semi` / `Right Semi`), and Outer Join (`plan-jump-outer-join`, matching `Left` / `Right` / `Full`) depth-first jumps retaining `Join Type` in `DISPLAY_FACTS`, plus sanitized bounded indented ASCII tree export (`copy-plan-tree`, `render_tree`, `CopyKind::PlanTree`) in [165](specs/165-query-plan-anti-semi-outer-join-jumps-and-tree-copy/spec.md).
@@ -74,8 +82,8 @@ source can generate user-facing notes.
   `RESET` with `SHOW` read-back under `user_sql_gate` and conditional `TID scan`,
   `Async append`, `GEQO`, and `Stats target` rows in **Connection details**
   (`129`).
-- New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` wrap, `to_jsonb(sub) AS
-  row_json` wrap, `count(DISTINCT sub)` + `count(*)` wrap, and composable
+- New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` wrap, `to_jsonb(sub.*) AS
+  row_json` wrap, `count(DISTINCT sub.*)` + `count(*)` wrap, and composable
   `OFFSET 100` toggle (`wrap-statement-in-explain-analyze-buffers`,
   `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
   `toggle-statement-offset`) in `src/query/statement_ops.rs`,
@@ -116,7 +124,7 @@ source can generate user-facing notes.
   `Partitionwise agg`, and `GEQO threshold` rows inside **Connection details**
   (`124`).
 - New: Statement-level `NOT EXISTS (...) AS is_empty` wrap,
-  `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb))` wrap,
+  `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb))` wrap,
   `EXPLAIN (FORMAT JSON)` wrap, and SQL-standard `FETCH FIRST 100 ROWS ONLY`
   toggle (`wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`,
   `wrap-statement-in-explain-json`, `toggle-statement-fetch-first`) in
@@ -232,7 +240,7 @@ source can generate user-facing notes.
   read-back under `user_sql_gate`, and conditional `Index-only scan`, `Sort`,
   `Hash agg`, and `Seq page cost` rows inside **Connection details** (`109`).
 - New: Statement-level `DISTINCT` toggle, trailing `RETURNING *` toggle,
-  `jsonb_agg(to_jsonb(sub))` wrap, and collision-safe PL/pgSQL `DO` block wrap
+  `jsonb_agg(to_jsonb(sub.*))` wrap, and collision-safe PL/pgSQL `DO` block wrap
   (`toggle-statement-distinct`, `toggle-statement-returning`,
   `wrap-statement-in-json-agg`, `wrap-statement-in-do-block`) in
   `src/query/statement_ops.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,

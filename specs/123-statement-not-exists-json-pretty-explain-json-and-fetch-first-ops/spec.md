@@ -6,7 +6,7 @@
 
 ## Overview
 
-When authoring and inspecting PostgreSQL statements offline alongside `wrap-statement-in-exists`, `wrap-statement-in-json-agg`, `toggle-statement-explain`, and `toggle-statement-limit`, operators regularly check emptiness with `SELECT NOT EXISTS (...) AS is_empty`, format query output rows into indented pretty JSON arrays with `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb))`, inspect raw structured planner JSON via `EXPLAIN (FORMAT JSON)`, and bound query results with SQL-standard `FETCH FIRST 100 ROWS ONLY` without touching neighboring statements. Feature `123` adds `wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`, `wrap-statement-in-explain-json`, and `toggle-statement-fetch-first`.
+When authoring and inspecting PostgreSQL statements offline alongside `wrap-statement-in-exists`, `wrap-statement-in-json-agg`, `toggle-statement-explain`, and `toggle-statement-limit`, operators regularly check emptiness with `SELECT NOT EXISTS (...) AS is_empty`, format query output rows into indented pretty JSON arrays with `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb))`, inspect raw structured planner JSON via `EXPLAIN (FORMAT JSON)`, and bound query results with SQL-standard `FETCH FIRST 100 ROWS ONLY` without touching neighboring statements. Feature `123` adds `wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`, `wrap-statement-in-explain-json`, and `toggle-statement-fetch-first`.
 
 ## User Scenarios and Testing
 

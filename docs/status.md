@@ -4,6 +4,28 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Post-M121 audit fixes: export column mapping, query wraps, and lexer agreement with PostgreSQL - 17 December 2026
+
+An independent review of M117-M121 and two pre-merge reviews of the fixes found defects that the milestones' own tests had passed. Fixed on `fix/m117-m121-audit-findings`:
+
+- **Wrong columns in generated SQL.** COPY, INSERT, and keyed UPDATE, DELETE and upsert drafts named a table's columns after result aliases. They now map through the source projection, and refuse when a column cannot be mapped.
+- **Column NULL profile.** It now keeps duplicate column names and column order (`json_each(to_json(...)) WITH ORDINALITY`), and labels its count `null_or_json_null_count` because JSON `null` and SQL `NULL` are not distinguished. A query with no rows returns no profile rows.
+- **Read-only query wraps** refuse a data-modifying `WITH`. `PREPARE` and the `EXPLAIN` wraps still accept one.
+- **Lexer and write classification.** Plain strings ending in `e` + quote (for example `name'...'`) are no longer read as escape strings, `--` comments end at carriage return as well as line feed, and a column named `sub` no longer captures six query wraps. Several of these predate M117 and could make a statement that writes be classified as a read.
+
+Verification on the committed source tree:
+
+- Full suite (`cargo --locked xtask verify`): `3,345` tests passed, `0` failed, `0` ignored, across formatting, lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL 18.7; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+- Security (`cargo --locked xtask security`): `7/8` gates passed; `1` skipped (`cargo-deny` not on PATH).
+- Live behaviour was checked locally on PostgreSQL 18.7 only; PostgreSQL 14-17 rest on hosted CI.
+
+Known gaps left open:
+
+- With `standard_conforming_strings = off`, the client and server can disagree about statement boundaries. Classification is advisory; database privileges remain the control.
+- Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
+- An unquoted keyword alias such as `AS group` makes column mapping refuse.
+- A session setting applied inside a transaction can still show after `ROLLBACK`. The owner chose to refuse such changes; that ships with M123.
+
 ## Results Cell Case-Insensitive Prefix & Suffix ILIKE and COPY FROM STDIN Export (`167`, M121) - 17 December 2026
 
 Milestone M121 (`167`) adds case-insensitive prefix (`insert-cell-iprefix-clause`) and suffix (`insert-cell-isuffix-clause`) cell `ILIKE` predicate drafts, opt-in OSC 52 single-row `COPY ... FROM STDIN;` text-format export (`copy-row-copy-stdin`), and bounded multi-row `COPY ... FROM STDIN;` text-format export (`copy-table-copy-stdin`).
@@ -50,7 +72,7 @@ Milestone M118 (`164`) adds live PostgreSQL session `client_min_messages` (`set-
 
 ## Statement EXPLAIN Buffers, Column NULL Profile, INTERSECT ALL & EXCEPT ALL (`163`, M117) - 17 December 2026
 
-Milestone M117 (`163`) adds single-statement offline `EXPLAIN (BUFFERS)` wrapping (`wrap-statement-in-explain-buffers`), `jsonb_each(to_jsonb(sub))` per-column `NULL` profile wrapping (`wrap-statement-in-column-nulls`), top-level `INTERSECT` / `INTERSECT ALL` toggling (`toggle-statement-intersect-all`), and top-level `EXCEPT` / `EXCEPT ALL` toggling (`toggle-statement-except-all`).
+Milestone M117 (`163`) adds single-statement offline `EXPLAIN (BUFFERS)` wrapping (`wrap-statement-in-explain-buffers`), per-column `NULL` profile wrapping (SQL since corrected, see the audit fixes above) (`wrap-statement-in-column-nulls`), top-level `INTERSECT` / `INTERSECT ALL` toggling (`toggle-statement-intersect-all`), and top-level `EXCEPT` / `EXCEPT ALL` toggling (`toggle-statement-except-all`).
 
 - **Implementation**: Added `StatementOpError::{NotWrappableInExplainBuffers, NotWrappableInColumnNulls, NotIntersectAllToggleable, ComplexIntersectClause, NotExceptAllToggleable, ComplexExceptClause}`, `WrapKind::{ExplainBuffers, ColumnNulls}`, `wrap_statement_in_explain_buffers_at`, `wrap_statement_in_column_nulls_at`, and generalized `toggle_set_op_all_at` powering `toggle_statement_union_all_at`, `toggle_statement_intersect_all_at`, and `toggle_statement_except_all_at` in `src/query/statement_ops.rs` (`src/query/statement_ops/tests.rs`); wired `Action::{WrapStatementInExplainBuffers, WrapStatementInColumnNulls, ToggleStatementIntersectAll, ToggleStatementExceptAll}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with atomic single-undo editor mutation and zero automatic execution.
 - **Verification**:

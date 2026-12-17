@@ -149,7 +149,7 @@ fn line_for_offset(line_starts: &[usize], offset: usize) -> usize {
 
 fn extract_statement_name(text: &str) -> Option<String> {
     let mut found = None;
-    for raw_line in text.lines() {
+    for raw_line in crate::query::statements::lines(text) {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             continue;
@@ -182,7 +182,7 @@ fn build_summary(text: &str) -> String {
     let mut body_parts = Vec::new();
     let mut in_leading_comments = true;
 
-    for raw_line in text.lines() {
+    for raw_line in crate::query::statements::lines(text) {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             continue;
@@ -213,7 +213,7 @@ fn build_preview_lines(text: &str) -> Vec<String> {
     let mut used_bytes = 0usize;
     let mut clipped = false;
 
-    for raw_line in text.lines() {
+    for raw_line in crate::query::statements::lines(text) {
         if lines.len() >= MAX_OUTLINE_PREVIEW_LINES {
             clipped = true;
             break;

@@ -451,3 +451,38 @@ fn renderers_emit_strictly_plain_ascii_and_valid_json_markdown() {
     assert!(empty.render_plain().is_ascii());
     assert!(empty.render_json().is_ascii());
 }
+
+#[test]
+fn a_cell_marker_comment_ended_by_a_carriage_return_keeps_the_cell_body() {
+    let book = parse_buffer_runbook("-- @cell a\rDELETE FROM t;\n", "title");
+    let cell = book.find_cell("a").expect("cell");
+    assert!(cell.sql.contains("DELETE FROM t"), "{cell:?}");
+}
+
+#[test]
+fn every_cell_marker_is_found_whatever_ends_its_lines() {
+    for eol in ["\n", "\r", "\r\n"] {
+        let buffer = format!(
+            "-- @cell first{eol}SELECT 1;{eol}-- @cell second{eol}-- @readonly{eol}DELETE FROM t -- c{eol};{eol}"
+        );
+        let book = parse_buffer_runbook(&buffer, "title");
+        let names: Vec<&str> = book.cells.iter().map(|cell| cell.name.as_str()).collect();
+        assert_eq!(names, ["first", "second"], "{eol:?}");
+        assert_eq!(book.cells[0].sql.trim(), "SELECT 1;", "{eol:?}");
+        let second = &book.cells[1];
+        assert!(second.sql.contains("DELETE FROM t -- c"), "{second:?}");
+        assert!(second.is_destructive, "{second:?}");
+        assert!(second.readonly_hint, "{second:?}");
+        // Line numbers count line feeds, so a CR-only buffer is one line.
+        if eol != "\r" {
+            assert_eq!(book.cells[0].start_line, 2, "{eol:?}");
+            assert_eq!(second.start_line, 4, "{eol:?}");
+        }
+    }
+}
+
+#[test]
+fn a_statement_cell_keeps_its_semicolon_off_a_trailing_comment() {
+    let book = parse_buffer_runbook("SELECT 1 -- c\n;", "title");
+    assert_eq!(book.cells[0].sql, "SELECT 1 -- c\n;");
+}

@@ -571,7 +571,7 @@ pub fn parse_buffer_runbook(buffer_sql: &str, title: &str) -> SqlRunbook {
             }
             let start_line = line_number_at(bounded_sql, stmt.start);
             let sql = if stmt.terminated {
-                format!("{};", stmt.text)
+                statements::terminated(&stmt.text, "\n")
             } else {
                 stmt.text.clone()
             };
@@ -896,8 +896,13 @@ fn find_cell_markers(sql: &str) -> Vec<BufferCellMarker> {
             continue;
         };
 
-        let marker_line_start = sql[..tok.start].rfind('\n').map_or(0, |pos| pos + 1);
-        let body_start = match bytes[tok.end..].iter().position(|&b| b == b'\n') {
+        let marker_line_start = sql[..tok.start]
+            .rfind(['\n', '\r'])
+            .map_or(0, |pos| pos + 1);
+        let body_start = match bytes[tok.end..]
+            .iter()
+            .position(|&b| matches!(b, b'\n' | b'\r'))
+        {
             Some(rel) => tok.end + rel + 1,
             None => sql.len(),
         };
@@ -915,7 +920,7 @@ fn find_cell_markers(sql: &str) -> Vec<BufferCellMarker> {
 }
 
 fn is_line_start_before(sql: &str, offset: usize) -> bool {
-    let line_start = sql[..offset].rfind('\n').map_or(0, |pos| pos + 1);
+    let line_start = sql[..offset].rfind(['\n', '\r']).map_or(0, |pos| pos + 1);
     sql[line_start..offset]
         .bytes()
         .all(|b| matches!(b, b' ' | b'\t'))

@@ -12,7 +12,7 @@ When working with retained PostgreSQL result tables in Ignatius alongside `copy-
 
 ### User Story 1 - Results NDJSON, Multi-Row INSERT, ARRAY Literal & Row UPDATE Drafting (`P1`)
 
-When Results is focused on an available retained result set, `copy-table-ndjson` and `copy-table-insert-sql` project visible columns/rows up to `MAX_TABLE_COPY_ROWS` and route sanitized payloads through opt-in OSC 52 confirmation review (`CopyKind::TableNdjson`, `CopyKind::TableInsertSql`). `insert-column-array-literal` and `insert-row-update-sql` draft properly quoted/escaped `ARRAY[...]` and `UPDATE ... SET ... WHERE ...;` SQL into the active editor as one undoable edit without executing any database statements.
+When Results is focused on an available retained result set, `copy-table-ndjson` and `copy-table-insert-sql` project visible columns/rows up to `MAX_TABLE_COPY_ROWS` and route sanitized payloads through opt-in OSC 52 confirmation review (`CopyKind::TableNdjson`, `CopyKind::TableInsertSql`). `insert-column-array-literal` and `insert-row-update-sql` draft properly quoted/escaped `ARRAY[...]` and `UPDATE ... SET ... WHERE ...;` SQL into the active editor as one undoable edit without executing any database statements. With one source relation, `INSERT` and `UPDATE` name its columns rather than result aliases and refuse a named column that is not one plain column of it.
 
 ## Requirements
 

@@ -33,7 +33,8 @@ pub use plan::{AttentionBasis, PlanDocument, PlanFact, PlanNode, PlanParseError}
 pub use result::{Execution, ExecutionStatus, JobId, Notice, ResultSet, StatementResult};
 pub use statements::{Statement, split, statement_at};
 pub use update::{
-    MAX_UPDATE_SQL_BYTES, RelationReference, UpdateColumn, UpdatePlan, UpdateRefusal, UpdateSource,
+    InsertColumnRefusal, InsertTarget, MAX_UPDATE_SQL_BYTES, RelationReference, UpdateColumn,
+    UpdatePlan, UpdateRefusal, UpdateSource, map_insert_columns,
     parse_source as parse_update_source, plan_update,
 };
 pub use value::{Cell, NULL_MARKER, display_width, sanitize_for_display, truncate_to_width};

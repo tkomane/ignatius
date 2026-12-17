@@ -2543,7 +2543,7 @@ fn description_of(action: &Action) -> &'static str {
         return "Wrap the active query in CREATE TEMP TABLE tmp_result AS";
     }
     if matches!(action, Action::WrapStatementInJsonAgg) {
-        return "Wrap the active query in jsonb_agg(to_jsonb(sub))";
+        return "Wrap the active query in jsonb_agg(to_jsonb(sub.*))";
     }
     if matches!(action, Action::WrapStatementInDoBlock) {
         return "Wrap the active statement in a PL/pgSQL DO block";
@@ -2588,10 +2588,10 @@ fn description_of(action: &Action) -> &'static str {
         return "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS)";
     }
     if matches!(action, Action::WrapStatementInRowJson) {
-        return "Wrap active SQL query in SELECT to_jsonb(sub) AS row_json";
+        return "Wrap active SQL query in SELECT to_jsonb(sub.*) AS row_json";
     }
     if matches!(action, Action::WrapStatementInDistinctCount) {
-        return "Wrap active SQL query in count(DISTINCT sub) and total row count";
+        return "Wrap active SQL query in count(DISTINCT sub.*) and total row count";
     }
     if matches!(action, Action::ToggleStatementOffset) {
         return "Toggle OFFSET 100 on active SQL query";

@@ -189,7 +189,7 @@ const PLAN_ONLY_OPTIONS: [&str; 11] = [
 /// `0` turns execution back off. Comments count as whitespace, as they do for
 /// the server, so `EXPLAIN ANALYZE/* note */DELETE` is still read correctly.
 fn explain_target(text: &str) -> ExplainTarget {
-    let spaced = comments_as_spaces(text);
+    let spaced = crate::query::statements::strip_comments(text);
     let Some(rest) = spaced.trim_start().get("explain".len()..) else {
         return ExplainTarget::Unclear;
     };
@@ -261,46 +261,6 @@ fn target_of(remainder: &str) -> ExplainTarget {
     } else {
         ExplainTarget::Executes(target.to_owned())
     }
-}
-
-/// The text with every comment replaced by one space, as the server's lexer
-/// treats it. Line comments keep their newline; block comments nest.
-fn comments_as_spaces(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (c, chars.peek()) {
-            ('-', Some('-')) => {
-                for next in chars.by_ref() {
-                    if next == '\n' {
-                        break;
-                    }
-                }
-                out.push(' ');
-                out.push('\n');
-            }
-            ('/', Some('*')) => {
-                chars.next();
-                let mut depth = 1usize;
-                let mut previous = '\0';
-                while depth > 0 {
-                    let Some(next) = chars.next() else { break };
-                    if previous == '/' && next == '*' {
-                        depth += 1;
-                        previous = '\0';
-                    } else if previous == '*' && next == '/' {
-                        depth -= 1;
-                        previous = '\0';
-                    } else {
-                        previous = next;
-                    }
-                }
-                out.push(' ');
-            }
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// Whether a keyword appears as a whole word.

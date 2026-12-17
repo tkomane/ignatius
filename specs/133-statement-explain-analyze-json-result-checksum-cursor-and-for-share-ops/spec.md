@@ -6,7 +6,7 @@
 
 ## Overview
 
-When authoring and auditing PostgreSQL queries offline alongside `wrap-statement-in-explain-analyze-buffers`, `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`, and `toggle-statement-offset`, operators routinely wrap statements in machine-readable execution plans (`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`), compute order-independent MD5 result checksums across rows (`SELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5 FROM (...) AS sub`), wrap queries in explicit read cursors (`DECLARE ignatius_cur CURSOR FOR ...`), and toggle shared row locks (`FOR SHARE`) cleanly without touching neighboring statements. Feature `133` adds `wrap-statement-in-explain-analyze-json`, `wrap-statement-in-result-checksum`, `wrap-statement-in-declare-cursor`, and `toggle-statement-for-share`.
+When authoring and auditing PostgreSQL queries offline alongside `wrap-statement-in-explain-analyze-buffers`, `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`, and `toggle-statement-offset`, operators routinely wrap statements in machine-readable execution plans (`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`), compute order-independent MD5 result checksums across rows (`SELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub.*::text), '' ORDER BY sub.*::text), '')) AS result_md5 FROM (...) AS sub`), wrap queries in explicit read cursors (`DECLARE ignatius_cur CURSOR FOR ...`), and toggle shared row locks (`FOR SHARE`) cleanly without touching neighboring statements. Feature `133` adds `wrap-statement-in-explain-analyze-json`, `wrap-statement-in-result-checksum`, `wrap-statement-in-declare-cursor`, and `toggle-statement-for-share`.
 
 ## User Scenarios and Testing
 

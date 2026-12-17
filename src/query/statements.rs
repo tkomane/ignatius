@@ -117,21 +117,67 @@ pub fn statement_at(sql: &str, byte_offset: usize) -> Option<Statement> {
         .cloned()
 }
 
-/// Skips a `'...'` string, honouring the `''` escape and `E'...\'` escapes.
-pub(crate) fn skip_single_quoted(sql: &str, start: usize) -> usize {
+/// Whether the quote at `quote` opens an `E'...'` string. The `e` must be a
+/// token of its own: in `name'...'` or `LIKE'...'` it only ends a word, and
+/// reading those as escape strings hides whatever follows them.
+pub(crate) fn opens_escape_string(sql: &str, quote: usize) -> bool {
     let bytes = sql.as_bytes();
-    // An E-prefixed string treats backslash as an escape character.
-    let escaped = start > 0 && matches!(bytes[start - 1], b'e' | b'E');
+    let Some(prefix) = quote.checked_sub(1) else {
+        return false;
+    };
+    matches!(bytes[prefix], b'e' | b'E')
+        && prefix.checked_sub(1).is_none_or(|before| {
+            !(is_identifier_part_without_dollar(bytes[before]) || bytes[before] == b'$')
+        })
+}
+
+/// Skips a `'...'` string, honouring the `''` escape and `E'...\'` escapes.
+/// An escape string includes the segments continued onto later lines.
+pub(crate) fn skip_single_quoted(sql: &str, start: usize) -> usize {
+    closed_single_quoted(sql, start).unwrap_or(sql.len())
+}
+
+/// The end of the string opening at `start`, or `None` when it is never closed.
+pub(crate) fn closed_single_quoted(sql: &str, start: usize) -> Option<usize> {
+    let bytes = sql.as_bytes();
+    let escaped = opens_escape_string(sql, start);
     let mut i = start + 1;
     while i < bytes.len() {
         match bytes[i] {
             b'\\' if escaped => i += 2,
             b'\'' if bytes.get(i + 1) == Some(&b'\'') => i += 2,
-            b'\'' => return i + 1,
+            b'\'' => match escaped.then(|| continuation_quote(sql, i + 1)).flatten() {
+                Some(next) => i = next + 1,
+                None => return Some(i + 1),
+            },
             _ => i += 1,
         }
     }
-    bytes.len()
+    None
+}
+
+/// The quote that continues a string closed just before `from`: PostgreSQL joins
+/// quoted segments separated by whitespace and `--` comments that cross a line.
+fn continuation_quote(sql: &str, from: usize) -> Option<usize> {
+    let bytes = sql.as_bytes();
+    let mut i = from;
+    let mut newline = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' | b'\r' => {
+                newline = true;
+                i += 1;
+            }
+            b' ' | b'\t' | b'\x0b' | b'\x0c' => i += 1,
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                i = skip_line_comment(sql, i);
+                newline |= matches!(bytes[i - 1], b'\n' | b'\r');
+            }
+            b'\'' if newline => return Some(i),
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Skips a `"..."` quoted identifier, honouring the `""` escape.
@@ -190,10 +236,52 @@ pub(crate) fn dollar_quote(sql: &str, start: usize) -> DollarQuote {
         })
 }
 
+/// Skips a `--` comment and the character that ends it. PostgreSQL ends one at
+/// a carriage return as well as at a line feed.
 pub(crate) fn skip_line_comment(sql: &str, start: usize) -> usize {
     sql[start..]
-        .find('\n')
+        .find(['\n', '\r'])
         .map_or(sql.len(), |rel| start + rel + 1)
+}
+
+/// Whether `sql` stops inside a `--` comment, so that anything appended on the
+/// same line would become part of it.
+pub(crate) fn ends_in_line_comment(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        i = match bytes[i] {
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                let end = skip_line_comment(sql, i);
+                if end == sql.len() && !sql.ends_with(['\n', '\r']) {
+                    return true;
+                }
+                end
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => skip_block_comment(sql, i),
+            b'\'' => skip_single_quoted(sql, i),
+            b'"' => skip_double_quoted(sql, i),
+            b'$' => skip_dollar_quoted(sql, i).max(i + 1),
+            byte if is_identifier_start(byte) => unquoted_identifier_end(bytes, i),
+            _ => i + 1,
+        };
+    }
+    false
+}
+
+/// `text` followed by its `;`, on a new line when a trailing comment would
+/// otherwise swallow it.
+pub(crate) fn terminated(text: &str, eol: &str) -> String {
+    if ends_in_line_comment(text) {
+        format!("{text}{eol};")
+    } else {
+        format!("{text};")
+    }
+}
+
+/// The lines of `text` as PostgreSQL sees them: a lone `\r` ends a line too.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().flat_map(|line| line.split('\r'))
 }
 
 /// Skips `/* ... */`, which PostgreSQL allows to nest.
@@ -227,15 +315,24 @@ pub(crate) fn strip_comments(sql: &str) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut i = 0usize;
     while i < bytes.len() {
-        match bytes[i] {
-            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(sql, i),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(sql, i),
-            _ => {
-                let next = next_char_boundary(sql, i);
-                out.push_str(&sql[i..next]);
-                i = next;
-            }
+        // A comment is whitespace to the server, so it leaves some behind:
+        // `DELETE/**/FROM` is two words.
+        let (next, space) = match bytes[i] {
+            b'-' if bytes.get(i + 1) == Some(&b'-') => (skip_line_comment(sql, i), Some('\n')),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => (skip_block_comment(sql, i), Some(' ')),
+            // Quoted text and names are copied whole, so a comment marker
+            // inside one does not hide what follows.
+            b'\'' => (skip_single_quoted(sql, i), None),
+            b'"' => (skip_double_quoted(sql, i), None),
+            b'$' => (skip_dollar_quoted(sql, i).max(i + 1), None),
+            byte if is_identifier_start(byte) => (unquoted_identifier_end(bytes, i), None),
+            _ => (next_char_boundary(sql, i), None),
+        };
+        match space {
+            Some(space) => out.push(space),
+            None => out.push_str(&sql[i..next]),
         }
+        i = next;
     }
     out
 }

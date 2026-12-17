@@ -9604,7 +9604,7 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_aga
         .join("\n");
     assert!(exp_lines.contains("Execution Time"), "{exp_lines}");
 
-    // 2. to_jsonb(sub) AS row_json returns valid JSON objects per row.
+    // 2. to_jsonb(sub.*) AS row_json returns valid JSON objects per row.
     let row_edit = wrap_statement_in_row_json_at(
         "SELECT order_id, total FROM orders ORDER BY order_id LIMIT 2",
         0,
@@ -9622,7 +9622,7 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_aga
         assert!(parsed.get("order_id").is_some(), "{parsed}");
     }
 
-    // 3. count(DISTINCT sub) and count(*) accurately distinguish duplicate rows vs total rows.
+    // 3. count(DISTINCT sub.*) and count(*) accurately distinguish duplicate rows vs total rows.
     let cnt_edit = wrap_statement_in_distinct_count_at("VALUES (1, 'a'), (1, 'a'), (2, NULL)", 0)
         .expect("wrap distinct count");
     let cnt_exec = fx.block_on(fx.session.execute(&cnt_edit.replacement, 100, JobId(10045)));
@@ -12855,8 +12855,11 @@ fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execu
         .join("\n");
     assert!(buffers_text.contains("cost="), "{buffers_text}");
 
-    // 2. Column NULL profile executes cleanly and counts NULL vs non-NULL values per column.
-    let profile_base = "SELECT 1 AS a, NULL::text AS b UNION ALL SELECT 2, 'ok'";
+    // 2. Column NULL profile keeps column order and duplicate names apart, and
+    // counts SQL NULL and JSON null together. A column named `sub` must not
+    // capture the wrapper's row reference.
+    let profile_base = "SELECT 'null'::jsonb AS j, x.id AS id, y.id AS id, x.id AS sub \
+                        FROM (VALUES (1), (2)) x(id), (VALUES (NULL::int), (7)) y(id)";
     let nulls_edit = wrap_statement_in_column_nulls_at(profile_base, 0).expect("column nulls");
     let nulls_res = fx.block_on(
         fx.session
@@ -12867,26 +12870,26 @@ fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execu
         ExecutionStatus::Succeeded,
         "{nulls_res:?}"
     );
-    let nulls_rows = &nulls_res.statements[0].result_set.as_ref().unwrap().rows;
-    assert_eq!(nulls_rows.len(), 2, "{nulls_rows:?}");
+    let profile = nulls_res.statements[0].result_set.as_ref().unwrap();
     assert_eq!(
-        nulls_rows[0],
-        vec![
-            Cell::Text("b".to_owned()),
-            Cell::Text("2".to_owned()),
-            Cell::Text("1".to_owned()),
-            Cell::Text("1".to_owned()),
+        profile.columns,
+        [
+            "column_name",
+            "total_rows",
+            "null_or_json_null_count",
+            "other_value_count"
         ]
     );
-    assert_eq!(
-        nulls_rows[1],
-        vec![
-            Cell::Text("a".to_owned()),
-            Cell::Text("2".to_owned()),
-            Cell::Text("0".to_owned()),
-            Cell::Text("2".to_owned()),
-        ]
-    );
+    let expected: Vec<Vec<Cell>> = [
+        ["j", "4", "4", "0"],
+        ["id", "4", "0", "4"],
+        ["id", "4", "2", "2"],
+        ["sub", "4", "0", "4"],
+    ]
+    .iter()
+    .map(|row| row.iter().map(|v| Cell::Text((*v).to_owned())).collect())
+    .collect();
+    assert_eq!(profile.rows, expected);
 
     // 3. INTERSECT <-> INTERSECT ALL toggles multiplicity cleanly on live PG.
     let intersect_base = "VALUES (1), (1), (2) INTERSECT VALUES (1), (1), (3)";
@@ -13303,4 +13306,193 @@ fn results_cell_iprefix_isuffix_and_copy_stdin_work_against_live_postgresql() {
     ));
     assert!(table_copy.contains("ZAR"), "{table_copy}");
     assert!(table_copy.ends_with("\n\\."), "{table_copy}");
+}
+
+#[test]
+fn generated_copy_and_insert_replay_aliased_columns_into_their_source_columns() {
+    use ignatius::query::copy_sql::{
+        build_row_delete_sql, build_row_update_sql, build_table_copy_stdin, build_table_insert_sql,
+    };
+    use ignatius::query::map_insert_columns;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done
+    };
+    let rows_of = |done: ignatius::query::Execution| {
+        done.statements[0].result_set.as_ref().unwrap().rows.clone()
+    };
+
+    run(
+        "CREATE TEMP TABLE copy_replay (id integer, first_name text, last_name text)",
+        10166,
+    );
+    run(
+        "INSERT INTO copy_replay VALUES (1, 'Ada', 'Lovelace'), (2, NULL, ''), \
+         (3, E'tab\\there\\nand line', E'back\\\\slash \\\\N \\\\.')",
+        10167,
+    );
+    let stored = "SELECT id, first_name, last_name FROM copy_replay ORDER BY id";
+    let original = rows_of(run(stored, 10168));
+
+    let swapped = "SELECT id, last_name AS first_name, first_name AS last_name \
+                   FROM copy_replay ORDER BY id";
+    let fetched = run(swapped, 10169);
+    let set = fetched.statements[0].result_set.as_ref().unwrap();
+    let target = map_insert_columns(swapped, &set.columns, &[0, 1, 2])
+        .expect("every column maps")
+        .expect("one source relation");
+    let relation = (
+        target.relation.schema.as_deref(),
+        target.relation.relation.as_str(),
+    );
+    let rows: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+
+    // COPY: the header is pinned, then the data lines are loaded unchanged.
+    let (block, _, _) =
+        build_table_copy_stdin(Some(relation), &target.columns, &rows, 10).expect("COPY block");
+    let data = block
+        .strip_prefix("COPY \"copy_replay\" (\"id\", \"last_name\", \"first_name\") FROM STDIN;\n")
+        .unwrap_or_else(|| panic!("unexpected header: {block}"))
+        .strip_suffix("\\.")
+        .expect("end-of-data marker");
+    run("TRUNCATE copy_replay", 10170);
+    let loaded = fx
+        .block_on(fx.session.execute_import(
+            &ignatius::transfer::ImportOptions {
+                schema: String::new(),
+                table: relation.1.to_owned(),
+                format: ignatius::transfer::TransferFormat::Tsv,
+                has_header: false,
+                null_string: "\\N".to_owned(),
+                columns: target.columns.clone(),
+                dry_run: false,
+                transactional: true,
+                ..Default::default()
+            },
+            data.as_bytes(),
+        ))
+        .expect("replayed COPY data");
+    assert_eq!(loaded.rows_imported, 3);
+    assert_eq!(rows_of(run(stored, 10171)), original);
+
+    // INSERT: the generated statement runs as written.
+    let (insert, _, _) =
+        build_table_insert_sql(Some(relation), &target.columns, &rows, 10).expect("INSERT");
+    run("TRUNCATE copy_replay", 10172);
+    run(&insert, 10173);
+    assert_eq!(rows_of(run(stored, 10174)), original);
+
+    // Keyed drafts, keyed on the column labelled `first_name`, which holds the
+    // stored last name: the UPDATE rewrites nothing and the DELETE removes Ada.
+    let keyed = map_insert_columns(swapped, &set.columns, &[1, 2])
+        .expect("both columns map")
+        .expect("one source relation")
+        .columns;
+    let update =
+        build_row_update_sql(Some(relation), &keyed, &set.rows[0][1..], 0).expect("UPDATE");
+    assert_eq!(run(&update, 10175).statements[0].rows_affected, Some(1));
+    assert_eq!(rows_of(run(stored, 10176)), original);
+    let delete =
+        build_row_delete_sql(Some(relation), &keyed, &set.rows[0][1..], 0).expect("DELETE");
+    assert_eq!(run(&delete, 10177).statements[0].rows_affected, Some(1));
+    assert_eq!(rows_of(run(stored, 10178)), original[1..]);
+}
+
+#[test]
+fn row_wraps_read_whole_rows_when_a_column_shares_their_alias() {
+    use ignatius::query::statement_ops::{
+        wrap_statement_in_column_nulls_at, wrap_statement_in_distinct_count_at,
+        wrap_statement_in_duplicate_rows_at, wrap_statement_in_json_agg_at,
+        wrap_statement_in_json_pretty_at, wrap_statement_in_result_checksum_at,
+        wrap_statement_in_row_json_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let rows = |sql: &str, job: u64| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done.statements[0].result_set.as_ref().unwrap().rows.clone()
+    };
+    let text = |cell: &Cell| match cell {
+        Cell::Text(value) => value.clone(),
+        Cell::Null => "NULL".to_owned(),
+    };
+    let json = |cell: &Cell| -> serde_json::Value {
+        serde_json::from_str(&text(cell)).expect("JSON cell")
+    };
+
+    // Two distinct rows that share the value of the column named `sub`.
+    let distinct = "SELECT * FROM (VALUES (1, 1), (1, 2)) AS v(sub, kv)";
+    let repeated = "SELECT * FROM (VALUES (1, 1), (1, 1), (1, 2)) AS v(sub, kv)";
+    let wrapped = |wrap: fn(&str, usize) -> _, body: &str| {
+        let edit: Result<ignatius::query::statement_ops::StatementEdit, _> = wrap(body, 0);
+        edit.map_err(|error: ignatius::query::statement_ops::StatementOpError| error.message())
+            .expect("wraps")
+            .replacement
+    };
+    let whole = serde_json::json!([{"sub": 1, "kv": 1}, {"sub": 1, "kv": 2}]);
+
+    let agg = rows(&wrapped(wrap_statement_in_json_agg_at, distinct), 10179);
+    assert_eq!(json(&agg[0][0]), whole);
+    let pretty = rows(&wrapped(wrap_statement_in_json_pretty_at, distinct), 10180);
+    assert_eq!(json(&pretty[0][0]), whole);
+    let each = rows(&wrapped(wrap_statement_in_row_json_at, distinct), 10181);
+    assert_eq!(
+        serde_json::Value::Array(each.iter().map(|row| json(&row[0])).collect()),
+        whole
+    );
+    let counts = rows(
+        &wrapped(wrap_statement_in_distinct_count_at, distinct),
+        10182,
+    );
+    assert_eq!(counts[0].iter().map(text).collect::<Vec<_>>(), ["2", "2"]);
+    let checksum = rows(
+        &wrapped(wrap_statement_in_result_checksum_at, distinct),
+        10183,
+    );
+    let expected = rows("SELECT md5(md5('(1,1)') || md5('(1,2)'))", 10184);
+    assert_eq!(text(&checksum[0][0]), "2");
+    assert_eq!(checksum[0][1], expected[0][0]);
+    assert!(
+        rows(
+            &wrapped(wrap_statement_in_duplicate_rows_at, distinct),
+            10185
+        )
+        .is_empty()
+    );
+    let found = rows(
+        &wrapped(wrap_statement_in_duplicate_rows_at, repeated),
+        10186,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(json(&found[0][0]), serde_json::json!({"sub": 1, "kv": 1}));
+    assert_eq!(text(&found[0][1]), "2");
+
+    // The profile's own aliases, `sub` and `kv`, and its `kv(...)` column names.
+    let profile = rows(
+        &wrapped(
+            wrap_statement_in_column_nulls_at,
+            "SELECT 1 AS sub, NULL::int AS kv, 2 AS key, NULL::int AS value, 3 AS ordinality",
+        ),
+        10187,
+    );
+    let profile: Vec<Vec<String>> = profile
+        .iter()
+        .map(|row| row.iter().map(text).collect())
+        .collect();
+    assert_eq!(
+        profile,
+        [
+            ["sub", "1", "0", "1"],
+            ["kv", "1", "1", "0"],
+            ["key", "1", "0", "1"],
+            ["value", "1", "1", "0"],
+            ["ordinality", "1", "0", "1"],
+        ]
+    );
 }

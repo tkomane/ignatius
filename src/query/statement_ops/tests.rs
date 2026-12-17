@@ -446,7 +446,7 @@ fn distinct_returning_json_agg_and_do_block_transform_and_refuse_safely() {
     let jwrap = wrap_statement_in_json_agg_at("-- keep\r\nSELECT id FROM t;", 10).unwrap();
     assert_eq!(
         jwrap.replacement,
-        "-- keep\r\nSELECT COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb) AS rows_json\r\nFROM (\r\n  SELECT id FROM t\r\n) AS sub"
+        "-- keep\r\nSELECT COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb) AS rows_json\r\nFROM (\r\n  SELECT id FROM t\r\n) AS sub"
     );
     assert_eq!(
         wrap_statement_in_json_agg_at("DELETE FROM t;", 0),
@@ -769,7 +769,7 @@ fn not_exists_json_pretty_explain_json_and_fetch_first_wrap_toggle_and_refuse_sa
     buf2.replace_range(json_pretty.range, &json_pretty.replacement);
     assert_eq!(
         buf2,
-        "SELECT 1;\n-- active query\nSELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub)), '[]'::jsonb)) AS rows_json\nFROM (\n  SELECT id, name\n  FROM items\n  ORDER BY id\n) AS sub;"
+        "SELECT 1;\n-- active query\nSELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json\nFROM (\n  SELECT id, name\n  FROM items\n  ORDER BY id\n) AS sub;"
     );
 
     // 3. wrap_statement_in_explain_json_at wraps query/DML and refuses existing EXPLAIN or DDL.
@@ -878,26 +878,26 @@ fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_and
         Err(StatementOpError::NotWrappableInExplainAnalyzeBuffers)
     );
 
-    // 2. to_jsonb(sub) AS row_json wrap preserves comments and rejects DML/DDL.
+    // 2. to_jsonb(sub.*) AS row_json wrap preserves comments and rejects DML/DDL.
     let row_edit = wrap_statement_in_row_json_at(script, cursor).expect("row json");
     let mut row_buf = script.to_owned();
     row_buf.replace_range(row_edit.range, &row_edit.replacement);
     assert_eq!(
         row_buf,
-        "SELECT 1;\n-- probe query\nSELECT to_jsonb(sub) AS row_json\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\n-- probe query\nSELECT to_jsonb(sub.*) AS row_json\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
     );
     assert_eq!(
         wrap_statement_in_row_json_at("INSERT INTO t VALUES (1);", 0),
         Err(StatementOpError::NotWrappableInRowJson)
     );
 
-    // 3. count(DISTINCT sub) + count(*) wrap preserves comments and rejects DML/DDL.
+    // 3. count(DISTINCT sub.*) + count(*) wrap preserves comments and rejects DML/DDL.
     let cnt_edit = wrap_statement_in_distinct_count_at(script, cursor).expect("distinct count");
     let mut cnt_buf = script.to_owned();
     cnt_buf.replace_range(cnt_edit.range, &cnt_edit.replacement);
     assert_eq!(
         cnt_buf,
-        "SELECT 1;\n-- probe query\nSELECT count(DISTINCT sub) AS distinct_rows, count(*) AS total_rows\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\n-- probe query\nSELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
     );
     assert_eq!(
         wrap_statement_in_distinct_count_at("UPDATE t SET a = 1;", 0),
@@ -990,7 +990,7 @@ fn explain_analyze_json_result_checksum_declare_cursor_and_for_share_isolate_sta
     cksum_buf.replace_range(cksum.range, &cksum.replacement);
     assert_eq!(
         cksum_buf,
-        "SELECT 1;\n-- probe query\nSELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub::text), '' ORDER BY sub::text), '')) AS result_md5\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
+        "SELECT 1;\n-- probe query\nSELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub.*::text), '' ORDER BY sub.*::text), '')) AS result_md5\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub;\nSELECT 2;"
     );
     assert_eq!(
         wrap_statement_in_result_checksum_at("DELETE FROM orders;", 0),
@@ -1094,7 +1094,7 @@ fn explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update
     dup_buf.replace_range(dup.range, &dup.replacement);
     assert_eq!(
         dup_buf,
-        "SELECT 1;\n-- probe query\nSELECT to_jsonb(sub) AS row_json, count(*) AS duplicate_count\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub\nGROUP BY to_jsonb(sub)\nHAVING count(*) > 1\nORDER BY duplicate_count DESC;\nSELECT 2;"
+        "SELECT 1;\n-- probe query\nSELECT to_jsonb(sub.*) AS row_json, count(*) AS duplicate_count\nFROM (\n  SELECT id, name FROM orders WHERE active\n) AS sub\nGROUP BY to_jsonb(sub.*)\nHAVING count(*) > 1\nORDER BY duplicate_count DESC;\nSELECT 2;"
     );
     assert_eq!(
         wrap_statement_in_duplicate_rows_at("DELETE FROM orders;", 0),
@@ -1567,7 +1567,7 @@ fn explain_buffers_column_nulls_intersect_all_and_except_all_work_and_refuse_saf
     let nulls = wrap_statement_in_column_nulls_at(comment_sql, 0).expect("column nulls");
     assert_eq!(
         nulls.replacement,
-        "-- keep comment\r\nSELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) = 'null') AS null_rows, count(*) FILTER (WHERE jsonb_typeof(kv.value) <> 'null') AS non_null_rows\r\nFROM (\r\n  SELECT 1\r\n) AS sub\r\nCROSS JOIN LATERAL jsonb_each(to_jsonb(sub)) AS kv(key, value)\r\nGROUP BY kv.key\r\nORDER BY null_rows DESC, kv.key"
+        "-- keep comment\r\nSELECT kv.key AS column_name, count(*) AS total_rows, count(*) FILTER (WHERE json_typeof(kv.value) = 'null') AS null_or_json_null_count, count(*) FILTER (WHERE json_typeof(kv.value) <> 'null') AS other_value_count\r\nFROM (\r\n  SELECT 1\r\n) AS sub\r\nCROSS JOIN LATERAL json_each(to_json(sub.*)) WITH ORDINALITY AS kv(key, value, ordinality)\r\nGROUP BY kv.ordinality, kv.key\r\nORDER BY kv.ordinality"
     );
     for ok in [
         "VALUES (1, NULL);",
@@ -1697,4 +1697,392 @@ fn explain_buffers_column_nulls_intersect_all_and_except_all_work_and_refuse_saf
         toggle_statement_except_all_at(&near_limit_except, 0),
         Err(StatementOpError::TooLarge)
     );
+}
+
+#[test]
+fn column_nulls_refuses_a_data_modifying_with_and_keeps_read_only_ones() {
+    for sql in [
+        "WITH d AS (DELETE FROM w RETURNING *) SELECT * FROM d",
+        "with d as materialized (insert into w values (1) returning *) select * from d",
+        "WITH a AS (SELECT 1), b(id) AS NOT MATERIALIZED (/* c */ UPDATE w SET id = 2 RETURNING id) SELECT * FROM b",
+        "WITH x AS (SELECT 1) DELETE FROM w",
+        "WITH x AS (SELECT 1), y AS (SELECT 2) MERGE INTO w USING x ON false WHEN NOT MATCHED THEN DO NOTHING",
+        "WITH o AS (WITH d AS (DELETE FROM w RETURNING *) SELECT * FROM d) SELECT * FROM o",
+        "-- note\nWITH d AS (\n  DELETE FROM w RETURNING *\n)\nSELECT * FROM d;",
+    ] {
+        assert_eq!(
+            wrap_statement_in_column_nulls_at(sql, sql.len().saturating_sub(2)),
+            Err(StatementOpError::NotWrappableInColumnNulls),
+            "{sql}"
+        );
+    }
+    for sql in [
+        "WITH a AS (SELECT 'delete me' AS note) SELECT * FROM a",
+        "WITH a AS (SELECT id FROM w) SELECT * FROM a FOR UPDATE",
+        "WITH a AS (SELECT id FROM w FOR NO KEY UPDATE) SELECT * FROM a",
+        "WITH a AS (SELECT \"delete\", update FROM w) SELECT count(update) AS insert FROM a",
+        "WITH update AS (SELECT 1) SELECT * FROM update",
+    ] {
+        assert!(wrap_statement_in_column_nulls_at(sql, 0).is_ok(), "{sql}");
+    }
+}
+
+type Wrap = fn(&str, usize) -> Result<StatementEdit, StatementOpError>;
+
+#[test]
+fn read_query_wraps_refuse_a_data_modifying_with() {
+    use StatementOpError as E;
+
+    let writes = "WITH d AS (DELETE FROM w RETURNING *) SELECT * FROM d";
+    let family: [(Wrap, E); 21] = [
+        (wrap_statement_in_count_at, E::NotWrappableInCount),
+        (wrap_statement_in_subquery_at, E::NotWrappableInSubquery),
+        (wrap_statement_in_temp_table_at, E::NotWrappableInTempTable),
+        (wrap_statement_in_json_agg_at, E::NotWrappableInJsonAgg),
+        (wrap_statement_in_exists_at, E::NotWrappableInExists),
+        (wrap_statement_in_temp_view_at, E::NotWrappableInTempView),
+        (
+            wrap_statement_in_materialized_cte_at,
+            E::NotWrappableInMaterializedCte,
+        ),
+        (
+            wrap_statement_in_not_materialized_cte_at,
+            E::NotWrappableInNotMaterializedCte,
+        ),
+        (wrap_statement_in_row_number_at, E::NotWrappableInRowNumber),
+        (wrap_statement_in_not_exists_at, E::NotWrappableInNotExists),
+        (
+            wrap_statement_in_json_pretty_at,
+            E::NotWrappableInJsonPretty,
+        ),
+        (wrap_statement_in_row_json_at, E::NotWrappableInRowJson),
+        (
+            wrap_statement_in_distinct_count_at,
+            E::NotWrappableInDistinctCount,
+        ),
+        (
+            wrap_statement_in_result_checksum_at,
+            E::NotWrappableInResultChecksum,
+        ),
+        (
+            wrap_statement_in_declare_cursor_at,
+            E::NotWrappableInDeclareCursor,
+        ),
+        (
+            wrap_statement_in_duplicate_rows_at,
+            E::NotWrappableInDuplicateRows,
+        ),
+        (
+            wrap_statement_in_temp_table_drop_at,
+            E::NotWrappableInTempTableDrop,
+        ),
+        (
+            wrap_statement_in_sample_rows_at,
+            E::NotWrappableInSampleRows,
+        ),
+        (
+            wrap_statement_in_distinct_rows_at,
+            E::NotWrappableInDistinctRows,
+        ),
+        (wrap_statement_in_first_row_at, E::NotWrappableInFirstRow),
+        (
+            wrap_statement_in_column_nulls_at,
+            E::NotWrappableInColumnNulls,
+        ),
+    ];
+    for (wrap, refusal) in family {
+        assert_eq!(wrap(writes, 0), Err(refusal.clone()), "{refusal:?}");
+        assert!(refusal.message().contains("read-only WITH"), "{refusal:?}");
+        for reads in [
+            "WITH a AS (SELECT 'delete me' AS note) SELECT * FROM a",
+            "WITH a AS (SELECT id FROM w) SELECT * FROM a FOR UPDATE",
+        ] {
+            assert!(wrap(reads, 0).is_ok(), "{refusal:?}: {reads}");
+        }
+    }
+
+    // PREPARE and EXPLAIN take data-modifying statements by design.
+    let accepting: [Wrap; 15] = [
+        wrap_statement_in_prepare_at,
+        wrap_statement_in_explain_json_at,
+        wrap_statement_in_explain_analyze_buffers_at,
+        wrap_statement_in_explain_analyze_json_at,
+        wrap_statement_in_explain_verbose_settings_at,
+        wrap_statement_in_explain_analyze_verbose_at,
+        wrap_statement_in_explain_costs_off_at,
+        wrap_statement_in_explain_wal_at,
+        wrap_statement_in_explain_yaml_at,
+        wrap_statement_in_explain_no_timing_at,
+        wrap_statement_in_explain_xml_at,
+        wrap_statement_in_explain_summary_at,
+        wrap_statement_in_explain_settings_at,
+        wrap_statement_in_explain_verbose_at,
+        wrap_statement_in_explain_buffers_at,
+    ];
+    for (index, wrap) in accepting.into_iter().enumerate() {
+        assert!(wrap(writes, 0).is_ok(), "accepting wrap {index}");
+    }
+}
+
+#[test]
+fn a_mis_read_string_cannot_hide_a_data_modifying_with_from_a_wrap() {
+    for sql in [
+        "WITH x AS (SELECT name'\\'), d AS (DELETE FROM t RETURNING *) SELECT * FROM d -- '",
+        "WITH x AS (SELECT a$e'\\'), d AS (DELETE FROM t RETURNING *) SELECT * FROM d -- '",
+        "WITH x AS (SELECT E'a'\n'\\'' ), d AS (DELETE FROM t RETURNING *) SELECT * FROM d -- '",
+        // Not a quoting case: the scanner must read `é$$` as one name, or the
+        // `$$` opens a dollar quote that swallows the DELETE.
+        "WITH é$$ AS (SELECT 1), d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+    ] {
+        assert_eq!(
+            wrap_statement_in_count_at(sql, 0),
+            Err(StatementOpError::NotWrappableInCount),
+            "{sql:?}"
+        );
+    }
+}
+
+#[test]
+fn a_comment_ended_by_a_carriage_return_cannot_get_a_write_past_a_wrap() {
+    let writes = "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d";
+    for sql in [
+        "WITH a AS (SELECT 1 --c\r), d AS (DELETE FROM t RETURNING *) SELECT * FROM d".to_owned(),
+        format!("--c\r{writes}"),
+        format!("({writes})"),
+        format!("(({writes}))"),
+        format!("-- c\r{}", writes.replacen(") SELECT", ")\nSELECT", 1)),
+    ] {
+        assert_eq!(
+            wrap_statement_in_temp_table_at(&sql, sql.len() - 1),
+            Err(StatementOpError::NotWrappableInTempTable),
+            "{sql:?}"
+        );
+        assert_eq!(
+            wrap_statement_in_count_at(&sql, sql.len() - 1),
+            Err(StatementOpError::NotWrappableInCount),
+            "{sql:?}"
+        );
+    }
+}
+
+#[test]
+fn comment_editing_treats_a_carriage_return_as_a_line_end() {
+    let apply = |sql: &str, edit: StatementEdit| {
+        let mut out = sql.to_owned();
+        out.replace_range(edit.range, &edit.replacement);
+        out
+    };
+    // Removing comments must not remove the code after a lone CR.
+    let sql = "DELETE FROM t --c\rWHERE id = 1";
+    let stripped = apply(sql, strip_statement_comments_at(sql, 0).expect("strips"));
+    assert!(stripped.contains("WHERE id = 1"), "{stripped:?}");
+    // Commenting a statement out must comment every line the server sees.
+    let sql = "EXPLAIN\rDELETE FROM t";
+    let commented = apply(sql, toggle_statement_comment_at(sql, 0).expect("comments"));
+    assert_eq!(commented, "-- EXPLAIN\r-- DELETE FROM t");
+    let back = apply(
+        &commented,
+        toggle_statement_comment_at(&commented, 0).expect("uncomments"),
+    );
+    assert_eq!(back, sql);
+}
+
+#[test]
+fn transforms_never_write_onto_a_trailing_comment_line() {
+    // Comment removal, minify and format are not listed: they move comments.
+    type Transform = fn(&str, usize) -> Result<StatementEdit, StatementOpError>;
+    let transforms: [(&str, Transform); 57] = [
+        ("cte", wrap_statement_in_cte_at),
+        ("count", wrap_statement_in_count_at),
+        ("subquery", wrap_statement_in_subquery_at),
+        ("temp table", wrap_statement_in_temp_table_at),
+        ("json agg", wrap_statement_in_json_agg_at),
+        ("exists", wrap_statement_in_exists_at),
+        ("temp view", wrap_statement_in_temp_view_at),
+        ("materialized", wrap_statement_in_materialized_cte_at),
+        (
+            "not materialized",
+            wrap_statement_in_not_materialized_cte_at,
+        ),
+        ("row number", wrap_statement_in_row_number_at),
+        ("prepare", wrap_statement_in_prepare_at),
+        ("not exists", wrap_statement_in_not_exists_at),
+        ("json pretty", wrap_statement_in_json_pretty_at),
+        ("explain json", wrap_statement_in_explain_json_at),
+        (
+            "explain analyze buffers",
+            wrap_statement_in_explain_analyze_buffers_at,
+        ),
+        ("row json", wrap_statement_in_row_json_at),
+        ("distinct count", wrap_statement_in_distinct_count_at),
+        (
+            "explain analyze json",
+            wrap_statement_in_explain_analyze_json_at,
+        ),
+        ("checksum", wrap_statement_in_result_checksum_at),
+        ("cursor", wrap_statement_in_declare_cursor_at),
+        (
+            "explain verbose settings",
+            wrap_statement_in_explain_verbose_settings_at,
+        ),
+        ("duplicate rows", wrap_statement_in_duplicate_rows_at),
+        ("temp drop", wrap_statement_in_temp_table_drop_at),
+        (
+            "explain analyze verbose",
+            wrap_statement_in_explain_analyze_verbose_at,
+        ),
+        ("sample", wrap_statement_in_sample_rows_at),
+        ("distinct rows", wrap_statement_in_distinct_rows_at),
+        ("costs off", wrap_statement_in_explain_costs_off_at),
+        ("wal", wrap_statement_in_explain_wal_at),
+        ("first row", wrap_statement_in_first_row_at),
+        ("yaml", wrap_statement_in_explain_yaml_at),
+        ("no timing", wrap_statement_in_explain_no_timing_at),
+        ("xml", wrap_statement_in_explain_xml_at),
+        ("summary", wrap_statement_in_explain_summary_at),
+        ("settings", wrap_statement_in_explain_settings_at),
+        ("verbose", wrap_statement_in_explain_verbose_at),
+        ("buffers", wrap_statement_in_explain_buffers_at),
+        ("column nulls", wrap_statement_in_column_nulls_at),
+        ("transaction", wrap_statement_in_transaction_at),
+        ("do block", wrap_statement_in_do_block_at),
+        ("limit", toggle_statement_limit_at),
+        ("explain", toggle_statement_explain_at),
+        ("distinct", toggle_statement_distinct_at),
+        ("returning", toggle_statement_returning_at),
+        ("for update", toggle_statement_for_update_at),
+        ("for share", toggle_statement_for_share_at),
+        ("for no key update", toggle_statement_for_no_key_update_at),
+        ("for key share", toggle_statement_for_key_share_at),
+        ("on conflict", toggle_statement_on_conflict_do_nothing_at),
+        ("fetch first", toggle_statement_fetch_first_at),
+        ("offset", toggle_statement_offset_at),
+        ("union all", toggle_statement_union_all_at),
+        ("nowait", toggle_statement_nowait_at),
+        ("skip locked", toggle_statement_skip_locked_at),
+        ("duplicate", duplicate_statement_at),
+        ("delete", delete_statement_at),
+        ("intersect all", toggle_statement_intersect_all_at),
+        ("except all", toggle_statement_except_all_at),
+    ];
+    let bodies = [
+        "SELECT a FROM t",
+        "SELECT a\nFROM t",
+        "SELECT a FROM t FOR UPDATE",
+        "INSERT INTO t VALUES (1)",
+        "INSERT INTO t VALUES (1) RETURNING *",
+        "DELETE FROM t",
+        "SELECT 1 UNION SELECT 2",
+    ];
+    let mut failures = Vec::new();
+    for (name, transform) in transforms {
+        for body in bodies {
+            for eol in ["\n", "\r", "\r\n"] {
+                for tail in [String::new(), format!("{eol};{eol}SELECT 2;")] {
+                    let sql = format!("{body} -- c{eol}{tail}");
+                    let Ok(edit) = transform(&sql, 0) else {
+                        continue;
+                    };
+                    let mut out = sql.clone();
+                    out.replace_range(edit.range, &edit.replacement);
+                    let swallowed = out.match_indices("-- c").any(|(at, marker)| {
+                        !matches!(
+                            out[at + marker.len()..].chars().next(),
+                            None | Some('\r' | '\n')
+                        )
+                    });
+                    if swallowed {
+                        failures.push(format!("{name}: {sql:?} -> {out:?}"));
+                    }
+                }
+            }
+        }
+    }
+    // The same when a toggle removes a clause that followed a comment.
+    let clauses = [
+        "LIMIT 100",
+        "OFFSET 100",
+        "FETCH FIRST 100 ROWS ONLY",
+        "FOR UPDATE",
+        "FOR UPDATE SKIP LOCKED",
+        "FOR UPDATE NOWAIT",
+        "FOR SHARE",
+        "FOR NO KEY UPDATE",
+        "FOR KEY SHARE",
+        "RETURNING *",
+        "ON CONFLICT DO NOTHING",
+    ];
+    for (name, transform) in transforms {
+        for clause in clauses {
+            for eol in ["\n", "\r", "\r\n"] {
+                let head = if clause.starts_with("RETURNING") || clause.starts_with("ON ") {
+                    "INSERT INTO t VALUES (1)"
+                } else {
+                    "SELECT a FROM t"
+                };
+                let sql = format!("{head} -- c{eol}{clause};{eol}SELECT 2;");
+                let Ok(edit) = transform(&sql, 0) else {
+                    continue;
+                };
+                let mut out = sql.clone();
+                out.replace_range(edit.range, &edit.replacement);
+                let swallowed = out.match_indices("-- c").any(|(at, marker)| {
+                    !matches!(
+                        out[at + marker.len()..].chars().next(),
+                        None | Some('\r' | '\n')
+                    )
+                });
+                if swallowed {
+                    failures.push(format!("removal {name}: {sql:?} -> {out:?}"));
+                }
+            }
+        }
+    }
+    // And when the word a toggle removes follows a comment inside the statement.
+    let shapes = [
+        "SELECT -- c{eol}DISTINCT{eol}a FROM t",
+        "SELECT 1 UNION -- c{eol}ALL{eol}SELECT 2",
+        "SELECT 1 INTERSECT -- c{eol}ALL{eol}SELECT 2",
+        "SELECT 1 EXCEPT -- c{eol}ALL{eol}SELECT 2",
+        "SELECT a FROM t FOR UPDATE -- c{eol}NOWAIT",
+        "SELECT a FROM t FOR UPDATE -- c{eol}SKIP LOCKED",
+        "EXPLAIN -- c{eol}SELECT 1",
+    ];
+    for (name, transform) in transforms {
+        for shape in shapes {
+            for eol in ["\n", "\r", "\r\n"] {
+                let sql = format!("{};{eol}SELECT 2;", shape.replace("{eol}", eol));
+                let Ok(edit) = transform(&sql, 0) else {
+                    continue;
+                };
+                let mut out = sql.clone();
+                out.replace_range(edit.range, &edit.replacement);
+                // Whatever followed the comment on a later line must stay there.
+                let swallowed = out.match_indices("-- c").any(|(at, marker)| {
+                    !matches!(
+                        out[at + marker.len()..].chars().next(),
+                        None | Some('\r' | '\n')
+                    )
+                });
+                if swallowed {
+                    failures.push(format!("shape {name}: {sql:?} -> {out:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_copied_statement_keeps_its_semicolon_off_a_trailing_comment() {
+    for eol in ["\n", "\r", "\r\n"] {
+        let sql = format!("SELECT 1 -- c{eol};");
+        let copied = extract_statement_for_copy(&sql, 0).expect("copies");
+        let break_used = if eol == "\r\n" { "\r\n" } else { "\n" };
+        assert_eq!(
+            copied.text,
+            format!("SELECT 1 -- c{break_used};"),
+            "{eol:?}"
+        );
+    }
 }

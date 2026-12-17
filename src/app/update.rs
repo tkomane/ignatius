@@ -2781,7 +2781,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             "Wrapped active SQL query in CREATE TEMP TABLE tmp_result (not executed).".to_owned()
         }
         StatementTransformKind::WrapInJsonAgg => {
-            "Wrapped active SQL query in jsonb_agg(to_jsonb(sub)) (not executed).".to_owned()
+            "Wrapped active SQL query in jsonb_agg(to_jsonb(sub.*)) (not executed).".to_owned()
         }
         StatementTransformKind::WrapInDoBlock => {
             "Wrapped active SQL statement in PL/pgSQL DO block (not executed).".to_owned()
@@ -2843,11 +2843,11 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             "Wrapped active SQL statement in EXPLAIN (ANALYZE, BUFFERS) (not executed).".to_owned()
         }
         StatementTransformKind::WrapInRowJson => {
-            "Wrapped active SQL query in SELECT to_jsonb(sub) AS row_json (not executed)."
+            "Wrapped active SQL query in SELECT to_jsonb(sub.*) AS row_json (not executed)."
                 .to_owned()
         }
         StatementTransformKind::WrapInDistinctCount => {
-            "Wrapped active SQL query in count(DISTINCT sub) and count(*) (not executed)."
+            "Wrapped active SQL query in count(DISTINCT sub.*) and count(*) (not executed)."
                 .to_owned()
         }
         StatementTransformKind::ToggleOffset => {
@@ -10337,6 +10337,10 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
             return Vec::new();
         }
+        Err(CopyBuildError::Refused(reason)) => {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Refused { reason });
+            return Vec::new();
+        }
         Err(CopyBuildError::TooLarge(estimated)) => {
             model.clipboard_notice =
                 Some(crate::app::model::ClipboardNotice::TooLarge { bytes: estimated });
@@ -10369,6 +10373,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
 
 enum CopyBuildError {
     Unavailable,
+    Refused(String),
     TooLarge(usize),
 }
 
@@ -10473,16 +10478,15 @@ fn build_retained_copy_text(
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
             ),
             crate::app::model::CopyKind::TableInsertSql => {
-                let inferred = infer_copy_sql_source(model, &set.columns);
-                let target = inferred.as_ref().map(|src| {
-                    (
-                        src.relation.schema.as_deref(),
-                        src.relation.relation.as_str(),
-                    )
-                });
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
                 crate::query::copy_sql::build_table_insert_sql(
                     target,
-                    &cols,
+                    &names,
                     &row_refs,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
@@ -10546,16 +10550,15 @@ fn build_retained_copy_text(
                 )
             }
             crate::app::model::CopyKind::TableCopyStdin => {
-                let inferred = infer_copy_sql_source(model, &set.columns);
-                let target = inferred.as_ref().map(|src| {
-                    (
-                        src.relation.schema.as_deref(),
-                        src.relation.relation.as_str(),
-                    )
-                });
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
                 crate::query::copy_sql::build_table_copy_stdin(
                     target,
-                    &cols,
+                    &names,
                     &row_refs,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
@@ -10718,14 +10721,12 @@ fn build_retained_copy_text(
             } else if kind == crate::app::model::CopyKind::RowPsqlExpanded {
                 crate::query::copy_sql::build_row_psql_expanded(&cols, &cells)
             } else if kind == crate::app::model::CopyKind::RowCopyStdin {
-                let inferred = infer_copy_sql_source(model, &set.columns);
-                let target = inferred.as_ref().map(|src| {
-                    (
-                        src.relation.schema.as_deref(),
-                        src.relation.relation.as_str(),
-                    )
-                });
-                crate::query::copy_sql::build_row_copy_stdin(target, &cols, &cells)
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                crate::query::copy_sql::build_row_copy_stdin(target, &names, &cells)
             } else {
                 crate::query::copy_sql::build_row_tsv(&cols, &cells)
             }
@@ -10941,11 +10942,29 @@ fn clear_result_filter(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
-fn infer_copy_sql_source(model: &Model, columns: &[String]) -> Option<crate::query::UpdateSource> {
-    model
-        .last_sql
-        .as_deref()
-        .and_then(|sql| crate::query::parse_update_source(sql, columns, 0).ok())
+/// The target and column list of a generated `INSERT` or `COPY ... FROM STDIN`
+/// over the requested result positions. Without one identifiable source relation
+/// there is no target, and the result labels sit beside the placeholder.
+fn infer_insert_target(
+    model: &Model,
+    columns: &[String],
+    positions: &[usize],
+) -> Result<(Option<crate::query::RelationReference>, Vec<String>), crate::query::InsertColumnRefusal>
+{
+    let target = match model.last_sql.as_deref() {
+        Some(sql) => crate::query::map_insert_columns(sql, columns, positions)?,
+        None => None,
+    };
+    Ok(match target {
+        Some(target) => (Some(target.relation), target.columns),
+        None => (
+            None,
+            positions
+                .iter()
+                .filter_map(|&idx| columns.get(idx).cloned())
+                .collect(),
+        ),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11546,11 +11565,12 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
         let key_col_index = visible
             .iter()
             .position(|&col| col == model.selected_column)?;
-        let cols: Vec<String> = visible
-            .iter()
-            .filter_map(|&idx| set.columns.get(idx).cloned())
-            .collect();
-        let cells: Vec<crate::query::value::Cell> = visible
+        // DELETE names only its key; UPDATE and UPSERT write every visible column.
+        let (positions, key_col_index) = match kind {
+            KeyedRowSqlKind::Delete => (vec![model.selected_column], 0),
+            KeyedRowSqlKind::Update | KeyedRowSqlKind::Upsert => (visible, key_col_index),
+        };
+        let cells: Vec<crate::query::value::Cell> = positions
             .iter()
             .map(|&idx| {
                 row.get(idx)
@@ -11558,28 +11578,22 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
                     .unwrap_or(crate::query::value::Cell::Null)
             })
             .collect();
-        let inferred = model
-            .last_sql
-            .as_deref()
-            .and_then(|sql| crate::query::parse_update_source(sql, &set.columns, 0).ok());
-        let target = inferred.as_ref().map(|src| {
-            (
-                src.relation.schema.as_deref(),
-                src.relation.relation.as_str(),
-            )
-        });
-        let sql_res = match kind {
-            KeyedRowSqlKind::Update => {
-                crate::query::copy_sql::build_row_update_sql(target, &cols, &cells, key_col_index)
-            }
-            KeyedRowSqlKind::Delete => {
-                crate::query::copy_sql::build_row_delete_sql(target, &cols, &cells, key_col_index)
-            }
-            KeyedRowSqlKind::Upsert => {
-                crate::query::copy_sql::build_row_upsert_sql(target, &cols, &cells, key_col_index)
-            }
+        let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
+            Ok(inferred) => inferred,
+            Err(refusal) => return Some((false, Err(refusal.to_string()))),
         };
-        Some((target.is_some(), sql_res))
+        let target = relation
+            .as_ref()
+            .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+        let build = match kind {
+            KeyedRowSqlKind::Update => crate::query::copy_sql::build_row_update_sql,
+            KeyedRowSqlKind::Delete => crate::query::copy_sql::build_row_delete_sql,
+            KeyedRowSqlKind::Upsert => crate::query::copy_sql::build_row_upsert_sql,
+        };
+        Some((
+            target.is_some(),
+            build(target, &names, &cells, key_col_index).map_err(str::to_owned),
+        ))
     });
     let Some((inferred_table, result)) = built else {
         model.buffer_notice = Some(format!(
@@ -11720,19 +11734,17 @@ fn insert_row_sql(model: &mut Model) -> Vec<Effect> {
             return None;
         }
         let row = set.rows.get(source_row)?;
-        let inferred = model
-            .last_sql
-            .as_deref()
-            .and_then(|sql| crate::query::parse_update_source(sql, &set.columns, 0).ok());
-        let target = inferred.as_ref().map(|src| {
-            (
-                src.relation.schema.as_deref(),
-                src.relation.relation.as_str(),
-            )
-        });
+        let every_column: Vec<usize> = (0..set.columns.len()).collect();
+        let (relation, names) = match infer_insert_target(model, &set.columns, &every_column) {
+            Ok(inferred) => inferred,
+            Err(refusal) => return Some((false, Err(refusal.to_string()))),
+        };
+        let target = relation
+            .as_ref()
+            .map(|source| (source.schema.as_deref(), source.relation.as_str()));
         Some((
             target.is_some(),
-            crate::query::copy_sql::build_row_insert(target, &set.columns, row),
+            crate::query::copy_sql::build_row_insert(target, &names, row).map_err(str::to_owned),
         ))
     });
     let Some((inferred_table, result)) = built else {
@@ -18108,7 +18120,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         ),
         (
             Action::WrapStatementInJsonAgg,
-            "Wrap the active query in jsonb_agg(to_jsonb(sub))",
+            "Wrap the active query in jsonb_agg(to_jsonb(sub.*))",
         ),
         (
             Action::WrapStatementInDoBlock,
@@ -18168,11 +18180,11 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         ),
         (
             Action::WrapStatementInRowJson,
-            "Wrap active SQL query in SELECT to_jsonb(sub) AS row_json",
+            "Wrap active SQL query in SELECT to_jsonb(sub.*) AS row_json",
         ),
         (
             Action::WrapStatementInDistinctCount,
-            "Wrap active SQL query in count(DISTINCT sub) and total row count",
+            "Wrap active SQL query in count(DISTINCT sub.*) and total row count",
         ),
         (
             Action::ToggleStatementOffset,

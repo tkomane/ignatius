@@ -956,3 +956,12 @@ fn associated_save_reviews_a_changed_target_and_can_create_an_absent_name() {
     ));
     assert_eq!(library.load("report").unwrap(), "SELECT 3;\n");
 }
+
+#[test]
+fn saved_query_comment_headers_end_at_a_carriage_return() {
+    let text = "-- @tags: a\r-- @description: d\rSELECT 1";
+    let parsed = parse_query_metadata_and_preview(text);
+    assert_eq!(parsed.tags, ["a"]);
+    assert_eq!(parsed.description.as_deref(), Some("d"));
+    assert_eq!(summarise(text), "SELECT 1");
+}
