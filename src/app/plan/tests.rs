@@ -559,3 +559,47 @@ fn plan_view_jumps_across_anti_semi_and_outer_joins() {
     assert_eq!(empty_view.jump_to_next_semi_join(), None);
     assert_eq!(empty_view.jump_to_next_outer_join(), None);
 }
+
+#[test]
+fn plan_view_jumps_to_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed() {
+    type Jump = fn(&mut PlanView) -> Option<(usize, usize)>;
+    let cases: [(&str, Jump, Vec<usize>); 4] = [
+        (
+            include_str!("../../query/plan/testdata/heap_fetches.json"),
+            PlanView::jump_to_next_heap_fetches,
+            vec![],
+        ),
+        (
+            include_str!("../../query/plan/testdata/lossy_bitmap.json"),
+            PlanView::jump_to_next_lossy_bitmap,
+            vec![0],
+        ),
+        (
+            include_str!("../../query/plan/testdata/worker_shortfall.json"),
+            PlanView::jump_to_next_worker_shortfall,
+            vec![0],
+        ),
+        (
+            include_str!("../../query/plan/testdata/never_executed.json"),
+            PlanView::jump_to_next_never_executed,
+            vec![0],
+        ),
+    ];
+    for (json, jump, path) in cases {
+        let mut view = PlanView::default();
+        view.ready(PlanDocument::parse(json, true).expect("real plan"));
+        view.collapsed.insert(Vec::new());
+        assert_eq!(jump(&mut view), Some((1, 1)));
+        assert_eq!(view.selected_path, path);
+        if !path.is_empty() {
+            assert!(view.collapsed.is_empty(), "{path:?}");
+        }
+        // A second call wraps to the same node.
+        assert_eq!(jump(&mut view), Some((1, 1)));
+        assert_eq!(view.selected_path, path);
+
+        let mut empty = self::view();
+        assert_eq!(jump(&mut empty), None);
+        assert!(empty.selected_path.is_empty());
+    }
+}

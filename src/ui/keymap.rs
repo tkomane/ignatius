@@ -666,6 +666,13 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("plan-jump-anti-join", Action::PlanJumpAntiJoin),
     ("plan-jump-semi-join", Action::PlanJumpSemiJoin),
     ("plan-jump-outer-join", Action::PlanJumpOuterJoin),
+    ("plan-jump-heap-fetches", Action::PlanJumpHeapFetches),
+    ("plan-jump-lossy-bitmap", Action::PlanJumpLossyBitmap),
+    (
+        "plan-jump-worker-shortfall",
+        Action::PlanJumpWorkerShortfall,
+    ),
+    ("plan-jump-never-executed", Action::PlanJumpNeverExecuted),
     ("plan-jump-disk-spill", Action::PlanJumpDiskSpill),
     ("plan-jump-filter-discard", Action::PlanJumpFilterDiscard),
     ("plan-expand-all", Action::PlanExpandAll),
@@ -2007,6 +2014,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::PlanJumpOuterJoin) {
         return "Jump to the next Outer Join (Left/Right/Full) node in the active query plan";
     }
+    if matches!(action, Action::PlanJumpHeapFetches) {
+        return "Jump to the next Index Only Scan node with heap fetches in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpLossyBitmap) {
+        return "Jump to the next Bitmap Heap Scan node with lossy heap blocks in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpWorkerShortfall) {
+        return "Jump to the next Gather node that launched fewer workers than planned in the active query plan";
+    }
+    if matches!(action, Action::PlanJumpNeverExecuted) {
+        return "Jump to the next never-executed node (Actual Loops 0) in the active query plan";
+    }
     if matches!(action, Action::PlanJumpDiskSpill) {
         return "Jump to the next disk-spilling sort, hash, or temp-block node in the query plan";
     }
@@ -3095,6 +3114,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::PlanJumpAntiJoin => "Next anti join",
         Action::PlanJumpSemiJoin => "Next semi join",
         Action::PlanJumpOuterJoin => "Next outer join",
+        Action::PlanJumpHeapFetches => "Next heap fetches",
+        Action::PlanJumpLossyBitmap => "Next lossy bitmap",
+        Action::PlanJumpWorkerShortfall => "Next worker shortfall",
+        Action::PlanJumpNeverExecuted => "Next never executed",
         Action::PlanJumpDiskSpill => "Plan disk spill",
         Action::PlanJumpFilterDiscard => "Plan filter",
         Action::PlanExpandAll => "Expand plan",

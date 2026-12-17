@@ -1023,6 +1023,8 @@ navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
 `plan-jump-memoize`, `plan-jump-incremental-sort`, `plan-jump-subplan`,
 `plan-jump-index-only-scan`, `plan-jump-gather`, `plan-jump-merge-append`,
 `plan-jump-anti-join`, `plan-jump-semi-join`, `plan-jump-outer-join`,
+`plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`,
+`plan-jump-worker-shortfall`, `plan-jump-never-executed`,
 `plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
 `plan-collapse-all`), and dismissal are local presentation state. They do not
 issue another request, change the editor, alter the retained result, or add a
@@ -1046,6 +1048,21 @@ ASCII box tables, or indented ASCII trees (bounded to `MAX_PLAN_JSON_BYTES = 1 M
 and route strictly through the value-free opt-in `[clipboard] osc52 = true`
 confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.
+
+`plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`,
+`plan-jump-worker-shortfall` and `plan-jump-never-executed` need an
+`EXPLAIN ANALYZE` plan; a plain `EXPLAIN` reports none of the fields they read.
+They report what PostgreSQL measured, not a verdict: heap fetches are normal on
+recently changed pages, lossy blocks mean the bitmap exceeded `work_mem`, a
+shortfall means fewer workers were available at run time, and a never-executed
+node may be correct (`LIMIT` reached, empty outer side, false one-time filter).
+A node that never ran is not counted as a worker shortfall.
+
+Known limit, observed on PostgreSQL 18.7: a parallel Bitmap Heap Scan reports
+each worker's lossy blocks under `Workers`, which Ignatius does not read. When
+only workers read lossy blocks, the node's own count is 0 and
+`plan-jump-lossy-bitmap` says no node reports lossy heap blocks although the scan
+was lossy.
 
 ## Server notice retention
 

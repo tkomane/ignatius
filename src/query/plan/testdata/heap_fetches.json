@@ -1,0 +1,30 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Index Only Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Scan Direction": "Forward",
+      "Index Name": "ignatius_m124_probe_idx",
+      "Relation Name": "ignatius_m124_probe",
+      "Alias": "ignatius_m124_probe",
+      "Startup Cost": 0.42,
+      "Total Cost": 9592.42,
+      "Plan Rows": 40000,
+      "Plan Width": 4,
+      "Actual Startup Time": 0.024,
+      "Actual Total Time": 0.033,
+      "Actual Rows": 99.00,
+      "Actual Loops": 1,
+      "Disabled": false,
+      "Index Cond": "(id < 100)",
+      "Rows Removed by Index Recheck": 0,
+      "Heap Fetches": 99,
+      "Index Searches": 1
+    },
+    "Planning Time": 0.110,
+    "Triggers": [
+    ],
+    "Execution Time": 0.050
+  }
+]

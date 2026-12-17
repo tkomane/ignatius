@@ -1,0 +1,122 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Plain",
+      "Partial Mode": "Finalize",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 8710.43,
+      "Total Cost": 8710.44,
+      "Plan Rows": 1,
+      "Plan Width": 8,
+      "Actual Startup Time": 19.820,
+      "Actual Total Time": 22.116,
+      "Actual Rows": 1.00,
+      "Actual Loops": 1,
+      "Disabled": false,
+      "Plans": [
+        {
+          "Node Type": "Gather",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 8710.42,
+          "Total Cost": 8710.43,
+          "Plan Rows": 2,
+          "Plan Width": 8,
+          "Actual Startup Time": 19.763,
+          "Actual Total Time": 22.109,
+          "Actual Rows": 2.00,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Workers Planned": 2,
+          "Workers Launched": 2,
+          "Single Copy": false,
+          "Plans": [
+            {
+              "Node Type": "Aggregate",
+              "Strategy": "Plain",
+              "Partial Mode": "Partial",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 8710.42,
+              "Total Cost": 8710.43,
+              "Plan Rows": 1,
+              "Plan Width": 8,
+              "Actual Startup Time": 17.304,
+              "Actual Total Time": 17.304,
+              "Actual Rows": 1.00,
+              "Actual Loops": 2,
+              "Disabled": false,
+              "Workers": [
+              ],
+              "Plans": [
+                {
+                  "Node Type": "Bitmap Heap Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": true,
+                  "Async Capable": false,
+                  "Relation Name": "p",
+                  "Alias": "p",
+                  "Startup Cost": 3754.42,
+                  "Total Cost": 8460.42,
+                  "Plan Rows": 100000,
+                  "Plan Width": 101,
+                  "Actual Startup Time": 5.514,
+                  "Actual Total Time": 13.757,
+                  "Actual Rows": 100000.00,
+                  "Actual Loops": 2,
+                  "Disabled": false,
+                  "Recheck Cond": "(id > 0)",
+                  "Rows Removed by Index Recheck": 0,
+                  "Exact Heap Blocks": 0,
+                  "Lossy Heap Blocks": 0,
+                  "Workers": [
+                    {
+                      "Worker Number": 0,
+                      "Exact Heap Blocks": 427,
+                      "Lossy Heap Blocks": 1266
+                    },
+                    {
+                      "Worker Number": 1,
+                      "Exact Heap Blocks": 444,
+                      "Lossy Heap Blocks": 1312
+                    }
+                  ],
+                  "Plans": [
+                    {
+                      "Node Type": "Bitmap Index Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": false,
+                      "Async Capable": false,
+                      "Index Name": "p_id_idx",
+                      "Startup Cost": 0.00,
+                      "Total Cost": 3704.42,
+                      "Plan Rows": 200000,
+                      "Plan Width": 0,
+                      "Actual Startup Time": 5.366,
+                      "Actual Total Time": 5.367,
+                      "Actual Rows": 200000.00,
+                      "Actual Loops": 1,
+                      "Disabled": false,
+                      "Index Cond": "(id > 0)",
+                      "Index Searches": 1,
+                      "Workers": [
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 0.165,
+    "Triggers": [
+    ],
+    "Execution Time": 22.160
+  }
+]

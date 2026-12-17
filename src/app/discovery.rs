@@ -491,6 +491,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::PlanJumpAntiJoin,
         Action::PlanJumpSemiJoin,
         Action::PlanJumpOuterJoin,
+        Action::PlanJumpHeapFetches,
+        Action::PlanJumpLossyBitmap,
+        Action::PlanJumpWorkerShortfall,
+        Action::PlanJumpNeverExecuted,
         Action::PlanJumpDiskSpill,
         Action::PlanJumpFilterDiscard,
         Action::PlanExpandAll,
@@ -1136,6 +1140,22 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
             .plan
             .document()
             .is_some_and(|doc| !doc.outer_join_paths().is_empty()),
+        Action::PlanJumpHeapFetches => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.heap_fetch_paths().is_empty()),
+        Action::PlanJumpLossyBitmap => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.lossy_bitmap_paths().is_empty()),
+        Action::PlanJumpWorkerShortfall => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.worker_shortfall_paths().is_empty()),
+        Action::PlanJumpNeverExecuted => model
+            .plan
+            .document()
+            .is_some_and(|doc| !doc.never_executed_paths().is_empty()),
         Action::PlanJumpDiskSpill => model
             .plan
             .document()
@@ -2260,6 +2280,35 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "an Outer Join query plan node".to_owned()
             }
         }
+        Action::PlanJumpHeapFetches => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "an Index Only Scan node with heap fetches (EXPLAIN ANALYZE)".to_owned()
+            }
+        }
+        Action::PlanJumpLossyBitmap => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Bitmap Heap Scan node with lossy heap blocks (EXPLAIN ANALYZE)".to_owned()
+            }
+        }
+        Action::PlanJumpWorkerShortfall => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a Gather node that launched fewer workers than planned (EXPLAIN ANALYZE)"
+                    .to_owned()
+            }
+        }
+        Action::PlanJumpNeverExecuted => {
+            if model.plan.document().is_none() {
+                "a ready query plan".to_owned()
+            } else {
+                "a never-executed query plan node (EXPLAIN ANALYZE)".to_owned()
+            }
+        }
         Action::PlanJumpDiskSpill => {
             if model.plan.document().is_none() {
                 "a ready query plan".to_owned()
@@ -3339,6 +3388,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::PlanJumpAntiJoin
         | Action::PlanJumpSemiJoin
         | Action::PlanJumpOuterJoin
+        | Action::PlanJumpHeapFetches
+        | Action::PlanJumpLossyBitmap
+        | Action::PlanJumpWorkerShortfall
+        | Action::PlanJumpNeverExecuted
         | Action::PlanJumpDiskSpill
         | Action::PlanJumpFilterDiscard
         | Action::PlanExpandAll

@@ -30306,3 +30306,56 @@ fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_roun
     assert_eq!(model.session_effective_io_concurrency, None);
     assert_eq!(model.session_vacuum_cost_delay, None);
 }
+
+#[test]
+fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work_end_to_end() {
+    let cases = [
+        (
+            Action::PlanJumpHeapFetches,
+            "Open a ready query plan before jumping to heap fetches.",
+            "No Index Only Scan node reports heap fetches in this query plan (EXPLAIN ANALYZE only).",
+            include_str!("../../query/plan/testdata/heap_fetches.json"),
+            "Heap fetches 1/1: Index Only Scan.",
+        ),
+        (
+            Action::PlanJumpLossyBitmap,
+            "Open a ready query plan before jumping to lossy bitmap scans.",
+            "No Bitmap Heap Scan node reports lossy heap blocks in this query plan (EXPLAIN ANALYZE only).",
+            include_str!("../../query/plan/testdata/lossy_bitmap.json"),
+            "Lossy bitmap 1/1: Bitmap Heap Scan.",
+        ),
+        (
+            Action::PlanJumpWorkerShortfall,
+            "Open a ready query plan before jumping to worker shortfalls.",
+            "No Gather node launched fewer workers than planned in this query plan (EXPLAIN ANALYZE only).",
+            include_str!("../../query/plan/testdata/worker_shortfall.json"),
+            "Worker shortfall 1/1: Gather.",
+        ),
+        (
+            Action::PlanJumpNeverExecuted,
+            "Open a ready query plan before jumping to never-executed nodes.",
+            "No never-executed nodes in this query plan (EXPLAIN ANALYZE only).",
+            include_str!("../../query/plan/testdata/never_executed.json"),
+            "Never executed 1/1: Seq Scan.",
+        ),
+    ];
+    let plain = r#"[{"Plan":{"Node Type":"Seq Scan","Total Cost":1.0,"Plan Rows":1}}]"#;
+    for (action, no_doc, empty, json, found) in cases {
+        let mut model = connected();
+        let run = |model: &mut Model| {
+            assert!(update(model, Message::Action(action.clone())).is_empty());
+            model.buffer_notice.clone().unwrap_or_default()
+        };
+        assert_eq!(run(&mut model), no_doc);
+        model
+            .plan
+            .ready(crate::query::plan::PlanDocument::parse(plain, false).expect("plain"));
+        assert_eq!(run(&mut model), empty);
+        model
+            .plan
+            .ready(crate::query::plan::PlanDocument::parse(json, true).expect("real plan"));
+        model.focus = Focus::Editor;
+        assert_eq!(run(&mut model), found);
+        assert_eq!(model.focus, Focus::Results);
+    }
+}

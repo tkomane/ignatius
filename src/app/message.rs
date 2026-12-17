@@ -109,6 +109,14 @@ pub enum Action {
     PlanJumpSemiJoin,
     /// Cycle depth-first to the next Outer Join (`Left` / `Right` / `Full`) node in the active query plan.
     PlanJumpOuterJoin,
+    /// Jump to the next Index Only Scan node with heap fetches in the active query plan.
+    PlanJumpHeapFetches,
+    /// Jump to the next Bitmap Heap Scan node with lossy heap blocks in the active query plan.
+    PlanJumpLossyBitmap,
+    /// Jump to the next Gather node that launched fewer workers than planned in the active query plan.
+    PlanJumpWorkerShortfall,
+    /// Jump to the next never-executed node (Actual Loops 0) in the active query plan.
+    PlanJumpNeverExecuted,
     /// Cycle depth-first to the next disk-spilling node in the active query plan.
     PlanJumpDiskSpill,
     /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
@@ -1088,6 +1096,10 @@ impl Action {
             Self::PlanJumpAntiJoin,
             Self::PlanJumpSemiJoin,
             Self::PlanJumpOuterJoin,
+            Self::PlanJumpHeapFetches,
+            Self::PlanJumpLossyBitmap,
+            Self::PlanJumpWorkerShortfall,
+            Self::PlanJumpNeverExecuted,
             Self::PlanJumpDiskSpill,
             Self::PlanJumpFilterDiscard,
             Self::PlanExpandAll,
