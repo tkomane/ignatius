@@ -10509,6 +10509,15 @@ fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_
     );
 
     // 4. toggle_statement_for_no_key_update_at adds FOR NO KEY UPDATE cleanly, executes on live PG, and strips back.
+    // The locked rows are this session's own: a row lock on public.orders here races the
+    // FOR SHARE NOWAIT and SKIP LOCKED tests that run beside this one.
+    let own_rows = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE lock_probe AS SELECT g AS order_id FROM generate_series(1, 3) AS g",
+        100,
+        JobId(10079),
+    ));
+    assert_eq!(own_rows.status, ExecutionStatus::Succeeded, "{own_rows:?}");
+    let base = "SELECT order_id FROM lock_probe ORDER BY order_id LIMIT 2";
     let lock_add = toggle_statement_for_no_key_update_at(base, 0).expect("add FOR NO KEY UPDATE");
     let mut with_lock = base.to_owned();
     with_lock.replace_range(lock_add.range, &lock_add.replacement);
