@@ -8,14 +8,14 @@
 
 ## Phase 2: GUC variants and parsers
 
-- [ ] T004 Implement the four variants and parsers with unit tests
+- [x] T004 Implement the four variants and parsers with unit tests
 
 ## Phase 3: Actions, keymap, discovery, layout and reducer
 
-- [ ] T005 Wire the four actions end to end
-- [ ] T006 Add discovery, keymap, layout and reducer tests
+- [x] T005 Wire the four actions end to end
+- [x] T006 Add discovery, keymap, layout and reducer tests
 
 ## Phase 4: Live integration and docs
 
-- [ ] T007 Add the live PostgreSQL round-trip test and verify against 18.7
-- [ ] T008 Sync governed docs (`docs/status.md` is left to the orchestrator)
+- [x] T007 Add the live PostgreSQL round-trip test and verify against 18.7
+- [x] T008 Sync governed docs (`docs/status.md` is left to the orchestrator)

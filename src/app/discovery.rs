@@ -744,6 +744,10 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::SetQuoteAllIdentifiers,
         Action::SetCheckFunctionBodies,
         Action::SetRowSecurity,
+        Action::SetDatestyleOrder,
+        Action::SetParallelMaintenanceWorkers,
+        Action::SetEffectiveIoConcurrency,
+        Action::SetVacuumCostDelay,
         Action::ToggleReadOnly,
         Action::SetSessionIsolation,
         Action::BeginTransaction,
@@ -1842,6 +1846,10 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SetQuoteAllIdentifiers
         | Action::SetCheckFunctionBodies
         | Action::SetRowSecurity
+        | Action::SetDatestyleOrder
+        | Action::SetParallelMaintenanceWorkers
+        | Action::SetEffectiveIoConcurrency
+        | Action::SetVacuumCostDelay
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction
@@ -2965,6 +2973,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SetQuoteAllIdentifiers
         | Action::SetCheckFunctionBodies
         | Action::SetRowSecurity
+        | Action::SetDatestyleOrder
+        | Action::SetParallelMaintenanceWorkers
+        | Action::SetEffectiveIoConcurrency
+        | Action::SetVacuumCostDelay
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation => {
             if let Some(reason) = connection {
@@ -3554,6 +3566,10 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::SetQuoteAllIdentifiers
         | Action::SetCheckFunctionBodies
         | Action::SetRowSecurity
+        | Action::SetDatestyleOrder
+        | Action::SetParallelMaintenanceWorkers
+        | Action::SetEffectiveIoConcurrency
+        | Action::SetVacuumCostDelay
         | Action::ToggleReadOnly
         | Action::SetSessionIsolation
         | Action::BeginTransaction

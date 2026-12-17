@@ -136,6 +136,10 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.session_quote_all_identifiers = None;
     model.session_check_function_bodies = None;
     model.session_row_security = None;
+    model.session_datestyle = None;
+    model.session_parallel_maintenance_workers = None;
+    model.session_effective_io_concurrency = None;
+    model.session_vacuum_cost_delay = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -2113,6 +2117,18 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         }
                         crate::connection::SessionPlannerGuc::RowSecurity => {
                             model.session_row_security = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::DateStyle => {
+                            model.session_datestyle = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+                            model.session_parallel_maintenance_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+                            model.session_effective_io_concurrency = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+                            model.session_vacuum_cost_delay = Some(confirmed);
                         }
                     }
                     model.buffer_notice =
@@ -4874,6 +4890,20 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         ),
         Action::SetRowSecurity => {
             begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RowSecurity)
+        }
+        Action::SetDatestyleOrder => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::DateStyle)
+        }
+        Action::SetParallelMaintenanceWorkers => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers,
+        ),
+        Action::SetEffectiveIoConcurrency => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EffectiveIoConcurrency,
+        ),
+        Action::SetVacuumCostDelay => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::VacuumCostDelay)
         }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
         Action::SetSessionIsolation => begin_set_session_isolation(model),
@@ -16665,6 +16695,10 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.session_quote_all_identifiers = None;
     model.session_check_function_bodies = None;
     model.session_row_security = None;
+    model.session_datestyle = None;
+    model.session_parallel_maintenance_workers = None;
+    model.session_effective_io_concurrency = None;
+    model.session_vacuum_cost_delay = None;
     model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
@@ -17764,6 +17798,22 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::SetRowSecurity,
             "Set session row_security (on or off)",
+        ),
+        (
+            Action::SetDatestyleOrder,
+            "Set session DateStyle input order (MDY, DMY, or YMD; ISO output)",
+        ),
+        (
+            Action::SetParallelMaintenanceWorkers,
+            "Set session max_parallel_maintenance_workers (0 to 1024)",
+        ),
+        (
+            Action::SetEffectiveIoConcurrency,
+            "Set session effective_io_concurrency (0 to 1000)",
+        ),
+        (
+            Action::SetVacuumCostDelay,
+            "Set session vacuum_cost_delay in milliseconds (0 to 100)",
         ),
         (
             Action::SetMaintenanceWorkMem,
@@ -19633,6 +19683,16 @@ fn begin_set_planner_guc(
             model.session_check_function_bodies.as_deref()
         }
         crate::connection::SessionPlannerGuc::RowSecurity => model.session_row_security.as_deref(),
+        crate::connection::SessionPlannerGuc::DateStyle => model.session_datestyle.as_deref(),
+        crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+            model.session_parallel_maintenance_workers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+            model.session_effective_io_concurrency.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+            model.session_vacuum_cost_delay.as_deref()
+        }
     };
     model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
         kind, current,

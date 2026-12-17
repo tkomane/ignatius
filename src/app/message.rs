@@ -793,6 +793,14 @@ pub enum Action {
     SetCheckFunctionBodies,
     /// Open a prompt to toggle or reset PostgreSQL session `row_security` (`on`/`off`) live.
     SetRowSecurity,
+    /// Open a prompt to set or reset PostgreSQL session `DateStyle` live.
+    SetDatestyleOrder,
+    /// Open a prompt to set or reset PostgreSQL session `max_parallel_maintenance_workers` live.
+    SetParallelMaintenanceWorkers,
+    /// Open a prompt to set or reset PostgreSQL session `effective_io_concurrency` live.
+    SetEffectiveIoConcurrency,
+    /// Open a prompt to set or reset PostgreSQL session `vacuum_cost_delay` live.
+    SetVacuumCostDelay,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
     /// Open picker to update PostgreSQL session default transaction isolation level.
@@ -1427,6 +1435,10 @@ impl Action {
             Self::SetQuoteAllIdentifiers,
             Self::SetCheckFunctionBodies,
             Self::SetRowSecurity,
+            Self::SetDatestyleOrder,
+            Self::SetParallelMaintenanceWorkers,
+            Self::SetEffectiveIoConcurrency,
+            Self::SetVacuumCostDelay,
             Self::ToggleReadOnly,
             Self::SetSessionIsolation,
             Self::BeginTransaction,

@@ -589,6 +589,16 @@ pub const CONFIGURABLE: &[(&str, Action)] = &[
     ("set-quote-all-identifiers", Action::SetQuoteAllIdentifiers),
     ("set-check-function-bodies", Action::SetCheckFunctionBodies),
     ("set-row-security", Action::SetRowSecurity),
+    ("set-datestyle-order", Action::SetDatestyleOrder),
+    (
+        "set-parallel-maintenance-workers",
+        Action::SetParallelMaintenanceWorkers,
+    ),
+    (
+        "set-effective-io-concurrency",
+        Action::SetEffectiveIoConcurrency,
+    ),
+    ("set-vacuum-cost-delay", Action::SetVacuumCostDelay),
     ("toggle-read-only", Action::ToggleReadOnly),
     ("set-session-isolation", Action::SetSessionIsolation),
     ("begin-transaction", Action::BeginTransaction),
@@ -2504,6 +2514,18 @@ fn description_of(action: &Action) -> &'static str {
     if matches!(action, Action::SetRowSecurity) {
         return "Set session row_security (on or off)";
     }
+    if matches!(action, Action::SetDatestyleOrder) {
+        return "Set session DateStyle input order (MDY, DMY, or YMD; ISO output)";
+    }
+    if matches!(action, Action::SetParallelMaintenanceWorkers) {
+        return "Set session max_parallel_maintenance_workers (0 to 1024)";
+    }
+    if matches!(action, Action::SetEffectiveIoConcurrency) {
+        return "Set session effective_io_concurrency (0 to 1000)";
+    }
+    if matches!(action, Action::SetVacuumCostDelay) {
+        return "Set session vacuum_cost_delay in milliseconds (0 to 100)";
+    }
     if matches!(action, Action::BeginTransactionWithIsolation) {
         return "Begin PostgreSQL transaction with chosen isolation level";
     }
@@ -3401,6 +3423,10 @@ const fn short_label(action: &Action) -> &'static str {
         Action::SetQuoteAllIdentifiers => "Quote idents",
         Action::SetCheckFunctionBodies => "Check fn bodies",
         Action::SetRowSecurity => "Row security",
+        Action::SetDatestyleOrder => "Date style",
+        Action::SetParallelMaintenanceWorkers => "Par maint workers",
+        Action::SetEffectiveIoConcurrency => "IO concurrency",
+        Action::SetVacuumCostDelay => "Vacuum delay",
         Action::ToggleReadOnly => "Read-only mode",
         Action::SetSessionIsolation => "Session isolation",
         Action::BeginTransaction => "Begin tx",

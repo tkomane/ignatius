@@ -260,6 +260,8 @@ surface conditional `Effective role` and `work_mem` rows in **Connection details
   `set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`,
   `set-extra-float-digits`, `set-client-min-messages`,
   `set-quote-all-identifiers`, `set-check-function-bodies`, `set-row-security`,
+  `set-datestyle-order`, `set-parallel-maintenance-workers`,
+  `set-effective-io-concurrency`, `set-vacuum-cost-delay`,
   `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
   and `set-random-page-cost` validate boolean aliases
   (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
@@ -322,6 +324,21 @@ non-`8`, GEQO threshold is non-`12`, default statistics target is non-`100`,
 non-`0.01`, `parallel_setup_cost` is non-`1000`, `parallel_tuple_cost` is
 non-`0.1`, `jit_above_cost` is non-`100000`, random page cost
 is non-`4`, or seq page cost is non-`1`).
+
+**Date style, maintenance workers, IO concurrency and vacuum delay**:
+`set-datestyle-order` changes only how PostgreSQL reads ambiguous date input
+(`MDY`, `DMY` or `YMD`, with an optional `ISO`). Output stays ISO: a server or
+role default with another output style is replaced by ISO while the override is
+set, and such a default shown as the prefill is not accepted back unchanged.
+`set-parallel-maintenance-workers` (`0..=1024`) affects `CREATE INDEX` and
+`VACUUM` run in this session, still capped by `max_parallel_workers` and
+`max_worker_processes`. `set-effective-io-concurrency` (`0..=1000`) is a hint;
+before PostgreSQL 18 a server built without `posix_fadvise` rejects a non-zero
+value, and that error is shown as is. `set-vacuum-cost-delay` (`0..=100`
+milliseconds, `ms` or `us` suffix allowed) throttles manual `VACUUM` and
+`ANALYZE` in this session only; autovacuum uses `autovacuum_vacuum_cost_delay`.
+**Connection details** rows are `Date style`, `Par maint workers`,
+`IO concurrency` and `Vacuum delay`. PG 14-18 in hosted CI, 18.7 locally.
 
 **Session settings need autocommit**: every live session-setting control
 (`set-search-path`, the three timeouts, TimeZone, `application_name`, `ROLE`,

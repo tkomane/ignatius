@@ -13625,3 +13625,69 @@ fn session_setting_made_inside_a_transaction_is_reverted_by_rollback_on_live_pos
     assert_eq!(shown(10247), baseline);
     run("ROLLBACK", 10248);
 }
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let set = |kind: SessionPlannerGuc, value: Option<&str>| {
+        fx.block_on(fx.session.set_planner_guc(kind, value))
+    };
+    let ambiguous_date = |job: u64| {
+        let execution = fx.block_on(fx.session.execute(
+            "SELECT '01/02/2026'::date::text",
+            10,
+            JobId(job),
+        ));
+        assert!(execution.error.is_none(), "{:?}", execution.error);
+        execution.statements[0]
+            .result_set
+            .as_ref()
+            .expect("one row")
+            .rows
+            .clone()
+    };
+
+    assert_eq!(
+        set(SessionPlannerGuc::DateStyle, Some("dmy")),
+        Ok("ISO, DMY".to_owned())
+    );
+    assert_eq!(
+        ambiguous_date(10250),
+        [vec![Cell::Text("2026-02-01".to_owned())]]
+    );
+    assert_eq!(
+        set(SessionPlannerGuc::DateStyle, Some("mdy")),
+        Ok("ISO, MDY".to_owned())
+    );
+    assert_eq!(
+        ambiguous_date(10251),
+        [vec![Cell::Text("2026-01-02".to_owned())]]
+    );
+    assert!(set(SessionPlannerGuc::DateStyle, None).is_ok());
+
+    // RESET is only checked for success: the defaults differ by server version.
+    for (kind, value, shown) in [
+        (SessionPlannerGuc::ParallelMaintenanceWorkers, "4", "4"),
+        (SessionPlannerGuc::EffectiveIoConcurrency, "32", "32"),
+        (SessionPlannerGuc::VacuumCostDelay, "2", "2ms"),
+        (SessionPlannerGuc::VacuumCostDelay, "500us", "500us"),
+    ] {
+        assert_eq!(set(kind, Some(value)), Ok(shown.to_owned()), "{kind:?}");
+        assert!(set(kind, None).is_ok(), "{kind:?}");
+    }
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::DateStyle, "german"),
+        (SessionPlannerGuc::ParallelMaintenanceWorkers, "1025"),
+        (SessionPlannerGuc::EffectiveIoConcurrency, "1001"),
+        (SessionPlannerGuc::VacuumCostDelay, "2s"),
+    ] {
+        let err = set(kind, Some(bad)).expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}

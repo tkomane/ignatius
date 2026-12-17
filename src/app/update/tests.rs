@@ -30132,3 +30132,118 @@ fn read_only_disable_review_rechecks_the_transaction_before_applying() {
             .is_some_and(|notice| notice.starts_with("End the active transaction"))
     );
 }
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_round_trip_and_clear_on_disconnect()
+ {
+    use crate::connection::SessionPlannerGuc;
+
+    let mut model = connected();
+    model.connection_generation = 29;
+
+    for (action, kind, typed, shown) in [
+        (
+            Action::SetDatestyleOrder,
+            SessionPlannerGuc::DateStyle,
+            "ISO, DMY",
+            "ISO, DMY",
+        ),
+        (
+            Action::SetParallelMaintenanceWorkers,
+            SessionPlannerGuc::ParallelMaintenanceWorkers,
+            "4",
+            "4",
+        ),
+        (
+            Action::SetEffectiveIoConcurrency,
+            SessionPlannerGuc::EffectiveIoConcurrency,
+            "32",
+            "32",
+        ),
+        (
+            Action::SetVacuumCostDelay,
+            SessionPlannerGuc::VacuumCostDelay,
+            "2",
+            "2ms",
+        ),
+    ] {
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        model.name_prompt.as_mut().unwrap().typed = typed.to_owned();
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Activate)),
+            vec![Effect::SetPlannerGuc {
+                generation: 29,
+                kind,
+                value: Some(typed.to_owned()),
+            }]
+        );
+        update(
+            &mut model,
+            Message::PlannerGucUpdated {
+                generation: 29,
+                kind,
+                result: Box::new(Ok(shown.to_owned())),
+            },
+        );
+    }
+    assert_eq!(model.session_datestyle.as_deref(), Some("ISO, DMY"));
+    assert_eq!(
+        model.session_parallel_maintenance_workers.as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        model.session_effective_io_concurrency.as_deref(),
+        Some("32")
+    );
+    assert_eq!(model.session_vacuum_cost_delay.as_deref(), Some("2ms"));
+
+    // A stale reply does not mutate confirmed state.
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation: 28,
+            kind: SessionPlannerGuc::DateStyle,
+            result: Box::new(Ok("ISO, MDY".to_owned())),
+        },
+    );
+    assert_eq!(model.session_datestyle.as_deref(), Some("ISO, DMY"));
+
+    // The prefill is the server's SHOW text, and resubmits unchanged.
+    assert!(update(&mut model, Message::Action(Action::SetVacuumCostDelay)).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "2ms");
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 29,
+            kind: SessionPlannerGuc::VacuumCostDelay,
+            value: Some("2".to_owned()),
+        }]
+    );
+
+    // Invalid input sends nothing; empty input resets.
+    assert!(update(&mut model, Message::Action(Action::SetDatestyleOrder)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed = "german".to_owned();
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Invalid DateStyle"))
+    );
+    assert!(update(&mut model, Message::Action(Action::SetDatestyleOrder)).is_empty());
+    model.name_prompt.as_mut().unwrap().typed.clear();
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetPlannerGuc {
+            generation: 29,
+            kind: SessionPlannerGuc::DateStyle,
+            value: None,
+        }]
+    );
+
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.session_datestyle, None);
+    assert_eq!(model.session_parallel_maintenance_workers, None);
+    assert_eq!(model.session_effective_io_concurrency, None);
+    assert_eq!(model.session_vacuum_cost_delay, None);
+}

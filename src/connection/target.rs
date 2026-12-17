@@ -876,6 +876,18 @@ pub const MIN_DEFAULT_STATISTICS_TARGET: u32 = 1;
 /// Maximum allowed PostgreSQL `default_statistics_target` for interactive tuning.
 pub const MAX_DEFAULT_STATISTICS_TARGET: u32 = 10_000;
 
+/// Maximum allowed PostgreSQL `max_parallel_maintenance_workers` for interactive tuning.
+pub const MAX_PARALLEL_MAINTENANCE_WORKERS: u32 = 1024;
+
+/// Maximum allowed PostgreSQL `effective_io_concurrency` for interactive tuning.
+pub const MAX_EFFECTIVE_IO_CONCURRENCY: u32 = 1000;
+
+/// Minimum allowed PostgreSQL `vacuum_cost_delay` in milliseconds.
+pub const MIN_VACUUM_COST_DELAY_MS: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `vacuum_cost_delay` in milliseconds.
+pub const MAX_VACUUM_COST_DELAY_MS: f64 = 100.0;
+
 /// Minimum allowed PostgreSQL `hash_mem_multiplier` for interactive tuning.
 pub const MIN_HASH_MEM_MULTIPLIER: f64 = 1.0;
 
@@ -1093,6 +1105,14 @@ pub enum SessionPlannerGuc {
     CheckFunctionBodies,
     /// Session `row_security` (`on`/`off`).
     RowSecurity,
+    /// Session `DateStyle` input order; output stays ISO.
+    DateStyle,
+    /// Session `max_parallel_maintenance_workers` (`0..=1024`).
+    ParallelMaintenanceWorkers,
+    /// Session `effective_io_concurrency` (`0..=1000`).
+    EffectiveIoConcurrency,
+    /// Session `vacuum_cost_delay` (`0..=100` milliseconds).
+    VacuumCostDelay,
 }
 
 impl SessionPlannerGuc {
@@ -1159,6 +1179,10 @@ impl SessionPlannerGuc {
             Self::QuoteAllIdentifiers => "quote_all_identifiers",
             Self::CheckFunctionBodies => "check_function_bodies",
             Self::RowSecurity => "row_security",
+            Self::DateStyle => "DateStyle",
+            Self::ParallelMaintenanceWorkers => "max_parallel_maintenance_workers",
+            Self::EffectiveIoConcurrency => "effective_io_concurrency",
+            Self::VacuumCostDelay => "vacuum_cost_delay",
         }
     }
 
@@ -1225,6 +1249,10 @@ impl SessionPlannerGuc {
             Self::QuoteAllIdentifiers => "quote_all_identifiers",
             Self::CheckFunctionBodies => "check_function_bodies",
             Self::RowSecurity => "row_security",
+            Self::DateStyle => "DateStyle",
+            Self::ParallelMaintenanceWorkers => "max_parallel_maintenance_workers",
+            Self::EffectiveIoConcurrency => "effective_io_concurrency",
+            Self::VacuumCostDelay => "vacuum_cost_delay",
         }
     }
 
@@ -1291,6 +1319,10 @@ impl SessionPlannerGuc {
             Self::QuoteAllIdentifiers => "Quote idents: ",
             Self::CheckFunctionBodies => "Check fn bodies: ",
             Self::RowSecurity => "Row security: ",
+            Self::DateStyle => "Date style: ",
+            Self::ParallelMaintenanceWorkers => "Par maint workers: ",
+            Self::EffectiveIoConcurrency => "IO concurrency: ",
+            Self::VacuumCostDelay => "Vacuum delay (ms): ",
         }
     }
 
@@ -1357,6 +1389,10 @@ impl SessionPlannerGuc {
             Self::QuoteAllIdentifiers => "Set quote_all_identifiers",
             Self::CheckFunctionBodies => "Set check_function_bodies",
             Self::RowSecurity => "Set row_security",
+            Self::DateStyle => "Set DateStyle input order",
+            Self::ParallelMaintenanceWorkers => "Set max_parallel_maintenance_workers",
+            Self::EffectiveIoConcurrency => "Set effective_io_concurrency",
+            Self::VacuumCostDelay => "Set vacuum_cost_delay",
         }
     }
 
@@ -1391,6 +1427,10 @@ impl SessionPlannerGuc {
             | Self::QuoteAllIdentifiers
             | Self::CheckFunctionBodies
             | Self::RowSecurity => parse_pg_bool_guc_input(raw, self.guc_name()),
+            Self::DateStyle => parse_datestyle_order_input(raw),
+            Self::ParallelMaintenanceWorkers => parse_parallel_maintenance_workers_input(raw),
+            Self::EffectiveIoConcurrency => parse_effective_io_concurrency_input(raw),
+            Self::VacuumCostDelay => parse_vacuum_cost_delay_input(raw),
             Self::ParallelWorkers => parse_parallel_workers_input(raw),
             Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
             Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
@@ -1985,6 +2025,116 @@ pub fn parse_client_min_messages_input(raw: &str) -> Result<Option<String>, Stri
             "debug5", "debug4", "debug3", "debug2", "debug1", "log", "notice", "warning", "error",
         ],
     )
+}
+
+/// Parses the `DateStyle` input order: `MDY`, `DMY` or `YMD`, optionally with `ISO`.
+///
+/// Output style is always pinned to ISO, because partition bound parsing and
+/// generated SQL literals read server text in ISO form. `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message for any other style or token.
+pub fn parse_datestyle_order_input(raw: &str) -> Result<Option<String>, String> {
+    const INVALID: &str =
+        "Invalid DateStyle: use MDY, DMY, or YMD (ISO output is kept) or empty/default to RESET";
+    if raw.chars().any(char::is_control) {
+        return Err("DateStyle must not contain control characters".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let mut iso = false;
+    let mut order = None;
+    for token in trimmed
+        .split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
+        .filter(|token| !token.is_empty())
+    {
+        if !iso && token.eq_ignore_ascii_case("ISO") {
+            iso = true;
+            continue;
+        }
+        let known = ["MDY", "DMY", "YMD"]
+            .into_iter()
+            .find(|known| token.eq_ignore_ascii_case(known));
+        if known.is_none() || order.is_some() {
+            return Err(INVALID.to_owned());
+        }
+        order = known;
+    }
+    order
+        .map(|order| Some(format!("ISO, {order}")))
+        .ok_or_else(|| INVALID.to_owned())
+}
+
+/// Parses `max_parallel_maintenance_workers` (`0..=1024`); `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message when the value is not an integer in range.
+pub fn parse_parallel_maintenance_workers_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "max_parallel_maintenance_workers",
+        0,
+        MAX_PARALLEL_MAINTENANCE_WORKERS,
+    )
+}
+
+/// Parses `effective_io_concurrency` (`0..=1000`); `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message when the value is not an integer in range.
+pub fn parse_effective_io_concurrency_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "effective_io_concurrency",
+        0,
+        MAX_EFFECTIVE_IO_CONCURRENCY,
+    )
+}
+
+/// Parses `vacuum_cost_delay` in milliseconds (`0..=100`), with an optional
+/// lower-case `ms` or `us` suffix as `SHOW` prints it. `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message for another unit or a value out of range.
+pub fn parse_vacuum_cost_delay_input(raw: &str) -> Result<Option<String>, String> {
+    const INVALID: &str =
+        "Invalid vacuum_cost_delay: use 0..=100 (milliseconds) or empty/default to RESET";
+    if raw.chars().any(char::is_control) {
+        return Err("vacuum_cost_delay must not contain control characters".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let (number, per_ms) = if let Some(number) = trimmed.strip_suffix("us") {
+        (number, 1000.0)
+    } else {
+        (trimmed.strip_suffix("ms").unwrap_or(trimmed), 1.0)
+    };
+    // Parsed here so that a bare unit, or `default ms`, is an error and not a RESET.
+    let value: f64 = number
+        .trim_end_matches(' ')
+        .parse()
+        .map_err(|_| INVALID.to_owned())?;
+    parse_pg_cost_guc_input(
+        &(value / per_ms).to_string(),
+        "vacuum_cost_delay",
+        MIN_VACUUM_COST_DELAY_MS,
+        MAX_VACUUM_COST_DELAY_MS,
+    )
+    .map_err(|_| INVALID.to_owned())
 }
 
 impl ConnectionTarget {

@@ -1117,6 +1117,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
         Action::SetQuoteAllIdentifiers,
         Action::SetCheckFunctionBodies,
         Action::SetRowSecurity,
+        Action::SetDatestyleOrder,
+        Action::SetParallelMaintenanceWorkers,
+        Action::SetEffectiveIoConcurrency,
+        Action::SetVacuumCostDelay,
     ];
     for action in &timeouts {
         assert!(!action_is_available(&model, action));
