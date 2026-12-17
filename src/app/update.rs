@@ -9917,23 +9917,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     Vec::new()
                 }
                 crate::app::model::NamePurpose::SetSearchPath => {
-                    if !model.connection.is_usable() {
-                        model.buffer_notice =
-                            Some("Connect to PostgreSQL before updating search_path.".to_owned());
-                        return Vec::new();
-                    }
-                    if model.is_tx_or_query_busy() {
-                        model.buffer_notice = Some(
-                            "Wait for the active operation to finish before updating search_path."
-                                .to_owned(),
-                        );
-                        return Vec::new();
-                    }
-                    if model.transaction == crate::query::result::TransactionState::Failed {
-                        model.buffer_notice = Some(
-                            "Run ROLLBACK in the failed transaction before updating search_path."
-                                .to_owned(),
-                        );
+                    if let Some(reason) = session_setting_guard(model, "search_path") {
+                        model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
                     match crate::connection::parse_search_path(&name) {
@@ -9948,7 +9933,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionTimeout(kind) => {
-                    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+                    if let Some(reason) = session_setting_guard(model, kind.setting_name()) {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -9965,7 +9950,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionTimezone => {
-                    if let Some(reason) = session_setting_guard(model, "session TimeZone", false) {
+                    if let Some(reason) = session_setting_guard(model, "session TimeZone") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -9981,9 +9966,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetApplicationName => {
-                    if let Some(reason) =
-                        session_setting_guard(model, "session application_name", false)
-                    {
+                    if let Some(reason) = session_setting_guard(model, "session application_name") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -10000,7 +9983,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionRole => {
-                    if let Some(reason) = session_setting_guard(model, "session ROLE", false) {
+                    if let Some(reason) = session_setting_guard(model, "session ROLE") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -10016,7 +9999,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetWorkMem => {
-                    if let Some(reason) = session_setting_guard(model, "session work_mem", false) {
+                    if let Some(reason) = session_setting_guard(model, "session work_mem") {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -10033,7 +10016,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 crate::app::model::NamePurpose::SetPlannerGuc(kind) => {
                     if let Some(reason) =
-                        session_setting_guard(model, &format!("session {}", kind.guc_name()), false)
+                        session_setting_guard(model, &format!("session {}", kind.guc_name()))
                     {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
@@ -10111,6 +10094,10 @@ fn confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return dispatch_tx_control(model, crate::query::tx::TxOperation::Commit);
             }
             if is_read_only_disable {
+                if let Some(reason) = session_setting_guard(model, "session read-only mode") {
+                    model.buffer_notice = Some(reason);
+                    return Vec::new();
+                }
                 return vec![Effect::SetSessionReadOnly {
                     generation: model.connection_generation,
                     read_only: false,
@@ -10297,18 +10284,8 @@ fn begin_copy(model: &mut Model) -> Vec<Effect> {
 /// Opens the session `search_path` prompt, prefilled from a selected schema node
 /// in Objects when applicable or the current `SessionInfo::search_path`.
 fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
-    if !model.connection.is_usable() {
-        model.buffer_notice = Some("Connect to PostgreSQL before updating search_path.".to_owned());
-        return Vec::new();
-    }
-    if model.is_tx_or_query_busy() {
-        model.buffer_notice =
-            Some("Wait for the active operation to finish before updating search_path.".to_owned());
-        return Vec::new();
-    }
-    if model.transaction == crate::query::result::TransactionState::Failed {
-        model.buffer_notice =
-            Some("Run ROLLBACK in the failed transaction before updating search_path.".to_owned());
+    if let Some(reason) = session_setting_guard(model, "search_path") {
+        model.buffer_notice = Some(reason);
         return Vec::new();
     }
     let current = model
@@ -19115,8 +19092,7 @@ fn begin_tx_action(model: &mut Model, action: Action) -> Vec<Effect> {
             dispatch_tx_control(model, crate::query::tx::TxOperation::Begin)
         }
         Action::BeginTransactionWithIsolation => {
-            if let Some(reason) = session_setting_guard(model, "transaction isolation level", true)
-            {
+            if let Some(reason) = session_setting_guard(model, "transaction isolation level") {
                 model.buffer_notice = Some(reason);
                 return Vec::new();
             }
@@ -19327,7 +19303,14 @@ fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics
     model.error_expanded = false;
 }
 
-fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool) -> Option<String> {
+/// Why a session setting cannot be changed now, or `None` when it can.
+///
+/// PostgreSQL reverts a `SET` or `RESET` made inside a transaction on
+/// `ROLLBACK` and on `ROLLBACK TO SAVEPOINT`, so every session control needs a
+/// confirmed autocommit state: the value it reports back must stay true.
+fn session_setting_guard(model: &Model, subject: &str) -> Option<String> {
+    use crate::query::result::TransactionState;
+
     if !model.connection.is_usable() {
         return Some(format!("Connect to PostgreSQL before updating {subject}."));
     }
@@ -19336,25 +19319,25 @@ fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool)
             "Wait for the active operation to finish before updating {subject}."
         ));
     }
-    if model.transaction == crate::query::result::TransactionState::Failed {
-        return Some(format!(
-            "Run ROLLBACK in the failed transaction before updating {subject}."
-        ));
-    }
-    if require_autocommit && model.transaction != crate::query::result::TransactionState::Autocommit
-    {
-        return Some(format!(
+    match model.transaction {
+        TransactionState::Autocommit => None,
+        TransactionState::Open => Some(format!(
             "End the active transaction (COMMIT or ROLLBACK) before updating {subject}."
-        ));
+        )),
+        TransactionState::Failed => Some(format!(
+            "Run ROLLBACK in the failed transaction before updating {subject}."
+        )),
+        TransactionState::Unknown => Some(format!(
+            "The transaction state is not confirmed yet. Run any statement, for example SELECT 1;, before updating {subject}."
+        )),
     }
-    None
 }
 
 fn begin_set_session_timeout(
     model: &mut Model,
     kind: crate::connection::SessionTimeoutKind,
 ) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+    if let Some(reason) = session_setting_guard(model, kind.setting_name()) {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19372,7 +19355,7 @@ fn begin_set_session_timeout(
 }
 
 fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session read-only mode", true) {
+    if let Some(reason) = session_setting_guard(model, "session read-only mode") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19397,7 +19380,7 @@ fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_session_isolation(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session isolation level", true) {
+    if let Some(reason) = session_setting_guard(model, "session isolation level") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19411,7 +19394,7 @@ fn dispatch_set_session_isolation(
     model: &mut Model,
     level: crate::query::tx::IsolationLevel,
 ) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session isolation level", true) {
+    if let Some(reason) = session_setting_guard(model, "session isolation level") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19437,7 +19420,7 @@ fn dispatch_begin_with_isolation(
 }
 
 fn begin_set_session_timezone(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session TimeZone", false) {
+    if let Some(reason) = session_setting_guard(model, "session TimeZone") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19448,7 +19431,7 @@ fn begin_set_session_timezone(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session application_name", false) {
+    if let Some(reason) = session_setting_guard(model, "session application_name") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19459,7 +19442,7 @@ fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_session_role(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session ROLE", false) {
+    if let Some(reason) = session_setting_guard(model, "session ROLE") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19470,7 +19453,7 @@ fn begin_set_session_role(model: &mut Model) -> Vec<Effect> {
 }
 
 fn begin_set_work_mem(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session work_mem", false) {
+    if let Some(reason) = session_setting_guard(model, "session work_mem") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -19484,9 +19467,7 @@ fn begin_set_planner_guc(
     model: &mut Model,
     kind: crate::connection::SessionPlannerGuc,
 ) -> Vec<Effect> {
-    if let Some(reason) =
-        session_setting_guard(model, &format!("session {}", kind.guc_name()), false)
-    {
+    if let Some(reason) = session_setting_guard(model, &format!("session {}", kind.guc_name())) {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }

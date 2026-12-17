@@ -12,7 +12,7 @@ When diagnosing PostgreSQL query plans alongside `set-enable-parallel-append`, `
 
 ### User Story 1 - Live Session TID Scan, Async Append, GEQO & Statistics Target Tuning (`P1`)
 
-When connected and idle outside failed transactions, invoking `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`, or `set-default-statistics-target` validates boolean (`on`/`off`) or bounded integer (`1..=10000` via `parse_default_statistics_target_input`) and `RESET` (`""`, `default`, `reset`) inputs locally before applying them cleanly to the live PostgreSQL session, updating the conditional rows inside **Connection details**, and clearing cached values on disconnect or target switch.
+When connected, idle and in autocommit (Feature 169: refused while a transaction is open), invoking `set-enable-tidscan`, `set-enable-async-append`, `set-geqo`, or `set-default-statistics-target` validates boolean (`on`/`off`) or bounded integer (`1..=10000` via `parse_default_statistics_target_input`) and `RESET` (`""`, `default`, `reset`) inputs locally before applying them cleanly to the live PostgreSQL session, updating the conditional rows inside **Connection details**, and clearing cached values on disconnect or target switch.
 
 ## Requirements
 

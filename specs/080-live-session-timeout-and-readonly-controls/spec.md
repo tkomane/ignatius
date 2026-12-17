@@ -16,7 +16,7 @@ An operator connected to PostgreSQL opens `set-statement-timeout`, `set-lock-tim
 
 **Acceptance Scenarios**:
 
-1. **Given** a usable connection (not busy, not in a failed transaction), **When** `Action::SetStatementTimeout` / `SetLockTimeout` / `SetIdleInTxTimeout` runs, **Then** a prompt opens prefilled with the current configured duration (via `format_timeout_input`).
+1. **Given** a usable connection in autocommit (Feature 169: refused while a transaction is open), not busy, **When** `Action::SetStatementTimeout` / `SetLockTimeout` / `SetIdleInTxTimeout` runs, **Then** a prompt opens prefilled with the current configured duration (via `format_timeout_input`).
 2. **Given** invalid duration input, **When** submitted, **Then** a clear notice appears and no SQL is sent.
 3. **Given** valid duration input (`5s` or `0`), **When** submitted and executed, **Then** `SessionInfo` reflects the updated timeout and stale-generation responses are ignored.
 

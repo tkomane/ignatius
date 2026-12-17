@@ -13580,3 +13580,48 @@ fn statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_
     refused(&concurrent, 10232, "25001");
     ok("ROLLBACK", 10233);
 }
+
+#[test]
+fn session_setting_made_inside_a_transaction_is_reverted_by_rollback_on_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        assert!(execution.error.is_none(), "{sql}: {:?}", execution.error);
+        execution
+    };
+    let shown = |job: u64| {
+        run("SHOW row_security", job).statements[0]
+            .result_set
+            .as_ref()
+            .expect("SHOW returns a row")
+            .rows
+            .clone()
+    };
+    let turn_off = || {
+        assert_eq!(
+            fx.block_on(
+                fx.session
+                    .set_planner_guc(SessionPlannerGuc::RowSecurity, Some("off"))
+            ),
+            Ok("off".to_owned())
+        );
+    };
+
+    let baseline = shown(10240);
+    assert_eq!(baseline, [vec![Cell::Text("on".to_owned())]]);
+
+    run("BEGIN", 10241);
+    turn_off();
+    run("ROLLBACK", 10242);
+    assert_eq!(shown(10243), baseline);
+
+    run("BEGIN", 10244);
+    run("SAVEPOINT s", 10245);
+    turn_off();
+    run("ROLLBACK TO SAVEPOINT s", 10246);
+    assert_eq!(shown(10247), baseline);
+    run("ROLLBACK", 10248);
+}

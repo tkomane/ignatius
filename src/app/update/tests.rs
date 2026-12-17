@@ -29970,3 +29970,165 @@ fn keyed_row_drafts_refuse_a_key_or_set_column_that_is_not_a_source_column() {
         );
     }
 }
+
+#[test]
+fn session_controls_are_refused_inside_an_open_transaction() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    model.session_row_security = Some("on".to_owned());
+    model.session_work_mem = Some("4MB".to_owned());
+    model.transaction = TransactionState::Open;
+    for (action, subject) in [
+        (Action::SetRowSecurity, "session row_security"),
+        (Action::SetWorkMem, "session work_mem"),
+        (Action::SetStatementTimeout, "statement_timeout"),
+        (Action::SetLockTimeout, "lock_timeout"),
+        (Action::SetSessionTimezone, "session TimeZone"),
+        (Action::SetApplicationName, "session application_name"),
+        (Action::SetSessionRole, "session ROLE"),
+        (Action::SetSearchPath, "search_path"),
+    ] {
+        model.buffer_notice = None;
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(effects.is_empty(), "{action:?}: {effects:?}");
+        assert!(model.name_prompt.is_none(), "{action:?}");
+        assert_eq!(
+            model.buffer_notice,
+            Some(format!(
+                "End the active transaction (COMMIT or ROLLBACK) before updating {subject}."
+            )),
+            "{action:?}"
+        );
+    }
+    assert_eq!(model.session_row_security.as_deref(), Some("on"));
+    assert_eq!(model.session_work_mem.as_deref(), Some("4MB"));
+}
+
+#[test]
+fn session_control_submit_is_refused_when_a_transaction_opened_meanwhile() {
+    use crate::query::result::TransactionState;
+
+    for (action, typed) in [
+        (Action::SetRowSecurity, "off"),
+        (Action::SetSearchPath, "analytics"),
+    ] {
+        let mut model = connected();
+        model.session_row_security = Some("on".to_owned());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        let prompt = model.name_prompt.as_mut().expect("prompt opens");
+        prompt.typed = typed.to_owned();
+        model.transaction = TransactionState::Open;
+
+        let effects = update(&mut model, Message::Action(Action::Activate));
+
+        assert!(effects.is_empty(), "{action:?}: {effects:?}");
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("End the active transaction")),
+            "{action:?}: {:?}",
+            model.buffer_notice
+        );
+        assert_eq!(model.session_row_security.as_deref(), Some("on"));
+    }
+}
+
+#[test]
+fn session_control_in_autocommit_still_applies_and_a_failed_transaction_keeps_its_message() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    model.name_prompt.as_mut().expect("prompt opens").typed = "off".to_owned();
+    let generation = model.connection_generation;
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        effects,
+        vec![Effect::SetPlannerGuc {
+            generation,
+            kind: crate::connection::SessionPlannerGuc::RowSecurity,
+            value: Some("off".to_owned()),
+        }]
+    );
+    update(
+        &mut model,
+        Message::PlannerGucUpdated {
+            generation,
+            kind: crate::connection::SessionPlannerGuc::RowSecurity,
+            result: Box::new(Ok("off".to_owned())),
+        },
+    );
+    assert_eq!(model.session_row_security.as_deref(), Some("off"));
+
+    model.transaction = TransactionState::Failed;
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some("Run ROLLBACK in the failed transaction before updating session row_security.")
+    );
+}
+
+#[test]
+fn session_controls_wait_for_a_confirmed_transaction_state_after_a_reconnect() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    begin_connection(&mut model, None);
+    let generation = model.connection_generation;
+    update(
+        &mut model,
+        Message::ForConnection {
+            generation,
+            message: Box::new(Message::Connected(session())),
+        },
+    );
+    assert!(model.connection.is_usable());
+    assert_eq!(model.transaction, TransactionState::Unknown);
+
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.buffer_notice.as_deref(),
+        Some(
+            "The transaction state is not confirmed yet. Run any statement, for example SELECT 1;, before updating session row_security."
+        )
+    );
+
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::Action(Action::RunBuffer));
+    let job = model.phase.job().expect("running");
+    update(
+        &mut model,
+        Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"])),
+    );
+    assert_eq!(model.transaction, TransactionState::Autocommit);
+    assert!(update(&mut model, Message::Action(Action::SetRowSecurity)).is_empty());
+    assert!(model.name_prompt.is_some());
+}
+
+#[test]
+fn read_only_disable_review_rechecks_the_transaction_before_applying() {
+    use crate::query::result::TransactionState;
+
+    let mut model = connected();
+    let mut info = session();
+    info.environment = Environment::Production;
+    info.read_only = true;
+    model.connection = ConnectionState::Connected(info);
+    assert!(update(&mut model, Message::Action(Action::ToggleReadOnly)).is_empty());
+    assert!(model.pending_read_only_disable);
+    model.transaction = TransactionState::Open;
+
+    let effects = update(&mut model, Message::Action(Action::Activate));
+
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(model.pending_run.is_none());
+    assert!(
+        model
+            .buffer_notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("End the active transaction"))
+    );
+}

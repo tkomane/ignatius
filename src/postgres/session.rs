@@ -813,6 +813,11 @@ impl Session {
         Ok(ro || in_recovery)
     }
 
+    /// Applies or resets one session setting and reads it back with `SHOW`.
+    ///
+    /// Inside a transaction block the change is transactional: `ROLLBACK`, or
+    /// `ROLLBACK TO SAVEPOINT`, restores the old value after this returned the
+    /// new one. Callers must be in autocommit.
     async fn apply_session_guc_setting(
         &self,
         setting: &'static str,
@@ -927,6 +932,9 @@ impl Session {
 
     /// Updates or resets one configured `SessionPlannerGuc` variant under
     /// `user_sql_gate` and reads back `SHOW <guc>`.
+    ///
+    /// Inside a transaction block the change is transactional and `ROLLBACK`
+    /// reverts it, so callers must be in autocommit.
     pub async fn set_planner_guc(
         &self,
         kind: crate::connection::SessionPlannerGuc,

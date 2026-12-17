@@ -912,6 +912,12 @@ current `search_path`) that validates schema names and updates PostgreSQL's
 session `search_path` safely via `SET search_path TO ...`. Its read-back keeps
 `SET TRANSACTION` available before the first query.
 
+Every session-setting control below, `set-search-path` included, needs
+autocommit. It is refused while a transaction is open or failed, or before the
+state has been confirmed, because PostgreSQL reverts such a change on
+`ROLLBACK` or `ROLLBACK TO SAVEPOINT`. For a transaction-scoped value, type
+`SET LOCAL` in the editor.
+
 Also in `Session`, `begin-transaction`, `commit-transaction`,
 `rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, and
 `release-savepoint` drive PostgreSQL's transaction and savepoint lifecycle
@@ -921,7 +927,7 @@ Also in `Session`, `begin-transaction`, `commit-transaction`,
 `rollback-transaction` and `rollback-to-savepoint` stay directly available to
 recover `[TX FAILED]` sessions. `set-statement-timeout`, `set-lock-timeout`, and
 `set-idle-in-tx-timeout` update live session timeouts (`0..=24h`) with `SHOW`
-read-back whenever not busy or failed, while `toggle-read-only` switches session
+read-back in `Autocommit` when not busy, and `toggle-read-only` switches session
 `READ ONLY` / `READ WRITE` in `Autocommit` (requiring explicit review before
 disabling read-only on `[PROD]`). `set-session-isolation` updates session default
 `default_transaction_isolation` and `begin-transaction-isolation` starts an explicit
@@ -930,7 +936,7 @@ in `Autocommit` via Command Palette pickers with `SHOW` read-back, surfacing an
 `[iso: RR]` or `[iso: SER]` header badge while active and elevated.
 `set-session-timezone` and `set-application-name` update or reset live session
 `TimeZone` and `application_name` via parameterized `pg_catalog.set_config(...)`
-/ `RESET` with `SHOW` read-back whenever not busy or in a failed transaction.
+/ `RESET` with `SHOW` read-back in `Autocommit` when not busy.
 `set-session-role` switches or resets effective session `ROLE` (`SET ROLE` /
 `RESET ROLE` with `SELECT current_user::text` read-back), `set-work-mem`
 updates or resets session `work_mem` (`64kB..16GB`, normalized across `kB`/`MB`/`GB`),

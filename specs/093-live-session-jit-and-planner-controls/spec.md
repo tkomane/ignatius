@@ -12,7 +12,7 @@ When investigating query plans and execution regressions directly inside Ignatiu
 
 ### User Story 1 - Live Session `jit`, `enable_seqscan`, and `max_parallel_workers_per_gather` Controls (Priority: P1)
 
-When connected and idle outside a failed transaction, operators invoke `set-session-jit`, `set-enable-seqscan`, or `set-parallel-workers` from the Command Palette or configurable `[keys]` bindings, enter `on`/`off` (or boolean alias) / `0..=64`, or leave empty / `default` / `reset` to issue `RESET`, and immediately receive PostgreSQL's authoritative `SHOW <guc>` value in the status notice and Connection details overlay without altering the active editor SQL or history.
+When connected, idle and in autocommit (Feature 169: refused while a transaction is open), operators invoke `set-session-jit`, `set-enable-seqscan`, or `set-parallel-workers` from the Command Palette or configurable `[keys]` bindings, enter `on`/`off` (or boolean alias) / `0..=64`, or leave empty / `default` / `reset` to issue `RESET`, and immediately receive PostgreSQL's authoritative `SHOW <guc>` value in the status notice and Connection details overlay without altering the active editor SQL or history.
 
 ### User Story 2 - Connection Details Visibility & Generation Safety (Priority: P1)
 

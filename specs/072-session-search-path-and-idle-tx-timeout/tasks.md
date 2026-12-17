@@ -22,5 +22,8 @@
   after a transaction ends following a palette change. Verify the restored
   path after rollback and the retained path after commit.
 
+T008 and T009 record what was verified then. Feature 169 superseded the palette
+path change inside `BEGIN`: the palette now refuses it.
+
 [Search-path transaction verification](../../docs/status.md#search-path-editor-preserves-transaction-setup-072-t008---4-december-2026)
 [Footer reconciliation verification](../../docs/status.md#completion-follows-the-query-backends-schema-order-012-t043t044---4-december-2026)

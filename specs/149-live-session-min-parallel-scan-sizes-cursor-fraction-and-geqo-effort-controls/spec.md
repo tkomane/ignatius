@@ -12,7 +12,7 @@ Building on `SessionPlannerGuc` in `src/connection/target.rs`, Feature `149` add
 
 ### User Story 1 - Bounded Session Planner Tuning & Reset (`P1`)
 
-While connected to PostgreSQL in a healthy (non-failed-transaction) session, an operator invokes `set-min-parallel-table-scan-size`, `set-min-parallel-index-scan-size`, `set-cursor-tuple-fraction`, or `set-geqo-effort` from the command palette, sees any currently tracked session value prefilled, applies a validated value or `RESET`, sees the server-confirmed value in **Connection details**, and has all tracked values cleared automatically on disconnect.
+While connected to PostgreSQL with runtime idle and in autocommit (Feature 169: refused while a transaction is open), an operator invokes `set-min-parallel-table-scan-size`, `set-min-parallel-index-scan-size`, `set-cursor-tuple-fraction`, or `set-geqo-effort` from the command palette, sees any currently tracked session value prefilled, applies a validated value or `RESET`, sees the server-confirmed value in **Connection details**, and has all tracked values cleared automatically on disconnect.
 
 ## Requirements
 

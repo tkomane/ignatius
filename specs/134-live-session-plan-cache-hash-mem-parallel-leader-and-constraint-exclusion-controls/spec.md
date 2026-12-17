@@ -12,7 +12,7 @@ When tuning PostgreSQL prepared-statement caching, partitioned query pruning, pa
 
 ### User Story 1 - Live Session Plan Cache, Constraint Exclusion, Parallel Leader & Hash Mem Multiplier Tuning (`P1`)
 
-When connected and idle outside failed transactions, invoking `set-plan-cache-mode`, `set-constraint-exclusion`, `set-parallel-leader-participation`, or `set-hash-mem-multiplier` validates enum, boolean (`on`/`off`), or bounded real (`1.0..=1000.0`) and `RESET` (`""`, `default`, `reset`) inputs locally before applying them to the live PostgreSQL session, updating the conditional rows inside **Connection details**, and clearing cached values on disconnect or target switch.
+When connected, idle and in autocommit (Feature 169: refused while a transaction is open), invoking `set-plan-cache-mode`, `set-constraint-exclusion`, `set-parallel-leader-participation`, or `set-hash-mem-multiplier` validates enum, boolean (`on`/`off`), or bounded real (`1.0..=1000.0`) and `RESET` (`""`, `default`, `reset`) inputs locally before applying them to the live PostgreSQL session, updating the conditional rows inside **Connection details**, and clearing cached values on disconnect or target switch.
 
 ## Requirements
 

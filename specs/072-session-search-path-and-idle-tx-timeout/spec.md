@@ -14,7 +14,7 @@ Two standard PostgreSQL session safety and workflow capabilities remain open aft
 
 ## Principles This Feature Must Keep
 
-- **Principle I (Delight must remain truthful).** `SessionInfo` reports the authoritative `search_path` read back from PostgreSQL (`current_setting('search_path')`) and the enforced `idle_in_transaction_session_timeout`. Inside an active transaction, interactive `set-search-path` honestly notes that `SET search_path` reverts if the transaction rolls back.
+- **Principle I (Delight must remain truthful).** `SessionInfo` reports the authoritative `search_path` read back from PostgreSQL (`current_setting('search_path')`) and the enforced `idle_in_transaction_session_timeout`. Feature 169 superseded the earlier behaviour of applying it inside a transaction with a note: interactive `set-search-path` is refused while a transaction is open, because `SET search_path` reverts if the transaction rolls back.
 - **Principle II (PostgreSQL correctness before generic abstraction).** Timeout parsing reuses `parse_timeout_duration` (`0` / `0ms` / `0s`, integer seconds, or `ms`/`s`/`m`/`h` up to 24h) and enforces via integer-millisecond `SET idle_in_transaction_session_timeout = <ms>`. `search_path` parsing accepts `"$user"` / `$user` and PostgreSQL schema identifiers up to `MAX_SEARCH_PATH_SCHEMAS` (32) and emits `SET search_path TO ...` exclusively through `quote_identifier`.
 - **Principle IV (Safe by default).** Never interpolate raw user strings into `SET` statements. Internal read-only object-tree connections keep their bounded metadata posture without inheriting long user idle-in-transaction overrides or arbitrary user `search_path` mutating catalog resolution. Stale async `SetSearchPath` replies are rejected by connection generation.
 - **Principle V (Keyboard-first, never keyboard-only).** `set-search-path` is bindable in `[keys]` and discoverable via the Command Palette.
@@ -43,7 +43,7 @@ An operator configures `search_path` at startup via `--search-path`, URI/keyword
 
 - **FR-006**: Add `MAX_SEARCH_PATH_SCHEMAS = 32`, `parse_search_path`, and `format_set_search_path_sql` in `src/connection/target.rs`; add `search_path: Option<Vec<String>>` to `ConnectionArgs` and `ConnectionTarget`, `"search_path"` to `SUPPORTED_KEYS`, `--search-path` to `ConnectionOptions`, and `search-path` to `Profile` / `PROFILE_FIELDS`.
 - **FR-007**: Apply `format_set_search_path_sql` on startup in `connect_candidate()` before `bootstrap()`, and add `Session::set_search_path(&self, schemas: &[String]) -> Result<String, Diagnostic>` serialized by `user_sql_gate`.
-- **FR-008**: Add `Action::SetSearchPath` (`"set-search-path"`), `NamePurpose::SetSearchPath`, `Effect::SetSearchPath { generation, schemas }`, and `Message::SearchPathUpdated { generation, result }` across `src/app/`, `src/ui/`, and `src/cli/interactive.rs`, guarded against disconnected, busy, failed-transaction, and stale-generation states.
+- **FR-008**: Add `Action::SetSearchPath` (`"set-search-path"`), `NamePurpose::SetSearchPath`, `Effect::SetSearchPath { generation, schemas }`, and `Message::SearchPathUpdated { generation, result }` across `src/app/`, `src/ui/`, and `src/cli/interactive.rs`, guarded against disconnected, busy, open-transaction (Feature 169), failed-transaction, and stale-generation states.
 - **FR-009**: Reading back the live path MUST preserve PostgreSQL's ability to
   set transaction isolation before the user's first query.
 

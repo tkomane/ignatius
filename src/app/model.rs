@@ -3296,7 +3296,7 @@ impl NamePrompt {
                 crate::query::value::sanitize_for_display(current_search_path)
             ),
             purpose: NamePurpose::SetSearchPath,
-            note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; reverts on ROLLBACK if inside a transaction."
+            note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; refused while a transaction is open."
                 .to_owned(),
             export_format: None,
             prepare_picker: None,

@@ -215,8 +215,8 @@ redacted reason. Active `statement_timeout`, `lock_timeout`, and
 `idle_in_transaction_session_timeout` bounds also surface in the connection
 picker, **Connection and auth details**, and `ignatius doctor`. Inside the TUI,
 `set-statement-timeout`, `set-lock-timeout`, and `set-idle-in-tx-timeout` update
-the live session timeout (`0..=24h`) with `SHOW` read-back whenever not busy or
-in a failed transaction, and `toggle-read-only` switches session `READ ONLY` /
+the live session timeout (`0..=24h`) with `SHOW` read-back in `Autocommit` when
+not busy, and `toggle-read-only` switches session `READ ONLY` /
 `READ WRITE` in `Autocommit` (requiring explicit confirmation before switching
 off read-only on `[PROD]`, and reporting server/replica read-only enforcement
 honestly via `pg_is_in_recovery()`). Additionally, in `Autocommit`,
@@ -323,6 +323,17 @@ non-`0.01`, `parallel_setup_cost` is non-`1000`, `parallel_tuple_cost` is
 non-`0.1`, `jit_above_cost` is non-`100000`, random page cost
 is non-`4`, or seq page cost is non-`1`).
 
+**Session settings need autocommit**: every live session-setting control
+(`set-search-path`, the three timeouts, TimeZone, `application_name`, `ROLE`,
+`work_mem` and the planner and output settings) is refused while a transaction is
+open or failed, because PostgreSQL would revert the change on `ROLLBACK` or
+`ROLLBACK TO SAVEPOINT` while **Connection details** kept showing the new value.
+For a transaction-scoped value, type `SET LOCAL` in the editor. After a
+reconnect or profile switch the controls wait until one statement has finished
+and confirmed the transaction state. A value changed by SQL you type (`SET`,
+`RESET ALL`, `DISCARD ALL`) is not observed: **Connection details** shows the
+value last confirmed by a session control.
+
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
 quoted identifiers) via `--search-path`, URI or keyword/service `search_path`,
@@ -332,7 +343,7 @@ segments or control characters and applies `SET search_path TO ...` using
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
 current `search_path`) and refuses updates while disconnected, busy, or inside
-a failed transaction. The live editor confirms the setting with
+an open or failed transaction. The live editor confirms the setting with
 `SHOW search_path`, preserving isolation setup before the first query. Internal
 object-tree connections keep their default `search_path`.
 

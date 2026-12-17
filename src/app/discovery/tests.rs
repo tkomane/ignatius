@@ -1131,10 +1131,10 @@ fn live_session_timeout_and_readonly_actions_track_connection_and_tx_state() {
     }
     assert!(action_is_available(&model, &Action::ToggleReadOnly));
 
-    // In Open transaction: timeouts remain available, ToggleReadOnly does not.
+    // In Open transaction: a rollback would revert a timeout, so none is offered.
     model.transaction = TransactionState::Open;
     for action in &timeouts {
-        assert!(action_is_available(&model, action), "{action:?}");
+        assert!(!action_is_available(&model, action), "{action:?}");
     }
     assert!(!action_is_available(&model, &Action::ToggleReadOnly));
 
@@ -2544,5 +2544,45 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::InsertColumnNotBetweenClause,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
+    }
+}
+
+#[test]
+fn session_controls_need_a_confirmed_autocommit_state() {
+    let mut model = Model::new(100);
+    connected(&mut model);
+    let actions = [
+        Action::SetRowSecurity,
+        Action::SetWorkMem,
+        Action::SetSearchPath,
+        Action::SetSessionRole,
+    ];
+    for (state, reason) in [
+        (
+            TransactionState::Open,
+            "end the active transaction (COMMIT or ROLLBACK) first",
+        ),
+        (
+            TransactionState::Failed,
+            "transaction failed; run ROLLBACK first",
+        ),
+        (
+            TransactionState::Unknown,
+            "transaction state not confirmed; run any statement first",
+        ),
+    ] {
+        model.transaction = state;
+        for action in &actions {
+            assert!(!action_is_available(&model, action), "{state:?} {action:?}");
+            assert_eq!(
+                action_prerequisite(&model, action).as_deref(),
+                Some(reason),
+                "{state:?} {action:?}"
+            );
+        }
+    }
+    model.transaction = TransactionState::Autocommit;
+    for action in &actions {
+        assert!(action_is_available(&model, action), "{action:?}");
     }
 }

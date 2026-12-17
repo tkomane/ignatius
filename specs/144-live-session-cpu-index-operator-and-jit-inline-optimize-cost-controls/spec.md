@@ -12,7 +12,7 @@ When tuning planner cost constants and JIT compilation thresholds live alongside
 
 ### User Story 1 - Live Session CPU Index/Operator & JIT Inline/Optimize Cost Tuning (`P1`)
 
-When connected with runtime idle and outside a failed transaction, invoking `set-cpu-index-tuple-cost`, `set-cpu-operator-cost`, `set-jit-inline-above-cost`, or `set-jit-optimize-above-cost` prompts for a validated finite numeric value (or empty input to `RESET` to server default), runs `SET` / `RESET` followed by canonical `SHOW` on the active session, updates `Model::session_*` and conditional **Connection details** rows, refuses invalid or control-byte values safely with `DiagnosticKind::Usage`, and clears all tracked overrides on disconnect.
+When connected with runtime idle and in autocommit (Feature 169: refused while a transaction is open), invoking `set-cpu-index-tuple-cost`, `set-cpu-operator-cost`, `set-jit-inline-above-cost`, or `set-jit-optimize-above-cost` prompts for a validated finite numeric value (or empty input to `RESET` to server default), runs `SET` / `RESET` followed by canonical `SHOW` on the active session, updates `Model::session_*` and conditional **Connection details** rows, refuses invalid or control-byte values safely with `DiagnosticKind::Usage`, and clears all tracked overrides on disconnect.
 
 ## Requirements
 
