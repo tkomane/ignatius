@@ -3180,3 +3180,26 @@ fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_vali
         );
     }
 }
+
+#[test]
+fn vacuum_cost_delay_is_not_rounded_before_it_is_sent() {
+    for (input, milliseconds) in [("1.23456", 1.23456), ("0.04us", 0.00004)] {
+        let sent = parse_vacuum_cost_delay_input(input)
+            .expect("in range")
+            .expect("not a reset");
+        let value: f64 = sent.parse().expect("milliseconds");
+        assert!(
+            (value - milliseconds).abs() <= milliseconds * 1e-12,
+            "{input:?} was sent as {sent:?}"
+        );
+        assert_eq!(
+            parse_vacuum_cost_delay_input(&sent),
+            Ok(Some(sent.clone())),
+            "the session parses the value again"
+        );
+    }
+    assert_eq!(
+        parse_vacuum_cost_delay_input("-0"),
+        Ok(Some("0".to_owned()))
+    );
+}

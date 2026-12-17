@@ -2128,13 +2128,15 @@ pub fn parse_vacuum_cost_delay_input(raw: &str) -> Result<Option<String>, String
         .trim_end_matches(' ')
         .parse()
         .map_err(|_| INVALID.to_owned())?;
-    parse_pg_cost_guc_input(
-        &(value / per_ms).to_string(),
-        "vacuum_cost_delay",
-        MIN_VACUUM_COST_DELAY_MS,
-        MAX_VACUUM_COST_DELAY_MS,
-    )
-    .map_err(|_| INVALID.to_owned())
+    let value = value / per_ms;
+    if !value.is_finite() || !(MIN_VACUUM_COST_DELAY_MS..=MAX_VACUUM_COST_DELAY_MS).contains(&value)
+    {
+        return Err(INVALID.to_owned());
+    }
+    // Not rounded, unlike the cost settings: PostgreSQL keeps this one as a
+    // double, and four decimals of a millisecond would send `0.04us` as `0`.
+    let value = if value == 0.0 { 0.0 } else { value };
+    Ok(Some(value.to_string()))
 }
 
 impl ConnectionTarget {

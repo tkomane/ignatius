@@ -31,7 +31,7 @@ While connected and in autocommit, an operator can tune or reset `DateStyle` inp
 - **FR-001**: Every session-setting action (planner GUCs, `work_mem`, the three timeouts, `TimeZone`, `application_name`, `ROLE`, `search_path`) MUST require `TransactionState::Autocommit` when offered, when invoked and when submitted. The `toggle-read-only` disable review MUST re-check the same guard on confirmation.
 - **FR-002**: `src/connection/target.rs` (re-exported via `src/connection/mod.rs`) MUST define `SessionPlannerGuc::{DateStyle, ParallelMaintenanceWorkers, EffectiveIoConcurrency, VacuumCostDelay}` and their parsers. Each parser MUST accept its own `SHOW` output.
 - **FR-003**: `DateStyle` MUST keep ISO output: only the `MDY`, `DMY` or `YMD` input order is accepted, because partition bound parsing and generated SQL literals read server text in ISO form.
-- **FR-004**: `max_parallel_maintenance_workers` accepts `0..=1024`, `effective_io_concurrency` `0..=1000`, `vacuum_cost_delay` `0..=100` milliseconds with an optional `ms` or `us` suffix. Empty, `default` and `reset` run `RESET`.
+- **FR-004**: `max_parallel_maintenance_workers` accepts `0..=1024`, `effective_io_concurrency` `0..=1000`, `vacuum_cost_delay` `0..=100` milliseconds with an optional `ms` or `us` suffix, and is not rounded. Empty, `default` and `reset` run `RESET`.
 - **FR-005**: The four actions MUST wire across messages, model, keymap, discovery, palette and reducer, with no default chord.
 - **FR-006**: `tests/postgres_integration.rs` MUST show the rollback behaviour behind FR-001 and verify all four GUCs against live PostgreSQL (PG 14-18 in hosted CI, 18.7 locally).
 - **FR-007**: Governed docs MUST stay synced with zero em/en dashes.
@@ -40,7 +40,7 @@ While connected and in autocommit, an operator can tune or reset `DateStyle` inp
 
 - `DateStyle` changes only how PostgreSQL reads ambiguous date input in this session. A server or role default with another output style is replaced by ISO while the override is set, and such a default shown as a prefill is not accepted back unchanged.
 - `max_parallel_maintenance_workers` affects `CREATE INDEX` and `VACUUM` run in this session, still capped by `max_parallel_workers` and `max_worker_processes`.
-- `effective_io_concurrency` is a hint. Before PostgreSQL 18 a server built without `posix_fadvise` rejects a non-zero value, and that error is shown as is.
+- `effective_io_concurrency` is a hint. The [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/runtime-config-resource.html) says that where `posix_fadvise` is missing any non-zero value is an error; the [PostgreSQL 18 page](https://www.postgresql.org/docs/18/runtime-config-resource.html) does not say so (both checked 2026-12-17). A server error is shown as is.
 - `vacuum_cost_delay` throttles manual `VACUUM` and `ANALYZE` in this session only. Autovacuum uses `autovacuum_vacuum_cost_delay`.
 - A value changed by SQL the user types (`SET`, `RESET ALL`, `DISCARD ALL`) is not observed. Connection details shows the value last confirmed by a session control.
 - The guard runs when the request is made. A session write already sent is not ordered against a `BEGIN` submitted before the server replies.

@@ -332,9 +332,11 @@ role default with another output style is replaced by ISO while the override is
 set, and such a default shown as the prefill is not accepted back unchanged.
 `set-parallel-maintenance-workers` (`0..=1024`) affects `CREATE INDEX` and
 `VACUUM` run in this session, still capped by `max_parallel_workers` and
-`max_worker_processes`. `set-effective-io-concurrency` (`0..=1000`) is a hint;
-before PostgreSQL 18 a server built without `posix_fadvise` rejects a non-zero
-value, and that error is shown as is. `set-vacuum-cost-delay` (`0..=100`
+`max_worker_processes`. `set-effective-io-concurrency` (`0..=1000`) is a hint.
+The [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/runtime-config-resource.html)
+says that where `posix_fadvise` is missing any non-zero value is an error; the
+[PostgreSQL 18 page](https://www.postgresql.org/docs/18/runtime-config-resource.html)
+does not say so (both checked 2026-12-17). A server error is shown as is. `set-vacuum-cost-delay` (`0..=100`
 milliseconds, `ms` or `us` suffix allowed) throttles manual `VACUUM` and
 `ANALYZE` in this session only; autovacuum uses `autovacuum_vacuum_cost_delay`.
 **Connection details** rows are `Date style`, `Par maint workers`,

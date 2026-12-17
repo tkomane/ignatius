@@ -13676,6 +13676,9 @@ fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_cont
         (SessionPlannerGuc::EffectiveIoConcurrency, "32", "32"),
         (SessionPlannerGuc::VacuumCostDelay, "2", "2ms"),
         (SessionPlannerGuc::VacuumCostDelay, "500us", "500us"),
+        // Finer than four decimals of a millisecond.
+        (SessionPlannerGuc::VacuumCostDelay, "0.04us", "0.04us"),
+        (SessionPlannerGuc::VacuumCostDelay, "1.23456", "1234.56us"),
     ] {
         assert_eq!(set(kind, Some(value)), Ok(shown.to_owned()), "{kind:?}");
         assert!(set(kind, None).is_ok(), "{kind:?}");
