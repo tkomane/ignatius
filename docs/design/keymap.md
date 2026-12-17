@@ -909,8 +909,7 @@ without executing SQL automatically:
 From the Command Palette (or configurable `[keys]` bindings), `set-search-path`
 opens a session prompt (prefilled with the selected schema in Objects or the
 current `search_path`) that validates schema names and updates PostgreSQL's
-session `search_path` safely via `SET search_path TO ...`. Its read-back keeps
-`SET TRANSACTION` available before the first query.
+session `search_path` safely via `SET search_path TO ...`.
 
 Every session-setting control below, `set-search-path` included, needs
 autocommit. It is refused while a transaction is open or failed, or before the

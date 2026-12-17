@@ -345,9 +345,10 @@ milliseconds, `ms` or `us` suffix allowed) throttles manual `VACUUM` and
 `work_mem` and the planner and output settings) is refused while a transaction is
 open or failed, because PostgreSQL would revert the change on `ROLLBACK` or
 `ROLLBACK TO SAVEPOINT` while **Connection details** kept showing the new value.
-For a transaction-scoped value, type `SET LOCAL` in the editor. After a
-reconnect or profile switch the controls wait until one statement has finished
-and confirmed the transaction state. A value changed by SQL you type (`SET`,
+For a transaction-scoped value, type `SET LOCAL` in the editor. On a
+connection chosen from the picker, at launch or when switching or reconnecting,
+the controls wait until one statement has finished and confirmed the
+transaction state. A value changed by SQL you type (`SET`,
 `RESET ALL`, `DISCARD ALL`) is not observed: **Connection details** shows the
 value last confirmed by a session control.
 
@@ -361,7 +362,7 @@ segments or control characters and applies `SET search_path TO ...` using
 session's `search_path` (prefilled from a selected schema in Objects or the
 current `search_path`) and refuses updates while disconnected, busy, or inside
 an open or failed transaction. The live editor confirms the setting with
-`SHOW search_path`, preserving isolation setup before the first query. Internal
+`SHOW search_path`. Internal
 object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
