@@ -231,6 +231,18 @@ pub fn build_cell_suffix_clause(column: &str, cell: &Cell) -> Result<String, &'s
     build_cell_pattern_predicate(column, cell, "LIKE", true, true, false)
 }
 
+/// Builds a query-ready case-insensitive prefix `WHERE "col" ILIKE '...%' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_iprefix_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_pattern_predicate(column, cell, "ILIKE", false, false, true)
+}
+
+/// Builds a query-ready case-insensitive suffix `WHERE "col" ILIKE '%...' ESCAPE '\'`
+/// predicate for one non-NULL, non-empty retained result cell.
+pub fn build_cell_isuffix_clause(column: &str, cell: &Cell) -> Result<String, &'static str> {
+    build_cell_pattern_predicate(column, cell, "ILIKE", false, true, false)
+}
+
 fn build_cell_pattern_predicate(
     column: &str,
     cell: &Cell,
@@ -2564,6 +2576,113 @@ pub fn build_table_psql_expanded(
         columns,
         &rows[..included],
         "table psql expanded payload exceeds the 1 MiB limit",
+    )?;
+    Ok((out, included, truncated))
+}
+
+fn escape_copy_text_field(raw: &str) -> Result<String, &'static str> {
+    if raw.contains('\0') {
+        return Err("cell value contains a NUL byte");
+    }
+    if raw.len() > MAX_COPY_SQL_BYTES {
+        return Err("cell value exceeds the 1 MiB limit");
+    }
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\x0b' => out.push_str("\\v"),
+            other => out.push(other),
+        }
+    }
+    ensure_within_copy_limit(&out, "escaped COPY field exceeds the 1 MiB limit")?;
+    Ok(out)
+}
+
+fn render_copy_stdin_rows(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    rows: &[&[Cell]],
+    limit_err: &'static str,
+) -> Result<String, &'static str> {
+    let target = format_sql_target(table)?;
+    let mut quoted_cols = Vec::with_capacity(columns.len());
+    for col in columns {
+        if col.is_empty() {
+            return Err("column name must not be empty");
+        }
+        if col.contains('\0') {
+            return Err("column name contains a NUL byte");
+        }
+        quoted_cols.push(quote_identifier(col));
+    }
+
+    let mut out = format!("COPY {target} ({}) FROM STDIN;", quoted_cols.join(", "));
+    ensure_within_copy_limit(&out, limit_err)?;
+    for row in rows {
+        out.push('\n');
+        for col_idx in 0..columns.len() {
+            if col_idx > 0 {
+                out.push('\t');
+            }
+            match row.get(col_idx) {
+                Some(Cell::Text(raw)) => out.push_str(&escape_copy_text_field(raw)?),
+                Some(Cell::Null) | None => out.push_str("\\N"),
+            }
+        }
+        ensure_within_copy_limit(&out, limit_err)?;
+    }
+    out.push_str("\n\\.");
+    ensure_within_copy_limit(&out, limit_err)?;
+    Ok(out)
+}
+
+/// Formats one visible retained row as a PostgreSQL `COPY ... FROM STDIN;` text block
+/// terminated by `\.`, bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_row_copy_stdin(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    row: &[Cell],
+) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for COPY export");
+    }
+    render_copy_stdin_rows(
+        table,
+        columns,
+        &[row],
+        "row COPY payload exceeds the 1 MiB limit",
+    )
+}
+
+/// Formats up to `max_rows` visible retained rows as a PostgreSQL `COPY ... FROM STDIN;`
+/// text block terminated by `\.`, bounded by [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_copy_stdin(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for COPY export",
+        "COPY export row limit must be at least 1",
+        "no retained rows are available for COPY export",
+    )?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let out = render_copy_stdin_rows(
+        table,
+        columns,
+        &rows[..included],
+        "table COPY payload exceeds the 1 MiB limit",
     )?;
     Ok((out, included, truncated))
 }

@@ -1267,9 +1267,11 @@ ASCII separators when colour or Unicode styling is unavailable.
   `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
   tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
   `copy-row-psql-expanded` (single-row `psql \x` expanded record),
+  `copy-row-copy-stdin` (single-row PostgreSQL `COPY ... FROM STDIN;` text block),
   `copy-table-ascii` (bounded plain ASCII `+---+` box table),
   `copy-table-psql` (bounded classic `psql` aligned table with `(N rows)` footer),
   `copy-table-psql-expanded` (bounded `psql \x` expanded `-[ RECORD i ]` records),
+  `copy-table-copy-stdin` (bounded PostgreSQL `COPY ... FROM STDIN;` text block),
   `copy-column-values`, `copy-column-distinct-values` (encounter-order
   deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
   JSON array preserving SQL `NULL` as JSON `null`),
@@ -1287,6 +1289,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   for non-NULL, non-empty cells), `insert-cell-prefix-clause` /
   `insert-cell-suffix-clause` (case-sensitive wildcard-escaped prefix
   `'escaped%'` and suffix `'%escaped'` `LIKE` predicates for non-NULL,
+  non-empty cells), `insert-cell-iprefix-clause` /
+  `insert-cell-isuffix-clause` (case-insensitive wildcard-escaped prefix
+  `'escaped%'` and suffix `'%escaped'` `ILIKE` predicates for non-NULL,
   non-empty cells), `insert-cell-is-not-distinct-clause` /
   `insert-cell-is-distinct-clause` (NULL-safe
   `WHERE "col" IS [NOT] DISTINCT FROM ...` matching escaped literals or `NULL`),

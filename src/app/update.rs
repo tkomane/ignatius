@@ -3946,6 +3946,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyTablePsqlExpanded => {
             begin_copy_retained(model, crate::app::model::CopyKind::TablePsqlExpanded)
         }
+        Action::CopyTableCopyStdin => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableCopyStdin)
+        }
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
         }
@@ -3965,6 +3968,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyRowAscii => begin_copy_retained(model, crate::app::model::CopyKind::RowAscii),
         Action::CopyRowPsqlExpanded => {
             begin_copy_retained(model, crate::app::model::CopyKind::RowPsqlExpanded)
+        }
+        Action::CopyRowCopyStdin => {
+            begin_copy_retained(model, crate::app::model::CopyKind::RowCopyStdin)
         }
         Action::InsertValuesCte => insert_values_cte(model),
         Action::InsertResultColumnName => insert_result_column_sql(model, false),
@@ -4015,6 +4021,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::InsertCellSuffixClause => {
             insert_cell_where_predicate(model, CellWherePredicate::Suffix)
+        }
+        Action::InsertCellIprefixClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Iprefix)
+        }
+        Action::InsertCellIsuffixClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Isuffix)
         }
         Action::InsertRowWhereClause => insert_row_where_clause(model),
         Action::InsertRowJsonbLiteral => insert_row_jsonb_literal(model),
@@ -10276,6 +10288,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TableAscii
             | crate::app::model::CopyKind::TablePsql
             | crate::app::model::CopyKind::TablePsqlExpanded
+            | crate::app::model::CopyKind::TableCopyStdin
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -10424,6 +10437,7 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TableAscii
             | crate::app::model::CopyKind::TablePsql
             | crate::app::model::CopyKind::TablePsqlExpanded
+            | crate::app::model::CopyKind::TableCopyStdin
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -10459,10 +10473,7 @@ fn build_retained_copy_text(
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
             ),
             crate::app::model::CopyKind::TableInsertSql => {
-                let inferred = model
-                    .last_sql
-                    .as_deref()
-                    .and_then(|sql| crate::query::parse_update_source(sql, &set.columns, 0).ok());
+                let inferred = infer_copy_sql_source(model, &set.columns);
                 let target = inferred.as_ref().map(|src| {
                     (
                         src.relation.schema.as_deref(),
@@ -10529,6 +10540,21 @@ fn build_retained_copy_text(
             ),
             crate::app::model::CopyKind::TablePsqlExpanded => {
                 crate::query::copy_sql::build_table_psql_expanded(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableCopyStdin => {
+                let inferred = infer_copy_sql_source(model, &set.columns);
+                let target = inferred.as_ref().map(|src| {
+                    (
+                        src.relation.schema.as_deref(),
+                        src.relation.relation.as_str(),
+                    )
+                });
+                crate::query::copy_sql::build_table_copy_stdin(
+                    target,
                     &cols,
                     &row_refs,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
@@ -10659,7 +10685,8 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::RowXml
         | crate::app::model::CopyKind::RowSqlValues
         | crate::app::model::CopyKind::RowAscii
-        | crate::app::model::CopyKind::RowPsqlExpanded => {
+        | crate::app::model::CopyKind::RowPsqlExpanded
+        | crate::app::model::CopyKind::RowCopyStdin => {
             let visible = model.result_grid.visible_columns(set.columns.len());
             if visible.is_empty() {
                 return Err(CopyBuildError::Unavailable);
@@ -10690,6 +10717,15 @@ fn build_retained_copy_text(
                 crate::query::copy_sql::build_row_ascii(&cols, &cells)
             } else if kind == crate::app::model::CopyKind::RowPsqlExpanded {
                 crate::query::copy_sql::build_row_psql_expanded(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowCopyStdin {
+                let inferred = infer_copy_sql_source(model, &set.columns);
+                let target = inferred.as_ref().map(|src| {
+                    (
+                        src.relation.schema.as_deref(),
+                        src.relation.relation.as_str(),
+                    )
+                });
+                crate::query::copy_sql::build_row_copy_stdin(target, &cols, &cells)
             } else {
                 crate::query::copy_sql::build_row_tsv(&cols, &cells)
             }
@@ -10715,6 +10751,7 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TableAscii
         | crate::app::model::CopyKind::TablePsql
         | crate::app::model::CopyKind::TablePsqlExpanded
+        | crate::app::model::CopyKind::TableCopyStdin
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -10904,6 +10941,13 @@ fn clear_result_filter(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+fn infer_copy_sql_source(model: &Model, columns: &[String]) -> Option<crate::query::UpdateSource> {
+    model
+        .last_sql
+        .as_deref()
+        .and_then(|sql| crate::query::parse_update_source(sql, columns, 0).ok())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CellWherePredicate {
     Equal,
@@ -10920,6 +10964,8 @@ enum CellWherePredicate {
     NotLike,
     Prefix,
     Suffix,
+    Iprefix,
+    Isuffix,
 }
 
 impl CellWherePredicate {
@@ -10939,6 +10985,8 @@ impl CellWherePredicate {
             Self::NotLike => "NOT LIKE WHERE clause",
             Self::Prefix => "prefix LIKE WHERE clause",
             Self::Suffix => "suffix LIKE WHERE clause",
+            Self::Iprefix => "prefix ILIKE WHERE clause",
+            Self::Isuffix => "suffix ILIKE WHERE clause",
         }
     }
 }
@@ -11016,6 +11064,12 @@ fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate)
             }
             CellWherePredicate::Suffix => {
                 crate::query::copy_sql::build_cell_suffix_clause(col_name, cell)
+            }
+            CellWherePredicate::Iprefix => {
+                crate::query::copy_sql::build_cell_iprefix_clause(col_name, cell)
+            }
+            CellWherePredicate::Isuffix => {
+                crate::query::copy_sql::build_cell_isuffix_clause(col_name, cell)
             }
         };
         Some((col_name.clone(), sql_res))
@@ -14073,7 +14127,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::RowXml
                 | crate::app::model::CopyKind::RowSqlValues
                 | crate::app::model::CopyKind::RowAscii
-                | crate::app::model::CopyKind::RowPsqlExpanded) => {
+                | crate::app::model::CopyKind::RowPsqlExpanded
+                | crate::app::model::CopyKind::RowCopyStdin) => {
                     if model.selected_source_row() != Some(candidate.source_row) {
                         return None;
                     }
@@ -14094,7 +14149,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableXml
                 | crate::app::model::CopyKind::TableAscii
                 | crate::app::model::CopyKind::TablePsql
-                | crate::app::model::CopyKind::TablePsqlExpanded) => {
+                | crate::app::model::CopyKind::TablePsqlExpanded
+                | crate::app::model::CopyKind::TableCopyStdin) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -17153,6 +17209,14 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert case-sensitive suffix LIKE WHERE clause for selected cell",
         ),
         (
+            Action::InsertCellIprefixClause,
+            "Insert case-insensitive prefix ILIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellIsuffixClause,
+            "Insert case-insensitive suffix ILIKE WHERE clause for selected cell",
+        ),
+        (
             Action::InsertRowWhereClause,
             "Draft a composite WHERE clause for the selected result row",
         ),
@@ -17313,6 +17377,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Copy selected row as psql \\x expanded record (opt-in OSC 52)",
         ),
         (
+            Action::CopyRowCopyStdin,
+            "Copy selected row as PostgreSQL COPY FROM STDIN block via OSC 52",
+        ),
+        (
             Action::CopyTableAsYaml,
             "Copy visible Results rows as YAML sequence via OSC 52",
         ),
@@ -17347,6 +17415,10 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyTablePsqlExpanded,
             "Copy visible rows as psql \\x expanded records (opt-in OSC 52)",
+        ),
+        (
+            Action::CopyTableCopyStdin,
+            "Copy visible rows as PostgreSQL COPY FROM STDIN block via OSC 52",
         ),
         (
             Action::CopyColumnJsonArray,

@@ -13219,3 +13219,88 @@ fn object_exclusion_constraints_generated_columns_partial_indexes_and_column_pre
     assert!(prefix_cols.contains(&"pct"), "{prefix_cols:?}");
     assert_eq!(prefix_rs.rows[0][0], Cell::Text("ZAR".to_owned()));
 }
+
+#[test]
+fn results_cell_iprefix_isuffix_and_copy_stdin_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_iprefix_clause, build_cell_isuffix_clause, build_row_copy_stdin,
+        build_table_copy_stdin,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id ASC LIMIT 3;",
+        10,
+        JobId(10163),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert!(!rs.rows.is_empty());
+
+    let iprefix_sql =
+        build_cell_iprefix_clause("currency", &Cell::Text("za".to_owned())).expect("iprefix SQL");
+    let isuffix_sql =
+        build_cell_isuffix_clause("currency", &Cell::Text("ar".to_owned())).expect("isuffix SQL");
+
+    let iprefix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {iprefix_sql};"),
+        10,
+        JobId(10164),
+    ));
+    assert_eq!(
+        iprefix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{iprefix_exec:?}"
+    );
+    let Cell::Text(iprefix_count) =
+        &iprefix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(
+        iprefix_count.parse::<i64>().unwrap() >= 1,
+        "{iprefix_count}"
+    );
+
+    let isuffix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {isuffix_sql};"),
+        10,
+        JobId(10165),
+    ));
+    assert_eq!(
+        isuffix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{isuffix_exec:?}"
+    );
+    let Cell::Text(isuffix_count) =
+        &isuffix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(
+        isuffix_count.parse::<i64>().unwrap() >= 1,
+        "{isuffix_count}"
+    );
+
+    let row_copy = build_row_copy_stdin(Some((Some("public"), "orders")), &rs.columns, &rs.rows[0])
+        .expect("row COPY STDIN");
+    assert!(row_copy.starts_with(
+        "COPY \"public\".\"orders\" (\"order_id\", \"currency\", \"note\") FROM STDIN;\n"
+    ));
+    assert!(row_copy.contains("ZAR"), "{row_copy}");
+    assert!(row_copy.ends_with("\n\\."), "{row_copy}");
+
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_copy, included, truncated) =
+        build_table_copy_stdin(Some((Some("public"), "orders")), &rs.columns, &row_refs, 10)
+            .expect("table COPY STDIN");
+    assert_eq!(included, rs.rows.len());
+    assert!(!truncated);
+    assert!(table_copy.starts_with(
+        "COPY \"public\".\"orders\" (\"order_id\", \"currency\", \"note\") FROM STDIN;\n"
+    ));
+    assert!(table_copy.contains("ZAR"), "{table_copy}");
+    assert!(table_copy.ends_with("\n\\."), "{table_copy}");
+}
