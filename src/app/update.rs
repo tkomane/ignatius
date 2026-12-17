@@ -14997,6 +14997,26 @@ fn finish_update_target(
         );
         return Vec::new();
     }
+    // The key is matched against cell text, so a rounded float key can select
+    // another row.
+    let key_positions: Vec<usize> = relation
+        .columns
+        .iter()
+        .filter(|column| column.primary_key)
+        .filter_map(|column| {
+            lookup
+                .source
+                .projected_columns
+                .iter()
+                .position(|name| name == &column.name)
+        })
+        .collect();
+    if model.floats_rounded(&key_positions) {
+        model.cell_update_notice = Some(format!(
+            "Cell update refused: {ROUNDED_FLOAT_REASON}. No UPDATE was sent."
+        ));
+        return Vec::new();
+    }
     let mut prompt = UpdatePrompt::new(lookup.candidate, lookup.source, relation);
     prompt.patch = lookup.patch;
     model.update_prompt = Some(prompt);

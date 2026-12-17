@@ -14378,3 +14378,93 @@ fn keyed_row_drafts_refuse_to_write_back_floats_rounded_by_extra_float_digits() 
     let (_, stored) = m126_rows(&fx, "SELECT v FROM ignatius_m126_float", 10303);
     assert_eq!(stored[0][0].raw(), Some("3"), "precision is lost for good");
 }
+
+#[test]
+fn a_cell_update_keyed_by_a_rounded_float_is_refused_against_live_postgresql() {
+    use ignatius::app::{
+        message::{Action, Effect, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_floatkey (id float8 PRIMARY KEY, note text); \
+         INSERT INTO ignatius_m126_floatkey VALUES (3.14159265358979, 'a'), (3, 'a'); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    // The first row is the unrounded key; both display as 3.
+    let sql = "SELECT id, note FROM ignatius_m126_floatkey ORDER BY id DESC";
+    let (execution, columns) = m126_result(&fx, sql, 10301);
+    let row = execution.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0]
+        .clone();
+    assert_eq!(row[0].raw(), Some("3"));
+
+    let mut model = Model::new(10);
+    model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+    model.focus = Focus::Results;
+    model.last_sql = Some(sql.to_owned());
+    model.last_execution = Some(execution);
+    model.session_extra_float_digits = Some("-15".to_owned());
+    model.selected_column = 1;
+    let effects = update(&mut model, Message::Action(Action::GenerateCellUpdate));
+    let [Effect::LoadUpdateTarget { request, relation }] = effects.as_slice() else {
+        panic!("expected the metadata request: {effects:?}");
+    };
+    let metadata = fx
+        .block_on(fx.session.update_relation(None, &relation.relation))
+        .expect("metadata");
+    update(
+        &mut model,
+        Message::UpdateTargetLoaded {
+            request: *request,
+            result: Box::new(Ok(metadata.clone())),
+            transaction: None,
+        },
+    );
+    assert!(model.update_prompt.is_none() && model.pending_update.is_none());
+    let notice = model.cell_update_notice.unwrap_or_default();
+    assert!(notice.contains("extra_float_digits"), "{notice}");
+
+    // What the planner would have sent for that row changes the other one.
+    let source = ignatius::query::parse_update_source(sql, &columns, 1).expect("source");
+    let relation_columns: Vec<_> = metadata
+        .columns
+        .iter()
+        .map(|column| ignatius::query::UpdateColumn {
+            name: column.name.clone(),
+            primary_key: column.primary_key,
+        })
+        .collect();
+    let plan = ignatius::query::plan_update(
+        &source,
+        &metadata.schema,
+        &metadata.relation,
+        &columns,
+        &row,
+        &relation_columns,
+        "typed",
+    )
+    .expect("plan");
+    let bound = plan.bound_sql().expect("bound SQL");
+    m126_result(&fx, &format!("{bound}; RESET extra_float_digits"), 10302);
+    let (_, stored) = m126_rows(
+        &fx,
+        "SELECT id, note FROM ignatius_m126_floatkey ORDER BY id DESC",
+        10303,
+    );
+    let pair = |id: &str, note: &str| vec![Cell::Text(id.to_owned()), Cell::Text(note.to_owned())];
+    assert_eq!(
+        stored,
+        [pair("3.14159265358979", "a"), pair("3", "typed")],
+        "the selected row was the first one"
+    );
+}

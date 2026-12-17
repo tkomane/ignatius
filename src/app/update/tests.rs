@@ -30859,3 +30859,47 @@ fn keyed_row_drafts_refuse_rounded_float_text() {
         .starts_with("DELETE FROM \"t\"")
     );
 }
+
+#[test]
+fn a_cell_update_refuses_a_primary_key_rounded_by_extra_float_digits() {
+    // Returns whether the replacement prompt opened, and the notice.
+    let lookup = |key_type: &str, note_type: &str, digits: Option<&str>, rounded_result: bool| {
+        let mut model = cell_update_model();
+        let set = model.last_execution.as_mut().expect("execution").statements[0]
+            .result_set
+            .as_mut()
+            .expect("result");
+        assert!(set.set_column_types(vec![Some(key_type.to_owned()), Some(note_type.to_owned())]));
+        model.session_extra_float_digits = digits.map(str::to_owned);
+        model.result_floats_rounded = rounded_result;
+        let effects = update(&mut model, Message::Action(Action::GenerateCellUpdate));
+        let [Effect::LoadUpdateTarget { request, .. }] = effects.as_slice() else {
+            panic!("expected the metadata request: {effects:?}");
+        };
+        update(
+            &mut model,
+            Message::UpdateTargetLoaded {
+                request: *request,
+                result: Box::new(Ok(update_relation())),
+                transaction: None,
+            },
+        );
+        assert!(model.pending_update.is_none());
+        (
+            model.update_prompt.is_some(),
+            model.cell_update_notice.unwrap_or_default(),
+        )
+    };
+    let refused = (
+        false,
+        format!("Cell update refused: {ROUNDED_FLOAT_REASON}. No UPDATE was sent."),
+    );
+    for key_type in ["float4", "float8", "_float8", "point"] {
+        assert_eq!(lookup(key_type, "text", Some("0"), false), refused);
+        // The result stays rounded after the setting is reset.
+        assert_eq!(lookup(key_type, "text", None, true), refused);
+        assert!(lookup(key_type, "text", Some("1"), false).0);
+    }
+    // Only the key selects the row; the typed value is written as entered.
+    assert!(lookup("int4", "float8", Some("-15"), true).0);
+}
