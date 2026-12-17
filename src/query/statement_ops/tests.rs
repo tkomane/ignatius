@@ -2456,6 +2456,19 @@ fn ddl_toggles_ignore_strings_comments_dollar_quotes_and_quoted_identifiers() {
         );
     }
 
+    // `LIKE'a\'` is a plain string that ends at its second quote.
+    ddl_gives(
+        not_valid,
+        r"ALTER TABLE t ADD CHECK (note LIKE'a\') NOT VALID",
+        r"ALTER TABLE t ADD CHECK (note LIKE'a\')^",
+    );
+    // A lone carriage return ends the comment, so `WHERE` stays outside it.
+    ddl_round_trips(
+        concurrently,
+        "CREATE INDEX^ i ON t (a) -- CONCURRENTLY\rWHERE a > 0",
+        "CREATE INDEX CONCURRENTLY^ i ON t (a) -- CONCURRENTLY\rWHERE a > 0",
+    );
+
     // Only the statement under the cursor changes, and no semicolon is added.
     for (toggle, statement, expected) in [
         (
