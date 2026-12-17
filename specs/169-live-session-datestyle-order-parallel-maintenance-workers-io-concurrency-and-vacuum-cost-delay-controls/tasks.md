@@ -18,4 +18,5 @@
 ## Phase 4: Live integration and docs
 
 - [x] T007 Add the live PostgreSQL round-trip test and verify against 18.7
-- [x] T008 Sync governed docs (`docs/status.md` is left to the orchestrator)
+- [x] T008 Sync governed docs and record `docs/status.md`
+- [x] T009 Run `xtask verify` (`3,369` passed) and `xtask security` (`7/8`, `cargo-deny` skipped); hosted CI on PostgreSQL 14-18 gates the merge
