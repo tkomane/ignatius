@@ -19,7 +19,7 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
-use crate::postgres::tls::{TlsState, client_config};
+use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
     DescriptionAdmission, RetentionBudget, RowAdmission, TypeAdmission,
@@ -3383,10 +3383,13 @@ async fn connect_candidate(
         client_cert: target.client_cert.clone(),
         client_key: target.client_key.clone(),
     };
-    let tls_config = client_config(&tls)?;
+    let connector = observed_connector(&tls)?;
     let notice_privacy = Arc::new(AtomicBool::new(false));
 
-    let (client, notices, notifications, connection_lost) = match tls_config {
+    // Read once the connection is open, from the handshake that opened it. With
+    // no TLS configured there is no handshake and so nothing to read.
+    let key_exchange_observer = connector.as_ref().map(|connector| connector.observer());
+    let (client, notices, notifications, connection_lost) = match connector {
         None => {
             establish(
                 &config,
@@ -3396,16 +3399,12 @@ async fn connect_candidate(
             )
             .await?
         }
-        Some(rustls_config) => {
-            establish(
-                &config,
-                tokio_postgres_rustls::MakeRustlsConnect::new(rustls_config),
-                target,
-                Arc::clone(&notice_privacy),
-            )
-            .await?
+        Some(connector) => {
+            establish(&config, connector, target, Arc::clone(&notice_privacy)).await?
         }
     };
+    let key_exchange =
+        key_exchange_observer.map_or(KeyExchange::Unknown, |observer| observer.key_exchange());
 
     *observed = Some(Arc::clone(&notices));
 
@@ -3464,7 +3463,8 @@ async fn connect_candidate(
             .map_err(|err| from_connect_error(&err, target))?;
     }
 
-    let (info, in_recovery) = bootstrap(&client, target, effective_statement_timeout).await?;
+    let (info, in_recovery) =
+        bootstrap(&client, target, effective_statement_timeout, key_exchange).await?;
     if let Err(diagnostic) = verify_target_session_attrs(target, info.read_only, in_recovery) {
         drop(client);
         return Err(diagnostic);
@@ -3740,6 +3740,7 @@ async fn bootstrap(
     client: &Client,
     target: &ConnectionTarget,
     effective_statement_timeout: Option<Duration>,
+    key_exchange: KeyExchange,
 ) -> Result<(SessionInfo, bool), Diagnostic> {
     const FULL: &str = "SELECT current_setting('server_version') AS server_version, \
          pg_backend_pid()::text AS backend_pid, \
@@ -3789,6 +3790,10 @@ async fn bootstrap(
                 version: non_empty(get("ssl_version"), "TLS"),
                 cipher: non_empty(get("ssl_cipher"), "unknown cipher"),
                 mode: target.sslmode,
+                // The group is the client's own record of its handshake and the
+                // version is the server's view of it. They are kept only when
+                // the two agree on TLS 1.3, the one protocol the group is read for.
+                key_exchange: key_exchange.confirmed_against(&get("ssl_version")),
             },
             "f" | "false" => TlsState::NotNegotiated,
             _ => TlsState::Unknown,

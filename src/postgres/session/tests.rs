@@ -207,7 +207,7 @@ async fn live_session(startup_setting: Option<&str>) -> Option<Session> {
             }
         }
         .expect("synthetic fixture connection");
-    let (info, _) = bootstrap(&client, &target, None)
+    let (info, _) = bootstrap(&client, &target, None, KeyExchange::Unknown)
         .await
         .expect("session facts");
     Some(Session {

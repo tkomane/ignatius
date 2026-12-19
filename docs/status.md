@@ -4,13 +4,27 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## TLS key exchange group shown on the connection report - 19 December 2026
+
+The connection details, the plain connection summary and the `connect --check` report now name the key exchange group a session negotiated, for example `TLS TLSv1.3 verify-full X25519MLKEM768`, and call it post-quantum only when that group was read back and is one. Otherwise they say it was not read back.
+
+- **Route**: rustls hands the group the server chose to the configuration's session store once a TLS 1.3 handshake has verified the server's Finished message. `src/postgres/tls.rs` keeps it there (`KeyExchangeObserver`) and clears it at the start of each connection attempt (`ObservedConnector`). No new crate, no `unsafe`, no leaked allocations, connector unchanged. Why not the other routes is in ADR-0004, "Showing the negotiated group".
+- **Limits**: TLS 1.2 sessions show the group as not read back. The group is dropped unless `pg_stat_ssl` reports `TLSv1.3`. Behind a proxy that ends TLS it is the client-to-proxy leg. Resumption is off and no hint is returned, so every attempt offers the hybrid share. `plan_history` now binds on `TlsState::protection_label()`, which has no group, so existing series stay valid and a server changing `ssl_groups` does not break them.
+- **Verification**:
+  - Focused: `postgres::tls` unit tests (`22 passed`) and the rendered connection details test in `ui::layout`. `tests/tls_key_exchange_group.rs` (`4 passed`, none skipped here) runs real handshakes in memory against a rustls server using the fixture certificate: hybrid chosen, classical chosen, a hello retry request, and TLS 1.2. Each compares the observer with rustls's own answer for the same connection. It skips wherever `docker/tls/generated` has no certificate, and a skip proves nothing.
+  - Live PostgreSQL 18.7 (TLS fixture): `a_server_that_offers_the_hybrid_group_negotiates_it` passed five times, the last after the final edit. A session opened before `ssl_groups` is set reports `X25519` and matches the probe handshake. After the reload a new session reports `X25519MLKEM768`. With `ssl_max_protocol_version = 'TLSv1.2'` a new session reports TLSv1.2 and no group. The test resets both settings first and always restores them. The nine other TLS integration tests and the notice, retained result, plan history, fleet and bench session contracts passed against the same fixtures.
+  - Full suite (`cargo --locked xtask verify`): formatting, lints, API documentation and doctests pass. Workspace tests: `3,401` passed, `63` failed. All 63 are real-PTY tests that need `openpty`, which this sandbox refuses (`openpty: Operation not permitted`); they are not evidence either way. The database-backed and Unix socket gates were skipped by xtask (no Docker daemon from the sandbox), so the live results above were run by hand against the fixtures already listening on 55432 and 55433.
+  - Security (`cargo --locked xtask security`): `4` gates passed (policy and supply-chain contracts, `AGENTS.md` equals `CLAUDE.md`, sidecar unit tests, governed prose dashes). `actionlint` failed on shellcheck SC2337 in `.github/workflows/release.yml`, which this change does not touch. `zizmor`, `gitleaks` and `cargo-deny` were skipped (no Docker daemon, tools not on PATH).
+  - Toolchain: Homebrew `rustc` and `cargo` 1.100.1, because the `cargo` launcher's SSD check cannot run in the sandbox. `rust-toolchain.toml` pins 1.97.1, which was not used.
+  - Unverified: the 63 PTY tests, the pinned 1.97.1 toolchain, MSRV 1.90, the Windows and Linux builds, PostgreSQL 14-17 (hosted CI), a TLS-terminating proxy, and the connection details in a real terminal.
+
 ## Post-quantum TLS key exchange - 19 December 2026
 
 The client now offers the hybrid `X25519MLKEM768` group first on TLS 1.3. The provider moved from `ring` to `aws-lc-rs` (ADR-0004, amended).
 
 - **What it gives**: protection of recorded sessions against later decryption, when the server offers the group. Certificates and signatures stay classical.
 - **PostgreSQL does not offer it by default**: the fixture's `ssl_groups` is `X25519:prime256v1`. It needs PostgreSQL 18 built against OpenSSL 3.5 or later and `ssl_groups` naming the group.
-- **Not done**: the status bar and connection report do not show the negotiated group; there is no switch to turn the group off; third-party notices for AWS-LC (OpenSSL-derived code) are an owner release decision.
+- **Not done**: there is no switch to turn the group off; third-party notices for AWS-LC (OpenSSL-derived code) are an owner release decision. The negotiated group is shown by the entry above.
 - **Verification**:
   - Focused: `postgres::tls` unit tests pin the first preference, keep classical groups available, and read the hybrid key share out of the ClientHello for every TLS mode.
   - Live: one test sets `ssl_groups` on the PostgreSQL 18.7 TLS fixture (OpenSSL 3.5.9), completes a real handshake, reads the negotiated group back and restores the setting. It skips below PostgreSQL 18, where the group cannot be configured.

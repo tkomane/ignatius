@@ -3288,6 +3288,69 @@ fn connection_details_explain_identity_transport_and_posture_without_secrets() {
 }
 
 #[test]
+fn connection_details_name_the_key_exchange_group_only_when_it_was_read() {
+    use crate::postgres::KeyExchange;
+    use rustls::NamedGroup;
+
+    let render = |key_exchange: KeyExchange| {
+        let mut model = Model::new(100);
+        model.connection = ConnectionState::Connected(session(
+            Environment::Production,
+            TlsState::Active {
+                version: "TLSv1.3".into(),
+                cipher: "TLS_AES_256_GCM_SHA384".into(),
+                mode: crate::connection::SslMode::VerifyFull,
+                key_exchange,
+            },
+        ));
+        model.connection_details = true;
+        // Long rows wrap between words inside the panel border, so compare the
+        // words and not the line breaks or the border.
+        render_to_string(&model, &Keymap::new(), &rich(), 140, 34)
+            .replace(
+                ['\u{2503}', '\u{250f}', '\u{2513}', '\u{2517}', '\u{251b}'],
+                " ",
+            )
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    let hybrid = render(KeyExchange::Negotiated(NamedGroup::X25519MLKEM768));
+    assert!(
+        hybrid.contains("TLS TLSv1.3 verify-full X25519MLKEM768"),
+        "{hybrid}"
+    );
+    assert!(
+        hybrid.contains("X25519MLKEM768 is post-quantum"),
+        "{hybrid}"
+    );
+
+    let classical = render(KeyExchange::Negotiated(NamedGroup::X25519));
+    assert!(
+        classical.contains("TLS TLSv1.3 verify-full X25519"),
+        "{classical}"
+    );
+    assert!(
+        classical.contains("X25519 is classical, not post-quantum"),
+        "{classical}"
+    );
+    assert!(!classical.contains("MLKEM768"), "{classical}");
+
+    let unread = render(KeyExchange::Unknown);
+    assert!(
+        unread.contains("not read back for this session"),
+        "{unread}"
+    );
+    assert!(
+        unread.contains("not claimed to be post-quantum"),
+        "{unread}"
+    );
+    assert!(!unread.contains("MLKEM768"), "{unread}");
+    assert!(!unread.contains("is post-quantum"), "{unread}");
+}
+
+#[test]
 fn connection_details_never_guess_a_cloud_identity_for_password_sessions() {
     let mut model = connected_model(Environment::Local);
     model.connection_details = true;

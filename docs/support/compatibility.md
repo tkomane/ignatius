@@ -169,9 +169,18 @@ is shown as unknown when that view is not readable.
 `X25519MLKEM768` group first and falls back to a classical group when the server
 does not offer it. PostgreSQL does not offer it by default: it needs PostgreSQL
 18 built against OpenSSL 3.5 or later and `ssl_groups` set to include
-`X25519MLKEM768`. Certificates stay classical, and the connection report does not
-say which group was used. Hosted evidence for older servers is only that they
-still connect. See [ADR-0004](../architecture/decisions/0004-tls-and-trust.md).
+`X25519MLKEM768`. Certificates stay classical. Hosted evidence for older servers
+is only that they still connect. See
+[ADR-0004](../architecture/decisions/0004-tls-and-trust.md).
+
+**Negotiated key exchange group.** The connection details, the plain connection
+summary and the `--check` report name the group a session actually negotiated, for
+example `TLS TLSv1.3 verify-full X25519MLKEM768`, and call it post-quantum only
+when that group is. It is read from the client's own TLS 1.3 handshake, because
+`pg_stat_ssl` has no column for it. A TLS 1.2 session, a handshake that reported
+no group, or a server that does not report `TLSv1.3` shows the group as not read
+back, which is neither a claim of classical nor of post-quantum. Behind a proxy
+that ends TLS the group describes the leg to the proxy.
 
 ## Connection parameters
 
