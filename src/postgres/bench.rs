@@ -154,6 +154,11 @@ pub(super) async fn timed_prepared_read(
 }
 
 fn validate_single_statement(sql: &str) -> Result<String, Diagnostic> {
+    if let Some(refusal) =
+        statements::legacy_count_refusal(sql, "validating statement for query benchmark")
+    {
+        return Err(refusal);
+    }
     let parsed = statements::split(sql);
     if parsed.is_empty() {
         return Err(Diagnostic::new(

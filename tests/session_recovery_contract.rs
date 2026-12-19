@@ -400,7 +400,14 @@ fn the_documented_recovery_routes_exist_and_advertise_no_retired_chords() {
         assert!(help.contains(route), "recovery help omits {route}: {help}");
     }
 
-    let readme = include_str!("../README.md");
+    // The README is the front door; the recovery commands live in the privacy
+    // page and the chord table in the keys page.
+    let readme = [
+        include_str!("../README.md"),
+        include_str!("../docs/reference/privacy.md"),
+        include_str!("../docs/reference/keys.md"),
+    ]
+    .join("\n");
     assert!(readme.contains("ignatius recovery status"));
     assert!(readme.contains("ignatius recovery restore --format sql"));
     assert!(readme.contains("ignatius recovery discard"));

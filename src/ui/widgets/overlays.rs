@@ -78,8 +78,14 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
             "Name: "
         }
         NamePurpose::JumpToLine => "Line: ",
+        NamePurpose::JumpToResultRow => "Row: ",
         NamePurpose::SetSearchPath => "Schemas: ",
         NamePurpose::SetSessionTimeout(_) => "Timeout: ",
+        NamePurpose::SetSessionTimezone => "Time zone: ",
+        NamePurpose::SetApplicationName => "App name: ",
+        NamePurpose::SetSessionRole => "Role: ",
+        NamePurpose::SetWorkMem => "work_mem: ",
+        NamePurpose::SetPlannerGuc(kind) => kind.prompt_label(),
         NamePurpose::CreateSavepoint
         | NamePurpose::RollbackToSavepoint
         | NamePurpose::ReleaseSavepoint => "Savepoint: ",
@@ -156,6 +162,7 @@ pub(crate) fn render_name_prompt(
         NamePurpose::SaveQuery { .. } | NamePurpose::ExportRows => ("Save", "Save"),
         NamePurpose::RenameBuffer => ("Rename buffer", "Apply"),
         NamePurpose::JumpToLine => ("Jump to line", "Jump"),
+        NamePurpose::JumpToResultRow => ("Jump to result row", "Jump"),
         NamePurpose::SetSearchPath => ("Set search_path", "Apply"),
         NamePurpose::SetSessionTimeout(kind) => match kind {
             crate::connection::SessionTimeoutKind::Statement => ("Set statement_timeout", "Apply"),
@@ -164,6 +171,11 @@ pub(crate) fn render_name_prompt(
                 ("Set idle_in_transaction_session_timeout", "Apply")
             }
         },
+        NamePurpose::SetSessionTimezone => ("Set session TimeZone", "Apply"),
+        NamePurpose::SetApplicationName => ("Set session application_name", "Apply"),
+        NamePurpose::SetSessionRole => ("Set session ROLE", "Apply"),
+        NamePurpose::SetWorkMem => ("Set session work_mem", "Apply"),
+        NamePurpose::SetPlannerGuc(kind) => (kind.prompt_title(), "Apply"),
         NamePurpose::CreateSavepoint => ("Create savepoint", "Create"),
         NamePurpose::RollbackToSavepoint => ("Rollback to savepoint", "Rollback"),
         NamePurpose::ReleaseSavepoint => ("Release savepoint", "Release"),

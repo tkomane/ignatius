@@ -44,4 +44,55 @@ fn build_tx_sql_emits_exact_postgresql_statements_and_quotes_identifiers() {
         build_tx_sql(&TxOperation::ReleaseSavepoint("before_edit".to_owned())).unwrap(),
         r#"RELEASE SAVEPOINT "before_edit""#
     );
+    assert_eq!(
+        build_tx_sql(&TxOperation::BeginWithIsolation(
+            IsolationLevel::ReadCommitted
+        ))
+        .unwrap(),
+        "BEGIN ISOLATION LEVEL READ COMMITTED"
+    );
+    assert_eq!(
+        build_tx_sql(&TxOperation::BeginWithIsolation(
+            IsolationLevel::RepeatableRead
+        ))
+        .unwrap(),
+        "BEGIN ISOLATION LEVEL REPEATABLE READ"
+    );
+    assert_eq!(
+        build_tx_sql(&TxOperation::BeginWithIsolation(
+            IsolationLevel::Serializable
+        ))
+        .unwrap(),
+        "BEGIN ISOLATION LEVEL SERIALIZABLE"
+    );
+}
+
+#[test]
+fn isolation_level_parsing_badges_and_session_sql_match_postgresql() {
+    assert_eq!(
+        IsolationLevel::from_pg_setting("read committed"),
+        Some(IsolationLevel::ReadCommitted)
+    );
+    assert_eq!(
+        IsolationLevel::from_pg_setting("  REPEATABLE READ\n"),
+        Some(IsolationLevel::RepeatableRead)
+    );
+    assert_eq!(
+        IsolationLevel::from_pg_setting("Serializable"),
+        Some(IsolationLevel::Serializable)
+    );
+    assert_eq!(IsolationLevel::from_pg_setting("read uncommitted"), None);
+    assert_eq!(IsolationLevel::from_pg_setting(""), None);
+
+    assert!(!IsolationLevel::ReadCommitted.is_elevated());
+    assert!(IsolationLevel::RepeatableRead.is_elevated());
+    assert!(IsolationLevel::Serializable.is_elevated());
+    assert_eq!(IsolationLevel::ReadCommitted.badge(), "RC");
+    assert_eq!(IsolationLevel::RepeatableRead.badge(), "RR");
+    assert_eq!(IsolationLevel::Serializable.badge(), "SER");
+
+    assert_eq!(
+        format_set_session_isolation_sql(IsolationLevel::Serializable),
+        "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+    );
 }

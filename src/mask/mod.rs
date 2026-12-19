@@ -7,6 +7,7 @@
 //! evaluated with PII heuristics, and formatted deterministically into aligned
 //! tabular overviews, structured JSON, or executable masking SQL views.
 
+use crate::query::identifiers::{quote_identifier, quote_literal};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -200,11 +201,12 @@ impl MaskRule {
     /// Synthesizes safe PostgreSQL SQL expression transforming the source column.
     #[must_use]
     pub fn to_sql_expression(&self, column_name: &str) -> String {
-        let col = format!("\"{}\"", column_name.replace('"', "\"\""));
+        let col = quote_identifier(column_name);
         match self {
             Self::Email => {
                 format!(
-                    "CASE WHEN {col} IS NULL THEN NULL ELSE REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@.*)$', '\\1***\\2') END"
+                    "CASE WHEN {col} IS NULL THEN NULL ELSE REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@.*)$', {}) END",
+                    quote_literal(r"\1***\2")
                 )
             }
             Self::Phone => {
@@ -218,15 +220,10 @@ impl MaskRule {
                 )
             }
             Self::HashHex { salt } => {
-                let escaped_salt = salt.replace('\'', "''");
-                format!(
-                    "CASE WHEN {col} IS NULL THEN NULL ELSE MD5({col}::text || '{escaped_salt}') END"
-                )
+                let salt = quote_literal(salt);
+                format!("CASE WHEN {col} IS NULL THEN NULL ELSE MD5({col}::text || {salt}) END")
             }
-            Self::Redact { text } => {
-                let escaped_text = text.replace('\'', "''");
-                format!("'{escaped_text}'")
-            }
+            Self::Redact { text } => quote_literal(text),
             Self::Nullify => "NULL".to_string(),
             Self::RandomNumber { min, max } => {
                 format!(
@@ -275,11 +272,11 @@ impl TableMaskPolicy {
     /// Generates a `CREATE OR REPLACE VIEW` statement masking specified columns.
     #[must_use]
     pub fn generate_view_sql(&self, view_prefix: &str, all_columns: &[String]) -> String {
-        let view_name = format!("\"{view_prefix}{}\"", self.table.replace('"', "\"\""));
+        let view_name = quote_identifier(&format!("{view_prefix}{}", self.table));
         let source_table = format!(
-            "\"{}\".\"{}\"",
-            self.schema.replace('"', "\"\""),
-            self.table.replace('"', "\"\"")
+            "{}.{}",
+            quote_identifier(&self.schema),
+            quote_identifier(&self.table)
         );
 
         let mut out = String::new();
@@ -292,9 +289,9 @@ impl TableMaskPolicy {
 
             if let Some((_, rule)) = self.column_rules.iter().find(|(c, _)| c == col) {
                 let expr = rule.to_sql_expression(col);
-                let _ = writeln!(out, "    {expr} AS \"{}\"{comma}", col.replace('"', "\"\""));
+                let _ = writeln!(out, "    {expr} AS {}{comma}", quote_identifier(col));
             } else {
-                let _ = writeln!(out, "    \"{}\"{comma}", col.replace('"', "\"\""));
+                let _ = writeln!(out, "    {}{comma}", quote_identifier(col));
             }
         }
 

@@ -298,6 +298,87 @@ impl BufferManager {
         }
     }
 
+    /// Switches active buffer to the buffer with `id`, swapping `secondary_idx`
+    /// with the previously active buffer when in split mode to keep panes distinct.
+    pub fn switch_to_id(&mut self, id: u64) -> Option<usize> {
+        let target = self.buffers.iter().position(|b| b.id == id)?;
+        let prev = self.active_idx;
+        self.active_idx = target;
+        if self.secondary_idx == Some(target) && prev != target {
+            self.secondary_idx = Some(prev);
+        }
+        Some(target)
+    }
+
+    /// Duplicates the active buffer's SQL text and caret into a fresh unpinned
+    /// scratch tab (clearing file and saved-query associations), returning `None`
+    /// if already at `MAX_EDITOR_BUFFERS`.
+    pub fn duplicate_active(&mut self) -> Option<usize> {
+        if self.buffers.len() >= MAX_EDITOR_BUFFERS {
+            return None;
+        }
+        let active = self.active_buffer();
+        let text = active.editor.text().to_owned();
+        let cursor = active.editor.cursor();
+        let candidate_title = format!("{} (copy)", active.title);
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let title =
+            sanitize_buffer_title(&candidate_title).unwrap_or_else(|| format!("buffer-{id}.sql"));
+        let mut duplicated = EditorBuffer::new(id, title, Some(text));
+        duplicated.editor.set_cursor(cursor);
+        self.buffers.push(duplicated);
+        self.active_idx = self.buffers.len() - 1;
+        Some(self.active_idx)
+    }
+
+    /// Closes every non-active unpinned buffer, keeping the active buffer and
+    /// all pinned buffers intact and adjusting split-mode indices cleanly.
+    ///
+    /// Returns `(closed_count, kept_pinned_count)`.
+    pub fn close_others(&mut self) -> (usize, usize) {
+        let active_idx = self.active_idx.min(self.buffers.len().saturating_sub(1));
+        let active_id = self.buffers[active_idx].id;
+        let secondary_id = self
+            .secondary_idx
+            .and_then(|i| self.buffers.get(i).map(|b| b.id));
+        let mut closed = 0usize;
+        let mut kept_pinned = 0usize;
+        let mut retained = Vec::with_capacity(self.buffers.len());
+        for (idx, buf) in std::mem::take(&mut self.buffers).into_iter().enumerate() {
+            if idx == active_idx {
+                retained.push(buf);
+            } else if buf.pinned {
+                kept_pinned += 1;
+                retained.push(buf);
+            } else {
+                closed += 1;
+            }
+        }
+        self.buffers = retained;
+        self.active_idx = self
+            .buffers
+            .iter()
+            .position(|b| b.id == active_id)
+            .unwrap_or(0);
+        if self.buffers.len() <= 1 {
+            self.split_mode = EditorSplitMode::None;
+            self.secondary_idx = None;
+        } else if self.split_mode != EditorSplitMode::None {
+            let next_secondary = secondary_id
+                .and_then(|id| self.buffers.iter().position(|b| b.id == id))
+                .filter(|idx| *idx != self.active_idx)
+                .or_else(|| {
+                    self.buffers
+                        .iter()
+                        .enumerate()
+                        .position(|(i, _)| i != self.active_idx)
+                });
+            self.secondary_idx = next_secondary;
+        }
+        (closed, kept_pinned)
+    }
+
     /// Cycles active buffer to the next tab.
     pub fn next_buffer(&mut self) {
         if !self.buffers.is_empty() {

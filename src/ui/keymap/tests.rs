@@ -914,7 +914,7 @@ fn editor_power_tool_bindings_are_configurable_and_preserve_typing() {
 
 #[test]
 fn control_shift_uppercase_letter_resolves_bound_action() {
-    let keymap = Keymap::default();
+    let keymap = Keymap::new();
     assert_eq!(
         keymap.resolve(&press(
             KeyCode::Char('F'),
@@ -926,4 +926,104 @@ fn control_shift_uppercase_letter_resolves_bound_action() {
         keymap.resolve(&press(KeyCode::Char('R'), KeyModifiers::CONTROL)),
         Some(Action::RunBuffer)
     );
+}
+
+#[test]
+fn date_style_maintenance_io_and_vacuum_delay_controls_are_named_without_a_default_chord() {
+    for (name, action, description, label) in [
+        (
+            "set-datestyle-order",
+            Action::SetDatestyleOrder,
+            "Set session DateStyle input order (MDY, DMY, or YMD; ISO output)",
+            "Date style",
+        ),
+        (
+            "set-parallel-maintenance-workers",
+            Action::SetParallelMaintenanceWorkers,
+            "Set session max_parallel_maintenance_workers (0 to 1024)",
+            "Par maint workers",
+        ),
+        (
+            "set-effective-io-concurrency",
+            Action::SetEffectiveIoConcurrency,
+            "Set session effective_io_concurrency (0 to 1000)",
+            "IO concurrency",
+        ),
+        (
+            "set-vacuum-cost-delay",
+            Action::SetVacuumCostDelay,
+            "Set session vacuum_cost_delay in milliseconds (0 to 100)",
+            "Vacuum delay",
+        ),
+    ] {
+        assert_eq!(action_named(name), Some(action.clone()));
+        assert_eq!(description_of(&action), description);
+        assert_eq!(short_label(&action), label);
+        assert!(
+            Keymap::new()
+                .bindings()
+                .iter()
+                .all(|binding| binding.action != action),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn object_sample_index_visibility_and_bucket_names_resolve_without_a_default_chord() {
+    let keymap = Keymap::new();
+    for (name, action) in [
+        ("object-select-sample", Action::ObjectSelectSample),
+        ("object-column-indexes", Action::ObjectColumnIndexes),
+        (
+            "object-table-visibility-map",
+            Action::ObjectTableVisibilityMap,
+        ),
+        (
+            "object-column-time-buckets",
+            Action::ObjectColumnTimeBuckets,
+        ),
+    ] {
+        assert_eq!(action_named(name), Some(action.clone()), "{name}");
+        assert!(
+            keymap
+                .bindings()
+                .iter()
+                .all(|binding| binding.action != action),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn keyed_upsert_typed_cte_and_create_table_exports_are_named_and_unbound() {
+    let keymap = Keymap::new();
+    for (name, action, label) in [
+        (
+            "copy-table-upsert-sql",
+            Action::CopyTableUpsertSql,
+            "Table UPSERT SQL",
+        ),
+        (
+            "copy-table-typed-values-cte",
+            Action::CopyTableTypedValuesCte,
+            "Typed VALUES CTE",
+        ),
+        (
+            "copy-table-create-table-sql",
+            Action::CopyTableCreateTableSql,
+            "CREATE TABLE SQL",
+        ),
+    ] {
+        assert_eq!(action_named(name), Some(action.clone()), "{name}");
+        assert_eq!(short_label(&action), label);
+        assert!(
+            !keymap
+                .bindings()
+                .iter()
+                .any(|binding| binding.action == action),
+            "{name} has no default chord"
+        );
+        assert!(palette_reaches(&action), "{name}");
+    }
 }

@@ -27,4 +27,4 @@ pub use metadata::{ColumnInfo, ObjectKind, ObjectSummary, SchemaSummary, quote_i
 pub use session::{
     CancelHandle, Session, SessionInfo, StreamEvent, StreamStop, connect, connect_reported,
 };
-pub use tls::TlsState;
+pub use tls::{KeyExchange, TlsState};

@@ -252,6 +252,26 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         Token::Text,
                     );
                 }
+                crate::app::model::CopyKind::RowTsv => {
+                    doc.title = "Confirm copy row TSV";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as TSV through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
                 crate::app::model::CopyKind::RowMarkdown => {
                     doc.title = "Confirm copy row Markdown";
                     let col_count = model.visible_result().map_or(0, |set| set.columns.len());
@@ -264,6 +284,166 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         &mut rows,
                         format!(
                             "Row: row {}, {} column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowYaml => {
+                    doc.title = "Confirm copy row YAML";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as YAML through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowHtml => {
+                    doc.title = "Confirm copy row as HTML";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as a vertical HTML table through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowToml => {
+                    doc.title = "Confirm copy row as TOML";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as a TOML document through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowXml => {
+                    doc.title = "Confirm copy row as XML";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as an XML element through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowSqlValues => {
+                    doc.title = "Confirm copy row SQL VALUES";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as an escaped SQL VALUES tuple through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowAscii => {
+                    doc.title = "Confirm copy row ASCII box";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as a vertical ASCII box table through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowPsqlExpanded => {
+                    doc.title = "Confirm copy row psql \\x";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as a psql \\x expanded record through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
+                            pending.source_row.saturating_add(1),
+                            col_count
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::RowCopyStdin => {
+                    doc.title = "Confirm copy row COPY SQL";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send one selected row as a PostgreSQL COPY FROM STDIN block through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Row: row {}, {} visible column(s)",
                             pending.source_row.saturating_add(1),
                             col_count
                         ),
@@ -294,6 +474,596 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     };
                     push(&mut rows, summary, Token::Text);
                 }
+                crate::app::model::CopyKind::TableCsv => {
+                    doc.title = "Confirm copy table CSV";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as CSV through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableJson => {
+                    doc.title = "Confirm copy table JSON";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as JSON through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableTsv => {
+                    doc.title = "Confirm copy table TSV";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as TSV through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s) (bounded TSV)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!(
+                            "Table: {included} visible row(s), {col_count} column(s) (bounded TSV)"
+                        )
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableNdjson => {
+                    doc.title = "Confirm copy result table as NDJSON";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as NDJSON lines through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableInsertSql => {
+                    doc.title = "Confirm copy result table as INSERT SQL";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a multi-row INSERT statement through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableValuesCte => {
+                    doc.title = "Confirm copy table as VALUES CTE";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a WITH sample (VALUES ...) CTE through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableYaml => {
+                    doc.title = "Confirm copy table as YAML";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a YAML sequence through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableColumnarJson => {
+                    doc.title = "Confirm copy table as columnar JSON";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a columnar JSON object through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableHtml => {
+                    doc.title = "Confirm copy table as HTML";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as an HTML table through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableSqlValues => {
+                    doc.title = "Confirm copy table as SQL VALUES";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as standalone SQL VALUES tuples through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableToml => {
+                    doc.title = "Confirm copy table as TOML";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a TOML array of tables through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableXml => {
+                    doc.title = "Confirm copy table as XML";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as an XML table through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableAscii => {
+                    doc.title = "Confirm copy table ASCII box";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a plain ASCII box table through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TablePsql => {
+                    doc.title = "Confirm copy table psql";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a classic psql aligned table through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TablePsqlExpanded => {
+                    doc.title = "Confirm copy table psql \\x";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as psql \\x expanded records through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableCopyStdin => {
+                    doc.title = "Confirm copy table COPY SQL";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a PostgreSQL COPY FROM STDIN block through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                }
+                crate::app::model::CopyKind::TableUpsertSql => {
+                    doc.title = "Confirm copy table UPSERT SQL";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a PostgreSQL INSERT ... ON CONFLICT statement through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                    push(
+                        &mut rows,
+                        "Key is the cursor column; its uniqueness is not checked. An unidentified source table becomes \"table_name\".",
+                        Token::Text,
+                    );
+                    push(
+                        &mut rows,
+                        "Values are the session's text output; DateStyle and IntervalStyle affect how they read back.",
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::TableTypedValuesCte => {
+                    doc.title = "Confirm copy typed VALUES CTE";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a typed PostgreSQL VALUES CTE through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                    push(
+                        &mut rows,
+                        "Types are bare pg_type names from the server; no typmod.",
+                        Token::Text,
+                    );
+                    push(
+                        &mut rows,
+                        "Values are the session's text output; DateStyle and IntervalStyle affect how they read back.",
+                        Token::Text,
+                    );
+                    if model.visible_floats_rounded() {
+                        push(
+                            &mut rows,
+                            "extra_float_digits is or was below 1: float values are rounded text.",
+                            Token::Warning,
+                        );
+                    }
+                }
+                crate::app::model::CopyKind::TableCreateTableSql => {
+                    doc.title = "Confirm copy CREATE TABLE SQL";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send the visible result shape as a PostgreSQL CREATE TABLE statement through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!("Table: {col_count} column(s)"),
+                        Token::Text,
+                    );
+                    push(
+                        &mut rows,
+                        "Shape only: no typmod, NOT NULL, defaults, keys or indexes. An unidentified source table becomes \"table_name\".",
+                        Token::Text,
+                    );
+                    if model.visible_floats_rounded() {
+                        push(
+                            &mut rows,
+                            "extra_float_digits is or was below 1: float values are rounded text.",
+                            Token::Warning,
+                        );
+                    }
+                }
+                crate::app::model::CopyKind::ColumnValues => {
+                    doc.title = "Confirm copy column values";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send visible non-NULL values from one column through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} non-NULL value(s))",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnDistinctValues => {
+                    doc.title = "Confirm copy distinct column values";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send unique visible non-NULL values from one column through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} unique non-NULL value(s))",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnInList => {
+                    doc.title = "Confirm copy column IN list";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send visible distinct non-NULL IN (...) list through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} distinct non-NULL value(s))",
+                            crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnJsonArray => {
+                    doc.title = "Confirm copy column as JSON array";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send visible values from one column as a JSON array through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} value(s), preserving NULL)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnSqlLiterals => {
+                    doc.title = "Confirm copy column SQL literals";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send distinct non-NULL values from one column as SQL literals through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} distinct non-NULL literal(s))",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnMarkdownList => {
+                    doc.title = "Confirm copy column as Markdown list";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send distinct non-NULL values from one column as a Markdown list through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!(
+                            "Column: {column} (up to {} distinct non-NULL item(s))",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::ColumnStats => {
+                    doc.title = "Confirm copy column quick-stats";
+                    let column = model
+                        .visible_result()
+                        .and_then(|set| set.columns.get(pending.column))
+                        .map_or_else(|| "column".to_owned(), |name| sanitize_for_display(name));
+                    push(
+                        &mut rows,
+                        "Send selected column quick-stats summary through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!("Column: {column} ({} visible row(s))", pending.source_row),
+                        Token::Text,
+                    );
+                }
                 crate::app::model::CopyKind::StatementSql => {
                     doc.title = "Confirm copy statement SQL";
                     push(
@@ -307,6 +1077,345 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         format!("Statement: lines {}-{}", pending.source_row, pending.column)
                     };
                     push(&mut rows, span, Token::Text);
+                }
+                crate::app::model::CopyKind::ObjectQualifiedName => {
+                    doc.title = "Confirm copy qualified object name";
+                    push(
+                        &mut rows,
+                        "Send one quoted object identifier through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        "Source: selected object in Objects tree",
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanSummary => {
+                    doc.title = "Confirm copy query plan summary";
+                    push(
+                        &mut rows,
+                        "Send the active query plan summary through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanNode => {
+                    doc.title = "Confirm copy query plan node";
+                    push(
+                        &mut rows,
+                        "Send the selected query plan node details through the terminal?",
+                        Token::Warning,
+                    );
+                    let source = if pending.column > 0 {
+                        format!(
+                            "Source: selected query plan node (node {} of {})",
+                            pending.source_row + 1,
+                            pending.column
+                        )
+                    } else {
+                        "Source: selected query plan node".to_owned()
+                    };
+                    push(&mut rows, source, Token::Text);
+                }
+                crate::app::model::CopyKind::PlanMarkdown => {
+                    doc.title = "Confirm copy query plan as Markdown";
+                    push(
+                        &mut rows,
+                        "Send the active query plan Markdown table through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanJson => {
+                    doc.title = "Confirm copy query plan as JSON";
+                    push(
+                        &mut rows,
+                        "Send the active query plan JSON report through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanCsv => {
+                    doc.title = "Confirm copy query plan as CSV";
+                    push(
+                        &mut rows,
+                        "Send the active query plan CSV table through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanTsv => {
+                    doc.title = "Confirm copy query plan as TSV";
+                    push(
+                        &mut rows,
+                        "Send the active query plan TSV table through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanYaml => {
+                    doc.title = "Confirm copy query plan as YAML";
+                    push(
+                        &mut rows,
+                        "Send the active query plan YAML document through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanNdjson => {
+                    doc.title = "Confirm copy query plan as NDJSON";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as NDJSON through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanMermaid => {
+                    doc.title = "Confirm copy query plan as Mermaid";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as a Mermaid flowchart through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanDot => {
+                    doc.title = "Confirm copy plan DOT";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as a Graphviz DOT graph through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanToml => {
+                    doc.title = "Confirm copy plan TOML";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as a TOML document through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanXml => {
+                    doc.title = "Confirm copy plan XML";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as an XML document through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanHtml => {
+                    doc.title = "Confirm copy plan HTML";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as an HTML table through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanAscii => {
+                    doc.title = "Confirm copy plan ASCII";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as an ASCII box table through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::PlanTree => {
+                    doc.title = "Confirm copy plan tree";
+                    push(
+                        &mut rows,
+                        "Send the active query plan as an indented ASCII tree through the terminal?",
+                        Token::Warning,
+                    );
+                    let mode = if pending.column == 1 {
+                        "EXPLAIN ANALYZE"
+                    } else {
+                        "EXPLAIN"
+                    };
+                    let nodes = pending.source_row;
+                    push(
+                        &mut rows,
+                        format!(
+                            "Source: {mode} ({nodes} node{})",
+                            if nodes == 1 { "" } else { "s" }
+                        ),
+                        Token::Text,
+                    );
                 }
             }
             push(
@@ -503,6 +1612,9 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     &pending.required,
                 )
             };
+            if let Some(note) = crate::query::legacy_only_note(&[sql]) {
+                push(&mut rows, note, Token::Warning);
+            }
             preview(&mut rows, sql, kind == Kind::Analyze);
             if impact.needs_typed_confirmation() {
                 let displayed_required = if kind == Kind::Analyze {

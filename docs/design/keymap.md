@@ -395,6 +395,7 @@ With the workbench active, buffer chords manage the multi-tab and split SQL edit
 - `Ctrl+K \` (`split-buffer`) toggles dual split-buffer editing mode between `OFF`, `VERTICAL` (side-by-side), and `HORIZONTAL` (stacked).
 - `Ctrl+K 9` (`pin-buffer`) pins or unpins the active buffer; pinned tabs render a pin marker and cannot be closed until unpinned.
 - `Ctrl+K 0` (`rename-buffer`) opens a single-line in-TUI prompt to rename the active buffer tab for the session without writing to disk.
+- From the Command Palette (or `[keys]`), `switch-buffer` opens a searchable tab switcher showing `[active]`, `[split]`, `[pinned]`, and `[unsaved]` badges plus 1-line SQL previews, `duplicate-buffer` clones the active SQL and caret into a fresh unpinned scratch tab (within the 16-tab cap), and `close-other-buffers` closes all unpinned non-active tabs cleanly.
 
 With the workbench active, `Ctrl+K ;` (`snippet-library`) opens the persistent
 scratchpad and snippet library:
@@ -717,10 +718,13 @@ comment while preserving leading indentation, `Ctrl+Shift+D` (`duplicate-line`)
 duplicates the current line below at the same column, and `Alt+Up` /
 `Alt+Down` (`move-line-up` / `move-line-down`) swap the current line with the
 adjacent line. Line moves preserve the original LF and CRLF separators.
-Each edit is one undo step (`Ctrl+Z`). `Ctrl+L` (`jump-to-line`)
+Each edit is one undo step (`Ctrl+Z`), including `delete-line` (preserving
+LF/CRLF separators and UTF-8 column clamping). `Ctrl+L` (`jump-to-line`)
 opens a single-line prompt (`Jump to line`) that moves the caret to the first
 non-whitespace character of the target line (clamping `1..=line_count`) without
-modifying buffer text, undo history, disk state, or database state. From the
+modifying buffer text, undo history, disk state, or database state. Similarly,
+`next-statement` and `prev-statement` jump across statement boundaries using the
+PostgreSQL-aware statement lexer without mutating SQL text or undo history. From the
 Command Palette (or a configured `[keys]` binding), `statement-outline` opens an
 offline searchable outline of up to 500 non-empty SQL statements (buffers up to
 1 MiB), showing `-- @name:` labels, line ranges, advisory impact badges, and a
@@ -729,17 +733,80 @@ or touching the database. For single-statement edits without altering neighborin
 queries, `format-statement` formats the active statement offline,
 `toggle-statement-comment` toggles `-- ` comments across the active statement
 (or uncomments a comment block), `wrap-statement-in-cte` wraps a `SELECT` or
-`VALUES` query in `WITH base AS (...) SELECT * FROM base`, and
-`copy-statement-sql` copies the active statement through the opt-in OSC 52
-confirmation review (`[clipboard] osc52 = true`).
+`VALUES` query in `WITH base AS (...) SELECT * FROM base`,
+`wrap-statement-in-count` wraps a `SELECT`, `VALUES`, or `WITH` query in `SELECT
+count(*) AS row_count FROM (...) AS sub`, `wrap-statement-in-subquery` wraps a
+`SELECT`, `VALUES`, `WITH`, or `TABLE` query in `SELECT * FROM (...) AS sub`,
+`wrap-statement-in-temp-table` wraps it in `CREATE TEMP TABLE tmp_result AS`,
+`wrap-statement-in-json-agg` wraps it in
+`SELECT COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb) AS rows_json FROM (...) AS sub`,
+`toggle-statement-limit` appends or removes a trailing simple `LIMIT 100` on
+`SELECT`/`VALUES`/`WITH` queries (refusing `OFFSET`/`FETCH`/`FOR UPDATE`),
+`toggle-statement-explain` prepends `EXPLAIN (ANALYZE, BUFFERS)` or strips
+modern/legacy `EXPLAIN` prefixes, `toggle-statement-distinct` toggles `DISTINCT`
+on `SELECT` queries (replacing `SELECT ALL` and refusing `DISTINCT ON (...)`),
+`toggle-statement-returning` toggles trailing `RETURNING *` on `INSERT`, `UPDATE`,
+`DELETE`, or `MERGE` statements (refusing custom `RETURNING` lists),
+`wrap-statement-in-do-block` wraps eligible statements in a collision-safe
+PL/pgSQL `DO` block, `wrap-statement-in-exists` wraps eligible queries in
+`SELECT EXISTS (...) AS has_rows`, `wrap-statement-in-temp-view` wraps eligible
+queries in `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`,
+`wrap-statement-in-materialized-cte` wraps eligible queries in
+`WITH base AS MATERIALIZED (...) SELECT * FROM base`, `toggle-statement-for-update`
+toggles a trailing `FOR UPDATE SKIP LOCKED` clause on eligible queries (stripping
+simple `FOR UPDATE` / `NOWAIT` / `SKIP LOCKED` clauses while refusing `FOR SHARE`
+or `OF ...` targets), `wrap-statement-in-not-materialized-cte` wraps eligible
+queries in `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`,
+`wrap-statement-in-row-number` wraps eligible queries with
+`SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`,
+`wrap-statement-in-prepare` wraps eligible query or DML statements in
+`PREPARE ignatius_stmt AS`, `toggle-statement-on-conflict-do-nothing` toggles
+`ON CONFLICT DO NOTHING` on `INSERT` statements (positioned cleanly before any
+trailing `RETURNING` clause while refusing targeted or `DO UPDATE` clauses),
+`wrap-statement-in-not-exists` wraps eligible queries in
+`SELECT NOT EXISTS (...) AS is_empty`, `wrap-statement-in-json-pretty` wraps
+eligible queries with
+`SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`,
+`wrap-statement-in-explain-json` wraps explainable non-`EXPLAIN` queries or
+DML statements in `EXPLAIN (FORMAT JSON)`, `toggle-statement-fetch-first`
+toggles trailing `FETCH FIRST 100 ROWS ONLY` on eligible queries (stripping
+simple trailing `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses while refusing
+`LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, or `WITH TIES`),
+`wrap-statement-in-explain-analyze-buffers` wraps explainable non-`EXPLAIN`
+statements in `EXPLAIN (ANALYZE, BUFFERS)`, `wrap-statement-in-row-json` wraps
+eligible queries in `SELECT to_jsonb(sub.*) AS row_json FROM (...) AS sub`,
+`wrap-statement-in-distinct-count` wraps eligible queries in
+`SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`,
+`wrap-statement-in-explain-analyze-json` wraps eligible statements in `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` (preserving existing leading comments and refusing non-explainable or nested explain statements), `wrap-statement-in-result-checksum` wraps eligible read queries in `SELECT count(*) AS row_count, md5(COALESCE(string_agg(md5(sub.*::text), '' ORDER BY sub.*::text), '')) AS result_md5 FROM (<query>) AS sub`, `wrap-statement-in-declare-cursor` wraps eligible `SELECT`, `VALUES`, `WITH`, or `TABLE` queries in `BEGIN; DECLARE ignatius_cur CURSOR FOR <query>; FETCH ALL FROM ignatius_cur; CLOSE ignatius_cur; ROLLBACK;`, `toggle-statement-for-share` toggles a trailing `FOR SHARE` row lock on eligible top-level `SELECT` statements while refusing `INTO`, `UNION`/`INTERSECT`/`EXCEPT`, `DISTINCT`, `GROUP BY`, `HAVING`, `FOR UPDATE`/`NO KEY UPDATE`/`KEY SHARE`, or trailing `FETCH`, `wrap-statement-in-explain-verbose-settings` wraps eligible statements in `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-duplicate-rows` wraps eligible read queries in `SELECT to_jsonb(sub.*) AS row_json, count(*) AS duplicate_count FROM (<query>) AS sub GROUP BY to_jsonb(sub.*) HAVING count(*) > 1 ORDER BY duplicate_count DESC`, `wrap-statement-in-temp-table-drop` wraps eligible read queries in `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS <query>`, `toggle-statement-for-no-key-update` toggles a trailing `FOR NO KEY UPDATE` row lock on eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing conflicting or table-targeted lock clauses, `wrap-statement-in-explain-analyze-verbose` wraps eligible statements in `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-sample-rows` wraps eligible read queries in `SELECT * FROM (<query>) AS sub ORDER BY random() LIMIT 20`, `wrap-statement-in-distinct-rows` wraps eligible read queries in `SELECT DISTINCT * FROM (<query>) AS sub`, `toggle-statement-for-key-share` toggles a trailing `FOR KEY SHARE` row lock on eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing conflicting or table-targeted lock clauses, `wrap-statement-in-explain-costs-off` wraps eligible statements in `EXPLAIN (COSTS OFF)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-explain-wal` wraps eligible statements in `EXPLAIN (ANALYZE, BUFFERS, WAL)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-first-row` wraps eligible read queries in `SELECT * FROM (<query>) AS sub LIMIT 1`, `toggle-statement-union-all` toggles top-level `UNION` and `UNION ALL` in eligible set queries while refusing `UNION DISTINCT`, mixed `UNION`/`UNION ALL`, or comment-split `UNION ALL`, `wrap-statement-in-explain-yaml` wraps eligible statements in `EXPLAIN (FORMAT YAML)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-explain-no-timing` wraps eligible statements in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-explain-xml` wraps eligible statements in `EXPLAIN (FORMAT XML)` (preserving leading comments and refusing DDL or nested explain statements), `toggle-statement-nowait` toggles `NOWAIT` on a trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE` row lock in eligible read queries while refusing `SKIP LOCKED` or table-targeted lock clauses, `wrap-statement-in-explain-summary` wraps eligible statements in `EXPLAIN (SUMMARY ON)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-explain-settings` wraps eligible statements in `EXPLAIN (SETTINGS ON)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-explain-verbose` wraps eligible statements in `EXPLAIN (VERBOSE)` (preserving leading comments and refusing DDL or nested explain statements), `toggle-statement-skip-locked` toggles `SKIP LOCKED` on a trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE` row lock in eligible read queries while refusing `NOWAIT` or table-targeted lock clauses, `wrap-statement-in-explain-buffers` wraps eligible statements in `EXPLAIN (BUFFERS)` (preserving leading comments and refusing DDL or nested explain statements), `wrap-statement-in-column-nulls` wraps eligible read queries in a `json_each(to_json(sub.*))` per-column profile in column order, counting SQL `NULL` and JSON `null` together as `null_or_json_null_count` and refusing a data-modifying `WITH`, `toggle-statement-intersect-all` toggles top-level `INTERSECT` and `INTERSECT ALL` in eligible set queries while refusing `INTERSECT DISTINCT`, mixed `INTERSECT`/`INTERSECT ALL`, or comment-split `INTERSECT ALL`, `toggle-statement-except-all` toggles top-level `EXCEPT` and `EXCEPT ALL` in eligible set queries while refusing `EXCEPT DISTINCT`, mixed `EXCEPT`/`EXCEPT ALL`, or comment-split `EXCEPT ALL`, `toggle-statement-concurrently` toggles `CONCURRENTLY` on `CREATE [UNIQUE] INDEX`, `DROP INDEX`, `REFRESH MATERIALIZED VIEW`, or `REINDEX INDEX`/`TABLE`/`SCHEMA`/`DATABASE` while refusing `REINDEX` option lists and, when adding, several index names, `CASCADE`, or `WITH NO DATA` (it cannot know that a transaction is open, which the index forms refuse with this keyword, that a table is partitioned, or that a unique index is missing; the removal notice says what the plain statement blocks), `toggle-statement-not-valid` toggles a trailing `NOT VALID` on a single `ALTER TABLE ... ADD [CONSTRAINT name] CHECK` or `FOREIGN KEY` action while refusing several actions, other constraint kinds, unterminated input, or a removal that would take a comment with it (existing rows stay unchecked until `VALIDATE CONSTRAINT`, which it does not draft), `toggle-statement-if-exists` toggles `IF EXISTS` on the listed `DROP` object kinds (it only turns a missing object into a notice and says nothing about `CASCADE`, dependencies, or privileges), `toggle-statement-if-not-exists` toggles `IF NOT EXISTS` on `CREATE TABLE`, `FOREIGN TABLE`, `INDEX`, `SEQUENCE`, `SCHEMA`, `EXTENSION`, or `MATERIALIZED VIEW` while refusing unnamed indexes (an existing object is kept as is without comparison, and `CREATE SCHEMA` with schema elements is still rejected by PostgreSQL), `toggle-statement-offset` toggles trailing `OFFSET 100` after compatible `LIMIT` clauses and strips simple `OFFSET <n> [ROW|ROWS]` while refusing `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`, `toggle-statement-limit` toggles trailing `LIMIT 100`,
+(composing cleanly after `LIMIT`, stripping simple `OFFSET <n> [ROW|ROWS]`,
+and refusing `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
+`wrap-statement-in-transaction` wraps eligible
+transactional SQL in `BEGIN; ... ROLLBACK;`, `strip-statement-comments` removes
+`--` and nested `/* ... */` comments outside literals/identifiers,
+`minify-statement` flattens clean SQL without line comments or multi-line tokens
+onto one line, `uppercase-statement-keywords` and
+`lowercase-statement-keywords` re-case only lexer-recognized SQL keywords while
+preserving strings, comments, quoted identifiers, dot-qualified members, and
+`::` casts, `duplicate-statement` duplicates only the active statement below a
+blank line, `delete-statement` deletes only the active statement (and
+redundant blank separator lines), and `copy-statement-sql` copies the active
+statement through the opt-in OSC 52 confirmation review (`[clipboard] osc52 =
+true`). Wraps that read a query (count, subquery, temporary table and view,
+CTE, cursor and the rest of that family) refuse a data-modifying `WITH`;
+`PREPARE` and `EXPLAIN` wraps accept it.
 
 When Results has focus, `Ctrl+K g` opens the same searchable palette over the
-current retained result. It lists local sorting, visible-column selection,
-bounded width controls, type-label visibility, live column quick-stats
-visibility (`toggle-column-stats`), frozen-first-column layout, and reset.
-Choosing a column opens a second searchable palette; duplicate labels
-remain separate because each entry carries its source position. These actions
-never rerun SQL.
+current retained result. It lists direct result column/row jumps
+(`jump-to-column`, `jump-to-row`), local sorting (`sort-result-column`),
+visible-column selection, bounded width controls, type-label visibility, live
+column quick-stats visibility (`toggle-column-stats`), frozen-first-column
+layout (`toggle-freeze-column`), column hiding/restoration
+(`hide-result-column`, `show-all-result-columns`), and reset
+(`reset-result-view`).
+Choosing **Choose visible columns** or **Jump to result column** opens a second
+searchable palette; duplicate labels remain separate because each entry carries
+its source position, and jumping to a hidden column makes it visible again.
+These actions never rerun SQL.
 
 From the Command Palette (or configurable `[keys]` bindings), operators can also
 generate query-ready SQL or copy a row as JSON from the focused Results grid
@@ -756,20 +823,107 @@ without executing SQL automatically:
   statement for the selected retained row into the active SQL editor as one
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
-- `copy-row-csv`, `copy-row-markdown`, and `copy-table-markdown` format the
-  selected row or visible retained table slice (capped at `MAX_MARKDOWN_COPY_ROWS = 200`
-  and `1 MiB`) through the same value-free opt-in OSC 52 confirmation review.
+- `insert-row-sql`, `copy-table-insert-sql`, `copy-row-copy-stdin`,
+  `copy-table-copy-stdin`, `insert-row-update-sql`, `insert-row-delete-sql`
+  and `insert-row-upsert-sql` name the source table's columns, not result
+  aliases. They refuse when a named column is an expression, constant or
+  ambiguous star mix, or would be named twice. Hiding that column lets the copy
+  actions and keyed `UPDATE` and upsert drafts proceed; a keyed `DELETE` names
+  only its key column.
+- `copy-table-upsert-sql` writes the visible rows as one `INSERT ... ON
+  CONFLICT` statement keyed by the cursor column, whose uniqueness is not
+  checked. It follows the source column rule above and also refuses a NULL or
+  repeated key, and float text rounded by `extra_float_digits` below 1. `copy-table-typed-values-cte` writes a `VALUES` CTE whose first
+  row casts to the server column types. `copy-table-create-table-sql` writes the
+  result shape as `CREATE TABLE`: the source table and its column names when
+  every visible column maps to it, otherwise `"table_name"` with the result
+  labels. None of them has a default chord.
+- `copy-row-csv`, `copy-row-tsv`, `copy-row-markdown`, `copy-row-yaml`,
+  `copy-row-html`, `copy-row-toml`, `copy-row-xml`, `copy-row-sql-values`,
+  `copy-row-ascii`, `copy-row-psql-expanded`, `copy-row-copy-stdin`, `copy-table-markdown`, `copy-table-csv`,
+  `copy-table-json`, `copy-table-tsv`, `copy-table-ndjson`,
+  `copy-table-insert-sql`, `copy-table-values-cte`, `copy-table-yaml`,
+  `copy-table-columnar-json`, `copy-table-html`, `copy-table-sql-values`,
+  `copy-table-toml`, `copy-table-xml`, `copy-table-ascii`,
+  `copy-table-psql`, `copy-table-psql-expanded`, `copy-table-copy-stdin`, `copy-column-values`,
+  `copy-column-distinct-values`, `copy-column-in-list`,
+  `copy-column-json-array`, `copy-column-sql-literals`, and
+  `copy-column-markdown-list` format the
+  selected row (including YAML 1.2 key-value mapping, vertical HTML `<table>`
+  with `<em>NULL</em>`, TOML 1.0 document, XML `<row>` element, escaped SQL
+  `VALUES (...)` tuple, vertical ASCII box table, `psql \x` expanded record,
+  and PostgreSQL `COPY ... FROM STDIN;` text block), visible retained table
+  slice (or `WITH sample (VALUES ...)` CTE / standalone `VALUES (...), (...)`
+  tuples / YAML 1.2 sequence / columnar JSON object / HTML-escaped `<table>` /
+  TOML 1.0 `[[rows]]` array of tables / bounded XML `<table>` / plain ASCII
+  `+---+` box table / classic `psql` aligned or `\x` expanded table /
+  PostgreSQL `COPY ... FROM STDIN;` text block), visible
+  non-NULL or deduplicated column values, row-ordered JSON
+  array (preserving SQL `NULL` as JSON `null`), deduplicated `"col" IN (...)`
+  predicate, distinct non-NULL SQL literals, or Markdown bulleted list (capped at
+  `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200` and `1 MiB`,
+  flattening embedded tabs/CR/LF to spaces in TSV and newlines in Markdown lists)
+  through the same value-free
+  opt-in OSC 52 confirmation review.
+- `insert-row-where-clause`, `insert-row-jsonb-literal`,
+  `insert-column-array-literal`, `insert-column-any-clause`,
+  `insert-column-not-any-clause`, `insert-column-unnest-cte`,
+  `insert-column-values-cte`, `insert-column-between-clause`,
+  `insert-column-not-between-clause`,
+  `insert-column-not-in-list`, `insert-cell-not-equal-clause`,
+  `insert-cell-ilike-clause`, `insert-cell-not-ilike-clause`,
+  `insert-cell-is-not-distinct-clause`, `insert-cell-is-distinct-clause`,
+  `insert-cell-gte-clause`, `insert-cell-lte-clause`,
+  `insert-cell-gt-clause`, `insert-cell-lt-clause`,
+  `insert-cell-like-clause`, `insert-cell-not-like-clause`,
+  `insert-cell-prefix-clause`, `insert-cell-suffix-clause`,
+  `insert-cell-iprefix-clause`, `insert-cell-isuffix-clause`,
+  `insert-row-update-sql`,
+  `insert-row-delete-sql`, and `insert-row-upsert-sql` draft a composite
+  `WHERE "col1" = ... AND "col2" IS NULL` clause, `'{"col":...}'::jsonb`
+  literal, deduplicated `ARRAY[...]` / `= ANY(ARRAY[...])` /
+  `<> ALL(ARRAY[...])` / `unnest(ARRAY[...])` CTE / `VALUES (...)` CTE /
+  column `[NOT] BETWEEN min AND max` / `NOT IN (...)` column
+  predicate or query, negated cell `WHERE "col" <> ...` / `IS NOT NULL`,
+  NULL-safe `WHERE "col" IS [NOT] DISTINCT FROM ...`, cell range bounds `WHERE "col" >= ...` / `<= ...` / `> ...` / `< ...`, or
+  escaped `WHERE "col" [NOT] ILIKE ... ESCAPE '\'` / `[NOT] LIKE ... ESCAPE '\'` clause, or keyed `UPDATE` /
+  `DELETE` / `ON CONFLICT` upsert statement across visible columns of the
+  selected row into the active SQL editor as one undo step without executing
+  SQL.
+- `insert-values-cte` drafts a standalone `WITH sample ("col1", ...) AS
+  (VALUES ...) SELECT * FROM sample;` CTE from up to `200` visible retained
+  rows into the active SQL editor as one undo step without running SQL.
+- `insert-result-column-name` and `insert-visible-column-list` paste the
+  PostgreSQL-quoted identifier of the selected Results column or all currently
+  visible Results columns into the active SQL editor as one undo step without
+  running SQL.
+- `insert-filter-where-clause`, `insert-result-order-by`, and
+  `insert-cell-sql-literal` draft a PostgreSQL `WHERE` clause from the active
+  Results filter, an `ORDER BY ... NULLS LAST` clause from the active column
+  sort, or an escaped scalar SQL literal / `NULL` for the selected cell as one
+  undo step without executing SQL, while `copy-column-stats` copies the
+  selected column's `ColumnQuickStats` summary through opt-in OSC 52 review.
 - `filter-by-cell` applies a local structured Results filter (`col:=value` or
-  `col:null`) matching the selected retained cell without executing SQL. Typing
-  `/` in Results (`start-filter`) also supports column predicates (`col:val`,
-  `col:=val`, `col:!=val`, `col:null`, `col:!null`, `col:>N`/`>=`/`<`/`<=`) and
+  `col:null`) matching the selected retained cell without executing SQL;
+  `exclude-by-cell` appends `col:!=value` / `col:!null` idempotently;
+  `filter-column-null` and `filter-column-not-null` append `col:null` /
+  `col:!null` on the selected column; and `clear-result-filter` clears the
+  active filter while keeping the selected source row. Typing `/` in Results
+  (`start-filter`) also supports column predicates (`col:val`, `col:=val`,
+  `col:!=val`, `col:^prefix`, `col:$suffix`, `col:null`, `col:!null`,
+  `col:empty`, `col:!empty`, numeric `col:>N`/`>=`/`<`/`<=`/`min..max`) and
   `!negation` alongside plain substring search.
 
 From the Command Palette (or configurable `[keys]` bindings), `set-search-path`
 opens a session prompt (prefilled with the selected schema in Objects or the
 current `search_path`) that validates schema names and updates PostgreSQL's
-session `search_path` safely via `SET search_path TO ...`. Its read-back keeps
-`SET TRANSACTION` available before the first query.
+session `search_path` safely via `SET search_path TO ...`.
+
+Every session-setting control below, `set-search-path` included, needs
+autocommit. It is refused while a transaction is open or failed, or before the
+state has been confirmed, because PostgreSQL reverts such a change on
+`ROLLBACK` or `ROLLBACK TO SAVEPOINT`. For a transaction-scoped value, type
+`SET LOCAL` in the editor.
 
 Also in `Session`, `begin-transaction`, `commit-transaction`,
 `rollback-transaction`, `create-savepoint`, `rollback-to-savepoint`, and
@@ -780,9 +934,97 @@ Also in `Session`, `begin-transaction`, `commit-transaction`,
 `rollback-transaction` and `rollback-to-savepoint` stay directly available to
 recover `[TX FAILED]` sessions. `set-statement-timeout`, `set-lock-timeout`, and
 `set-idle-in-tx-timeout` update live session timeouts (`0..=24h`) with `SHOW`
-read-back whenever not busy or failed, while `toggle-read-only` switches session
+read-back in `Autocommit` when not busy, and `toggle-read-only` switches session
 `READ ONLY` / `READ WRITE` in `Autocommit` (requiring explicit review before
-disabling read-only on `[PROD]`).
+disabling read-only on `[PROD]`). `set-session-isolation` updates session default
+`default_transaction_isolation` and `begin-transaction-isolation` starts an explicit
+`BEGIN ISOLATION LEVEL` (`Read Committed`, `Repeatable Read`, or `Serializable`)
+in `Autocommit` via Command Palette pickers with `SHOW` read-back, surfacing an
+`[iso: RR]` or `[iso: SER]` header badge while active and elevated.
+`set-session-timezone` and `set-application-name` update or reset live session
+`TimeZone` and `application_name` via parameterized `pg_catalog.set_config(...)`
+/ `RESET` with `SHOW` read-back in `Autocommit` when not busy.
+`set-session-role` switches or resets effective session `ROLE` (`SET ROLE` /
+`RESET ROLE` with `SELECT current_user::text` read-back), `set-work-mem`
+updates or resets session `work_mem` (`64kB..16GB`, normalized across `kB`/`MB`/`GB`),
+and `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
+`set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,
+`set-enable-hashjoin`, `set-enable-nestloop`, `set-enable-bitmapscan`,
+`set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
+`set-enable-incremental-sort`, `set-enable-gathermerge`,
+`set-enable-parallel-hash`, `set-enable-partition-pruning`,
+`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+`set-enable-partitionwise-aggregate`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+`set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
+`set-parallel-leader-participation`, `set-hash-mem-multiplier`,
+`set-cpu-tuple-cost`, `set-cpu-index-tuple-cost`, `set-cpu-operator-cost`,
+`set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`, `set-jit-inline-above-cost`,
+`set-jit-optimize-above-cost`, `set-min-parallel-table-scan-size`,
+`set-min-parallel-index-scan-size`, `set-cursor-tuple-fraction`,
+`set-geqo-effort`, `set-jit-expressions`, `set-jit-tuple-deforming`,
+`set-geqo-selection-bias`, `set-geqo-seed`, `set-synchronous-commit`,
+`set-bytea-output`, `set-intervalstyle`, `set-extra-float-digits`,
+`set-client-min-messages`, `set-quote-all-identifiers`,
+`set-check-function-bodies`, `set-row-security`,
+`set-datestyle-order`, `set-parallel-maintenance-workers`,
+`set-effective-io-concurrency`, `set-vacuum-cost-delay`,
+`set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
+and `set-random-page-cost` update or reset live PostgreSQL session `jit`
+(`on`/`off`), `enable_seqscan` (`on`/`off`), `enable_indexscan` (`on`/`off`),
+`enable_indexonlyscan` (`on`/`off`), `enable_sort` (`on`/`off`),
+`enable_hashagg` (`on`/`off`), `enable_hashjoin` (`on`/`off`),
+`enable_nestloop` (`on`/`off`), `enable_bitmapscan` (`on`/`off`),
+`enable_mergejoin` (`on`/`off`), `enable_material` (`on`/`off`),
+`enable_memoize` (`on`/`off`), `enable_incremental_sort` (`on`/`off`),
+`enable_gathermerge` (`on`/`off`), `enable_parallel_hash` (`on`/`off`),
+`enable_partition_pruning` (`on`/`off`), `enable_parallel_append` (`on`/`off`),
+`enable_partitionwise_join` (`on`/`off`), `enable_partitionwise_aggregate`
+(`on`/`off`), `enable_tidscan` (`on`/`off`), `enable_async_append`
+(`on`/`off`), `geqo` (`on`/`off`), `default_statistics_target` (`1..=10000`),
+`plan_cache_mode` (`auto`/`force_generic_plan`/`force_custom_plan`),
+`constraint_exclusion` (`partition`/`on`/`off`), `parallel_leader_participation`
+(`on`/`off`), `hash_mem_multiplier` (`1.0..=1000.0`), `cpu_tuple_cost`
+(`0.0..=100.0`), `cpu_index_tuple_cost` (`0.0..=100.0`), `cpu_operator_cost`
+(`0.0..=100.0`), `parallel_setup_cost` (`0.0..=1000000.0`), `parallel_tuple_cost`
+(`0.0..=100.0`), `jit_above_cost` (`-1` or `0.0..=10000000.0`),
+`jit_inline_above_cost` (`-1` or `0.0..=10000000.0`),
+`jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`),
+`jit_expressions` (`on`/`off`), `jit_tuple_deforming` (`on`/`off`),
+`geqo_selection_bias` (`1.5..=2.0`), `geqo_seed` (`0.0..=1.0`),
+`synchronous_commit` (`on`/`off`/`local`/`remote_write`/`remote_apply`),
+`bytea_output` (`hex`/`escape`),
+`IntervalStyle` (`postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`),
+`extra_float_digits` (`-15..=3`),
+`client_min_messages` (`debug5`..`debug1`/`log`/`notice`/`warning`/`error`),
+`quote_all_identifiers` (`on`/`off`), `check_function_bodies` (`on`/`off`),
+`row_security` (`on`/`off`),
+`DateStyle` input order (`MDY`/`DMY`/`YMD`, output stays ISO),
+`max_parallel_maintenance_workers` (`0..=1024`),
+`effective_io_concurrency` (`0..=1000`), `vacuum_cost_delay` (`0..=100` ms),
+`max_parallel_workers_per_gather` (`0..=64`),
+`join_collapse_limit` (`1..=1000`), `from_collapse_limit` (`1..=1000`),
+`geqo_threshold` (`2..=1000`), `maintenance_work_mem` (`1MB..=64GB`),
+`effective_cache_size` (`1MB..=1024GB`), `seq_page_cost` (`0.1..=100.0`), and
+`random_page_cost` (`0.1..=100.0`) under `user_sql_gate`, surfacing conditional
+`Effective role`, `work_mem`, `Maint work_mem`, `Effective cache`, `JIT`,
+`Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`, `Hash join`,
+`Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`, `Memoize`,
+`Incremental sort`, `Gather merge`, `Parallel hash`, `Partition pruning`,
+`Parallel append`, `Partitionwise join`, `Partitionwise agg`, `TID scan`,
+`Async append`, `GEQO`, `Stats target`, `Plan cache mode`, `Constraint excl`,
+`Parallel leader`, `Hash mem mult`, `CPU tuple cost`, `CPU idx cost`,
+`CPU op cost`, `Par setup cost`, `Par tuple cost`, `JIT above cost`,
+`JIT inline cost`, `JIT opt cost`,
+`Min par table`, `Min par index`, `Cursor fraction`, `GEQO effort`,
+`JIT exprs`, `JIT deform`, `GEQO bias`, `GEQO seed`,
+`Sync commit`, `Bytea output`, `Interval style`, `Float digits`,
+`Client msgs`, `Quote idents`, `Check fn bodies`, `Row security`,
+`Date style`, `Par maint workers`, `IO concurrency`, `Vacuum delay`,
+`Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
+`Seq page cost`, and `Random page cost` rows in **Connection details**.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -801,6 +1043,158 @@ single undoable edit without executing anything against PostgreSQL:
   in the Objects title at compact sizes.
 - `object-column-list` inserts `"col1", "col2", ...` for an object whose columns
   are loaded.
+- `object-update-template` drafts a parameterized `UPDATE "schema"."name" SET
+  ... WHERE ...;` for a table with loaded updatable columns, guarded by primary
+  keys (`WHERE "pk" = :pk`) or an explicit `WHERE /* add condition */ false;`
+  when no primary keys are loaded.
+- `object-delete-template` drafts a parameterized `DELETE FROM "schema"."name"
+  WHERE ...;` guarded by primary keys or `WHERE /* add condition */ false;`.
+- `object-select-latest` drafts a column-sorted `SELECT * FROM "schema"."name"
+  ORDER BY "column" DESC NULLS LAST LIMIT 100;` when a column row is selected.
+- `object-column-distribution` drafts a grouped frequency `SELECT "column",
+  COUNT(*) AS "row_count" FROM "schema"."name" GROUP BY "column" ORDER BY 2
+  DESC, 1 ASC LIMIT 100;` query when a column row is selected.
+- `object-column-distinct` drafts `SELECT DISTINCT "column" FROM
+  "schema"."name" ORDER BY "column" ASC NULLS LAST LIMIT 100;` when a column row
+  is selected.
+- `object-table-size` drafts `SELECT pg_size_pretty(pg_total_relation_size(...)),
+  pg_size_pretty(pg_relation_size(...)), pg_size_pretty(pg_indexes_size(...))`
+  when a table, partitioned table, or materialized view (or one of its column
+  rows) is selected.
+- `object-table-stats` drafts a `pg_stat_user_tables` scan, tuple, vacuum, and
+  analyze health query, `object-index-usage` drafts a `pg_stat_user_indexes`
+  scan/size breakdown, and `object-analyze-template` drafts `ANALYZE VERBOSE
+  "schema"."name";` when a table, partitioned table, or materialized view (or
+  one of its column rows) is selected.
+- `object-column-null-check` drafts a `count(*)` / `count("column")` /
+  `null_rows` / `null_pct` coverage check when a column row is selected.
+- `object-column-duplicates` drafts a `GROUP BY "column" HAVING count(*) > 1`
+  duplicates query when a column row is selected, `object-table-locks` drafts a
+  `pg_locks` + `pg_stat_activity` active-lock inspection query filtered by
+  `::regclass`, `object-table-constraints` drafts a `pg_catalog.pg_constraint`
+  definitions query for a selected table, `object-table-triggers` drafts a
+  non-internal `pg_catalog.pg_trigger` query for a selected table or view,
+  `object-table-policies` drafts a `pg_catalog.pg_policies` RLS policy query
+  for a selected table, `object-table-grants` drafts a `pg_catalog.aclexplode`
+  effective grants query for a selected relation, `object-table-io-stats`
+  drafts a `pg_catalog.pg_statio_user_tables` buffer hit ratio query for a
+  selected table or materialized view, `object-table-partitions` drafts a
+  `pg_catalog.pg_inherits` child partitions and bounds query for a selected
+  table, `object-column-stats` drafts a `pg_catalog.pg_stats` planner statistics
+  query for a selected column, `object-table-foreign-keys` drafts
+  outgoing/incoming `pg_constraint` foreign key inspection SQL for a selected
+  table, `object-table-options` drafts `pg_class` / `pg_tablespace` storage
+  options, persistence, replica identity, and RLS status SQL,
+  `object-table-toast` drafts TOAST table size and page/tuple breakdown SQL,
+  `object-column-minmax` drafts `min`, `max`, distinct, and non-NULL summary SQL
+  for a selected column, `object-table-indexes` drafts `pg_index` index
+  definitions, size, and validity SQL, `object-table-vacuum-status` drafts
+  `pg_stat_user_tables` live/dead tuple and XID age SQL, `object-table-columns`
+  drafts `pg_attribute` ordered column metadata, defaults, and comment SQL,
+  `object-column-length-stats` drafts text character length, byte size, and
+  empty-string stats SQL for a selected column, `object-table-rules` drafts
+  `pg_rewrite` rewrite rule SQL, `object-table-sequences` drafts `pg_depend`
+  plus `pg_sequence` owned/identity sequence SQL for a selected table,
+  `object-table-dependencies` drafts dependent views/relations SQL referencing
+  a selected relation, `object-column-percentiles` drafts `percentile_disc`
+  (`p05`..`p99`) distribution SQL for a selected column,
+  `object-table-publications` drafts `pg_publication_tables` logical
+  replication publication SQL for a selected table,
+  `object-table-extended-stats` drafts `pg_statistic_ext` extended planner
+  statistics SQL for a selected table or materialized view,
+  `object-table-index-io` drafts `pg_statio_user_indexes` per-index buffer I/O
+  hit ratio SQL for a selected table or materialized view,
+  `object-column-whitespace-check` drafts leading/trailing whitespace,
+  control-character, and non-ASCII row count SQL for a selected column,
+  `object-table-inheritance` drafts `pg_inherits` parent and child inheritance
+  hierarchy SQL for a selected table, `object-table-comments` drafts
+  `pg_description` table and column comment SQL for a selected relation,
+  `object-table-referencing-views` drafts `pg_depend` / `pg_rewrite` views and
+  materialized views referencing a selected relation,
+  `object-column-case-conflicts` drafts `lower(col::text)` case-collision audit
+  SQL for a selected column, `object-table-replica-identity` drafts
+  `pg_class` / `pg_index` replica identity, persistence, and RLS metadata SQL for
+  a selected table, `object-table-column-defaults` drafts `pg_attribute` /
+  `pg_attrdef` column defaults, `NOT NULL`, identity, and generated-expression
+  SQL for a selected relation, `object-table-bloat-estimate` drafts heap size,
+  dead-tuple percentage, and vacuum/analyze recency SQL for a selected table or
+  materialized view, `object-column-cardinality` drafts total, non-null,
+  distinct, selectivity percentage, uniqueness, and duplicate-row audit SQL for
+  a selected column, `object-table-autovacuum-thresholds` drafts effective
+  autovacuum and autoanalyze tuple thresholds combining `reloptions` overrides
+  with server GUCs for a selected table, `object-table-unused-indexes` drafts an
+  unused non-primary, non-unique index audit SQL sorted by relation size for a
+  selected table or materialized view, `object-table-column-grants` drafts
+  explicit column-level ACL privilege grants SQL via `aclexplode(attacl)` for a
+  selected relation, `object-column-pattern-profile` drafts value-shape pattern
+  frequency profile SQL collapsing letters and digits for a selected column,
+  `object-table-freeze-age` drafts XID and multixact freeze wraparound age SQL
+  (including TOAST) for a selected table or materialized view,
+  `object-table-duplicate-indexes` drafts exact and prefix-covered duplicate
+  valid index audit SQL for a selected table or materialized view,
+  `object-table-unindexed-fks` drafts unindexed outgoing foreign key audit SQL
+  for a selected table, `object-column-empty-vs-null` drafts NULL vs empty
+  string vs whitespace breakdown SQL for a selected column,
+  `object-table-invalid-indexes` drafts invalid/unready/dead index audit SQL
+  for a selected table or materialized view,
+  `object-table-hot-updates` drafts HOT update ratio and `reloptions` audit SQL
+  for a selected table,
+  `object-table-column-storage` drafts column TOAST storage, compression, and
+  type alignment SQL for a selected table or materialized view,
+  `object-column-non-ascii` drafts non-ASCII and control-character row audit SQL
+  for a selected column,
+  `object-table-not-valid-constraints` drafts `NOT VALID` table constraint audit
+  SQL for a selected table,
+  `object-table-disabled-triggers` drafts disabled, replica, and always trigger
+  audit SQL for a selected table,
+  `object-table-seq-vs-idx-scans` drafts sequential vs index scan ratio SQL from
+  `pg_stat_user_tables` for a selected table,
+  `object-column-rare-values` drafts least-frequent column values audit SQL for
+  a selected column,
+  `object-table-check-constraints` drafts `CHECK` constraints audit SQL from
+  `pg_catalog.pg_constraint` for a selected table,
+  `object-table-dml-activity` drafts insert/update/delete write shares and
+  maintenance change counters from `pg_stat_user_tables` for a selected table,
+  `object-table-column-collations` drafts per-column collation provider and
+  determinism metadata SQL for a selected table,
+  `object-column-top-lengths` drafts longest non-null values audit SQL by
+  character and octet length for a selected column,
+  `object-table-exclusion-constraints` drafts `EXCLUDE` constraints audit SQL
+  from `pg_catalog.pg_constraint` for a selected table,
+  `object-table-generated-columns` drafts generated and identity columns audit
+  SQL from `pg_catalog.pg_attribute` and `pg_catalog.pg_attrdef` for a selected
+  table, `object-table-partial-indexes` drafts partial and expression indexes
+  audit SQL from `pg_catalog.pg_index` for a selected table,
+  `object-column-prefix-distribution` drafts 3-char prefix frequency
+  distribution audit SQL for a selected column,
+  `object-select-sample` drafts `TABLESAMPLE SYSTEM (1) LIMIT 100` for a
+  table, partitioned table or materialized view. It samples whole pages, so rows
+  are clustered and a small table often returns none,
+  `object-column-indexes` drafts an audit of the indexes that use a selected
+  column as a key or included column, or inside an expression or predicate
+  (`key_position` and `is_key_column` are NULL for the last two). A view or
+  foreign table returns no rows, and indexes created on a single partition are
+  not listed under the partitioned parent,
+  `object-table-visibility-map` drafts page, all-visible page and row estimates
+  for a table or materialized view. The page figures are only as fresh as the
+  last `VACUUM`, `ANALYZE` or DDL, not the live visibility map. It is refused for
+  a partitioned table, which stores no pages of its own (pick a partition),
+  `object-column-time-buckets` drafts the newest 100 days with rows and their
+  counts for a `date` or `timestamp` column. It reads the whole table, days with
+  no rows are absent rather than zero, day boundaries of `timestamptz` follow the
+  session `TimeZone`, and domains over timestamps are refused,
+  `object-vacuum-template` drafts `VACUUM (VERBOSE,
+  ANALYZE) "schema"."name";` for a selected table or materialized view, and
+  `object-create-index-template` drafts a
+  63-byte-bounded `CREATE INDEX CONCURRENTLY` (or plain `CREATE INDEX` on
+  partitioned parent tables) template when a column row under a table or
+  materialized view is selected.
+- `object-collapse-all` collapses all expanded branches in Objects while keeping
+  root selection centered, and `clear-object-filter` clears an active `/` tree
+  filter while keeping the selected node or its closest visible ancestor focused.
+- `object-insert-name` inserts the quoted `"schema"."name"` at the editor caret,
+  and `object-copy-name` stages an opt-in value-free OSC 52 confirmation to copy
+  it.
 
 Quick SQL and catalogue palette selections preserve the exact quoted identifier
 bytes at the caret. Embedded CR and CRLF stay inside their quoted name.
@@ -809,8 +1203,74 @@ With the editor focused, `Ctrl+K l` asks PostgreSQL for a structured estimated
 plan for the statement under the cursor. `Ctrl+K a` opens a confirmation before
 `EXPLAIN ANALYZE` executes that statement. The plan is read in the Results pane;
 arrow keys move through it, Enter expands or collapses a branch, and Esc returns
-to the prior ordinary result without a rerun. The plan actions are chords so
-`l` and `a` remain ordinary printable editor input everywhere else.
+to the prior ordinary result without a rerun. From the Command Palette (or
+configurable `[keys]` bindings) while a plan is ready, `plan-jump-hotspot`
+`plan-jump-hotspot` jumps directly to the bottleneck node,
+`plan-jump-mismatch` cycles across `>= 10x` row-estimate mismatches,
+`plan-jump-seq-scan` cycles across `Seq Scan` nodes, `plan-jump-nested-loop`
+cycles across `Nested Loop` joins, `plan-jump-index-scan` cycles across
+index/bitmap scan nodes, `plan-jump-parallel` cycles across parallel execution
+nodes (`Gather`, `Gather Merge`, `Parallel ...`, or positive worker facts),
+`plan-jump-sort` cycles across `Sort` / `Incremental Sort` nodes,
+`plan-jump-hash` cycles across `Hash` / `Hash Join` / `HashAggregate` / batching
+hash nodes, `plan-jump-buffer-read` cycles across nodes reporting positive
+`Shared Read Blocks`, `Local Read Blocks`, or `Temp Read Blocks`,
+`plan-jump-cte` cycles across `CTE Scan` / `WorkTable Scan` / `Subquery Scan`
+and `CTE Name` / `Subplan Name` nodes, `plan-jump-bitmap-scan` cycles across
+`Bitmap Heap Scan` / `Bitmap Index Scan` / `BitmapAnd` / `BitmapOr` nodes,
+`plan-jump-aggregate` cycles across `Aggregate` / `GroupAggregate` /
+`HashAggregate` / `WindowAgg` / `Unique` / `SetOp` nodes,
+`plan-jump-merge-join` cycles across `Merge Join` nodes,
+`plan-jump-materialize` cycles across `Materialize` / `Memoize` cache nodes,
+`plan-jump-append` cycles across `Append` / `Merge Append` / `Recursive Union`
+nodes, `plan-jump-limit` cycles across `Limit` nodes, `plan-jump-modify-table`
+cycles across `ModifyTable` / `LockRows` nodes, `plan-jump-function-scan`
+cycles across `Function Scan` / `Values Scan` / `Table Function Scan` /
+`ProjectSet` nodes, `plan-jump-tid-scan` cycles across `Tid Scan` /
+`Tid Range Scan` nodes, `plan-jump-window` cycles across `WindowAgg` nodes,
+`plan-jump-multi-loop` cycles across multi-loop (`Actual Loops > 1`) nodes,
+`plan-jump-subquery-scan` cycles across `Subquery Scan` nodes,
+`plan-jump-setop` cycles across `SetOp` nodes, `plan-jump-lock-rows` cycles
+across `LockRows` nodes, `plan-jump-values-scan` cycles across `Values Scan`
+nodes, `plan-jump-unique` cycles across `Unique` nodes, `plan-jump-result`
+cycles across `Result` nodes, `plan-jump-project-set` cycles across
+`ProjectSet` nodes, `plan-jump-recursive-union` cycles across `Recursive Union`
+nodes, `plan-jump-worktable-scan` cycles across `WorkTable Scan` nodes,
+`plan-jump-sample-scan` cycles across `Sample Scan` nodes,
+`plan-jump-table-function` cycles across `Table Function Scan` nodes,
+`plan-jump-group` cycles across `Group` nodes,
+`plan-jump-memoize` cycles across `Memoize` nodes,
+`plan-jump-incremental-sort` cycles across `Incremental Sort` nodes,
+`plan-jump-subplan` cycles across correlated `SubPlan` / `InitPlan` nodes,
+`plan-jump-index-only-scan` cycles across `Index Only Scan` nodes,
+`plan-jump-gather` cycles across `Gather` / `Gather Merge` nodes,
+`plan-jump-merge-append` cycles across `Merge Append` nodes,
+`plan-jump-anti-join` cycles across Anti Join (`Anti` / `Right Anti`) nodes,
+`plan-jump-semi-join` cycles across Semi Join (`Semi` / `Right Semi`) nodes,
+`plan-jump-outer-join` cycles across Outer Join (`Left` / `Right` / `Full`) nodes,
+`plan-jump-heap-fetches` cycles across nodes reporting heap fetches,
+`plan-jump-lossy-bitmap` cycles across nodes reporting lossy heap blocks,
+`plan-jump-worker-shortfall` cycles across executed Gather nodes that launched
+fewer workers than planned, `plan-jump-never-executed` cycles across nodes with
+`Actual Loops` 0 (all four need `EXPLAIN ANALYZE`),
+`plan-jump-disk-spill` cycles across disk-spilling sort/hash/temp-block nodes,
+`plan-jump-filter-discard` cycles across nodes discarding rows via Filter or
+Index Recheck (expanding collapsed ancestors), `plan-expand-all` /
+`plan-collapse-all` toggle branch visibility locally, and `copy-plan-summary` /
+`copy-plan-node` / `copy-plan-markdown` / `copy-plan-json` / `copy-plan-csv` /
+`copy-plan-tsv` / `copy-plan-yaml` / `copy-plan-ndjson` / `copy-plan-mermaid` /
+`copy-plan-dot` / `copy-plan-toml` / `copy-plan-xml` / `copy-plan-html` /
+`copy-plan-ascii` / `copy-plan-tree`
+stage the sanitized plain-text outline,
+selected node detail block, GitHub-flavored Markdown plan table, structured
+JSON plan report, RFC 4180 CSV table, sanitized TSV table, YAML 1.2 plan
+document, NDJSON node stream, Mermaid `flowchart TD` diagram, Graphviz DOT
+`digraph plan` graph, TOML 1.0 document, entity-escaped XML `<plan>` document,
+HTML `<table>` document, fixed-width ASCII box table, or indented ASCII tree through the
+opt-in OSC 52 confirmation review
+(`[clipboard] osc52 = true`). The plan
+actions are chords so `l` and `a` remain ordinary printable editor input
+everywhere else.
 
 ## What a key means depends on where you are
 
@@ -963,14 +1423,151 @@ The bindable action names are the authority in `src/ui/keymap.rs`:
 `index-advisor`, `wal-observability`, `connection-pool`, `data-masking`, `data-sync`, `synthetic-seed`, `new-buffer`, `close-buffer`, `next-buffer`, `prev-buffer`, `split-buffer`, `pin-buffer`, `rename-buffer`, `snippet-library`, `restore-session`, `discard-recovery`, `lint-sql`, `logical-replication`, `cluster-config`, `stop-watch`, `data-browser`, `plan-diff`, `result-analytics`, `query-bench`, `schema-snapshot`, `sql-runbook`, `toggle-expanded-row`, `toggle-inspector`, `undo`, `redo`, `delete-forward`,
 `delete-word-left`, `move-line-start`, `move-line-end`, `move-buffer-start`,
 `move-buffer-end`, `find-in-buffer`, `replace-in-buffer`, `find-next`, `find-prev`,
-`toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `statement-outline`,
-`format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`, `copy-statement-sql`,
-`toggle-column-stats`, `insert-where-clause`, `insert-in-list`, `copy-row-json`,
-`insert-row-sql`, `copy-row-csv`, `copy-row-markdown`, `copy-table-markdown`,
-`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `toggle-read-only`, `begin-transaction`, `commit-transaction`, `rollback-transaction`,
+`toggle-comment`, `duplicate-line`, `move-line-up`, `move-line-down`, `jump-to-line`, `switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`, `prev-statement`, `delete-line`, `statement-outline`,
+`format-statement`, `toggle-statement-comment`, `wrap-statement-in-cte`,
+`wrap-statement-in-count`, `wrap-statement-in-subquery`,
+`wrap-statement-in-temp-table`, `wrap-statement-in-json-agg`,
+`wrap-statement-in-do-block`, `wrap-statement-in-exists`,
+`wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
+`toggle-statement-for-update`, `wrap-statement-in-not-materialized-cte`,
+`wrap-statement-in-row-number`, `wrap-statement-in-prepare`,
+`toggle-statement-on-conflict-do-nothing`, `wrap-statement-in-not-exists`,
+`wrap-statement-in-json-pretty`, `wrap-statement-in-explain-json`,
+`toggle-statement-fetch-first`, `wrap-statement-in-explain-analyze-buffers`,
+`wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
+`wrap-statement-in-explain-analyze-json`, `wrap-statement-in-result-checksum`,
+`wrap-statement-in-declare-cursor`, `toggle-statement-for-share`,
+`wrap-statement-in-explain-verbose-settings`, `wrap-statement-in-duplicate-rows`,
+`wrap-statement-in-temp-table-drop`, `toggle-statement-for-no-key-update`,
+`wrap-statement-in-explain-analyze-verbose`, `wrap-statement-in-sample-rows`,
+`wrap-statement-in-distinct-rows`, `toggle-statement-for-key-share`,
+`wrap-statement-in-explain-costs-off`, `wrap-statement-in-explain-wal`,
+`wrap-statement-in-first-row`, `toggle-statement-union-all`,
+`wrap-statement-in-explain-yaml`, `wrap-statement-in-explain-no-timing`,
+`wrap-statement-in-explain-xml`, `toggle-statement-nowait`,
+`wrap-statement-in-explain-summary`, `wrap-statement-in-explain-settings`,
+`wrap-statement-in-explain-verbose`, `toggle-statement-skip-locked`,
+`toggle-statement-offset`, `toggle-statement-limit`,
+`toggle-statement-explain`, `toggle-statement-distinct`,
+`toggle-statement-returning`, `wrap-statement-in-transaction`,
+`strip-statement-comments`, `minify-statement`, `uppercase-statement-keywords`,
+`lowercase-statement-keywords`, `duplicate-statement`, `delete-statement`,
+`copy-statement-sql`,
+`toggle-column-stats`, `jump-to-column`, `jump-to-row`, `sort-result-column`,
+`toggle-freeze-column`, `reset-result-view`, `hide-result-column`,
+`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
+`plan-jump-nested-loop`, `plan-jump-index-scan`, `plan-jump-parallel`,
+`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
+`plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
+`plan-jump-merge-join`, `plan-jump-materialize`, `plan-jump-append`,
+`plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
+`plan-jump-tid-scan`, `plan-jump-window`, `plan-jump-multi-loop`,
+`plan-jump-subquery-scan`, `plan-jump-setop`, `plan-jump-lock-rows`,
+`plan-jump-values-scan`, `plan-jump-unique`, `plan-jump-result`,
+`plan-jump-project-set`, `plan-jump-recursive-union`, `plan-jump-worktable-scan`,
+`plan-jump-sample-scan`, `plan-jump-table-function`, `plan-jump-group`,
+`plan-jump-memoize`, `plan-jump-incremental-sort`, `plan-jump-subplan`,
+`plan-jump-index-only-scan`, `plan-jump-gather`, `plan-jump-merge-append`,
+`plan-jump-anti-join`, `plan-jump-semi-join`, `plan-jump-outer-join`,
+`plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
+`plan-collapse-all`, `copy-plan-summary`, `copy-plan-node`,
+`copy-plan-markdown`, `copy-plan-json`, `copy-plan-csv`, `copy-plan-tsv`,
+`copy-plan-yaml`, `copy-plan-ndjson`, `copy-plan-mermaid`, `copy-plan-dot`, `copy-plan-toml`,
+`copy-plan-xml`, `copy-plan-html`, `copy-plan-ascii`, `copy-plan-tree`,
+`show-all-result-columns`, `insert-where-clause`,
+`insert-cell-not-equal-clause`, `insert-cell-ilike-clause`,
+`insert-cell-not-ilike-clause`, `insert-cell-is-not-distinct-clause`,
+`insert-cell-is-distinct-clause`, `insert-cell-gte-clause`, `insert-cell-lte-clause`,
+`insert-cell-gt-clause`, `insert-cell-lt-clause`,
+`insert-cell-like-clause`, `insert-cell-not-like-clause`,
+`insert-cell-prefix-clause`, `insert-cell-suffix-clause`,
+`insert-cell-iprefix-clause`, `insert-cell-isuffix-clause`,
+`insert-row-where-clause`, `insert-row-jsonb-literal`, `insert-row-update-sql`,
+`insert-row-delete-sql`, `insert-row-upsert-sql`, `insert-filter-where-clause`,
+`insert-result-order-by`, `insert-cell-sql-literal`, `insert-in-list`,
+`insert-column-array-literal`, `insert-column-any-clause`,
+`insert-column-not-any-clause`, `insert-column-unnest-cte`,
+`insert-column-values-cte`, `insert-column-between-clause`,
+`insert-column-not-between-clause`,
+`insert-column-not-in-list`, `copy-column-in-list`,
+`insert-result-column-name`, `insert-visible-column-list`,
+`copy-row-json`, `insert-row-sql`, `copy-row-csv`, `copy-row-tsv`,
+`copy-row-markdown`, `copy-row-yaml`, `copy-row-html`, `copy-row-toml`, `copy-row-xml`, `copy-row-sql-values`, `copy-row-ascii`, `copy-row-psql-expanded`, `copy-row-copy-stdin`, `copy-table-markdown`,
+`copy-table-csv`,
+`copy-table-json`, `copy-table-tsv`, `copy-table-ndjson`,
+`copy-table-insert-sql`, `copy-table-values-cte`, `copy-table-yaml`,
+`copy-table-columnar-json`, `copy-table-html`, `copy-table-sql-values`,
+`copy-table-toml`, `copy-table-xml`, `copy-table-ascii`,
+`copy-table-psql`, `copy-table-psql-expanded`, `copy-table-copy-stdin`,
+`copy-table-upsert-sql`, `copy-table-typed-values-cte`,
+`copy-table-create-table-sql`, `copy-column-values`,
+`copy-column-distinct-values`, `copy-column-json-array`,
+`copy-column-sql-literals`, `copy-column-markdown-list`, `copy-column-stats`,
+`insert-values-cte`,
+`set-search-path`, `set-statement-timeout`, `set-lock-timeout`, `set-idle-in-tx-timeout`, `set-session-timezone`, `set-application-name`, `set-session-role`, `set-work-mem`, `set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
+`set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,
+`set-enable-hashjoin`, `set-enable-nestloop`, `set-enable-bitmapscan`,
+`set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
+`set-enable-incremental-sort`, `set-enable-gathermerge`,
+`set-enable-parallel-hash`, `set-enable-partition-pruning`,
+`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+`set-enable-partitionwise-aggregate`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+`set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
+`set-parallel-leader-participation`, `set-hash-mem-multiplier`,
+`set-cpu-tuple-cost`, `set-cpu-index-tuple-cost`, `set-cpu-operator-cost`,
+`set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`, `set-jit-inline-above-cost`,
+`set-jit-optimize-above-cost`, `set-min-parallel-table-scan-size`,
+`set-min-parallel-index-scan-size`, `set-cursor-tuple-fraction`,
+`set-geqo-effort`, `set-jit-expressions`, `set-jit-tuple-deforming`,
+`set-geqo-selection-bias`, `set-geqo-seed`,
+`set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`, `set-extra-float-digits`,
+`set-client-min-messages`, `set-quote-all-identifiers`, `set-check-function-bodies`, `set-row-security`,
+`set-datestyle-order`, `set-parallel-maintenance-workers`, `set-effective-io-concurrency`, `set-vacuum-cost-delay`,
+`set-maintenance-work-mem`,
+`set-effective-cache-size`, `set-seq-page-cost`, `set-random-page-cost`,
+`toggle-read-only`,
+`set-session-isolation`, `begin-transaction`, `begin-transaction-isolation`,
+`commit-transaction`, `rollback-transaction`,
 `create-savepoint`, `rollback-to-savepoint`, `release-savepoint`,
-`filter-by-cell`, `object-select-preview`, `object-count-rows`,
-`object-insert-template`, `object-column-list`.
+`filter-by-cell`, `exclude-by-cell`, `filter-column-null`, `filter-column-not-null`, `clear-result-filter`, `object-select-preview`, `object-count-rows`,
+`object-insert-template`, `object-update-template`, `object-delete-template`,
+`object-column-list`, `object-select-latest`, `object-column-distribution`,
+`object-column-distinct`, `object-table-size`, `object-table-stats`,
+`object-index-usage`, `object-column-null-check`, `object-analyze-template`,
+`object-collapse-all`, `clear-object-filter`, `object-column-duplicates`,
+`object-table-locks`, `object-table-constraints`, `object-table-triggers`,
+`object-table-policies`, `object-table-grants`, `object-table-io-stats`,
+`object-table-partitions`, `object-column-stats`,
+`object-table-foreign-keys`, `object-table-options`, `object-table-toast`,
+`object-column-minmax`, `object-table-indexes`, `object-table-vacuum-status`,
+`object-table-columns`, `object-column-length-stats`, `object-table-rules`,
+`object-table-sequences`, `object-table-dependencies`,
+`object-column-percentiles`, `object-table-publications`,
+`object-table-extended-stats`, `object-table-index-io`,
+`object-column-whitespace-check`, `object-table-inheritance`,
+`object-table-comments`, `object-table-referencing-views`,
+`object-column-case-conflicts`, `object-table-replica-identity`,
+`object-table-column-defaults`, `object-table-bloat-estimate`,
+`object-column-cardinality`, `object-table-autovacuum-thresholds`,
+`object-table-unused-indexes`, `object-table-column-grants`,
+`object-column-pattern-profile`, `object-table-freeze-age`,
+`object-table-duplicate-indexes`, `object-table-unindexed-fks`,
+`object-column-empty-vs-null`, `object-table-invalid-indexes`,
+`object-table-hot-updates`, `object-table-column-storage`,
+`object-column-non-ascii`, `object-table-not-valid-constraints`,
+`object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
+`object-column-rare-values`, `object-table-check-constraints`,
+`object-table-dml-activity`, `object-table-column-collations`,
+`object-column-top-lengths`, `object-table-exclusion-constraints`,
+`object-table-generated-columns`, `object-table-partial-indexes`,
+`object-column-prefix-distribution`, `object-select-sample`,
+`object-column-indexes`, `object-table-visibility-map`,
+`object-column-time-buckets`, `object-vacuum-template`,
+`object-create-index-template`,
+`object-insert-name`, `object-copy-name`.
 
 Inside the in-memory Find & Replace bar (`Ctrl+F` / `Ctrl+H`), typing and paste edit the active field, `Enter` or `F3` jumps to the next match, `Up` or `Shift+F3` jumps to the previous match, `Tab` switches between Find and Replace, `Alt+C` toggles case sensitivity (`[Aa]` vs `[aa]`), `Alt+R` replaces the active match, `Alt+A` replaces all matches as one atomic undo step, and `Esc` closes without modifying buffer SQL.
 

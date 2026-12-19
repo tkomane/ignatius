@@ -428,6 +428,48 @@ impl ObjectTree {
         }
     }
 
+    /// Returns whether any node in the tree is currently expanded.
+    #[must_use]
+    pub fn has_expanded_nodes(&self) -> bool {
+        self.roots.iter().any(node_has_expanded)
+    }
+
+    /// Collapses every expanded branch in the tree and keeps the selected root focused.
+    pub fn collapse_all(&mut self) -> usize {
+        let selected_root = self
+            .selected_row()
+            .and_then(|row| row.path.first().copied());
+        let mut collapsed = 0usize;
+        for root in &mut self.roots {
+            collapsed += collapse_node_recursive(root);
+        }
+        let rows_len = self.rows().len();
+        self.selected = selected_root.unwrap_or(0).min(rows_len.saturating_sub(1));
+        collapsed
+    }
+
+    /// Clears the active tree filter while keeping the selected node or its
+    /// closest visible ancestor focused.
+    pub fn clear_filter(&mut self) -> bool {
+        if self.filter.is_empty() {
+            return false;
+        }
+        let selected_path = self.selected_row().map(|row| row.path);
+        self.filter.clear();
+        self.filtering = false;
+        let rows = self.rows();
+        self.selected = selected_path
+            .as_deref()
+            .and_then(|path| {
+                (1..=path.len())
+                    .rev()
+                    .find_map(|len| rows.iter().position(|row| row.path == path[..len]))
+            })
+            .unwrap_or(0)
+            .min(rows.len().saturating_sub(1));
+        true
+    }
+
     /// Applies a loaded payload, discarding it when the node moved on.
     ///
     /// Returns whether the payload was used, so a caller can tell a stale answer
@@ -587,6 +629,25 @@ impl ObjectTree {
             .collect();
         Some((object, columns))
     }
+
+    /// Returns the currently selected column node together with its parent
+    /// object summary, or `None` when a non-column node is selected.
+    #[must_use]
+    pub fn selected_column_with_parent(&self) -> Option<(&ObjectSummary, &ColumnInfo)> {
+        let row = self.selected_row()?;
+        let node = self.node(&row.path)?;
+        let NodeKind::Column(column) = &node.kind else {
+            return None;
+        };
+        if row.path.len() < 2 {
+            return None;
+        }
+        let parent_node = self.node(&row.path[..row.path.len() - 1])?;
+        let NodeKind::Object(object) = &parent_node.kind else {
+            return None;
+        };
+        Some((object, column))
+    }
 }
 
 /// Flattens a node and its visible descendants.
@@ -618,6 +679,19 @@ fn collect_rows(node: &Node, path: NodePath, depth: usize, filter: &str, rows: &
         });
         rows.append(&mut child_rows);
     }
+}
+
+fn node_has_expanded(node: &Node) -> bool {
+    node.expanded || node.children.iter().any(node_has_expanded)
+}
+
+fn collapse_node_recursive(node: &mut Node) -> usize {
+    let mut collapsed = usize::from(node.expanded);
+    node.expanded = false;
+    for child in &mut node.children {
+        collapsed += collapse_node_recursive(child);
+    }
+    collapsed
 }
 
 #[cfg(test)]

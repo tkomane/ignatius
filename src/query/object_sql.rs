@@ -5,6 +5,7 @@
 //! database.
 
 use crate::postgres::metadata::{ColumnInfo, ObjectKind};
+use crate::query::identifiers::quote_literal;
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
 use crate::query::parameters::MAX_DISTINCT_PARAMETERS;
 use std::collections::HashSet;
@@ -55,11 +56,15 @@ pub enum ObjectSqlError {
         /// Configured cap.
         max: usize,
     },
+    /// The selected object has no updatable non-primary-key columns.
+    NoUpdatableColumns,
     /// The selected object kind does not support this SQL template.
     UnsupportedObjectKind {
         /// Human label of the object kind.
         kind: &'static str,
     },
+    /// A time-bucket template was asked for a column that is not a date or timestamp.
+    NotTemporalColumn,
 }
 
 impl fmt::Display for ObjectSqlError {
@@ -80,8 +85,17 @@ impl fmt::Display for ObjectSqlError {
                     "generated SQL ({bytes} bytes) exceeds the {max}-byte cap"
                 )
             }
+            Self::NoUpdatableColumns => {
+                write!(
+                    f,
+                    "no updatable non-key columns are available for this object"
+                )
+            }
             Self::UnsupportedObjectKind { kind } => {
                 write!(f, "quick SQL template is not supported for {kind}")
+            }
+            Self::NotTemporalColumn => {
+                write!(f, "time buckets need a date or timestamp column")
             }
         }
     }
@@ -108,6 +122,56 @@ pub const fn is_insertable_relation(kind: ObjectKind) -> bool {
     matches!(
         kind,
         ObjectKind::Table | ObjectKind::PartitionedTable | ObjectKind::ForeignTable
+    )
+}
+
+/// Returns `true` when `kind` supports PostgreSQL relation storage-size queries.
+#[must_use]
+pub const fn is_sized_relation(kind: ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Table | ObjectKind::MaterializedView | ObjectKind::PartitionedTable
+    )
+}
+
+/// Returns `true` when `kind` has heap pages of its own for a visibility map.
+///
+/// A partitioned table is excluded: it stores no rows, so its page figures are
+/// meaningless (`relpages` reads -1 after `ANALYZE`).
+#[must_use]
+pub const fn has_visibility_map(kind: ObjectKind) -> bool {
+    matches!(kind, ObjectKind::Table | ObjectKind::MaterializedView)
+}
+
+/// Returns `true` when `data_type`, as PostgreSQL formats it, is a built-in
+/// date or timestamp type. Arrays and domains are refused.
+#[must_use]
+pub fn is_temporal_column_type(data_type: &str) -> bool {
+    let lower = data_type.trim().to_ascii_lowercase();
+    if lower.ends_with("[]") {
+        return false;
+    }
+    // A user type such as `timestamp_log` must not pass, so the word has to end.
+    matches!(lower.as_str(), "date" | "timestamp" | "timestamptz")
+        || lower.starts_with("timestamp ")
+        || lower.starts_with("timestamp(")
+}
+
+/// Returns `true` when `kind` is a concrete or partitioned PostgreSQL table.
+#[must_use]
+pub const fn is_table_relation(kind: ObjectKind) -> bool {
+    matches!(kind, ObjectKind::Table | ObjectKind::PartitionedTable)
+}
+
+/// Returns `true` when `kind` supports PostgreSQL `CREATE TRIGGER` metadata.
+#[must_use]
+pub const fn is_trigger_relation(kind: ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Table
+            | ObjectKind::View
+            | ObjectKind::PartitionedTable
+            | ObjectKind::ForeignTable
     )
 }
 
@@ -257,6 +321,1029 @@ pub fn build_column_list_sql(columns: &[String]) -> Result<String, ObjectSqlErro
         .collect::<Vec<_>>()
         .join(", ");
     check_byte_cap(list)
+}
+
+/// Builds a double-quoted `"schema"."object"` identifier string.
+pub fn build_qualified_name_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    check_byte_cap(qualified_table(schema, name))
+}
+
+fn next_unique_placeholder(
+    column: &str,
+    one_based_index: usize,
+    used_placeholders: &mut HashSet<String>,
+) -> String {
+    let base = sanitize_placeholder(column, one_based_index);
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+    while !used_placeholders.insert(candidate.clone()) {
+        candidate = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
+/// Builds a parameterized `UPDATE` template guarded by loaded primary-key columns
+/// (`WHERE "pk" = :pk`) or an explicit safe placeholder (`WHERE /* add condition */ false;`).
+pub fn build_update_template_sql(
+    schema: &str,
+    name: &str,
+    columns: &[&ColumnInfo],
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), true)?;
+
+    let pk_cols: Vec<&ColumnInfo> = columns
+        .iter()
+        .copied()
+        .filter(|col| col.primary_key)
+        .collect();
+    let set_cols: Vec<&ColumnInfo> = columns
+        .iter()
+        .copied()
+        .filter(|col| !col.primary_key && !col.requires_default_on_insert)
+        .collect();
+    if set_cols.is_empty() {
+        return Err(ObjectSqlError::NoUpdatableColumns);
+    }
+
+    let param_count = set_cols.len() + pk_cols.len();
+    if param_count > MAX_DISTINCT_PARAMETERS {
+        return Err(ObjectSqlError::TooManyNamedParameters {
+            count: param_count,
+            max: MAX_DISTINCT_PARAMETERS,
+        });
+    }
+
+    let target = qualified_table(schema, name);
+    let mut used_placeholders = HashSet::with_capacity(param_count);
+    let mut set_assignments = Vec::with_capacity(set_cols.len());
+    for (idx, col) in set_cols.iter().enumerate() {
+        let placeholder = next_unique_placeholder(&col.name, idx + 1, &mut used_placeholders);
+        set_assignments.push(format!("{} = :{placeholder}", quote_identifier(&col.name)));
+    }
+
+    let where_clause = if pk_cols.is_empty() {
+        "/* add condition */ false".to_owned()
+    } else {
+        let mut predicates = Vec::with_capacity(pk_cols.len());
+        for (idx, col) in pk_cols.iter().enumerate() {
+            let placeholder = next_unique_placeholder(
+                &col.name,
+                set_cols.len() + idx + 1,
+                &mut used_placeholders,
+            );
+            predicates.push(format!("{} = :{placeholder}", quote_identifier(&col.name)));
+        }
+        predicates.join("\n  AND ")
+    };
+
+    check_byte_cap(format!(
+        "UPDATE {target}\nSET {}\nWHERE {where_clause};",
+        set_assignments.join(",\n    ")
+    ))
+}
+
+/// Builds a parameterized `DELETE` template guarded by loaded primary-key columns
+/// (`WHERE "pk" = :pk`) or an explicit safe placeholder (`WHERE /* add condition */ false;`).
+pub fn build_delete_template_sql(
+    schema: &str,
+    name: &str,
+    columns: &[&ColumnInfo],
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), false)?;
+
+    let pk_cols: Vec<&ColumnInfo> = columns
+        .iter()
+        .copied()
+        .filter(|col| col.primary_key)
+        .collect();
+    if pk_cols.len() > MAX_DISTINCT_PARAMETERS {
+        return Err(ObjectSqlError::TooManyNamedParameters {
+            count: pk_cols.len(),
+            max: MAX_DISTINCT_PARAMETERS,
+        });
+    }
+
+    let target = qualified_table(schema, name);
+    let where_clause = if pk_cols.is_empty() {
+        "/* add condition */ false".to_owned()
+    } else {
+        let mut used_placeholders = HashSet::with_capacity(pk_cols.len());
+        let mut predicates = Vec::with_capacity(pk_cols.len());
+        for (idx, col) in pk_cols.iter().enumerate() {
+            let placeholder = next_unique_placeholder(&col.name, idx + 1, &mut used_placeholders);
+            predicates.push(format!("{} = :{placeholder}", quote_identifier(&col.name)));
+        }
+        predicates.join("\n  AND ")
+    };
+
+    check_byte_cap(format!("DELETE FROM {target}\nWHERE {where_clause};"))
+}
+
+/// Builds a quoted `SELECT ... FROM "schema"."name" ORDER BY ... DESC LIMIT N;`
+/// query ordered by `preferred_order_column`, all loaded primary-key columns,
+/// or the first loaded column.
+pub fn build_select_latest_sql(
+    schema: &str,
+    name: &str,
+    columns: &[&ColumnInfo],
+    preferred_order_column: Option<&str>,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_columns(columns.iter().map(|col| col.name.as_str()), true)?;
+    if let Some(col) = preferred_order_column {
+        validate_identifier(col, "column")?;
+    }
+    let effective_limit = limit.max(1);
+    let target = qualified_table(schema, name);
+    let projection = columns
+        .iter()
+        .map(|col| quote_identifier(&col.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let order_by: Vec<String> = if let Some(col) = preferred_order_column {
+        vec![format!("{} DESC", quote_identifier(col))]
+    } else {
+        let pks: Vec<String> = columns
+            .iter()
+            .filter(|col| col.primary_key)
+            .map(|col| format!("{} DESC", quote_identifier(&col.name)))
+            .collect();
+        if !pks.is_empty() {
+            pks
+        } else {
+            vec![format!("{} DESC", quote_identifier(&columns[0].name))]
+        }
+    };
+
+    check_byte_cap(format!(
+        "SELECT {projection}\nFROM {target}\nORDER BY {}\nLIMIT {effective_limit};",
+        order_by.join(", ")
+    ))
+}
+
+/// Builds `SELECT "col", count(*) AS row_count FROM "schema"."name" GROUP BY "col" ORDER BY row_count DESC LIMIT N;`.
+pub fn build_column_distribution_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let effective_limit = limit.max(1);
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}, count(*) AS row_count\nFROM {target}\nGROUP BY {col}\nORDER BY row_count DESC\nLIMIT {effective_limit};"
+    ))
+}
+
+/// Builds `SELECT DISTINCT "col" FROM "schema"."name" ORDER BY "col" LIMIT N;`.
+pub fn build_column_distinct_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let effective_limit = limit.max(1);
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT DISTINCT {col}\nFROM {target}\nORDER BY {col}\nLIMIT {effective_limit};"
+    ))
+}
+
+fn regclass_literal(schema: &str, name: &str, catalog_qualified: bool) -> String {
+    let cast = if catalog_qualified {
+        "pg_catalog.regclass"
+    } else {
+        "regclass"
+    };
+    format!("{}::{cast}", quote_literal(&qualified_table(schema, name)))
+}
+
+/// Builds a `pg_size_pretty(...)` storage-breakdown query using a single-quote-escaped
+/// `::regclass` literal for `"schema"."name"`.
+pub fn build_relation_size_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, false);
+    check_byte_cap(format!(
+        "SELECT pg_size_pretty(pg_total_relation_size({regclass})) AS total_size,\n       pg_size_pretty(pg_relation_size({regclass})) AS table_size,\n       pg_size_pretty(pg_indexes_size({regclass})) AS indexes_size;"
+    ))
+}
+
+/// Builds a `pg_stat_user_tables` scan/tuple/vacuum/analyze health query for `"schema"."name"`.
+pub fn build_table_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    check_byte_cap(format!(
+        "SELECT schemaname, relname, seq_scan, idx_scan, n_live_tup, n_dead_tup,\n       last_vacuum, last_autovacuum, last_analyze, last_autoanalyze\nFROM pg_stat_user_tables\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit};"
+    ))
+}
+
+/// Builds a `pg_stat_user_indexes` scan/tuple/size query for `"schema"."name"`.
+pub fn build_index_usage_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    check_byte_cap(format!(
+        "SELECT indexrelname AS index_name, idx_scan, idx_tup_read, idx_tup_fetch,\n       pg_size_pretty(pg_relation_size(indexrelid)) AS index_size\nFROM pg_stat_user_indexes\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit}\nORDER BY idx_scan DESC, indexrelname ASC;"
+    ))
+}
+
+/// Builds a `count(*)` / `count("col")` NULL-coverage query for one column.
+pub fn build_column_null_check_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) AS total_rows,\n       count({col}) AS non_null_rows,\n       count(*) - count({col}) AS null_rows,\n       round(100.0 * (count(*) - count({col})) / NULLIF(count(*), 0), 2) AS null_pct\nFROM {target};"
+    ))
+}
+
+/// Builds a non-executing `ANALYZE VERBOSE "schema"."name";` template.
+pub fn build_analyze_template_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    check_byte_cap(format!(
+        "ANALYZE VERBOSE {};",
+        qualified_table(schema, name)
+    ))
+}
+
+/// Builds a duplicate-value detection query for one selected relation column.
+pub fn build_column_duplicates_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    limit: usize,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let effective_limit = if limit == 0 {
+        DEFAULT_PREVIEW_LIMIT
+    } else {
+        limit
+    };
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}, count(*) AS duplicate_count\nFROM {target}\nGROUP BY {col}\nHAVING count(*) > 1\nORDER BY duplicate_count DESC, {col} ASC\nLIMIT {effective_limit};"
+    ))
+}
+
+/// Builds an active lock inspection query over `pg_locks` and `pg_stat_activity`
+/// filtered by `"schema"."name"::regclass`.
+pub fn build_table_locks_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, false);
+    check_byte_cap(format!(
+        "SELECT a.pid, a.usename, a.state, l.mode, l.granted,\n       a.wait_event_type, a.wait_event, left(a.query, 120) AS query\nFROM pg_locks l\nJOIN pg_stat_activity a ON a.pid = l.pid\nWHERE l.relation = {regclass}\nORDER BY l.granted ASC, a.pid ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` inspection query for `"schema"."name"`.
+pub fn build_table_constraints_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\nORDER BY c.contype ASC, c.conname ASC;"
+    ))
+}
+
+/// Builds a non-internal `pg_catalog.pg_trigger` inspection query for `"schema"."name"`.
+pub fn build_table_triggers_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT t.tgname AS trigger_name,\n       CASE t.tgenabled\n           WHEN 'O' THEN 'enabled'\n           WHEN 'D' THEN 'disabled'\n           WHEN 'R' THEN 'replica'\n           WHEN 'A' THEN 'always'\n           ELSE t.tgenabled::text\n       END AS state,\n       pg_catalog.pg_get_triggerdef(t.oid, true) AS definition\nFROM pg_catalog.pg_trigger t\nWHERE t.tgrelid = {regclass}\n  AND NOT t.tgisinternal\nORDER BY t.tgname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_policies` RLS inspection query for `(schema, name)`.
+pub fn build_table_policies_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    check_byte_cap(format!(
+        "SELECT p.policyname AS policy_name,\n       p.permissive,\n       p.roles,\n       p.cmd AS command,\n       p.qual AS using_expr,\n       p.with_check\nFROM pg_catalog.pg_policies p\nWHERE p.schemaname = {schema_lit}\n  AND p.tablename = {name_lit}\nORDER BY p.policyname ASC;"
+    ))
+}
+
+/// Builds a non-executing `VACUUM (VERBOSE, ANALYZE) "schema"."name";` template.
+pub fn build_vacuum_template_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    check_byte_cap(format!(
+        "VACUUM (VERBOSE, ANALYZE) {};",
+        qualified_table(schema, name)
+    ))
+}
+
+fn sanitize_index_segment(raw: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Builds a PostgreSQL `CREATE INDEX` template for `(schema, name, column)` capped
+/// cleanly to PostgreSQL's 63-byte identifier limit (`NAMEDATALEN - 1`).
+pub fn build_create_index_template_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    partitioned: bool,
+) -> Result<String, ObjectSqlError> {
+    const MAX_PG_INDEX_NAME_BYTES: usize = 63;
+
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let tbl_seg = sanitize_index_segment(name, "tbl");
+    let col_seg = sanitize_index_segment(column, "col");
+    let mut raw_idx = format!("idx_{tbl_seg}_{col_seg}");
+    if raw_idx.len() > MAX_PG_INDEX_NAME_BYTES {
+        raw_idx.truncate(MAX_PG_INDEX_NAME_BYTES);
+        while raw_idx.ends_with('_') && raw_idx.len() > 3 {
+            raw_idx.pop();
+        }
+    }
+    let idx_name = quote_identifier(&raw_idx);
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    let concurrently = if partitioned { "" } else { " CONCURRENTLY" };
+    check_byte_cap(format!(
+        "CREATE INDEX{concurrently} {idx_name} ON {target} ({col});"
+    ))
+}
+
+/// Builds a `pg_catalog.aclexplode` query showing effective privileges on `"schema"."name"`.
+pub fn build_table_grants_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT COALESCE(pg_catalog.pg_get_userbyid(a.grantor), 'PUBLIC') AS grantor,\n       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END AS grantee,\n       a.privilege_type,\n       a.is_grantable\nFROM pg_catalog.pg_class c\nCROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a\nWHERE c.oid = {regclass}\nORDER BY grantee ASC, a.privilege_type ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_statio_user_tables` buffer hit ratio query for `(schema, name)`.
+pub fn build_table_io_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    check_byte_cap(format!(
+        "SELECT schemaname, relname,\n       heap_blks_read, heap_blks_hit,\n       round(100.0 * heap_blks_hit / NULLIF(heap_blks_hit + heap_blks_read, 0), 2) AS heap_hit_pct,\n       idx_blks_read, idx_blks_hit,\n       round(100.0 * idx_blks_hit / NULLIF(idx_blks_hit + idx_blks_read, 0), 2) AS idx_hit_pct,\n       toast_blks_read, toast_blks_hit\nFROM pg_catalog.pg_statio_user_tables\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_inherits` child partitions and bounds query for `"schema"."name"`.
+pub fn build_table_partitions_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT n.nspname AS partition_schema,\n       c.relname AS partition_name,\n       pg_catalog.pg_get_expr(c.relpartbound, c.oid) AS partition_bound,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size\nFROM pg_catalog.pg_inherits i\nJOIN pg_catalog.pg_class c ON c.oid = i.inhrelid\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nWHERE i.inhparent = {regclass}\nORDER BY n.nspname ASC, c.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stats` planner statistics query for `(schema, name, column)`.
+pub fn build_column_stats_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    let col_lit = quote_literal(column);
+    check_byte_cap(format!(
+        "SELECT schemaname, tablename, attname,\n       null_frac, avg_width, n_distinct, correlation,\n       most_common_vals::text AS most_common_vals,\n       most_common_freqs::text AS most_common_freqs\nFROM pg_catalog.pg_stats\nWHERE schemaname = {schema_lit}\n  AND tablename = {name_lit}\n  AND attname = {col_lit};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` outgoing and incoming foreign keys query for `"schema"."name"`.
+pub fn build_table_foreign_keys_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT CASE WHEN c.conrelid = {regclass} THEN 'outgoing' ELSE 'incoming' END AS direction,\n       c.conname AS constraint_name,\n       c.conrelid::pg_catalog.regclass::text AS source_table,\n       c.confrelid::pg_catalog.regclass::text AS target_table,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND (c.conrelid = {regclass} OR c.confrelid = {regclass})\nORDER BY direction DESC, c.conname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_class` / `pg_tablespace` storage options, persistence, replica identity,
+/// and RLS status query for `"schema"."name"`.
+pub fn build_table_options_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT n.nspname AS schema_name,\n       c.relname AS relation_name,\n       CASE c.relpersistence\n           WHEN 'p' THEN 'permanent'\n           WHEN 'u' THEN 'unlogged'\n           WHEN 't' THEN 'temporary'\n           ELSE c.relpersistence::text\n       END AS persistence,\n       CASE c.relreplident\n           WHEN 'd' THEN 'default'\n           WHEN 'n' THEN 'nothing'\n           WHEN 'f' THEN 'full'\n           WHEN 'i' THEN 'index'\n           ELSE c.relreplident::text\n       END AS replica_identity,\n       c.relrowsecurity AS rls_enabled,\n       c.relforcerowsecurity AS rls_forced,\n       COALESCE(ts.spcname, 'pg_default') AS tablespace_name,\n       c.reloptions\nFROM pg_catalog.pg_class c\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nLEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a TOAST table size, pages, and tuple count breakdown query for `"schema"."name"`.
+pub fn build_table_toast_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       t.relname AS toast_table,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(c.oid)) AS main_size,\n       pg_catalog.pg_size_pretty(COALESCE(pg_catalog.pg_relation_size(t.oid), 0)) AS toast_size,\n       pg_catalog.pg_size_pretty(COALESCE(pg_catalog.pg_total_relation_size(t.oid), 0)) AS toast_total_size,\n       COALESCE(t.relpages, 0) AS toast_pages,\n       COALESCE(t.reltuples, 0) AS toast_tuples\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_class t ON t.oid = c.reltoastrelid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a `min` / `max` / `count(DISTINCT ...)` summary query for `(schema, name, column)`.
+pub fn build_column_minmax_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT min({col}) AS min_value,\n       max({col}) AS max_value,\n       count(DISTINCT {col}) AS distinct_values,\n       count({col}) AS non_null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` index definitions and validity query for `"schema"."name"`.
+pub fn build_table_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       COALESCE(am.amname, 'partitioned') AS access_method,\n       i.indisprimary AS is_primary,\n       i.indisunique AS is_unique,\n       i.indisvalid AS is_valid,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(ic.oid)) AS index_size,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_index i\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE i.indrelid = {regclass}\nORDER BY i.indisprimary DESC, ic.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` vacuum, dead-tuple, and XID age query for `"schema"."name"`.
+pub fn build_table_vacuum_status_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       s.n_live_tup,\n       s.n_dead_tup,\n       round(100.0 * s.n_dead_tup / NULLIF(s.n_live_tup + s.n_dead_tup, 0), 2) AS dead_pct,\n       pg_catalog.age(c.relfrozenxid) AS xid_age,\n       s.last_vacuum,\n       s.last_autovacuum,\n       s.last_analyze,\n       s.last_autoanalyze,\n       s.vacuum_count,\n       s.autovacuum_count\nFROM pg_catalog.pg_stat_user_tables s\nJOIN pg_catalog.pg_class c ON c.oid = s.relid\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` ordered column metadata query for `"schema"."name"`.
+pub fn build_table_columns_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum AS position,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       a.attnotnull AS not_null,\n       pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expr,\n       CASE a.attstorage\n           WHEN 'p' THEN 'plain'\n           WHEN 'e' THEN 'external'\n           WHEN 'x' THEN 'extended'\n           WHEN 'm' THEN 'main'\n           ELSE a.attstorage::text\n       END AS storage,\n       CASE a.attidentity\n           WHEN 'a' THEN 'always'\n           WHEN 'd' THEN 'by default'\n           ELSE 'none'\n       END AS identity,\n       pg_catalog.col_description(a.attrelid, a.attnum) AS comment\nFROM pg_catalog.pg_attribute a\nLEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a text character length, byte size, and empty-string distribution query for `(schema, name, column)`.
+pub fn build_column_length_stats_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT min(char_length({col}::text)) AS min_chars,\n       max(char_length({col}::text)) AS max_chars,\n       round(avg(char_length({col}::text)), 2) AS avg_chars,\n       max(octet_length({col}::text)) AS max_bytes,\n       count(*) FILTER (WHERE {col}::text = '') AS empty_strings,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_rewrite` query listing rewrite rules on `"schema"."name"`.
+pub fn build_table_rules_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT r.rulename AS rule_name,\n       CASE r.ev_type\n           WHEN '1' THEN 'SELECT'\n           WHEN '2' THEN 'UPDATE'\n           WHEN '3' THEN 'INSERT'\n           WHEN '4' THEN 'DELETE'\n           ELSE r.ev_type::text\n       END AS event,\n       CASE r.ev_enabled\n           WHEN 'O' THEN 'origin'\n           WHEN 'D' THEN 'disabled'\n           WHEN 'R' THEN 'replica'\n           WHEN 'A' THEN 'always'\n           ELSE r.ev_enabled::text\n       END AS enabled,\n       r.is_instead,\n       pg_catalog.pg_get_ruledef(r.oid, true) AS definition\nFROM pg_catalog.pg_rewrite r\nWHERE r.ev_class = {regclass}\nORDER BY r.rulename ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_depend` + `pg_sequence` query listing owned or identity sequences for `"schema"."name"`.
+pub fn build_table_sequences_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attname AS column_name,\n       ns.nspname AS sequence_schema,\n       sc.relname AS sequence_name,\n       pg_catalog.format_type(s.seqtypid, NULL) AS data_type,\n       s.seqstart AS start_value,\n       s.seqincrement AS increment_by,\n       s.seqmin AS min_value,\n       s.seqmax AS max_value,\n       s.seqcache AS cache_size,\n       s.seqcycle AS cycle\nFROM pg_catalog.pg_depend d\nJOIN pg_catalog.pg_class sc ON sc.oid = d.objid AND sc.relkind = 'S'\nJOIN pg_catalog.pg_namespace ns ON ns.oid = sc.relnamespace\nJOIN pg_catalog.pg_sequence s ON s.seqrelid = sc.oid\nLEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid\nWHERE d.classid = 'pg_catalog.pg_class'::regclass\n  AND d.refclassid = 'pg_catalog.pg_class'::regclass\n  AND d.refobjid = {regclass}\n  AND d.deptype IN ('a', 'i')\nORDER BY a.attnum ASC NULLS LAST, sc.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_depend` query listing dependent views and relations referencing `"schema"."name"`.
+pub fn build_table_dependencies_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT DISTINCT\n       COALESCE(vc.relkind, dc.relkind)::text AS dependent_kind,\n       COALESCE(vns.nspname, dns.nspname) AS dependent_schema,\n       COALESCE(vc.relname, dc.relname) AS dependent_name,\n       d.deptype::text AS dependency_type\nFROM pg_catalog.pg_depend d\nLEFT JOIN pg_catalog.pg_rewrite rw ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND rw.oid = d.objid\nLEFT JOIN pg_catalog.pg_class vc ON vc.oid = rw.ev_class\nLEFT JOIN pg_catalog.pg_namespace vns ON vns.oid = vc.relnamespace\nLEFT JOIN pg_catalog.pg_class dc ON d.classid = 'pg_catalog.pg_class'::regclass AND dc.oid = d.objid\nLEFT JOIN pg_catalog.pg_namespace dns ON dns.oid = dc.relnamespace\nWHERE d.refclassid = 'pg_catalog.pg_class'::regclass\n  AND d.refobjid = {regclass}\n  AND COALESCE(vc.oid, dc.oid) IS NOT NULL\n  AND COALESCE(vc.oid, dc.oid) <> {regclass}\n  AND COALESCE(vns.nspname, dns.nspname) <> 'pg_toast'\nORDER BY dependent_schema ASC, dependent_name ASC;"
+    ))
+}
+
+/// Builds a discrete percentile distribution (`p05`..`p99`) query for `(schema, name, column)`.
+pub fn build_column_percentiles_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT percentile_disc(0.05) WITHIN GROUP (ORDER BY {col}) AS p05,\n       percentile_disc(0.25) WITHIN GROUP (ORDER BY {col}) AS p25,\n       percentile_disc(0.50) WITHIN GROUP (ORDER BY {col}) AS p50,\n       percentile_disc(0.75) WITHIN GROUP (ORDER BY {col}) AS p75,\n       percentile_disc(0.95) WITHIN GROUP (ORDER BY {col}) AS p95,\n       percentile_disc(0.99) WITHIN GROUP (ORDER BY {col}) AS p99,\n       count({col}) AS non_null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_publication_tables` logical replication publications query for `(schema, name)`.
+pub fn build_table_publications_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    check_byte_cap(format!(
+        "SELECT pt.pubname AS publication_name,\n       pg_catalog.pg_get_userbyid(p.pubowner) AS owner,\n       p.puballtables AS all_tables,\n       p.pubinsert AS publish_insert,\n       p.pubupdate AS publish_update,\n       p.pubdelete AS publish_delete,\n       p.pubtruncate AS publish_truncate,\n       p.pubviaroot AS via_root\nFROM pg_catalog.pg_publication_tables pt\nJOIN pg_catalog.pg_publication p ON p.pubname = pt.pubname\nWHERE pt.schemaname = {schema_lit}\n  AND pt.tablename = {name_lit}\nORDER BY pt.pubname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_statistic_ext` extended planner statistics query for `"schema"."name"`.
+pub fn build_table_extended_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT n.nspname AS stats_schema,\n       s.stxname AS stats_name,\n       array_to_string(s.stxkind, ', ') AS kinds,\n       s.stxstattarget AS stats_target,\n       pg_catalog.pg_get_statisticsobjdef(s.oid) AS definition\nFROM pg_catalog.pg_statistic_ext s\nJOIN pg_catalog.pg_namespace n ON n.oid = s.stxnamespace\nWHERE s.stxrelid = {regclass}\nORDER BY n.nspname ASC, s.stxname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_statio_user_indexes` per-index buffer I/O hit ratio query for `"schema"."name"`.
+pub fn build_table_index_io_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.indexrelname AS index_name,\n       s.idx_blks_read,\n       s.idx_blks_hit,\n       round(100.0 * s.idx_blks_hit / NULLIF(s.idx_blks_hit + s.idx_blks_read, 0), 2) AS idx_hit_pct,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(s.indexrelid)) AS index_size\nFROM pg_catalog.pg_statio_user_indexes s\nWHERE s.relid = {regclass}\nORDER BY s.idx_blks_read DESC, s.indexrelname ASC;"
+    ))
+}
+
+/// Builds a leading/trailing whitespace, control character, and non-ASCII check query for `(schema, name, column)`.
+pub fn build_column_whitespace_check_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) FILTER (WHERE {col}::text ~ E'^\\\\s') AS leading_space_rows,\n       count(*) FILTER (WHERE {col}::text ~ E'\\\\s$') AS trailing_space_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND btrim({col}::text) = '') AS blank_only_rows,\n       count(*) FILTER (WHERE {col}::text ~ E'[\\\\r\\\\n\\\\t]') AS control_ws_rows,\n       count(*) FILTER (WHERE {col}::text ~ E'[^\\\\x01-\\\\x7F]') AS non_ascii_rows,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) AS total_rows\nFROM {target};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_inherits` parent and child inheritance hierarchy query for `"schema"."name"`.
+pub fn build_table_inheritance_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT 'parent' AS direction,\n       n.nspname AS related_schema,\n       c.relname AS related_table,\n       c.relkind::text AS relkind,\n       i.inhseqno AS seq_no,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size\nFROM pg_catalog.pg_inherits i\nJOIN pg_catalog.pg_class c ON c.oid = i.inhparent\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nWHERE i.inhrelid = {regclass}\nUNION ALL\nSELECT 'child' AS direction,\n       n.nspname AS related_schema,\n       c.relname AS related_table,\n       c.relkind::text AS relkind,\n       i.inhseqno AS seq_no,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size\nFROM pg_catalog.pg_inherits i\nJOIN pg_catalog.pg_class c ON c.oid = i.inhrelid\nJOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\nWHERE i.inhparent = {regclass}\nORDER BY direction ASC, seq_no ASC, related_schema ASC, related_table ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_description` relation and column comments query for `"schema"."name"`.
+pub fn build_table_comments_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT 'table' AS target_kind,\n       NULL::text AS column_name,\n       0 AS attnum,\n       d.description\nFROM pg_catalog.pg_description d\nWHERE d.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass\n  AND d.objoid = {regclass}\n  AND d.objsubid = 0\nUNION ALL\nSELECT 'column' AS target_kind,\n       a.attname AS column_name,\n       a.attnum,\n       d.description\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_description d\n  ON d.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass\n AND d.objoid = a.attrelid\n AND d.objsubid = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY attnum ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_depend` / `pg_rewrite` query listing views and materialized views
+/// referencing `"schema"."name"`.
+pub fn build_table_referencing_views_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT DISTINCT n.nspname AS view_schema,\n       v.relname AS view_name,\n       CASE v.relkind\n           WHEN 'v' THEN 'view'\n           WHEN 'm' THEN 'materialized view'\n           ELSE v.relkind::text\n       END AS view_kind,\n       pg_catalog.pg_get_userbyid(v.relowner) AS owner\nFROM pg_catalog.pg_depend d\nJOIN pg_catalog.pg_rewrite r ON r.oid = d.objid\nJOIN pg_catalog.pg_class v ON v.oid = r.ev_class\nJOIN pg_catalog.pg_namespace n ON n.oid = v.relnamespace\nWHERE d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass\n  AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass\n  AND d.refobjid = {regclass}\n  AND v.oid <> {regclass}\n  AND v.relkind IN ('v', 'm')\nORDER BY view_schema ASC, view_name ASC;"
+    ))
+}
+
+/// Builds a case-only collision audit query grouping `lower(col::text)` across `(schema, name, column)`.
+pub fn build_column_case_conflicts_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT lower({col}::text) AS normalized_value,\n       count(DISTINCT {col}::text) AS distinct_variants,\n       count(*) AS total_rows,\n       array_agg(DISTINCT {col}::text ORDER BY {col}::text) AS variants\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY lower({col}::text)\nHAVING count(DISTINCT {col}::text) > 1\nORDER BY total_rows DESC, normalized_value ASC\nLIMIT 50;"
+    ))
+}
+
+/// Builds a replica identity, persistence, RLS, and owner metadata query for `"schema"."name"`.
+pub fn build_table_replica_identity_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       CASE c.relreplident WHEN 'd' THEN 'default' WHEN 'n' THEN 'nothing' WHEN 'f' THEN 'full' WHEN 'i' THEN 'index' ELSE c.relreplident::text END AS replica_identity,\n       ri.relname AS replica_identity_index,\n       CASE c.relpersistence WHEN 'p' THEN 'permanent' WHEN 'u' THEN 'unlogged' WHEN 't' THEN 'temporary' ELSE c.relpersistence::text END AS persistence,\n       c.relrowsecurity AS rls_enabled,\n       c.relforcerowsecurity AS rls_forced,\n       pg_catalog.pg_get_userbyid(c.relowner) AS owner\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_index idx ON idx.indrelid = c.oid AND idx.indisreplident\nLEFT JOIN pg_catalog.pg_class ri ON ri.oid = idx.indexrelid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a column defaults, nullability, identity, and generated-expression query for `"schema"."name"`.
+pub fn build_table_column_defaults_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       a.attnotnull AS not_null,\n       CASE a.attidentity WHEN 'a' THEN 'always' WHEN 'd' THEN 'by default' ELSE '' END AS identity_kind,\n       CASE a.attgenerated WHEN '' THEN '' ELSE a.attgenerated::text END AS generated_kind,\n       pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS default_or_expr\nFROM pg_catalog.pg_attribute a\nLEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a heap size, tuple dead-ratio, and vacuum/analyze recency bloat estimate query for `"schema"."name"`.
+pub fn build_table_bloat_estimate_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       c.relpages,\n       c.reltuples::bigint AS est_tuples,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(c.oid)) AS heap_size,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) AS total_size,\n       COALESCE(s.n_live_tup, 0) AS live_tuples,\n       COALESCE(s.n_dead_tup, 0) AS dead_tuples,\n       round(100.0 * COALESCE(s.n_dead_tup, 0) / NULLIF(COALESCE(s.n_live_tup, 0) + COALESCE(s.n_dead_tup, 0), 0), 2) AS dead_pct,\n       s.last_vacuum,\n       s.last_autovacuum,\n       s.last_analyze,\n       s.last_autoanalyze\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a column distinctness, selectivity percentage, uniqueness, and duplicate-row audit query for `(schema, name, column)`.
+pub fn build_column_cardinality_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) AS total_rows,\n       count({col}) AS non_null_rows,\n       count(DISTINCT {col}) AS distinct_values,\n       round(100.0 * count(DISTINCT {col}) / NULLIF(count({col}), 0), 2) AS selectivity_pct,\n       (count({col}) = count(DISTINCT {col})) AS is_unique_non_null,\n       count({col}) - count(DISTINCT {col}) AS duplicate_rows\nFROM {target};"
+    ))
+}
+
+/// Builds a query computing effective per-table autovacuum and autoanalyze tuple thresholds from `reloptions` and server GUCs for `"schema"."name"`.
+pub fn build_table_autovacuum_thresholds_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       c.reloptions,\n       COALESCE(s.n_live_tup, 0) AS live_tuples,\n       COALESCE(s.n_dead_tup, 0) AS dead_tuples,\n       COALESCE(s.n_mod_since_analyze, 0) AS mod_since_analyze,\n       round(\n           COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_vacuum_threshold'), pg_catalog.current_setting('autovacuum_vacuum_threshold')::numeric)\n           + COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_vacuum_scale_factor'), pg_catalog.current_setting('autovacuum_vacuum_scale_factor')::numeric) * GREATEST(c.reltuples, 0)::numeric\n       )::bigint AS vacuum_threshold,\n       round(\n           COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_analyze_threshold'), pg_catalog.current_setting('autovacuum_analyze_threshold')::numeric)\n           + COALESCE((SELECT o.option_value::numeric FROM pg_catalog.pg_options_to_table(c.reloptions) o WHERE o.option_name = 'autovacuum_analyze_scale_factor'), pg_catalog.current_setting('autovacuum_analyze_scale_factor')::numeric) * GREATEST(c.reltuples, 0)::numeric\n       )::bigint AS analyze_threshold,\n       s.last_autovacuum,\n       s.last_autoanalyze\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` audit query listing unused non-primary, non-unique indexes for `"schema"."name"`.
+pub fn build_table_unused_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       COALESCE(s.idx_scan, 0) AS idx_scan,\n       i.indisunique AS is_unique,\n       i.indisprimary AS is_primary,\n       i.indisvalid AS is_valid,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(ic.oid)) AS index_size,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_index i\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_stat_all_indexes s ON s.indexrelid = i.indexrelid\nWHERE i.indrelid = {regclass}\n  AND COALESCE(s.idx_scan, 0) = 0\n  AND NOT i.indisprimary\n  AND NOT i.indisunique\nORDER BY pg_catalog.pg_relation_size(ic.oid) DESC, ic.relname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.aclexplode(a.attacl)` explicit column-level privilege grants query for `"schema"."name"`.
+pub fn build_table_column_grants_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum,\n       a.attname AS column_name,\n       COALESCE(pg_catalog.pg_get_userbyid(p.grantor), 'PUBLIC') AS grantor,\n       CASE WHEN p.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(p.grantee) END AS grantee,\n       p.privilege_type,\n       p.is_grantable\nFROM pg_catalog.pg_attribute a\nCROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) p\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\n  AND a.attacl IS NOT NULL\nORDER BY a.attnum ASC, grantee ASC, p.privilege_type ASC;"
+    ))
+}
+
+/// Builds a value-shape pattern frequency profile query collapsing ASCII letters and digits for `(schema, name, column)`.
+pub fn build_column_pattern_profile_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT regexp_replace(regexp_replace(regexp_replace({col}::text, '[A-Z]', 'A', 'g'), '[a-z]', 'a', 'g'), '[0-9]', '9', 'g') AS value_pattern,\n       count(*) AS row_count,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct_rows,\n       min({col}::text) AS sample_value\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY 1\nORDER BY row_count DESC, value_pattern ASC\nLIMIT 50;"
+    ))
+}
+
+/// Builds an XID and multixact freeze wraparound age audit query (including linked TOAST table) for `"schema"."name"`.
+pub fn build_table_freeze_age_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relname AS table_name,\n       pg_catalog.age(c.relfrozenxid) AS xid_age,\n       pg_catalog.mxid_age(c.relminmxid) AS mxid_age,\n       pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint AS freeze_max_age,\n       round(100.0 * pg_catalog.age(c.relfrozenxid) / NULLIF(pg_catalog.current_setting('autovacuum_freeze_max_age')::numeric, 0), 2) AS pct_to_autovacuum_freeze,\n       t.relname AS toast_table,\n       pg_catalog.age(t.relfrozenxid) AS toast_xid_age,\n       pg_catalog.mxid_age(t.relminmxid) AS toast_mxid_age\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_class t ON t.oid = c.reltoastrelid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` audit query detecting exact and prefix-covered duplicate valid indexes for `"schema"."name"`.
+pub fn build_table_duplicate_indexes_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "WITH idx AS (\n    SELECT i.indexrelid,\n           ic.relname AS index_name,\n           ic.relam,\n           am.amname AS access_method,\n           i.indisunique,\n           i.indpred,\n           i.indexprs,\n           i.indnkeyatts,\n           (pg_catalog.string_to_array(i.indkey::text, ' ')::int2[])[1:i.indnkeyatts] AS key_cols,\n           pg_catalog.pg_relation_size(ic.oid) AS index_bytes\n    FROM pg_catalog.pg_index i\n    JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\n    JOIN pg_catalog.pg_am am ON am.oid = ic.relam\n    WHERE i.indrelid = {regclass}\n      AND i.indisvalid\n      AND i.indisready\n      AND i.indnkeyatts > 0\n)\nSELECT i1.index_name AS redundant_index,\n       i2.index_name AS covering_index,\n       i1.access_method,\n       i1.indisunique AS redundant_is_unique,\n       pg_catalog.pg_size_pretty(i1.index_bytes) AS redundant_size,\n       pg_catalog.pg_get_indexdef(i1.indexrelid) AS redundant_def,\n       pg_catalog.pg_get_indexdef(i2.indexrelid) AS covering_def\nFROM idx i1\nJOIN idx i2\n  ON i1.indexrelid <> i2.indexrelid\n AND i1.relam = i2.relam\n AND i1.indpred IS NOT DISTINCT FROM i2.indpred\n AND i1.indexprs IS NOT DISTINCT FROM i2.indexprs\n AND ((i1.key_cols = i2.key_cols AND i1.indexrelid < i2.indexrelid)\n      OR (i1.indnkeyatts < i2.indnkeyatts AND i2.key_cols[1:i1.indnkeyatts] = i1.key_cols))\nORDER BY i1.index_bytes DESC, i1.index_name ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` audit query listing outgoing foreign keys lacking a matching leading-column index for `"schema"."name"`.
+pub fn build_table_unindexed_fks_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       c.confrelid::pg_catalog.regclass::text AS referenced_table,\n       (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname), ', ' ORDER BY k.ord)\n        FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)\n        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS fk_columns,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND c.conrelid = {regclass}\n  AND NOT EXISTS (\n      SELECT 1\n      FROM pg_catalog.pg_index i\n      WHERE i.indrelid = c.conrelid\n        AND i.indisvalid\n        AND i.indisready\n        AND i.indpred IS NULL\n        AND i.indnkeyatts >= pg_catalog.array_length(c.conkey, 1)\n        AND (pg_catalog.string_to_array(i.indkey::text, ' ')::int2[])[1:pg_catalog.array_length(c.conkey, 1)] = c.conkey\n  )\nORDER BY c.conname ASC;"
+    ))
+}
+
+/// Builds a NULL vs empty string vs whitespace-only breakdown query for `(schema, name, column)`.
+pub fn build_column_empty_vs_null_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) AS total_rows,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND {col}::text = '') AS empty_string_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND {col}::text <> '' AND pg_catalog.btrim({col}::text) = '') AS whitespace_only_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND pg_catalog.btrim({col}::text) <> '') AS populated_rows,\n       round(100.0 * count(*) FILTER (WHERE {col} IS NULL OR pg_catalog.btrim({col}::text) = '') / NULLIF(count(*), 0), 2) AS blank_or_null_pct\nFROM {target};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` audit query listing invalid, unready, or dead indexes for `"schema"."name"`.
+pub fn build_table_invalid_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT i.indexrelid::pg_catalog.regclass::text AS index_name,\n       i.indisvalid,\n       i.indisready,\n       i.indislive,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(i.indexrelid)) AS index_size,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS index_def\nFROM pg_catalog.pg_index i\nWHERE i.indrelid = {regclass}\n  AND (NOT i.indisvalid OR NOT i.indisready OR NOT i.indislive)\nORDER BY 1 ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` HOT update ratio and `reloptions` inspection query for `"schema"."name"`.
+pub fn build_table_hot_updates_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       s.n_tup_upd,\n       s.n_tup_hot_upd,\n       round(100.0 * s.n_tup_hot_upd / NULLIF(s.n_tup_upd, 0), 2) AS hot_update_pct,\n       s.n_live_tup,\n       s.n_dead_tup,\n       c.reloptions\nFROM pg_catalog.pg_stat_user_tables s\nJOIN pg_catalog.pg_class c ON c.oid = s.relid\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` TOAST storage, compression, type alignment, and stats-target query for `"schema"."name"`.
+pub fn build_table_column_storage_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum,\n       a.attname,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       a.attlen,\n       t.typalign,\n       CASE a.attstorage\n           WHEN 'p' THEN 'plain'\n           WHEN 'e' THEN 'external'\n           WHEN 'm' THEN 'main'\n           WHEN 'x' THEN 'extended'\n           ELSE a.attstorage::text\n       END AS storage,\n       CASE a.attcompression\n           WHEN 'p' THEN 'pglz'\n           WHEN 'l' THEN 'lz4'\n           ELSE 'default'\n       END AS compression,\n       a.attstattarget\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_type t ON t.oid = a.atttypid\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a non-ASCII and control-character audit query (`[^ -~]`) for `(schema, name, column)`.
+pub fn build_column_non_ascii_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT count(*) FILTER (WHERE {col}::text ~ '[^ -~]') AS non_ascii_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL) AS non_null_rows,\n       count(*) AS total_rows,\n       round(100.0 * count(*) FILTER (WHERE {col}::text ~ '[^ -~]') / NULLIF(count(*) FILTER (WHERE {col} IS NOT NULL), 0), 2) AS non_ascii_pct\nFROM {target};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` audit query listing unvalidated (`NOT VALID`) constraints for `"schema"."name"`.
+pub fn build_table_not_valid_constraints_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND NOT c.convalidated\nORDER BY c.conname ASC;"
+    ))
+}
+
+/// Builds a non-internal `pg_catalog.pg_trigger` audit query listing disabled, replica, or always-firing triggers for `"schema"."name"`.
+pub fn build_table_disabled_triggers_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT t.tgname AS trigger_name,\n       CASE t.tgenabled\n           WHEN 'D' THEN 'disabled'\n           WHEN 'R' THEN 'replica'\n           WHEN 'A' THEN 'always'\n           ELSE t.tgenabled::text\n       END AS state,\n       pg_catalog.pg_get_triggerdef(t.oid, true) AS definition\nFROM pg_catalog.pg_trigger t\nWHERE t.tgrelid = {regclass}\n  AND NOT t.tgisinternal\n  AND t.tgenabled <> 'O'\nORDER BY t.tgname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` sequential vs index scan audit query for `"schema"."name"`.
+pub fn build_table_seq_vs_idx_scans_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       COALESCE(s.seq_scan, 0) AS seq_scan,\n       COALESCE(s.seq_tup_read, 0) AS seq_tup_read,\n       round(COALESCE(s.seq_tup_read, 0)::numeric / NULLIF(COALESCE(s.seq_scan, 0), 0), 2) AS avg_seq_rows,\n       COALESCE(s.idx_scan, 0) AS idx_scan,\n       COALESCE(s.idx_tup_fetch, 0) AS idx_tup_fetch,\n       round(100.0 * COALESCE(s.idx_scan, 0) / NULLIF(COALESCE(s.seq_scan, 0) + COALESCE(s.idx_scan, 0), 0), 2) AS idx_scan_pct,\n       s.n_live_tup,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(s.relid)) AS table_size\nFROM pg_catalog.pg_stat_user_tables s\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a least-frequent (`ORDER BY occurrences ASC LIMIT 50`) non-null values audit query for `(schema, name, column)`.
+pub fn build_column_rare_values_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}::text AS value_text,\n       count(*) AS occurrences,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct_of_non_null\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY {col}::text\nORDER BY occurrences ASC, value_text ASC\nLIMIT 50;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` (`contype = 'c'`) `CHECK` constraints audit query for `"schema"."name"`.
+pub fn build_table_check_constraints_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.conname AS constraint_name,\n       c.convalidated AS is_validated,\n       c.connoinherit AS is_no_inherit,\n       c.conislocal AS is_local,\n       c.coninhcount AS inherit_count,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND c.contype = 'c'\nORDER BY c.conname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_stat_user_tables` insert/update/delete DML activity and maintenance counters query for `"schema"."name"`.
+pub fn build_table_dml_activity_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT s.schemaname,\n       s.relname,\n       COALESCE(s.n_tup_ins, 0) AS n_tup_ins,\n       COALESCE(s.n_tup_upd, 0) AS n_tup_upd,\n       COALESCE(s.n_tup_del, 0) AS n_tup_del,\n       COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0) AS total_writes,\n       round(100.0 * COALESCE(s.n_tup_ins, 0) / NULLIF(COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0), 0), 2) AS insert_pct,\n       round(100.0 * COALESCE(s.n_tup_upd, 0) / NULLIF(COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0), 0), 2) AS update_pct,\n       round(100.0 * COALESCE(s.n_tup_del, 0) / NULLIF(COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0), 0), 2) AS delete_pct,\n       COALESCE(s.n_mod_since_analyze, 0) AS n_mod_since_analyze,\n       COALESCE(s.n_ins_since_vacuum, 0) AS n_ins_since_vacuum\nFROM pg_catalog.pg_stat_user_tables s\nWHERE s.relid = {regclass};"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` + `pg_catalog.pg_collation` per-column collation audit query for `"schema"."name"`.
+pub fn build_table_column_collations_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum AS ordinal_position,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       cn.nspname AS collation_schema,\n       col.collname AS collation_name,\n       CASE col.collprovider\n           WHEN 'c' THEN 'libc'\n           WHEN 'i' THEN 'icu'\n           WHEN 'b' THEN 'builtin'\n           WHEN 'd' THEN 'default'\n           ELSE col.collprovider::text\n       END AS provider,\n       col.collisdeterministic AS is_deterministic,\n       col.collversion\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_collation col ON col.oid = a.attcollation\nJOIN pg_catalog.pg_namespace cn ON cn.oid = col.collnamespace\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a longest (`ORDER BY char_len DESC, octet_len DESC LIMIT 25`) non-null values audit query for `(schema, name, column)`.
+pub fn build_column_top_lengths_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT {col}::text AS value_text,\n       char_length({col}::text) AS char_len,\n       octet_length({col}::text) AS octet_len,\n       count(*) AS occurrences\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY {col}::text\nORDER BY char_len DESC, octet_len DESC, value_text ASC\nLIMIT 25;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_constraint` `EXCLUDE` (`contype = 'x'`) constraints audit query for `"schema"."name"`.
+pub fn build_table_exclusion_constraints_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT con.conname AS constraint_name,\n       idx.relname AS index_name,\n       am.amname AS access_method,\n       con.condeferrable AS is_deferrable,\n       con.condeferred AS is_deferred,\n       con.convalidated AS is_validated,\n       pg_catalog.pg_get_constraintdef(con.oid, true) AS definition\nFROM pg_catalog.pg_constraint con\nLEFT JOIN pg_catalog.pg_class idx ON idx.oid = con.conindid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = idx.relam\nWHERE con.conrelid = {regclass}\n  AND con.contype = 'x'\nORDER BY con.conname ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_attribute` + `pg_catalog.pg_attrdef` generated and identity columns audit query for `"schema"."name"`.
+pub fn build_table_generated_columns_sql(
+    schema: &str,
+    name: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT a.attnum AS ordinal_position,\n       a.attname AS column_name,\n       pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,\n       CASE a.attgenerated\n           WHEN 's' THEN 'stored'\n           WHEN 'v' THEN 'virtual'\n           ELSE 'none'\n       END AS generated_kind,\n       CASE a.attidentity\n           WHEN 'a' THEN 'always'\n           WHEN 'd' THEN 'by default'\n           ELSE 'none'\n       END AS identity_kind,\n       pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS generation_expr\nFROM pg_catalog.pg_attribute a\nLEFT JOIN pg_catalog.pg_attrdef ad\n  ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum\nWHERE a.attrelid = {regclass}\n  AND a.attnum > 0\n  AND NOT a.attisdropped\n  AND (a.attgenerated <> '' OR a.attidentity <> '')\nORDER BY a.attnum ASC;"
+    ))
+}
+
+/// Builds a `pg_catalog.pg_index` partial and expression indexes audit query for `"schema"."name"`.
+pub fn build_table_partial_indexes_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       am.amname AS access_method,\n       i.indisunique AS is_unique,\n       (i.indpred IS NOT NULL) AS is_partial,\n       (i.indexprs IS NOT NULL) AS is_expression,\n       pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS predicate,\n       pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(ic.oid)) AS index_size,\n       pg_catalog.pg_get_indexdef(ic.oid) AS definition\nFROM pg_catalog.pg_index i\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nJOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE i.indrelid = {regclass}\n  AND (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL)\nORDER BY ic.relname ASC;"
+    ))
+}
+
+/// Builds a non-null 3-character prefix frequency distribution query for `(schema, name, column)`.
+pub fn build_column_prefix_distribution_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    check_byte_cap(format!(
+        "SELECT left({col}::text, 3) AS prefix,\n       count(*) AS row_count,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY left({col}::text, 3)\nORDER BY row_count DESC, prefix ASC\nLIMIT 25;"
+    ))
+}
+
+/// Builds a block-sampled `SELECT` of at most 100 rows from `"schema"."name"`.
+pub fn build_select_sample_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let target = qualified_table(schema, name);
+    check_byte_cap(format!(
+        "SELECT *\nFROM {target} TABLESAMPLE SYSTEM (1)\nLIMIT 100;"
+    ))
+}
+
+/// Builds an audit of the indexes that use `(schema, name, column)` as a key or
+/// included column, or inside an index expression or predicate.
+pub fn build_column_indexes_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let regclass = regclass_literal(schema, name, true);
+    let column = quote_literal(column);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       am.amname AS access_method,\n       i.indisprimary AS is_primary,\n       i.indisunique AS is_unique,\n       i.indisvalid AS is_valid,\n       pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 AS key_position,\n       (pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 <= i.indnkeyatts) AS is_key_column,\n       (i.indpred IS NOT NULL) AS is_partial,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_index i ON i.indrelid = a.attrelid\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE a.attrelid = {regclass}\n  AND a.attname = {column}\n  AND NOT a.attisdropped\n  AND (a.attnum = ANY (i.indkey::int2[])\n       OR EXISTS (\n           SELECT 1\n           FROM pg_catalog.pg_depend d\n           WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass\n             AND d.objid = i.indexrelid\n             AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass\n             AND d.refobjid = a.attrelid\n             AND d.refobjsubid = a.attnum))\nORDER BY key_position ASC NULLS LAST, ic.relname ASC;"
+    ))
+}
+
+/// Builds a query for the stored page and all-visible page estimates of `"schema"."name"`.
+pub fn build_table_visibility_map_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relpages AS pages,\n       c.relallvisible AS all_visible_pages,\n       round(100.0 * c.relallvisible / NULLIF(c.relpages, 0), 2) AS all_visible_pct,\n       CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END AS estimated_rows,\n       s.n_dead_tup,\n       s.n_ins_since_vacuum,\n       s.last_vacuum,\n       s.last_autovacuum\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a newest-first rows-per-day query over a date or timestamp column.
+pub fn build_column_time_buckets_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    data_type: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    if !is_temporal_column_type(data_type) {
+        return Err(ObjectSqlError::NotTemporalColumn);
+    }
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    // `date_trunc` turns a date into a session-zone `timestamptz`.
+    let bucket = if data_type.trim().eq_ignore_ascii_case("date") {
+        col.clone()
+    } else {
+        format!("date_trunc('day', {col})")
+    };
+    // `isfinite` drops NULL and both infinities, which are not days.
+    check_byte_cap(format!(
+        "SELECT {bucket} AS bucket,\n       count(*) AS row_count\nFROM {target}\nWHERE isfinite({col})\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
+    ))
 }
 
 fn sanitize_placeholder(column: &str, one_based_index: usize) -> String {

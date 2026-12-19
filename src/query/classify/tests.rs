@@ -260,3 +260,102 @@ fn deeply_nested_explain_is_classified_without_recursing() {
     let sql = format!("{}SELECT 1", "EXPLAIN ANALYZE ".repeat(10_000));
     assert_eq!(impact(&sql), Impact::Write);
 }
+
+#[test]
+fn a_mis_read_string_cannot_hide_a_write_from_the_guard() {
+    for sql in [
+        "SELECT name'\\'; DELETE FROM t; -- '",
+        "SELECT date'\\'; DELETE FROM t; -- '",
+        "SELECT x FROM y WHERE x LIKE'\\'; DELETE FROM t; -- '",
+        "SELECT E'a'\n'\\''; DELETE FROM t; -- '",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+    // A comment marker inside a string is not a comment, so it cannot hide the
+    // rest of a WITH statement.
+    for sql in [
+        "WITH x AS (SELECT '--') DELETE FROM t",
+        "WITH x AS (SELECT $$--$$) DELETE FROM t",
+        "WITH x AS (SELECT '/*') DELETE FROM t",
+        "WITH x AS (SELECT 1 AS \"--\") DELETE FROM t",
+        "WITH x AS (SELECT name'\\'), d AS (DELETE FROM t RETURNING *) SELECT * FROM d -- '",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+}
+
+#[test]
+fn a_comment_beside_a_keyword_or_inside_a_string_cannot_hide_a_write() {
+    for sql in [
+        "WITH d AS (DELETE/**/FROM t RETURNING *) SELECT * FROM d",
+        "WITH d AS (DELETE-- note\nFROM t RETURNING *) SELECT * FROM d",
+        "EXPLAIN ANALYZE WITH x AS (SELECT '--') DELETE FROM t",
+        "EXPLAIN (ANALYZE) WITH x AS (SELECT '/*') DELETE FROM t",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+}
+
+#[test]
+fn a_comment_ended_by_a_carriage_return_cannot_hide_a_write() {
+    for sql in [
+        "SELECT 1 --c\r; DELETE FROM t",
+        "EXPLAIN ANALYZE --c\rDELETE FROM t",
+        "--c\rDELETE FROM t",
+        "WITH a AS (SELECT 1 --c\r), d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+    ] {
+        assert_eq!(classify_all(&split(sql)), Impact::Destructive, "{sql:?}");
+    }
+}
+
+#[test]
+fn the_more_dangerous_of_the_two_string_readings_wins() {
+    for sql in [
+        r"SELECT '\''; DELETE FROM t; --'",
+        r"SET standard_conforming_strings = off; SELECT '\''; DELETE FROM t; --'",
+        r"SELECT 'x\'; SELECT '; DELETE FROM t; --'",
+        r"EXPLAIN SELECT '\''; DELETE FROM t; --'",
+    ] {
+        assert_eq!(classify_sql(sql), Impact::Destructive, "{sql}");
+        let note = legacy_only_note(&[sql]).unwrap_or_default();
+        assert!(
+            note.contains("only if standard_conforming_strings is off"),
+            "{sql}: {note}"
+        );
+    }
+    let single = crate::query::statements::split(r"SELECT '\''; DELETE FROM t; --'");
+    assert_eq!(classify(&single[0]), Impact::Destructive);
+    // Only the whole-buffer reading finds this one.
+    let across = crate::query::statements::split(r"SELECT 'x\'; SELECT '; DELETE FROM t; --'");
+    assert_eq!(classify_all(&across), Impact::Read);
+}
+
+#[test]
+fn ordinary_backslash_strings_stay_reads() {
+    for sql in [
+        r"SELECT 'C:\temp\' AS p",
+        r"SELECT * FROM t WHERE a LIKE '50\%' ESCAPE '\'",
+        r"SELECT 'a1' ~ '\d+'",
+        r"SELECT replace(p, '\', '/') FROM t",
+    ] {
+        assert_eq!(classify_sql(sql), Impact::Read, "{sql}");
+        assert_eq!(legacy_only_note(&[sql]), None, "{sql}");
+    }
+    let insert = r"INSERT INTO t VALUES ('C:\')";
+    assert_eq!(classify_sql(insert), Impact::Write);
+    assert_eq!(legacy_only_note(&[insert]), None);
+    // Accepted over-warning: SQL text after a backslash-quote.
+    let warned = r"SELECT 'C:\dir\', 'x; DROP TABLE t; --'";
+    assert_eq!(classify_sql(warned), Impact::Destructive);
+    assert!(legacy_only_note(&[warned]).is_some());
+}
+
+#[test]
+fn a_hex_string_does_not_hide_a_write_behind_the_string_setting() {
+    for sql in [
+        r"SELECT '\''; DELETE FROM t; COMMIT; SELECT X'\'",
+        r"EXPLAIN SELECT '\''; DELETE FROM t; COMMIT; SELECT B'\'",
+    ] {
+        assert_eq!(classify_sql(sql), Impact::Destructive, "{sql}");
+    }
+}

@@ -14,7 +14,7 @@
 
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
-use ignatius::postgres::{StreamEvent, TlsState, session};
+use ignatius::postgres::{KeyExchange, StreamEvent, TlsState, session};
 use ignatius::query::ParameterBindings;
 use ignatius::query::result::{ExecutionStatus, JobId};
 use ignatius::query::value::Cell;
@@ -2925,7 +2925,7 @@ fn restricted_completion_marks_readability_over_verified_tls() {
             mode: SslMode::VerifyFull,
             ..
         } => assert_eq!(
-            fx.session.info().tls.label(),
+            fx.session.info().tls.protection_label(),
             format!("TLS {version} verify-full")
         ),
         state => panic!("expected encrypted verify-full transport, got {state:?}"),
@@ -6491,4 +6491,8254 @@ fn interactive_session_timeout_and_readonly_controls_work_against_live_postgresq
             .execute_transaction_control(&TxOperation::Rollback),
     );
     assert_eq!(rollback.error, None);
+}
+
+#[test]
+fn interactive_transaction_isolation_controls_work_against_live_postgresql() {
+    use ignatius::query::result::TransactionState;
+    use ignatius::query::tx::{IsolationLevel, TxOperation};
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let default_rr = fx
+        .block_on(
+            fx.session
+                .set_session_isolation(IsolationLevel::RepeatableRead),
+        )
+        .expect("set session isolation");
+    assert_eq!(
+        IsolationLevel::from_pg_setting(&default_rr),
+        Some(IsolationLevel::RepeatableRead)
+    );
+
+    let begin_default = fx.block_on(fx.session.execute_transaction_control(&TxOperation::Begin));
+    assert_eq!(begin_default.error, None);
+    assert_eq!(begin_default.transaction, TransactionState::Open);
+    assert_eq!(
+        begin_default.isolation,
+        Some(IsolationLevel::RepeatableRead)
+    );
+
+    let rb1 = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::Rollback),
+    );
+    assert_eq!(rb1.error, None);
+    assert_eq!(rb1.transaction, TransactionState::Autocommit);
+
+    let begin_ser = fx.block_on(fx.session.execute_transaction_control(
+        &TxOperation::BeginWithIsolation(IsolationLevel::Serializable),
+    ));
+    assert_eq!(begin_ser.error, None);
+    assert_eq!(begin_ser.transaction, TransactionState::Open);
+    assert_eq!(begin_ser.isolation, Some(IsolationLevel::Serializable));
+
+    let rb2 = fx.block_on(
+        fx.session
+            .execute_transaction_control(&TxOperation::Rollback),
+    );
+    assert_eq!(rb2.error, None);
+    assert_eq!(rb2.transaction, TransactionState::Autocommit);
+
+    let reset = fx
+        .block_on(
+            fx.session
+                .set_session_isolation(IsolationLevel::ReadCommitted),
+        )
+        .expect("reset session isolation");
+    assert_eq!(
+        IsolationLevel::from_pg_setting(&reset),
+        Some(IsolationLevel::ReadCommitted)
+    );
+}
+
+#[test]
+fn interactive_session_timezone_and_application_name_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let utc = fx
+        .block_on(fx.session.set_session_timezone(Some("UTC")))
+        .expect("set TimeZone UTC");
+    assert_eq!(utc, "UTC");
+
+    let ny = fx
+        .block_on(fx.session.set_session_timezone(Some("America/New_York")))
+        .expect("set TimeZone America/New_York");
+    assert_eq!(ny, "America/New_York");
+
+    let invalid_tz = fx.block_on(fx.session.set_session_timezone(Some("Mars/Olympus_Mons")));
+    assert!(invalid_tz.is_err());
+
+    let reset_tz = fx
+        .block_on(fx.session.set_session_timezone(None))
+        .expect("reset TimeZone");
+    assert!(!reset_tz.is_empty());
+
+    let app = fx
+        .block_on(fx.session.set_application_name(Some("ignatius-m39-test")))
+        .expect("set application_name");
+    assert_eq!(app, "ignatius-m39-test");
+
+    let reset_app = fx
+        .block_on(fx.session.set_application_name(None))
+        .expect("reset application_name");
+    let _ = reset_app;
+}
+
+#[test]
+fn interactive_session_role_and_work_mem_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let wm = fx
+        .block_on(fx.session.set_work_mem(Some("64MB")))
+        .expect("set work_mem 64MB");
+    assert_eq!(wm, "64MB");
+
+    let reset_wm = fx
+        .block_on(fx.session.set_work_mem(None))
+        .expect("reset work_mem");
+    assert!(!reset_wm.is_empty());
+
+    let login_user = fx
+        .block_on(fx.session.set_session_role(None))
+        .expect("RESET ROLE");
+    assert!(!login_user.is_empty());
+
+    let same_role = fx
+        .block_on(fx.session.set_session_role(Some(&login_user)))
+        .expect("SET ROLE to login_user");
+    assert_eq!(same_role, login_user);
+
+    let reset_role = fx
+        .block_on(fx.session.set_session_role(None))
+        .expect("RESET ROLE again");
+    assert_eq!(reset_role, login_user);
+
+    let missing_role = fx.block_on(
+        fx.session
+            .set_session_role(Some("ignatius_nonexistent_role_088")),
+    );
+    assert!(missing_role.is_err());
+
+    let after = fx.block_on(fx.session.execute("SELECT 1", 1, JobId(9702)));
+    assert_eq!(after.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn interactive_session_jit_and_planner_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let jit_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(ignatius::connection::SessionPlannerGuc::Jit, Some("off")),
+        )
+        .expect("set jit off");
+    assert_eq!(jit_off, "off");
+    let jit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(ignatius::connection::SessionPlannerGuc::Jit, None),
+        )
+        .expect("reset jit");
+    assert!(!jit_reset.is_empty());
+
+    let seq_off = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::EnableSeqscan,
+            Some("off"),
+        ))
+        .expect("set enable_seqscan off");
+    assert_eq!(seq_off, "off");
+    let seq_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(ignatius::connection::SessionPlannerGuc::EnableSeqscan, None),
+        )
+        .expect("reset enable_seqscan");
+    assert_eq!(seq_reset, "on");
+
+    let pw_zero = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            Some("0"),
+        ))
+        .expect("set max_parallel_workers_per_gather 0");
+    assert_eq!(pw_zero, "0");
+    let pw_two = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            Some("2"),
+        ))
+        .expect("set max_parallel_workers_per_gather 2");
+    assert_eq!(pw_two, "2");
+    let pw_reset = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            None,
+        ))
+        .expect("reset max_parallel_workers_per_gather");
+    assert!(!pw_reset.is_empty());
+
+    assert!(
+        fx.block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::EnableSeqscan,
+            Some("maybe"),
+        ))
+        .is_err()
+    );
+    assert!(
+        fx.block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::ParallelWorkers,
+            Some("999"),
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "object_diag_m49";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, note text); \
+             INSERT INTO {table} VALUES (1, 'alpha'), (2, NULL);"
+        ),
+        100,
+        JobId(9801),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let analyze_sql = ignatius::query::object_sql::build_analyze_template_sql("public", table)
+        .expect("analyze sql");
+    let size_sql = ignatius::query::object_sql::build_relation_size_sql("public", table)
+        .expect("relation size sql");
+    let stats_sql =
+        ignatius::query::object_sql::build_table_stats_sql("public", table).expect("table stats");
+    let idx_sql =
+        ignatius::query::object_sql::build_index_usage_sql("public", table).expect("index usage");
+    let null_sql =
+        ignatius::query::object_sql::build_column_null_check_sql("public", table, "note")
+            .expect("column null check");
+
+    for (job, sql) in [
+        (9802, analyze_sql),
+        (9803, size_sql),
+        (9804, stats_sql),
+        (9805, idx_sql),
+        (9806, null_sql),
+    ] {
+        let exec = fx.block_on(fx.session.execute(&sql, 100, JobId(job)));
+        assert_eq!(exec.status, ExecutionStatus::Succeeded, "{sql}: {exec:?}");
+    }
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table};"),
+        10,
+        JobId(9807),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "results_sql_m50";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, status text, amount numeric, note text); \
+             INSERT INTO {table} VALUES \
+             (1, 'Paid', 150.5, 'O''Reilly 100% ok'), \
+             (2, 'Failed', 25, 'debug_trace'), \
+             (3, NULL, 300, 'path\\\\tail');"
+        ),
+        100,
+        JobId(9811),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cols = vec![
+        "id".to_owned(),
+        "status".to_owned(),
+        "amount".to_owned(),
+        "note".to_owned(),
+    ];
+
+    let where_paid = ignatius::app::result_filter::build_filter_where_clause(
+        "status:!=Failed amount:>100 note:100% !debug",
+        &cols,
+    )
+    .expect("structured WHERE filter");
+    let order_desc =
+        ignatius::query::copy_sql::build_order_by_clause("amount", false).expect("ORDER BY DESC");
+    let query1 = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM {table} {where_paid} {order_desc}"),
+        100,
+        JobId(9812),
+    ));
+    assert_eq!(query1.status, ExecutionStatus::Succeeded, "{query1:?}");
+    let rows1 = &query1.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(rows1.len(), 1);
+    assert_eq!(rows1[0][0].raw(), Some("1"));
+
+    let where_backslash =
+        ignatius::app::result_filter::build_filter_where_clause("status:null note:\\tail", &cols)
+            .expect("backslash ILIKE filter");
+    let order_asc =
+        ignatius::query::copy_sql::build_order_by_clause("status", true).expect("ORDER BY ASC");
+    let query2 = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM {table} {where_backslash} {order_asc}"),
+        100,
+        JobId(9813),
+    ));
+    assert_eq!(query2.status, ExecutionStatus::Succeeded, "{query2:?}");
+    let rows2 = &query2.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(rows2.len(), 1);
+    assert_eq!(rows2[0][0].raw(), Some("3"));
+
+    // Nulls stay last in both ASC and DESC ORDER BY clauses.
+    let ordered_nulls = fx.block_on(fx.session.execute(
+        &format!("SELECT status FROM {table} {order_asc}"),
+        100,
+        JobId(9814),
+    ));
+    let ord_rows = &ordered_nulls.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows;
+    assert_eq!(ord_rows.len(), 3);
+    assert!(ord_rows[2][0].is_null());
+
+    // Cell SQL literals evaluate cleanly as scalar expressions in PostgreSQL.
+    let lit_text = ignatius::query::copy_sql::build_cell_sql_literal(
+        &ignatius::query::value::Cell::Text("O'Reilly 100%".to_owned()),
+    )
+    .expect("escaped text literal");
+    let lit_null =
+        ignatius::query::copy_sql::build_cell_sql_literal(&ignatius::query::value::Cell::Null)
+            .expect("NULL literal");
+    let query3 = fx.block_on(fx.session.execute(
+        &format!("SELECT {lit_text} AS val, {lit_null} IS NULL AS is_n"),
+        100,
+        JobId(9815),
+    ));
+    assert_eq!(query3.status, ExecutionStatus::Succeeded, "{query3:?}");
+    let rows3 = &query3.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(rows3[0][0].raw(), Some("O'Reilly 100%"));
+    assert_eq!(rows3[0][1].raw(), Some("t"));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table};"),
+        10,
+        JobId(9816),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "stmt_ops_m51";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, label text); \
+             INSERT INTO {table} SELECT g, 'row_' || g FROM generate_series(1, 105) AS g;"
+        ),
+        200,
+        JobId(9821),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    // 1. Toggle LIMIT 100 bounds rows to 100, and toggling again restores all 105 rows.
+    let base_select = format!("SELECT id FROM {table} ORDER BY id");
+    let limited = ignatius::query::statement_ops::toggle_statement_limit_at(&base_select, 0)
+        .expect("append LIMIT 100");
+    let lim_exec = fx.block_on(fx.session.execute(&limited.replacement, 200, JobId(9822)));
+    assert_eq!(lim_exec.status, ExecutionStatus::Succeeded, "{lim_exec:?}");
+    assert_eq!(
+        lim_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        100
+    );
+
+    let unlimited =
+        ignatius::query::statement_ops::toggle_statement_limit_at(&limited.replacement, 0)
+            .expect("remove LIMIT 100");
+    let unlim_exec = fx.block_on(fx.session.execute(&unlimited.replacement, 200, JobId(9823)));
+    assert_eq!(
+        unlim_exec.status,
+        ExecutionStatus::Succeeded,
+        "{unlim_exec:?}"
+    );
+    assert_eq!(
+        unlim_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        105
+    );
+
+    // 2. Wrap INSERT in BEGIN ... ROLLBACK leaves row count unchanged at 105.
+    let insert_sql = format!("INSERT INTO {table} VALUES (999, 'ephemeral');");
+    let tx_wrapped =
+        ignatius::query::statement_ops::wrap_statement_in_transaction_at(&insert_sql, 0)
+            .expect("wrap INSERT in transaction");
+    let tx_exec = fx.block_on(
+        fx.session
+            .execute(&tx_wrapped.replacement, 200, JobId(9824)),
+    );
+    assert_eq!(tx_exec.status, ExecutionStatus::Succeeded, "{tx_exec:?}");
+    let count_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM {table}"),
+        10,
+        JobId(9825),
+    ));
+    assert_eq!(
+        count_exec.statements[0].result_set.as_ref().unwrap().rows[0][0].raw(),
+        Some("105")
+    );
+
+    // 3. Strip comments + minify preserve '-- keep' and $$ /* keep */ $$ verbatim on live PG.
+    let commented_query = concat!(
+        "-- leading note\n",
+        "SELECT/*inline*/'-- keep' AS a,\n",
+        "$q$/* keep */$q$ AS b -- trailing note\n",
+        "FROM (VALUES (1)) AS v(x)",
+    );
+    let stripped = ignatius::query::statement_ops::strip_statement_comments_at(commented_query, 0)
+        .expect("strip comments");
+    let minified = ignatius::query::statement_ops::minify_statement_at(&stripped.replacement, 0)
+        .expect("minify stripped SQL");
+    let min_exec = fx.block_on(fx.session.execute(&minified.replacement, 10, JobId(9826)));
+    assert_eq!(min_exec.status, ExecutionStatus::Succeeded, "{min_exec:?}");
+    let row = &min_exec.statements[0].result_set.as_ref().unwrap().rows[0];
+    assert_eq!(row[0].raw(), Some("-- keep"));
+    assert_eq!(row[1].raw(), Some("/* keep */"));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table};"),
+        10,
+        JobId(9827),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = "object_m52_reg";
+    let ptable = "object_m52_part";
+    let setup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS {table}, {ptable}; \
+             CREATE TABLE {table} (id integer PRIMARY KEY, tag text); \
+             INSERT INTO {table} VALUES (1, 'dup'), (2, 'dup'), (3, 'uniq'); \
+             CREATE TABLE {ptable} (id integer, created_at integer) PARTITION BY RANGE (id); \
+             CREATE TABLE {ptable}_p1 PARTITION OF {ptable} FOR VALUES FROM (0) TO (100);"
+        ),
+        200,
+        JobId(9831),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let dups_sql =
+        ignatius::query::object_sql::build_column_duplicates_sql("public", table, "tag", 100)
+            .expect("duplicates sql");
+    let dups_exec = fx.block_on(fx.session.execute(&dups_sql, 100, JobId(9832)));
+    assert_eq!(
+        dups_exec.status,
+        ExecutionStatus::Succeeded,
+        "{dups_exec:?}"
+    );
+    let dup_rows = &dups_exec.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(dup_rows.len(), 1);
+    assert_eq!(dup_rows[0][0].raw(), Some("dup"));
+    assert_eq!(dup_rows[0][1].raw(), Some("2"));
+
+    let locks_sql =
+        ignatius::query::object_sql::build_table_locks_sql("public", table).expect("locks sql");
+    let locks_exec = fx.block_on(fx.session.execute(&locks_sql, 100, JobId(9833)));
+    assert_eq!(
+        locks_exec.status,
+        ExecutionStatus::Succeeded,
+        "{locks_exec:?}"
+    );
+
+    let idx_sql =
+        ignatius::query::object_sql::build_create_index_template_sql("public", table, "tag", false)
+            .expect("concurrent index sql");
+    let idx_exec = fx.block_on(fx.session.execute(&idx_sql, 200, JobId(9834)));
+    assert_eq!(idx_exec.status, ExecutionStatus::Succeeded, "{idx_exec:?}");
+
+    let part_idx_sql = ignatius::query::object_sql::build_create_index_template_sql(
+        "public",
+        ptable,
+        "created_at",
+        true,
+    )
+    .expect("partitioned index sql");
+    let part_idx_exec = fx.block_on(fx.session.execute(&part_idx_sql, 200, JobId(9835)));
+    assert_eq!(
+        part_idx_exec.status,
+        ExecutionStatus::Succeeded,
+        "{part_idx_exec:?}"
+    );
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS {table}, {ptable};"),
+        10,
+        JobId(9836),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn interactive_session_indexscan_join_and_cost_controls_work_against_live_postgresql() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        ignatius::connection::SessionPlannerGuc::EnableIndexscan,
+        ignatius::connection::SessionPlannerGuc::EnableHashjoin,
+        ignatius::connection::SessionPlannerGuc::EnableNestloop,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let cost_ssd = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            Some("1.1"),
+        ))
+        .expect("set random_page_cost 1.1");
+    assert_eq!(cost_ssd, "1.1");
+
+    let cost_reset = fx
+        .block_on(fx.session.set_planner_guc(
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            None,
+        ))
+        .expect("reset random_page_cost");
+    assert!(!cost_reset.is_empty());
+
+    for (kind, bad) in [
+        (
+            ignatius::connection::SessionPlannerGuc::EnableIndexscan,
+            "maybe",
+        ),
+        (ignatius::connection::SessionPlannerGuc::RandomPageCost, "0"),
+        (
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            "101",
+        ),
+        (
+            ignatius::connection::SessionPlannerGuc::RandomPageCost,
+            "nan",
+        ),
+    ] {
+        assert!(
+            fx.block_on(fx.session.set_planner_guc(kind, Some(bad)))
+                .is_err(),
+            "{kind:?} should refuse {bad}"
+        );
+    }
+}
+
+#[test]
+fn interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m54_plan_probe (id int, payload text); \
+         INSERT INTO m54_plan_probe SELECT g, repeat('a', 40) FROM generate_series(1, 50) AS g;",
+        100,
+        JobId(9901),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let scan_json = fx
+        .block_on(
+            fx.session
+                .explain("SELECT id, payload FROM m54_plan_probe WHERE id < 0", true),
+        )
+        .expect("explain analyze seq scan with filter discards");
+    let scan_doc = PlanDocument::parse(&scan_json, true).expect("parse scan plan");
+    assert!(!scan_doc.seq_scan_paths().is_empty(), "{scan_json}");
+    assert!(!scan_doc.filter_discard_paths().is_empty(), "{scan_json}");
+
+    let mut scan_view = PlanView::default();
+    scan_view.ready(scan_doc.clone());
+    assert_eq!(scan_view.jump_to_next_seq_scan(), Some((1, 1)));
+    let scan_node = scan_view.selected_node().expect("selected Seq Scan");
+    assert_eq!(scan_node.node_type, "Seq Scan");
+    assert_eq!(scan_node.relation.as_deref(), Some("m54_plan_probe"));
+    assert_eq!(scan_view.jump_to_next_filter_discard(), Some((1, 1)));
+    assert!(scan_view.selected_node().unwrap().has_filter_discards());
+
+    let detail = scan_doc
+        .render_node_detail(&scan_view.selected_path)
+        .expect("render node detail");
+    assert!(detail.contains("Seq Scan on m54_plan_probe"), "{detail}");
+    assert!(detail.contains("Rows Removed by Filter"), "{detail}");
+    assert!(detail.contains("[filter discards]"), "{detail}");
+
+    let low_mem = fx
+        .block_on(fx.session.set_work_mem(Some("64kB")))
+        .expect("set work_mem 64kB");
+    assert_eq!(low_mem, "64kB");
+
+    let spill_json = fx
+        .block_on(fx.session.explain(
+            "SELECT g, repeat('x', 256) AS pad \
+             FROM generate_series(1, 3000) AS g \
+             ORDER BY g % 997, pad, g DESC",
+            true,
+        ))
+        .expect("explain analyze disk sort");
+    let spill_doc = PlanDocument::parse(&spill_json, true).expect("parse spill plan");
+    assert!(!spill_doc.disk_spill_paths().is_empty(), "{spill_json}");
+
+    let mut spill_view = PlanView::default();
+    spill_view.ready(spill_doc.clone());
+    assert!(spill_view.jump_to_next_disk_spill().is_some());
+    assert!(spill_view.selected_node().unwrap().has_disk_spill());
+    let spill_detail = spill_doc
+        .render_node_detail(&spill_view.selected_path)
+        .expect("render spill node detail");
+    assert!(
+        spill_detail.contains("Sort Space Type: Disk") || spill_detail.contains("Temp "),
+        "{spill_detail}"
+    );
+    assert!(spill_detail.contains("[disk spill]"), "{spill_detail}");
+
+    fx.block_on(fx.session.set_work_mem(None))
+        .expect("reset work_mem");
+}
+
+#[test]
+fn interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_against_live_postgresql()
+ {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m59_outer (id int PRIMARY KEY, label text); \
+         CREATE TEMP TABLE m59_inner (id int PRIMARY KEY, outer_id int); \
+         CREATE INDEX m59_inner_outer_idx ON m59_inner (outer_id); \
+         INSERT INTO m59_outer SELECT g, repeat('o', 16) FROM generate_series(1, 200) AS g; \
+         INSERT INTO m59_inner SELECT g, ((g - 1) % 200) + 1 FROM generate_series(1, 200) AS g; \
+         ANALYZE m59_outer; \
+         ANALYZE m59_inner;",
+        100,
+        JobId(9910),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashjoin, Some("off")),
+    )
+    .expect("disable hashjoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableMergejoin, Some("off")),
+    )
+    .expect("disable mergejoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableSeqscan, Some("off")),
+    )
+    .expect("disable seqscan");
+
+    let join_json = fx
+        .block_on(fx.session.explain(
+            "SELECT o.id, i.id FROM m59_outer o JOIN m59_inner i ON i.outer_id = o.id WHERE o.id BETWEEN 1 AND 5",
+            true,
+        ))
+        .expect("explain analyze nested loop + index scan");
+    let join_doc = PlanDocument::parse(&join_json, true).expect("parse nested loop plan");
+    assert!(!join_doc.nested_loop_paths().is_empty(), "{join_json}");
+    assert!(!join_doc.index_scan_paths().is_empty(), "{join_json}");
+
+    let mut join_view = PlanView::default();
+    join_view.ready(join_doc.clone());
+    assert!(join_view.jump_to_next_nested_loop().is_some());
+    assert_eq!(join_view.selected_node().unwrap().node_type, "Nested Loop");
+    assert!(join_view.jump_to_next_index_scan().is_some());
+    assert!(join_view.selected_node().unwrap().is_index_scan());
+
+    let md = join_doc.render_markdown().expect("render join markdown");
+    assert!(
+        md.starts_with("## PostgreSQL Query Plan (EXPLAIN ANALYZE)"),
+        "{md}"
+    );
+    assert!(
+        md.contains(
+            "| # | Operation | Target | Cost | Est Rows | Act Rows | Self | Share | Flags |"
+        ),
+        "{md}"
+    );
+    assert!(md.contains("Nested Loop"), "{md}");
+    assert!(md.contains("nested-loop"), "{md}");
+    assert!(md.contains("index-scan"), "{md}");
+    assert!(
+        !md.chars().any(|c| c.is_control() && c != '\n'),
+        "unexpected control chars in markdown: {md}"
+    );
+
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashjoin, None),
+    )
+    .expect("reset hashjoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableMergejoin, None),
+    )
+    .expect("reset mergejoin");
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableSeqscan, None),
+    )
+    .expect("reset seqscan");
+
+    let par_setup = fx.block_on(fx.session.execute(
+        "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0;",
+        100,
+        JobId(9911),
+    ));
+    assert_eq!(
+        par_setup.status,
+        ExecutionStatus::Succeeded,
+        "{par_setup:?}"
+    );
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::ParallelWorkers, Some("2")),
+    )
+    .expect("set max_parallel_workers_per_gather 2");
+
+    let par_json = fx
+        .block_on(
+            fx.session
+                .explain("SELECT count(*) FROM pg_catalog.pg_attribute", false),
+        )
+        .expect("explain parallel count");
+    let par_doc = PlanDocument::parse(&par_json, false).expect("parse parallel plan");
+    assert!(!par_doc.parallel_node_paths().is_empty(), "{par_json}");
+
+    let mut par_view = PlanView::default();
+    par_view.ready(par_doc.clone());
+    assert!(par_view.jump_to_next_parallel().is_some());
+    assert!(par_view.selected_node().unwrap().is_parallel_node());
+
+    let par_md = par_doc.render_markdown().expect("render parallel markdown");
+    assert!(par_md.contains("parallel"), "{par_md}");
+
+    let par_reset = fx.block_on(fx.session.execute(
+        "RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size;",
+        100,
+        JobId(9912),
+    ));
+    assert_eq!(
+        par_reset.status,
+        ExecutionStatus::Succeeded,
+        "{par_reset:?}"
+    );
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::ParallelWorkers, None),
+    )
+    .expect("reset max_parallel_workers_per_gather");
+}
+
+#[test]
+fn object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_table_constraints_sql, build_table_policies_sql, build_table_triggers_sql,
+        build_vacuum_template_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m55_probe_{pid}");
+    let trig_fn = format!("m55_noop_trig_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{table}\"; \
+         DROP FUNCTION IF EXISTS \"public\".\"{trig_fn}\"(); \
+         CREATE TABLE \"public\".\"{table}\" (id int PRIMARY KEY, amount int NOT NULL, CONSTRAINT m55_nonneg CHECK (amount >= 0)); \
+         CREATE FUNCTION \"public\".\"{trig_fn}\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$; \
+         CREATE TRIGGER m55_audit_trig BEFORE INSERT ON \"public\".\"{table}\" FOR EACH ROW EXECUTE FUNCTION \"public\".\"{trig_fn}\"(); \
+         ALTER TABLE \"public\".\"{table}\" ENABLE ROW LEVEL SECURITY; \
+         CREATE POLICY m55_allow_read ON \"public\".\"{table}\" FOR SELECT USING (true); \
+         INSERT INTO \"public\".\"{table}\" VALUES (1, 10);"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9911)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let cons_sql = build_table_constraints_sql("public", &table).expect("constraints sql");
+    let cons_res = fx.block_on(fx.session.execute(&cons_sql, 100, JobId(9912)));
+    assert_eq!(cons_res.status, ExecutionStatus::Succeeded, "{cons_res:?}");
+    let cons_cells = cell_strings(&cons_res);
+    assert!(
+        cons_cells.iter().any(|v| v == "PRIMARY KEY"),
+        "{cons_cells:?}"
+    );
+    assert!(cons_cells.iter().any(|v| v == "CHECK"), "{cons_cells:?}");
+
+    let trig_sql = build_table_triggers_sql("public", &table).expect("triggers sql");
+    let trig_res = fx.block_on(fx.session.execute(&trig_sql, 100, JobId(9913)));
+    assert_eq!(trig_res.status, ExecutionStatus::Succeeded, "{trig_res:?}");
+    let trig_cells = cell_strings(&trig_res);
+    assert!(
+        trig_cells.iter().any(|v| v == "m55_audit_trig"),
+        "{trig_cells:?}"
+    );
+    assert!(trig_cells.iter().any(|v| v == "enabled"), "{trig_cells:?}");
+
+    let pol_sql = build_table_policies_sql("public", &table).expect("policies sql");
+    let pol_res = fx.block_on(fx.session.execute(&pol_sql, 100, JobId(9914)));
+    assert_eq!(pol_res.status, ExecutionStatus::Succeeded, "{pol_res:?}");
+    let pol_cells = cell_strings(&pol_res);
+    assert!(
+        pol_cells.iter().any(|v| v == "m55_allow_read"),
+        "{pol_cells:?}"
+    );
+
+    let vac_sql = build_vacuum_template_sql("public", &table).expect("vacuum sql");
+    let vac_res = fx.block_on(fx.session.execute(&vac_sql, 100, JobId(9915)));
+    assert_eq!(vac_res.status, ExecutionStatus::Succeeded, "{vac_res:?}");
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP TABLE IF EXISTS \"public\".\"{table}\"; \
+             DROP FUNCTION IF EXISTS \"public\".\"{trig_fn}\"();"
+        ),
+        100,
+        JobId(9916),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn object_grants_io_partitions_and_column_stats_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_stats_sql, build_table_grants_sql, build_table_io_stats_sql,
+        build_table_partitions_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let part_parent = format!("m60_part_{pid}");
+    let part_us = format!("{part_parent}_us");
+    let part_eu = format!("{part_parent}_eu");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{part_parent}\" CASCADE; \
+         CREATE TABLE \"public\".\"{part_parent}\" (id int, region text) PARTITION BY LIST (region); \
+         CREATE TABLE \"public\".\"{part_us}\" PARTITION OF \"public\".\"{part_parent}\" FOR VALUES IN ('us'); \
+         CREATE TABLE \"public\".\"{part_eu}\" PARTITION OF \"public\".\"{part_parent}\" FOR VALUES IN ('eu'); \
+         GRANT SELECT ON \"public\".\"{part_parent}\" TO PUBLIC; \
+         INSERT INTO \"public\".\"{part_parent}\" VALUES (1, 'us'), (2, 'us'), (3, 'eu'); \
+         ANALYZE \"public\".\"{part_parent}\"; \
+         ANALYZE \"public\".\"{part_us}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9920)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let grants_sql = build_table_grants_sql("public", &part_parent).expect("grants sql");
+    let grants_res = fx.block_on(fx.session.execute(&grants_sql, 100, JobId(9921)));
+    assert_eq!(
+        grants_res.status,
+        ExecutionStatus::Succeeded,
+        "{grants_res:?}"
+    );
+    let grants_cells = cell_strings(&grants_res);
+    assert!(
+        grants_cells.iter().any(|v| v == "PUBLIC"),
+        "{grants_cells:?}"
+    );
+    assert!(
+        grants_cells.iter().any(|v| v == "SELECT"),
+        "{grants_cells:?}"
+    );
+
+    let parts_sql = build_table_partitions_sql("public", &part_parent).expect("partitions sql");
+    let parts_res = fx.block_on(fx.session.execute(&parts_sql, 100, JobId(9922)));
+    assert_eq!(
+        parts_res.status,
+        ExecutionStatus::Succeeded,
+        "{parts_res:?}"
+    );
+    let parts_cells = cell_strings(&parts_res);
+    assert!(parts_cells.iter().any(|v| v == &part_us), "{parts_cells:?}");
+    assert!(parts_cells.iter().any(|v| v == &part_eu), "{parts_cells:?}");
+    assert!(
+        parts_cells.iter().any(|v| v.contains("'us'")),
+        "{parts_cells:?}"
+    );
+    assert!(
+        parts_cells.iter().any(|v| v.contains("'eu'")),
+        "{parts_cells:?}"
+    );
+
+    let io_sql = build_table_io_stats_sql("public", &part_us).expect("io stats sql");
+    let io_res = fx.block_on(fx.session.execute(&io_sql, 100, JobId(9923)));
+    assert_eq!(io_res.status, ExecutionStatus::Succeeded, "{io_res:?}");
+    let io_cells = cell_strings(&io_res);
+    assert!(io_cells.iter().any(|v| v == &part_us), "{io_cells:?}");
+
+    let col_sql = build_column_stats_sql("public", &part_us, "region").expect("column stats sql");
+    let col_res = fx.block_on(fx.session.execute(&col_sql, 100, JobId(9924)));
+    assert_eq!(col_res.status, ExecutionStatus::Succeeded, "{col_res:?}");
+    let col_cells = cell_strings(&col_res);
+    assert!(col_cells.iter().any(|v| v == &part_us), "{col_cells:?}");
+    assert!(col_cells.iter().any(|v| v == "region"), "{col_cells:?}");
+    assert!(col_cells.iter().any(|v| v.contains("us")), "{col_cells:?}");
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{part_parent}\" CASCADE;"),
+        100,
+        JobId(9925),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_in_list, build_row_jsonb_literal,
+        build_row_where_clause, build_table_tsv,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let res = fx.block_on(fx.session.execute(
+        "SELECT 1 AS id, 'O''Reilly' AS author, NULL::text AS note \
+         UNION ALL SELECT 2, E'Line1\\nLine2', 'ok' \
+         UNION ALL SELECT 3, 'O''Reilly', 'dup' \
+         ORDER BY id;",
+        100,
+        JobId(9921),
+    ));
+    assert_eq!(res.status, ExecutionStatus::Succeeded, "{res:?}");
+    let set = res.statements[0]
+        .result_set
+        .as_ref()
+        .expect("result set from UNION ALL");
+
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (tsv, included, truncated) =
+        build_table_tsv(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("tsv");
+    assert_eq!(included, 3);
+    assert!(!truncated);
+    assert_eq!(tsv.lines().count(), 4);
+    assert!(tsv.contains("2\tLine1 Line2\tok"), "{tsv}");
+
+    let row_where = build_row_where_clause(&set.columns, &set.rows[0]).expect("row where");
+    let where_probe_sql = format!(
+        "WITH probe(id, author, note) AS (\
+             VALUES ('1', 'O''Reilly', NULL::text), ('2', 'other', 'ok')\
+         ) \
+         SELECT count(*)::text FROM probe {row_where};"
+    );
+    let where_res = fx.block_on(fx.session.execute(&where_probe_sql, 10, JobId(9922)));
+    assert_eq!(
+        where_res.status,
+        ExecutionStatus::Succeeded,
+        "{where_res:?}"
+    );
+    assert_eq!(
+        where_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("1".into())
+    );
+
+    let jsonb_lit = build_row_jsonb_literal(&set.columns, &set.rows[1]).expect("row jsonb literal");
+    let jsonb_res = fx.block_on(fx.session.execute(
+        &format!("SELECT {jsonb_lit} ->> 'author';"),
+        10,
+        JobId(9923),
+    ));
+    assert_eq!(
+        jsonb_res.status,
+        ExecutionStatus::Succeeded,
+        "{jsonb_res:?}"
+    );
+    assert_eq!(
+        jsonb_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("Line1\nLine2".into())
+    );
+
+    let author_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let (in_sql, distinct_count, in_trunc) =
+        build_in_list("author", &author_cells, DEFAULT_IN_LIST_MAX_VALUES).expect("in list");
+    assert_eq!(distinct_count, 2);
+    assert!(!in_trunc);
+    let in_probe_sql = format!(
+        "WITH probe(id, author) AS (\
+             VALUES (1, 'O''Reilly'), (2, E'Line1\\nLine2'), (3, 'O''Reilly')\
+         ) \
+         SELECT count(*)::text FROM probe WHERE {in_sql};"
+    );
+    let in_res = fx.block_on(fx.session.execute(&in_probe_sql, 10, JobId(9924)));
+    assert_eq!(in_res.status, ExecutionStatus::Succeeded, "{in_res:?}");
+    assert_eq!(
+        in_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+}
+
+#[test]
+fn statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        StatementEdit, toggle_statement_explain_at, wrap_statement_in_subquery_at,
+        wrap_statement_in_temp_table_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let apply = |sql: &str, edit: StatementEdit| -> String {
+        let mut out = sql.to_owned();
+        out.replace_range(edit.range, &edit.replacement);
+        out
+    };
+
+    let base = "SELECT g, g * 2 AS doubled FROM generate_series(1, 5) AS g;";
+
+    let explained = apply(
+        base,
+        toggle_statement_explain_at(base, 0).expect("toggle explain on"),
+    );
+    let exp_res = fx.block_on(fx.session.execute(&explained, 100, JobId(9931)));
+    assert_eq!(exp_res.status, ExecutionStatus::Succeeded, "{exp_res:?}");
+    let restored = apply(
+        &explained,
+        toggle_statement_explain_at(&explained, 0).expect("toggle explain off"),
+    );
+    assert_eq!(restored, base);
+
+    let sub_sql = apply(
+        base,
+        wrap_statement_in_subquery_at(base, 0).expect("wrap subquery"),
+    );
+    let sub_res = fx.block_on(fx.session.execute(&sub_sql, 100, JobId(9932)));
+    assert_eq!(sub_res.status, ExecutionStatus::Succeeded, "{sub_res:?}");
+    assert_eq!(
+        sub_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        5
+    );
+
+    let tmp_sql = apply(
+        base,
+        wrap_statement_in_temp_table_at(base, 0).expect("wrap temp table"),
+    );
+    let tmp_res = fx.block_on(fx.session.execute(&tmp_sql, 100, JobId(9933)));
+    assert_eq!(tmp_res.status, ExecutionStatus::Succeeded, "{tmp_res:?}");
+
+    let verify_tmp = fx.block_on(fx.session.execute(
+        "SELECT count(*)::text FROM tmp_result;",
+        10,
+        JobId(9934),
+    ));
+    assert_eq!(
+        verify_tmp.status,
+        ExecutionStatus::Succeeded,
+        "{verify_tmp:?}"
+    );
+    assert_eq!(
+        verify_tmp.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("5".into())
+    );
+
+    let drop_res = fx.block_on(fx.session.execute(
+        "DROP TABLE IF EXISTS tmp_result;",
+        10,
+        JobId(9935),
+    ));
+    assert_eq!(drop_res.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableMergejoin,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let maint = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MaintenanceWorkMem, Some("128MB")),
+        )
+        .expect("set maintenance_work_mem 128MB");
+    assert_eq!(maint, "128MB");
+    let maint_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MaintenanceWorkMem, None),
+        )
+        .expect("reset maintenance_work_mem");
+    assert!(!maint_reset.is_empty());
+
+    let cache = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EffectiveCacheSize, Some("2GB")),
+        )
+        .expect("set effective_cache_size 2GB");
+    assert_eq!(cache, "2GB");
+    let cache_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EffectiveCacheSize, None),
+        )
+        .expect("reset effective_cache_size");
+    assert!(!cache_reset.is_empty());
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableBitmapscan, "maybe"),
+        (SessionPlannerGuc::MaintenanceWorkMem, "512kB"),
+        (SessionPlannerGuc::MaintenanceWorkMem, "65GB"),
+        (SessionPlannerGuc::EffectiveCacheSize, "1025GB"),
+    ] {
+        assert!(
+            fx.block_on(fx.session.set_planner_guc(kind, Some(bad)))
+                .is_err(),
+            "{kind:?} should refuse {bad}"
+        );
+    }
+}
+
+#[test]
+fn results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_column_array_literal,
+        build_row_update_sql, build_table_insert_sql, build_table_ndjson,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m61_src (id int PRIMARY KEY, tag text, note text); \
+         CREATE TEMP TABLE m61_dst (id int PRIMARY KEY, tag text, note text); \
+         INSERT INTO m61_src VALUES \
+           (1, 'O''Reilly', 'first row'), \
+           (2, 'beta', NULL), \
+           (3, 'O''Reilly', 'dup tag');",
+        100,
+        JobId(9940),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let select_res = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m61_src ORDER BY id;",
+        100,
+        JobId(9941),
+    ));
+    assert_eq!(
+        select_res.status,
+        ExecutionStatus::Succeeded,
+        "{select_res:?}"
+    );
+    let set = select_res.statements[0].result_set.as_ref().unwrap();
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+
+    let (ndjson, ndjson_count, ndjson_trunc) =
+        build_table_ndjson(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("table ndjson");
+    assert_eq!(ndjson_count, 3);
+    assert!(!ndjson_trunc);
+    let parsed_lines: Vec<serde_json::Value> = ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid JSON line"))
+        .collect();
+    assert_eq!(parsed_lines.len(), 3);
+    assert_eq!(parsed_lines[0]["tag"], "O'Reilly");
+    assert_eq!(parsed_lines[1]["note"], serde_json::Value::Null);
+
+    let (insert_sql, insert_count, insert_trunc) = build_table_insert_sql(
+        Some((None, "m61_dst")),
+        &set.columns,
+        &row_refs,
+        MAX_TABLE_COPY_ROWS,
+    )
+    .expect("table insert sql");
+    assert_eq!(insert_count, 3);
+    assert!(!insert_trunc);
+    let ins_exec = fx.block_on(fx.session.execute(&insert_sql, 100, JobId(9942)));
+    assert_eq!(ins_exec.status, ExecutionStatus::Succeeded, "{ins_exec:?}");
+
+    let count_dst = fx.block_on(fx.session.execute(
+        "SELECT count(*)::text FROM m61_dst;",
+        10,
+        JobId(9943),
+    ));
+    assert_eq!(
+        count_dst.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+
+    let tag_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let (array_sql, distinct_tags, arr_trunc) =
+        build_column_array_literal(&tag_cells, DEFAULT_IN_LIST_MAX_VALUES).expect("array literal");
+    assert_eq!(distinct_tags, 2);
+    assert!(!arr_trunc);
+    let array_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*)::text FROM m61_dst WHERE tag = ANY ({array_sql});"),
+        10,
+        JobId(9944),
+    ));
+    assert_eq!(
+        array_exec.status,
+        ExecutionStatus::Succeeded,
+        "{array_exec:?}"
+    );
+    assert_eq!(
+        array_exec.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+
+    let mut updated_row = set.rows[0].clone();
+    updated_row[2] = Cell::Text("updated note".into());
+    let update_sql = build_row_update_sql(Some((None, "m61_dst")), &set.columns, &updated_row, 0)
+        .expect("row update sql");
+    let upd_exec = fx.block_on(fx.session.execute(&update_sql, 10, JobId(9945)));
+    assert_eq!(upd_exec.status, ExecutionStatus::Succeeded, "{upd_exec:?}");
+
+    let check_upd = fx.block_on(fx.session.execute(
+        "SELECT note FROM m61_dst WHERE id = 1;",
+        10,
+        JobId(9946),
+    ));
+    assert_eq!(
+        check_upd.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("updated note".into())
+    );
+}
+
+#[test]
+fn statement_distinct_returning_json_agg_and_do_block_work_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        StatementEdit, toggle_statement_distinct_at, toggle_statement_returning_at,
+        wrap_statement_in_do_block_at, wrap_statement_in_json_agg_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let apply = |sql: &str, edit: StatementEdit| -> String {
+        let mut out = sql.to_owned();
+        out.replace_range(edit.range, &edit.replacement);
+        out
+    };
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m62_probe (id int, grp text); \
+         INSERT INTO m62_probe VALUES (1, 'a'), (2, 'a'), (3, 'b');",
+        100,
+        JobId(9950),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let base_select = "SELECT grp FROM m62_probe ORDER BY grp;";
+    let distinct_sql = apply(
+        base_select,
+        toggle_statement_distinct_at(base_select, 0).expect("add DISTINCT"),
+    );
+    let dist_res = fx.block_on(fx.session.execute(&distinct_sql, 100, JobId(9951)));
+    assert_eq!(dist_res.status, ExecutionStatus::Succeeded, "{dist_res:?}");
+    assert_eq!(
+        dist_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let plain_sql = apply(
+        &distinct_sql,
+        toggle_statement_distinct_at(&distinct_sql, 0).expect("remove DISTINCT"),
+    );
+    assert_eq!(plain_sql, base_select);
+    let plain_res = fx.block_on(fx.session.execute(&plain_sql, 100, JobId(9952)));
+    assert_eq!(
+        plain_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let base_insert = "INSERT INTO m62_probe VALUES (4, 'c');";
+    let ret_sql = apply(
+        base_insert,
+        toggle_statement_returning_at(base_insert, 0).expect("add RETURNING *"),
+    );
+    let ret_res = fx.block_on(fx.session.execute(&ret_sql, 100, JobId(9953)));
+    assert_eq!(ret_res.status, ExecutionStatus::Succeeded, "{ret_res:?}");
+    let ret_rows = &ret_res.statements[0].result_set.as_ref().unwrap().rows;
+    assert_eq!(ret_rows.len(), 1);
+    assert_eq!(ret_rows[0][0], Cell::Text("4".into()));
+    assert_eq!(ret_rows[0][1], Cell::Text("c".into()));
+    let stripped_insert = apply(
+        &ret_sql,
+        toggle_statement_returning_at(&ret_sql, 0).expect("remove RETURNING *"),
+    );
+    assert_eq!(stripped_insert, base_insert);
+
+    let agg_src = "SELECT id, grp FROM m62_probe WHERE id <= 2 ORDER BY id;";
+    let agg_sql = apply(
+        agg_src,
+        wrap_statement_in_json_agg_at(agg_src, 0).expect("wrap jsonb_agg"),
+    );
+    let agg_res = fx.block_on(fx.session.execute(&agg_sql, 100, JobId(9954)));
+    assert_eq!(agg_res.status, ExecutionStatus::Succeeded, "{agg_res:?}");
+    let Cell::Text(json_str) = &agg_res.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text jsonb cell");
+    };
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(json_str).expect("valid jsonb array");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0]["id"], 1);
+    assert_eq!(parsed[1]["grp"], "a");
+
+    let upd_src = "UPDATE m62_probe SET grp = 'z' WHERE id = 4;";
+    let do_sql = apply(
+        upd_src,
+        wrap_statement_in_do_block_at(upd_src, 0).expect("wrap DO block"),
+    );
+    let do_res = fx.block_on(fx.session.execute(&do_sql, 100, JobId(9955)));
+    assert_eq!(do_res.status, ExecutionStatus::Succeeded, "{do_res:?}");
+
+    let check_upd = fx.block_on(fx.session.execute(
+        "SELECT grp FROM m62_probe WHERE id = 4;",
+        10,
+        JobId(9956),
+    ));
+    assert_eq!(
+        check_upd.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("z".into())
+    );
+}
+
+#[test]
+fn session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableSort,
+        SessionPlannerGuc::EnableHashagg,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let cost = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SeqPageCost, Some("0.5")),
+        )
+        .expect("set seq_page_cost 0.5");
+    assert_eq!(cost, "0.5");
+    let cost_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SeqPageCost, None),
+        )
+        .expect("reset seq_page_cost");
+    assert_eq!(cost_reset, "1");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableIndexonlyscan, "maybe"),
+        (SessionPlannerGuc::EnableSort, "on\n"),
+        (SessionPlannerGuc::EnableHashagg, "off\0"),
+        (SessionPlannerGuc::SeqPageCost, "0"),
+        (SessionPlannerGuc::SeqPageCost, "0.05"),
+        (SessionPlannerGuc::SeqPageCost, "100.1"),
+        (SessionPlannerGuc::SeqPageCost, "NaN"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    fx.block_on(fx.session.set_work_mem(Some("64kB")))
+        .expect("set work_mem 64kB for external sort");
+
+    let sort_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) \
+         SELECT x, repeat('a', 64) AS pad \
+         FROM generate_series(1, 15000) AS g(x) \
+         ORDER BY md5(x::text)",
+        10,
+        JobId(9960),
+    ));
+    fx.block_on(fx.session.set_work_mem(None))
+        .expect("reset work_mem");
+    assert_eq!(
+        sort_exec.status,
+        ExecutionStatus::Succeeded,
+        "{sort_exec:?}"
+    );
+    let Cell::Text(sort_json) = &sort_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sort_doc = PlanDocument::parse(sort_json, true).expect("parse live sort plan");
+    assert!(!sort_doc.sort_node_paths().is_empty(), "{sort_json}");
+    assert!(!sort_doc.buffer_read_paths().is_empty(), "{sort_json}");
+
+    let mut sort_view = PlanView::default();
+    sort_view.ready(sort_doc.clone());
+    assert!(sort_view.jump_to_next_sort().is_some());
+    assert!(sort_view.selected_node().unwrap().is_sort_node());
+    assert!(sort_view.jump_to_next_buffer_read().is_some());
+    assert!(sort_view.selected_node().unwrap().has_buffer_reads());
+
+    let sort_rendered = sort_doc.render_json().expect("render sort plan JSON");
+    let sort_val: serde_json::Value =
+        serde_json::from_str(&sort_rendered).expect("valid sort plan JSON");
+    assert_eq!(sort_val["mode"], "EXPLAIN ANALYZE");
+    assert!(
+        sort_val["counts"]["sorts"].as_u64().unwrap_or(0) >= 1,
+        "{sort_rendered}"
+    );
+    assert!(
+        sort_val["counts"]["buffer_reads"].as_u64().unwrap_or(0) >= 1,
+        "{sort_rendered}"
+    );
+    assert!(
+        !sort_val["nodes"].as_array().unwrap().is_empty(),
+        "{sort_rendered}"
+    );
+
+    let hash_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) \
+         SELECT (x % 50) AS bucket, count(*) \
+         FROM generate_series(1, 5000) AS g(x) \
+         GROUP BY 1",
+        10,
+        JobId(9961),
+    ));
+    assert_eq!(
+        hash_exec.status,
+        ExecutionStatus::Succeeded,
+        "{hash_exec:?}"
+    );
+    let Cell::Text(hash_json) = &hash_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN hash JSON text cell");
+    };
+    let hash_doc = PlanDocument::parse(hash_json, true).expect("parse live hash plan");
+    assert!(!hash_doc.hash_node_paths().is_empty(), "{hash_json}");
+
+    let mut hash_view = PlanView::default();
+    hash_view.ready(hash_doc.clone());
+    assert!(hash_view.jump_to_next_hash().is_some());
+    assert!(hash_view.selected_node().unwrap().is_hash_node());
+
+    let hash_rendered = hash_doc.render_json().expect("render hash plan JSON");
+    let hash_val: serde_json::Value =
+        serde_json::from_str(&hash_rendered).expect("valid hash plan JSON");
+    assert_eq!(hash_val["mode"], "EXPLAIN ANALYZE");
+    assert!(
+        hash_val["counts"]["hashes"].as_u64().unwrap_or(0) >= 1,
+        "{hash_rendered}"
+    );
+}
+
+#[test]
+fn object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_minmax_sql, build_table_foreign_keys_sql, build_table_options_sql,
+        build_table_toast_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let parent = format!("m65_parent_{pid}");
+    let child = format!("m65_child_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{child}\", \"public\".\"{parent}\" CASCADE; \
+         CREATE TABLE \"public\".\"{parent}\" (id int PRIMARY KEY, note text) WITH (fillfactor = 80); \
+         CREATE TABLE \"public\".\"{child}\" (id int PRIMARY KEY, parent_id int REFERENCES \"public\".\"{parent}\"(id)); \
+         INSERT INTO \"public\".\"{parent}\" VALUES (10, repeat('x', 4000)), (25, NULL); \
+         INSERT INTO \"public\".\"{child}\" VALUES (1, 10);"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9970)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let parent_fk_sql = build_table_foreign_keys_sql("public", &parent).expect("parent fks");
+    let parent_fk_res = fx.block_on(fx.session.execute(&parent_fk_sql, 100, JobId(9971)));
+    assert_eq!(
+        parent_fk_res.status,
+        ExecutionStatus::Succeeded,
+        "{parent_fk_res:?}"
+    );
+    let parent_fk_cells = cell_strings(&parent_fk_res);
+    assert!(
+        parent_fk_cells.iter().any(|v| v == "incoming"),
+        "{parent_fk_cells:?}"
+    );
+    assert!(
+        parent_fk_cells.iter().any(|v| v.contains(&child)),
+        "{parent_fk_cells:?}"
+    );
+
+    let child_fk_sql = build_table_foreign_keys_sql("public", &child).expect("child fks");
+    let child_fk_res = fx.block_on(fx.session.execute(&child_fk_sql, 100, JobId(9972)));
+    assert_eq!(
+        child_fk_res.status,
+        ExecutionStatus::Succeeded,
+        "{child_fk_res:?}"
+    );
+    let child_fk_cells = cell_strings(&child_fk_res);
+    assert!(
+        child_fk_cells.iter().any(|v| v == "outgoing"),
+        "{child_fk_cells:?}"
+    );
+    assert!(
+        child_fk_cells.iter().any(|v| v.contains(&parent)),
+        "{child_fk_cells:?}"
+    );
+
+    let opts_sql = build_table_options_sql("public", &parent).expect("table options");
+    let opts_res = fx.block_on(fx.session.execute(&opts_sql, 100, JobId(9973)));
+    assert_eq!(opts_res.status, ExecutionStatus::Succeeded, "{opts_res:?}");
+    let opts_cells = cell_strings(&opts_res);
+    assert!(
+        opts_cells.iter().any(|v| v == "permanent"),
+        "{opts_cells:?}"
+    );
+    assert!(
+        opts_cells.iter().any(|v| v.contains("fillfactor=80")),
+        "{opts_cells:?}"
+    );
+
+    let toast_sql = build_table_toast_sql("public", &parent).expect("table toast");
+    let toast_res = fx.block_on(fx.session.execute(&toast_sql, 100, JobId(9974)));
+    assert_eq!(
+        toast_res.status,
+        ExecutionStatus::Succeeded,
+        "{toast_res:?}"
+    );
+    let toast_cells = cell_strings(&toast_res);
+    assert!(toast_cells.iter().any(|v| v == &parent), "{toast_cells:?}");
+    assert!(
+        toast_cells.iter().any(|v| v.starts_with("pg_toast_")),
+        "{toast_cells:?}"
+    );
+
+    let minmax_sql = build_column_minmax_sql("public", &parent, "id").expect("column minmax");
+    let minmax_res = fx.block_on(fx.session.execute(&minmax_sql, 100, JobId(9975)));
+    assert_eq!(
+        minmax_res.status,
+        ExecutionStatus::Succeeded,
+        "{minmax_res:?}"
+    );
+    let row = &minmax_res.statements[0].result_set.as_ref().unwrap().rows[0];
+    assert_eq!(row[0], Cell::Text("10".into()));
+    assert_eq!(row[1], Cell::Text("25".into()));
+    assert_eq!(row[2], Cell::Text("2".into()));
+    assert_eq!(row[3], Cell::Text("2".into()));
+    assert_eq!(row[4], Cell::Text("2".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{child}\", \"public\".\"{parent}\" CASCADE;"),
+        100,
+        JobId(9976),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        MAX_TABLE_COPY_ROWS, build_column_distinct_values, build_row_delete_sql, build_row_tsv,
+        build_row_upsert_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m66_items (id int PRIMARY KEY, tag text, note text); \
+         INSERT INTO m66_items VALUES \
+           (1, 'alpha', 'first\trow'), \
+           (2, 'alpha', NULL), \
+           (3, 'beta', 'line1\nline2');",
+        100,
+        JobId(9980),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let sel = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m66_items ORDER BY id;",
+        100,
+        JobId(9981),
+    ));
+    let set = sel.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    // 1. Live ON CONFLICT upsert updates existing row 2 cleanly.
+    let updated_row = vec![
+        Cell::Text("2".into()),
+        Cell::Text("gamma".into()),
+        Cell::Text("upserted 'note'".into()),
+    ];
+    let upsert_sql = build_row_upsert_sql(Some((None, "m66_items")), &set.columns, &updated_row, 0)
+        .expect("build upsert");
+    let upsert_res = fx.block_on(fx.session.execute(&upsert_sql, 100, JobId(9982)));
+    assert_eq!(
+        upsert_res.status,
+        ExecutionStatus::Succeeded,
+        "{upsert_res:?}"
+    );
+
+    // 2. Live keyed DELETE removes row 1 cleanly.
+    let delete_sql = build_row_delete_sql(Some((None, "m66_items")), &set.columns, &set.rows[0], 0)
+        .expect("build delete");
+    let del_res = fx.block_on(fx.session.execute(&delete_sql, 100, JobId(9983)));
+    assert_eq!(del_res.status, ExecutionStatus::Succeeded, "{del_res:?}");
+
+    let verify = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m66_items ORDER BY id;",
+        100,
+        JobId(9984),
+    ));
+    let verify_set = verify.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(verify_set.rows.len(), 2);
+    assert_eq!(verify_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(verify_set.rows[0][1], Cell::Text("gamma".into()));
+    assert_eq!(verify_set.rows[0][2], Cell::Text("upserted 'note'".into()));
+
+    // 3. Distinct column values and sanitized row TSV match live values.
+    let tag_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let (distinct, dist_count, dist_trunc) =
+        build_column_distinct_values(&tag_cells, MAX_TABLE_COPY_ROWS).expect("distinct tags");
+    assert_eq!(dist_count, 2);
+    assert!(!dist_trunc);
+    assert_eq!(distinct, "alpha\nbeta");
+
+    let tsv = build_row_tsv(&set.columns, &set.rows[2]).expect("row tsv");
+    assert_eq!(tsv, "id\ttag\tnote\n3\tbeta\tline1 line2");
+}
+
+#[test]
+fn statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_update_at, wrap_statement_in_exists_at,
+        wrap_statement_in_materialized_cte_at, wrap_statement_in_temp_view_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m67_probe (id integer PRIMARY KEY, state text NOT NULL);
+         INSERT INTO m67_probe VALUES (1, 'ready'), (2, 'done');",
+        100,
+        JobId(9985),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let base_ready = "SELECT id, state FROM m67_probe WHERE state = 'ready' ORDER BY id;";
+
+    // 1. EXISTS wrap executes cleanly and produces has_rows = true.
+    let exists_edit = wrap_statement_in_exists_at(base_ready, 0).expect("exists wrap");
+    let mut exists_sql = base_ready.to_owned();
+    exists_sql.replace_range(exists_edit.range, &exists_edit.replacement);
+    let exists_res = fx.block_on(fx.session.execute(&exists_sql, 100, JobId(9986)));
+    assert_eq!(
+        exists_res.status,
+        ExecutionStatus::Succeeded,
+        "{exists_res:?}"
+    );
+    let exists_set = exists_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(exists_set.columns[0], "has_rows");
+    assert_eq!(exists_set.rows.len(), 1);
+
+    // 2. TEMP VIEW wrap creates tmp_view and queries live rows.
+    let view_edit = wrap_statement_in_temp_view_at(base_ready, 0).expect("temp view wrap");
+    let mut view_sql = base_ready.to_owned();
+    view_sql.replace_range(view_edit.range, &view_edit.replacement);
+    let view_res = fx.block_on(fx.session.execute(
+        &format!("{view_sql}\nSELECT id FROM tmp_view;\nDROP VIEW tmp_view;"),
+        100,
+        JobId(9987),
+    ));
+    assert_eq!(view_res.status, ExecutionStatus::Succeeded, "{view_res:?}");
+    let view_set = view_res.statements[1].result_set.as_ref().unwrap();
+    assert_eq!(view_set.rows.len(), 1);
+    assert_eq!(view_set.rows[0][0], Cell::Text("1".into()));
+
+    // 3. MATERIALIZED CTE wrap executes cleanly as an optimization fence.
+    let ordered = "SELECT id FROM m67_probe ORDER BY id;";
+    let cte_edit = wrap_statement_in_materialized_cte_at(ordered, 0).expect("materialized cte");
+    let mut cte_sql = ordered.to_owned();
+    cte_sql.replace_range(cte_edit.range, &cte_edit.replacement);
+    let cte_res = fx.block_on(fx.session.execute(&cte_sql, 100, JobId(9988)));
+    assert_eq!(cte_res.status, ExecutionStatus::Succeeded, "{cte_res:?}");
+    let cte_set = cte_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(cte_set.rows.len(), 2);
+    assert_eq!(cte_set.rows[0][0], Cell::Text("1".into()));
+    assert_eq!(cte_set.rows[1][0], Cell::Text("2".into()));
+
+    // 4. FOR UPDATE SKIP LOCKED toggle executes cleanly against live PostgreSQL.
+    let lock_edit = toggle_statement_for_update_at(base_ready, 0).expect("add skip locked");
+    let mut locked_sql = base_ready.to_owned();
+    locked_sql.replace_range(lock_edit.range, &lock_edit.replacement);
+    let lock_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(9989)));
+    assert_eq!(lock_res.status, ExecutionStatus::Succeeded, "{lock_res:?}");
+    let lock_set = lock_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(lock_set.rows.len(), 1);
+    assert_eq!(lock_set.rows[0][0], Cell::Text("1".into()));
+}
+
+#[test]
+fn session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableMaterial,
+        SessionPlannerGuc::EnableMemoize,
+        SessionPlannerGuc::EnableIncrementalSort,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let limit = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JoinCollapseLimit, Some("1")),
+        )
+        .expect("set join_collapse_limit 1");
+    assert_eq!(limit, "1");
+    let limit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JoinCollapseLimit, None),
+        )
+        .expect("reset join_collapse_limit");
+    assert_eq!(limit_reset, "8");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableMaterial, "maybe"),
+        (SessionPlannerGuc::EnableMemoize, "on\n"),
+        (SessionPlannerGuc::EnableIncrementalSort, "off\0"),
+        (SessionPlannerGuc::JoinCollapseLimit, "0"),
+        (SessionPlannerGuc::JoinCollapseLimit, "1001"),
+        (SessionPlannerGuc::JoinCollapseLimit, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m69_items (id int PRIMARY KEY, grp int NOT NULL);
+         CREATE INDEX m69_items_grp_idx ON m69_items (grp);
+         INSERT INTO m69_items SELECT g, g % 10 FROM generate_series(1, 500) g;
+         ANALYZE m69_items;",
+        10,
+        JobId(9990),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    for guc in [
+        SessionPlannerGuc::EnableSeqscan,
+        SessionPlannerGuc::EnableIndexscan,
+        SessionPlannerGuc::EnableIndexonlyscan,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, Some("off")))
+            .expect("force bitmap scan plan");
+    }
+
+    let exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+         WITH base AS MATERIALIZED (
+             SELECT id, grp FROM m69_items WHERE grp = 3
+         )
+         SELECT count(*) FROM base",
+        10,
+        JobId(9991),
+    ));
+
+    for guc in [
+        SessionPlannerGuc::EnableSeqscan,
+        SessionPlannerGuc::EnableIndexscan,
+        SessionPlannerGuc::EnableIndexonlyscan,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, None))
+            .expect("reset planner GUC");
+    }
+
+    assert_eq!(exec.status, ExecutionStatus::Succeeded, "{exec:?}");
+    let Cell::Text(plan_json) = &exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let doc = PlanDocument::parse(plan_json, true).expect("parse live plan");
+    assert!(!doc.cte_node_paths().is_empty(), "{plan_json}");
+    assert!(!doc.bitmap_scan_paths().is_empty(), "{plan_json}");
+    assert!(!doc.aggregate_node_paths().is_empty(), "{plan_json}");
+
+    let mut view = PlanView::default();
+    view.ready(doc.clone());
+    assert!(view.jump_to_next_cte().is_some());
+    assert!(view.selected_node().unwrap().is_cte_node());
+    assert!(view.jump_to_next_bitmap_scan().is_some());
+    assert!(view.selected_node().unwrap().is_bitmap_scan());
+    assert!(view.jump_to_next_aggregate().is_some());
+    assert!(view.selected_node().unwrap().is_aggregate_node());
+
+    let csv = doc.render_csv().expect("render live plan CSV");
+    assert!(
+        csv.starts_with(
+            "index,depth,node_type,relation,index_name,total_cost,self_cost,plan_rows,actual_rows,actual_loops,actual_total_time_ms,self_time_ms,share_pct,flags\n"
+        ),
+        "{csv}"
+    );
+    assert!(csv.contains("CTE Scan") && csv.contains("Bitmap"), "{csv}");
+    assert!(csv.contains("Aggregate"), "{csv}");
+}
+
+#[test]
+fn object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_length_stats_sql, build_table_columns_sql, build_table_indexes_sql,
+        build_table_vacuum_status_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m70_items_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE; \
+         CREATE TABLE \"public\".\"{table}\" (id int PRIMARY KEY, note text NOT NULL DEFAULT ''); \
+         CREATE INDEX \"m70_note_idx_{pid}\" ON \"public\".\"{table}\" (note); \
+         COMMENT ON COLUMN \"public\".\"{table}\".note IS 'note text'; \
+         INSERT INTO \"public\".\"{table}\" VALUES (1, ''), (2, 'alpha'), (3, 'alphabet'); \
+         ANALYZE \"public\".\"{table}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(9992)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 1. Indexes query returns PK and secondary index definitions.
+    let idx_sql = build_table_indexes_sql("public", &table).expect("indexes sql");
+    let idx_res = fx.block_on(fx.session.execute(&idx_sql, 100, JobId(9993)));
+    assert_eq!(idx_res.status, ExecutionStatus::Succeeded, "{idx_res:?}");
+    let idx_cells = cell_strings(&idx_res);
+    assert!(
+        idx_cells
+            .iter()
+            .any(|v| v.contains(&format!("m70_note_idx_{pid}"))),
+        "{idx_cells:?}"
+    );
+
+    // 2. Vacuum status query returns live pg_stat_user_tables row.
+    let vac_sql = build_table_vacuum_status_sql("public", &table).expect("vacuum sql");
+    let vac_res = fx.block_on(fx.session.execute(&vac_sql, 100, JobId(9994)));
+    assert_eq!(vac_res.status, ExecutionStatus::Succeeded, "{vac_res:?}");
+    let vac_set = vac_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(vac_set.rows.len(), 1);
+    assert_eq!(vac_set.rows[0][1], Cell::Text(table.clone()));
+
+    // 3. Columns query returns metadata, defaults, and column comment.
+    let cols_sql = build_table_columns_sql("public", &table).expect("columns sql");
+    let cols_res = fx.block_on(fx.session.execute(&cols_sql, 100, JobId(9995)));
+    assert_eq!(cols_res.status, ExecutionStatus::Succeeded, "{cols_res:?}");
+    let cols_cells = cell_strings(&cols_res);
+    assert!(
+        cols_cells.iter().any(|v| v == "note text"),
+        "{cols_cells:?}"
+    );
+
+    // 4. Column length stats query reports min/max chars, bytes, empty strings, and totals.
+    let len_sql = build_column_length_stats_sql("public", &table, "note").expect("length sql");
+    let len_res = fx.block_on(fx.session.execute(&len_sql, 100, JobId(9996)));
+    assert_eq!(len_res.status, ExecutionStatus::Succeeded, "{len_res:?}");
+    let len_set = len_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(len_set.rows.len(), 1);
+    assert_eq!(len_set.rows[0][0], Cell::Text("0".into()));
+    assert_eq!(len_set.rows[0][1], Cell::Text("8".into()));
+    assert_eq!(len_set.rows[0][4], Cell::Text("1".into()));
+    assert_eq!(len_set.rows[0][6], Cell::Text("3".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE;"),
+        100,
+        JobId(9997),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded);
+}
+
+#[test]
+fn results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        MAX_TABLE_COPY_ROWS, build_column_any_clause, build_column_not_in_list, build_row_yaml,
+        build_values_cte,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m71_items (id int PRIMARY KEY, tag text, note text); \
+         INSERT INTO m71_items VALUES \
+           (1, 'alpha', NULL), \
+           (2, 'true', 'line1\nline2'), \
+           (3, 'gamma', 'plain_ok');",
+        100,
+        JobId(9998),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let sel = fx.block_on(fx.session.execute(
+        "SELECT id, tag, note FROM m71_items ORDER BY id;",
+        100,
+        JobId(9999),
+    ));
+    let set = sel.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    let tag_subset = vec![&set.rows[0][1], &set.rows[1][1]];
+    let (any_pred, any_count, _) =
+        build_column_any_clause("tag", &tag_subset, 50).expect("= ANY clause");
+    assert_eq!(any_count, 2);
+    let any_res = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM m71_items WHERE {any_pred} ORDER BY id;"),
+        100,
+        JobId(10000),
+    ));
+    assert_eq!(any_res.status, ExecutionStatus::Succeeded, "{any_res:?}");
+    let any_set = any_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(any_set.rows.len(), 2);
+    assert_eq!(any_set.rows[0][0], Cell::Text("1".into()));
+    assert_eq!(any_set.rows[1][0], Cell::Text("2".into()));
+
+    let (not_in_pred, not_in_count, _) =
+        build_column_not_in_list("tag", &tag_subset, 50).expect("NOT IN list");
+    assert_eq!(not_in_count, 2);
+    let not_in_res = fx.block_on(fx.session.execute(
+        &format!("SELECT id FROM m71_items WHERE {not_in_pred} ORDER BY id;"),
+        100,
+        JobId(10001),
+    ));
+    assert_eq!(
+        not_in_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_in_res:?}"
+    );
+    let not_in_set = not_in_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(not_in_set.rows.len(), 1);
+    assert_eq!(not_in_set.rows[0][0], Cell::Text("3".into()));
+
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (cte_sql, cte_rows, cte_trunc) =
+        build_values_cte(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("values cte");
+    assert_eq!(cte_rows, 3);
+    assert!(!cte_trunc);
+    let cte_res = fx.block_on(fx.session.execute(&cte_sql, 100, JobId(10002)));
+    assert_eq!(cte_res.status, ExecutionStatus::Succeeded, "{cte_res:?}");
+    assert_eq!(
+        cte_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let yaml = build_row_yaml(&set.columns, &set.rows[1]).expect("row yaml");
+    assert_eq!(yaml, "id: \"2\"\ntag: \"true\"\nnote: \"line1\\nline2\"");
+}
+
+#[test]
+fn statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_against_live_postgresql()
+{
+    use ignatius::query::statement_ops::{
+        toggle_statement_on_conflict_do_nothing_at, wrap_statement_in_not_materialized_cte_at,
+        wrap_statement_in_prepare_at, wrap_statement_in_row_number_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m72_probe (id integer PRIMARY KEY, label text NOT NULL);
+         INSERT INTO m72_probe VALUES (1, 'alpha'), (2, 'beta');",
+        100,
+        JobId(10003),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let base_select = "SELECT id, label FROM m72_probe ORDER BY id;";
+
+    // 1. NOT MATERIALIZED CTE wrap executes cleanly as an inlined CTE fence.
+    let cte_edit =
+        wrap_statement_in_not_materialized_cte_at(base_select, 0).expect("not materialized cte");
+    let mut cte_sql = base_select.to_owned();
+    cte_sql.replace_range(cte_edit.range, &cte_edit.replacement);
+    let cte_res = fx.block_on(fx.session.execute(&cte_sql, 100, JobId(10004)));
+    assert_eq!(cte_res.status, ExecutionStatus::Succeeded, "{cte_res:?}");
+    let cte_set = cte_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(cte_set.rows.len(), 2);
+    assert_eq!(cte_set.rows[0][0], Cell::Text("1".into()));
+    assert_eq!(cte_set.rows[1][0], Cell::Text("2".into()));
+
+    // 2. row_number() wrap adds row_num alongside projected columns cleanly.
+    let rn_edit = wrap_statement_in_row_number_at(base_select, 0).expect("row_number wrap");
+    let mut rn_sql = base_select.to_owned();
+    rn_sql.replace_range(rn_edit.range, &rn_edit.replacement);
+    let rn_res = fx.block_on(fx.session.execute(&rn_sql, 100, JobId(10005)));
+    assert_eq!(rn_res.status, ExecutionStatus::Succeeded, "{rn_res:?}");
+    let rn_set = rn_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rn_set.columns, vec!["row_num", "id", "label"]);
+    assert_eq!(rn_set.rows.len(), 2);
+    assert_eq!(
+        rn_set.rows[0],
+        vec![
+            Cell::Text("1".into()),
+            Cell::Text("1".into()),
+            Cell::Text("alpha".into()),
+        ]
+    );
+    assert_eq!(
+        rn_set.rows[1],
+        vec![
+            Cell::Text("2".into()),
+            Cell::Text("2".into()),
+            Cell::Text("beta".into()),
+        ]
+    );
+
+    // 3. PREPARE wrap prepares and executes ignatius_stmt cleanly on live PostgreSQL.
+    let filter_select = "SELECT id FROM m72_probe WHERE id = 2;";
+    let prep_edit = wrap_statement_in_prepare_at(filter_select, 0).expect("prepare wrap");
+    let mut prep_sql = filter_select.to_owned();
+    prep_sql.replace_range(prep_edit.range, &prep_edit.replacement);
+    let prep_res = fx.block_on(fx.session.execute(
+        &format!("{prep_sql}\nEXECUTE ignatius_stmt;\nDEALLOCATE ignatius_stmt;"),
+        100,
+        JobId(10006),
+    ));
+    assert_eq!(prep_res.status, ExecutionStatus::Succeeded, "{prep_res:?}");
+    let prep_set = prep_res.statements[1].result_set.as_ref().unwrap();
+    assert_eq!(prep_set.rows.len(), 1);
+    assert_eq!(prep_set.rows[0][0], Cell::Text("2".into()));
+
+    // 4. ON CONFLICT DO NOTHING lands before RETURNING id and skips duplicate key errors cleanly.
+    let insert_sql =
+        "INSERT INTO m72_probe (id, label) VALUES (1, 'dup'), (3, 'gamma') RETURNING id;";
+    let conflict_edit =
+        toggle_statement_on_conflict_do_nothing_at(insert_sql, 0).expect("on conflict toggle");
+    let mut conflict_sql = insert_sql.to_owned();
+    conflict_sql.replace_range(conflict_edit.range, &conflict_edit.replacement);
+    assert_eq!(
+        conflict_sql,
+        "INSERT INTO m72_probe (id, label) VALUES (1, 'dup'), (3, 'gamma') ON CONFLICT DO NOTHING RETURNING id;"
+    );
+    let conflict_res = fx.block_on(fx.session.execute(&conflict_sql, 100, JobId(10007)));
+    assert_eq!(
+        conflict_res.status,
+        ExecutionStatus::Succeeded,
+        "{conflict_res:?}"
+    );
+    let inserted_set = conflict_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(inserted_set.rows.len(), 1);
+    assert_eq!(inserted_set.rows[0][0], Cell::Text("3".into()));
+
+    let count_res = fx.block_on(fx.session.execute(
+        "SELECT count(*) FROM m72_probe;",
+        100,
+        JobId(10008),
+    ));
+    assert_eq!(
+        count_res.status,
+        ExecutionStatus::Succeeded,
+        "{count_res:?}"
+    );
+    assert_eq!(
+        count_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("3".into())
+    );
+}
+
+#[test]
+fn session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableGathermerge,
+        SessionPlannerGuc::EnableParallelHash,
+        SessionPlannerGuc::EnablePartitionPruning,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable planner toggle");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset planner toggle");
+        assert_eq!(reset, "on");
+    }
+
+    let limit = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::FromCollapseLimit, Some("1")),
+        )
+        .expect("set from_collapse_limit 1");
+    assert_eq!(limit, "1");
+    let limit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::FromCollapseLimit, None),
+        )
+        .expect("reset from_collapse_limit");
+    assert_eq!(limit_reset, "8");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableGathermerge, "maybe"),
+        (SessionPlannerGuc::EnableParallelHash, "on\n"),
+        (SessionPlannerGuc::EnablePartitionPruning, "off\0"),
+        (SessionPlannerGuc::FromCollapseLimit, "0"),
+        (SessionPlannerGuc::FromCollapseLimit, "1001"),
+        (SessionPlannerGuc::FromCollapseLimit, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_merge_join_materialize_append_jumps_and_tsv_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Merge Join node + TSV export.
+    for guc in [
+        SessionPlannerGuc::EnableHashjoin,
+        SessionPlannerGuc::EnableNestloop,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, Some("off")))
+            .expect("force merge join plan");
+    }
+    let merge_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+         SELECT a.x
+         FROM generate_series(1, 5) AS a(x)
+         JOIN generate_series(1, 5) AS b(x) ON a.x = b.x",
+        10,
+        JobId(10009),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableHashjoin,
+        SessionPlannerGuc::EnableNestloop,
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, None))
+            .expect("reset planner GUC");
+    }
+    assert_eq!(
+        merge_exec.status,
+        ExecutionStatus::Succeeded,
+        "{merge_exec:?}"
+    );
+    let Cell::Text(merge_json) = &merge_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let merge_doc = PlanDocument::parse(merge_json, true).expect("parse merge join plan");
+    assert!(!merge_doc.merge_join_paths().is_empty(), "{merge_json}");
+    let mut merge_view = PlanView::default();
+    merge_view.ready(merge_doc.clone());
+    assert!(merge_view.jump_to_next_merge_join().is_some());
+    assert!(merge_view.selected_node().unwrap().is_merge_join());
+    let merge_tsv = merge_doc.render_tsv().expect("render merge join TSV");
+    assert!(
+        merge_tsv.starts_with(
+            "index\tdepth\tnode_type\trelation\tindex_name\ttotal_cost\tself_cost\tplan_rows\tactual_rows\tactual_loops\tactual_total_time_ms\tself_time_ms\tshare_pct\tflags\n"
+        ),
+        "{merge_tsv}"
+    );
+    assert!(
+        merge_tsv.contains("Merge Join") && merge_tsv.contains("merge-join"),
+        "{merge_tsv}"
+    );
+
+    // 2. Live Materialize node.
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m74_a (x int);
+         INSERT INTO m74_a SELECT generate_series(1, 50);
+         CREATE TEMP TABLE m74_b (y int);
+         INSERT INTO m74_b SELECT generate_series(1, 50);",
+        10,
+        JobId(10010),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+    let mat_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM m74_a CROSS JOIN m74_b",
+        10,
+        JobId(10011),
+    ));
+    assert_eq!(mat_exec.status, ExecutionStatus::Succeeded, "{mat_exec:?}");
+    let Cell::Text(mat_json) = &mat_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let mat_doc = PlanDocument::parse(mat_json, true).expect("parse materialize plan");
+    assert!(!mat_doc.materialize_node_paths().is_empty(), "{mat_json}");
+    let mut mat_view = PlanView::default();
+    mat_view.ready(mat_doc.clone());
+    assert!(mat_view.jump_to_next_materialize().is_some());
+    assert!(mat_view.selected_node().unwrap().is_materialize_node());
+    let mat_tsv = mat_doc.render_tsv().expect("render materialize TSV");
+    assert!(
+        mat_tsv.contains("Materialize") && mat_tsv.contains("materialize"),
+        "{mat_tsv}"
+    );
+
+    // 3. Live Append node.
+    let app_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1 UNION ALL SELECT 2",
+        10,
+        JobId(10012),
+    ));
+    assert_eq!(app_exec.status, ExecutionStatus::Succeeded, "{app_exec:?}");
+    let Cell::Text(app_json) = &app_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let app_doc = PlanDocument::parse(app_json, true).expect("parse append plan");
+    assert!(!app_doc.append_node_paths().is_empty(), "{app_json}");
+    let mut app_view = PlanView::default();
+    app_view.ready(app_doc.clone());
+    assert!(app_view.jump_to_next_append().is_some());
+    assert!(app_view.selected_node().unwrap().is_append_node());
+    let app_tsv = app_doc.render_tsv().expect("render append TSV");
+    assert!(
+        app_tsv.contains("Append") && app_tsv.contains("append"),
+        "{app_tsv}"
+    );
+}
+
+#[test]
+fn object_rules_sequences_dependencies_and_column_percentiles_sql_work_against_live_postgresql() {
+    use ignatius::query::object_sql::{
+        build_column_percentiles_sql, build_table_dependencies_sql, build_table_rules_sql,
+        build_table_sequences_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m75_probe_{pid}");
+    let view = format!("m75_probe_view_{pid}");
+
+    let ddl = format!(
+        "DROP VIEW IF EXISTS \"public\".\"{view}\" CASCADE; \
+         DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE; \
+         CREATE TABLE \"public\".\"{table}\" (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, score integer NOT NULL, tag text); \
+         INSERT INTO \"public\".\"{table}\" (score, tag) VALUES (10, 'a'), (20, 'b'), (30, 'c'), (40, 'd'), (50, 'e'); \
+         CREATE VIEW \"public\".\"{view}\" AS SELECT id, score FROM \"public\".\"{table}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(10013)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let cell_strings = |exec: &ignatius::query::Execution| -> Vec<String> {
+        exec.statements
+            .iter()
+            .filter_map(|stmt| stmt.result_set.as_ref())
+            .flat_map(|set| set.rows.iter())
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 1. View rewrite rule query returns _RETURN rule.
+    let rules_sql = build_table_rules_sql("public", &view).expect("rules sql");
+    let rules_res = fx.block_on(fx.session.execute(&rules_sql, 100, JobId(10014)));
+    assert_eq!(
+        rules_res.status,
+        ExecutionStatus::Succeeded,
+        "{rules_res:?}"
+    );
+    let rules_set = rules_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rules_set.rows.len(), 1);
+    assert_eq!(rules_set.rows[0][0], Cell::Text("_RETURN".into()));
+
+    // 2. Table sequences query returns identity sequence for id column.
+    let seqs_sql = build_table_sequences_sql("public", &table).expect("sequences sql");
+    let seqs_res = fx.block_on(fx.session.execute(&seqs_sql, 100, JobId(10015)));
+    assert_eq!(seqs_res.status, ExecutionStatus::Succeeded, "{seqs_res:?}");
+    let seqs_set = seqs_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(seqs_set.rows.len(), 1);
+    assert_eq!(seqs_set.rows[0][0], Cell::Text("id".into()));
+    assert!(
+        cell_strings(&seqs_res)
+            .iter()
+            .any(|v| v.contains(&format!("{table}_id_seq"))),
+        "{seqs_res:?}"
+    );
+
+    // 3. Dependencies query includes dependent view and excludes pg_toast.
+    let deps_sql = build_table_dependencies_sql("public", &table).expect("dependencies sql");
+    let deps_res = fx.block_on(fx.session.execute(&deps_sql, 100, JobId(10016)));
+    assert_eq!(deps_res.status, ExecutionStatus::Succeeded, "{deps_res:?}");
+    let deps_cells = cell_strings(&deps_res);
+    assert!(deps_cells.iter().any(|v| v == &view), "{deps_cells:?}");
+    assert!(
+        !deps_cells.iter().any(|v| v == "pg_toast"),
+        "{deps_cells:?}"
+    );
+
+    // 4. Column percentiles query returns p05..p99 and totals cleanly.
+    let pct_sql = build_column_percentiles_sql("public", &table, "score").expect("percentiles sql");
+    let pct_res = fx.block_on(fx.session.execute(&pct_sql, 100, JobId(10017)));
+    assert_eq!(pct_res.status, ExecutionStatus::Succeeded, "{pct_res:?}");
+    let pct_set = pct_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(pct_set.rows.len(), 1);
+    assert_eq!(pct_set.rows[0][0], Cell::Text("10".into()));
+    assert_eq!(pct_set.rows[0][2], Cell::Text("30".into()));
+    assert_eq!(pct_set.rows[0][4], Cell::Text("50".into()));
+    assert_eq!(pct_set.rows[0][7], Cell::Text("5".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP VIEW IF EXISTS \"public\".\"{view}\" CASCADE; \
+             DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE;"
+        ),
+        100,
+        JobId(10018),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
+}
+
+#[test]
+fn results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        DEFAULT_IN_LIST_MAX_VALUES, MAX_TABLE_COPY_ROWS, build_column_json_array,
+        build_column_not_any_clause, build_not_where_clause, build_table_yaml,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let source_sql = "SELECT id, label, flag FROM (VALUES \
+         (1, 'alpha', 'true'), \
+         (2, 'O''Reilly', 'a: b'), \
+         (3, 'alpha', 'plain_ok'), \
+         (4, NULL::text, 'done')) AS t(id, label, flag) \
+         ORDER BY id";
+    let seed = fx.block_on(fx.session.execute(source_sql, 100, JobId(10019)));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 4);
+
+    let label_cells: Vec<&Cell> = set.rows.iter().map(|r| &r[1]).collect();
+    let not_any_cells: Vec<&Cell> = vec![&set.rows[0][1], &set.rows[1][1], &set.rows[3][1]];
+
+    // 1. Live <> ALL(ARRAY[...]) exclusion query.
+    let (not_any_pred, not_any_count, not_any_trunc) =
+        build_column_not_any_clause("label", &not_any_cells, DEFAULT_IN_LIST_MAX_VALUES)
+            .expect("not-any predicate");
+    assert_eq!(not_any_count, 2);
+    assert!(!not_any_trunc);
+    let exclude_sql = format!(
+        "SELECT id FROM (VALUES (1, 'alpha'), (2, 'O''Reilly'), (5, 'gamma')) AS u(id, label) WHERE {not_any_pred}"
+    );
+    let exclude_res = fx.block_on(fx.session.execute(&exclude_sql, 100, JobId(10020)));
+    assert_eq!(
+        exclude_res.status,
+        ExecutionStatus::Succeeded,
+        "{exclude_res:?}"
+    );
+    let exclude_set = exclude_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(exclude_set.rows, vec![vec![Cell::Text("5".to_owned())]]);
+
+    // 2. Live negated WHERE clause for text and NULL cells.
+    let where_not_oreilly = build_not_where_clause("label", &set.rows[1][1]).expect("not-eq WHERE");
+    let not_eq_sql = format!(
+        "SELECT id FROM (VALUES (1, 'alpha'), (2, 'O''Reilly')) AS u(id, label) {where_not_oreilly}"
+    );
+    let not_eq_res = fx.block_on(fx.session.execute(&not_eq_sql, 100, JobId(10021)));
+    assert_eq!(
+        not_eq_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_eq_res:?}"
+    );
+    assert_eq!(
+        not_eq_res.statements[0].result_set.as_ref().unwrap().rows,
+        vec![vec![Cell::Text("1".to_owned())]]
+    );
+
+    let where_not_null = build_not_where_clause("label", &set.rows[3][1]).expect("IS NOT NULL");
+    let not_null_sql = format!(
+        "SELECT id FROM (VALUES (1, 'alpha'), (4, NULL::text)) AS u(id, label) {where_not_null}"
+    );
+    let not_null_res = fx.block_on(fx.session.execute(&not_null_sql, 100, JobId(10022)));
+    assert_eq!(
+        not_null_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_null_res:?}"
+    );
+    assert_eq!(
+        not_null_res.statements[0].result_set.as_ref().unwrap().rows,
+        vec![vec![Cell::Text("1".to_owned())]]
+    );
+
+    // 3. Live JSON array parsing via jsonb_array_elements_text preserves order and SQL NULL.
+    let (json_array, json_count, json_trunc) =
+        build_column_json_array(&label_cells, MAX_TABLE_COPY_ROWS).expect("column json array");
+    assert_eq!(json_count, 4);
+    assert!(!json_trunc);
+    let escaped_json_literal = json_array.replace('\'', "''");
+    let json_probe_sql = format!(
+        "SELECT elem FROM jsonb_array_elements_text('{escaped_json_literal}'::jsonb) WITH ORDINALITY AS j(elem, ord) ORDER BY ord"
+    );
+    let json_res = fx.block_on(fx.session.execute(&json_probe_sql, 100, JobId(10023)));
+    assert_eq!(json_res.status, ExecutionStatus::Succeeded, "{json_res:?}");
+    let json_set = json_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        json_set.rows,
+        vec![
+            vec![Cell::Text("alpha".to_owned())],
+            vec![Cell::Text("O'Reilly".to_owned())],
+            vec![Cell::Text("alpha".to_owned())],
+            vec![Cell::Null],
+        ]
+    );
+
+    // 4. Table YAML sequence built from live PostgreSQL rows.
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (yaml, yaml_count, yaml_trunc) =
+        build_table_yaml(&set.columns, &row_refs, MAX_TABLE_COPY_ROWS).expect("table yaml");
+    assert_eq!(yaml_count, 4);
+    assert!(!yaml_trunc);
+    assert_eq!(
+        yaml,
+        "- id: \"1\"\n  label: alpha\n  flag: \"true\"\n- id: \"2\"\n  label: \"O'Reilly\"\n  flag: \"a: b\"\n- id: \"3\"\n  label: alpha\n  flag: plain_ok\n- id: \"4\"\n  label: null\n  flag: done"
+    );
+}
+
+#[test]
+fn statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_live_postgresql() {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_fetch_first_at, wrap_statement_in_explain_json_at,
+        wrap_statement_in_json_pretty_at, wrap_statement_in_not_exists_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live NOT EXISTS wrapper returns true when empty and false when rows exist.
+    let empty_sql = wrap_statement_in_not_exists_at("SELECT 1 WHERE false", 0)
+        .expect("not exists empty")
+        .replacement;
+    let empty_res = fx.block_on(fx.session.execute(&empty_sql, 100, JobId(10024)));
+    assert_eq!(
+        empty_res.status,
+        ExecutionStatus::Succeeded,
+        "{empty_res:?}"
+    );
+    assert_eq!(
+        empty_res.statements[0].result_set.as_ref().unwrap().rows,
+        vec![vec![Cell::Text("t".to_owned())]]
+    );
+
+    let non_empty_sql = wrap_statement_in_not_exists_at("SELECT 1", 0)
+        .expect("not exists non-empty")
+        .replacement;
+    let non_empty_res = fx.block_on(fx.session.execute(&non_empty_sql, 100, JobId(10025)));
+    assert_eq!(
+        non_empty_res.status,
+        ExecutionStatus::Succeeded,
+        "{non_empty_res:?}"
+    );
+    assert_eq!(
+        non_empty_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![vec![Cell::Text("f".to_owned())]]
+    );
+
+    // 2. Live jsonb_pretty wrapper returns formatted JSON array text.
+    let pretty_sql = wrap_statement_in_json_pretty_at(
+        "SELECT n, 'row_' || n AS label FROM generate_series(1, 2) AS n",
+        0,
+    )
+    .expect("json pretty")
+    .replacement;
+    let pretty_res = fx.block_on(fx.session.execute(&pretty_sql, 100, JobId(10026)));
+    assert_eq!(
+        pretty_res.status,
+        ExecutionStatus::Succeeded,
+        "{pretty_res:?}"
+    );
+    let Cell::Text(pretty_json) = &pretty_res.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text cell from jsonb_pretty");
+    };
+    assert!(pretty_json.contains('\n'), "{pretty_json}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(pretty_json).expect("valid pretty JSON array");
+    assert_eq!(parsed.as_array().map(Vec::len), Some(2));
+
+    // 3. Live EXPLAIN (FORMAT JSON) parses cleanly through PlanDocument.
+    let explain_sql = wrap_statement_in_explain_json_at("SELECT 1 AS ok", 0)
+        .expect("explain json")
+        .replacement;
+    let explain_res = fx.block_on(fx.session.execute(&explain_sql, 100, JobId(10027)));
+    assert_eq!(
+        explain_res.status,
+        ExecutionStatus::Succeeded,
+        "{explain_res:?}"
+    );
+    let Cell::Text(plan_json) = &explain_res.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    assert!(PlanDocument::parse(plan_json, false).is_ok());
+
+    // 4. Live FETCH FIRST 100 ROWS ONLY bounds 150 rows to 100 and restores 150 when toggled off.
+    let base_fetch_sql = "SELECT generate_series(1, 150) AS n";
+    let fetch_edit = toggle_statement_fetch_first_at(base_fetch_sql, 0).expect("add fetch");
+    let mut bounded_sql = base_fetch_sql.to_owned();
+    bounded_sql.replace_range(fetch_edit.range, &fetch_edit.replacement);
+    let bounded_res = fx.block_on(fx.session.execute(&bounded_sql, 500, JobId(10028)));
+    assert_eq!(
+        bounded_res.status,
+        ExecutionStatus::Succeeded,
+        "{bounded_res:?}"
+    );
+    assert_eq!(
+        bounded_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        100
+    );
+
+    let unfetch_edit = toggle_statement_fetch_first_at(&bounded_sql, 0).expect("remove fetch");
+    let mut unbounded_sql = bounded_sql.clone();
+    unbounded_sql.replace_range(unfetch_edit.range, &unfetch_edit.replacement);
+    assert_eq!(unbounded_sql, base_fetch_sql);
+    let unbounded_res = fx.block_on(fx.session.execute(&unbounded_sql, 500, JobId(10029)));
+    assert_eq!(
+        unbounded_res.status,
+        ExecutionStatus::Succeeded,
+        "{unbounded_res:?}"
+    );
+    assert_eq!(
+        unbounded_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        150
+    );
+}
+
+#[test]
+fn live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let par_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EnableParallelAppend, Some("off")),
+        )
+        .expect("disable enable_parallel_append");
+    assert_eq!(par_off, "off");
+    let par_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::EnableParallelAppend, None),
+        )
+        .expect("reset enable_parallel_append");
+    assert_eq!(par_reset, "on");
+
+    for kind in [
+        SessionPlannerGuc::EnablePartitionwiseJoin,
+        SessionPlannerGuc::EnablePartitionwiseAggregate,
+    ] {
+        let on = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("on")))
+            .expect("enable partitionwise GUC");
+        assert_eq!(on, "on");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset partitionwise GUC");
+        assert_eq!(reset, "off");
+    }
+
+    let geqo = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoThreshold, Some("6")),
+        )
+        .expect("set geqo_threshold 6");
+    assert_eq!(geqo, "6");
+    let geqo_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoThreshold, None),
+        )
+        .expect("reset geqo_threshold");
+    assert_eq!(geqo_reset, "12");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableParallelAppend, "maybe"),
+        (SessionPlannerGuc::EnablePartitionwiseJoin, "on\n"),
+        (SessionPlannerGuc::EnablePartitionwiseAggregate, "off\0"),
+        (SessionPlannerGuc::GeqoThreshold, "1"),
+        (SessionPlannerGuc::GeqoThreshold, "1001"),
+        (SessionPlannerGuc::GeqoThreshold, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Limit + Function Scan plan + YAML export.
+    let limit_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT n FROM generate_series(1, 20) AS n LIMIT 5",
+        10,
+        JobId(10030),
+    ));
+    assert_eq!(
+        limit_exec.status,
+        ExecutionStatus::Succeeded,
+        "{limit_exec:?}"
+    );
+    let Cell::Text(limit_json) = &limit_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let limit_doc = PlanDocument::parse(limit_json, true).expect("parse limit plan");
+    assert!(!limit_doc.limit_node_paths().is_empty(), "{limit_json}");
+    assert!(!limit_doc.function_scan_paths().is_empty(), "{limit_json}");
+    let mut view = PlanView::default();
+    view.ready(limit_doc.clone());
+    assert!(view.jump_to_next_limit().is_some());
+    assert!(view.selected_node().unwrap().is_limit_node());
+    assert!(view.jump_to_next_function_scan().is_some());
+    assert!(view.selected_node().unwrap().is_function_scan());
+    let limit_yaml = limit_doc.render_yaml().expect("render limit YAML");
+    assert!(limit_yaml.contains("node_type: Limit"), "{limit_yaml}");
+    assert!(
+        limit_yaml.contains("node_type: Function Scan"),
+        "{limit_yaml}"
+    );
+    assert!(limit_yaml.contains("limit"), "{limit_yaml}");
+    assert!(limit_yaml.contains("function-scan"), "{limit_yaml}");
+
+    // 2. Non-executing EXPLAIN ModifyTable node on orders with false predicate.
+    let modify_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) DELETE FROM orders WHERE false",
+        10,
+        JobId(10031),
+    ));
+    assert_eq!(
+        modify_exec.status,
+        ExecutionStatus::Succeeded,
+        "{modify_exec:?}"
+    );
+    let Cell::Text(modify_json) =
+        &modify_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let modify_doc = PlanDocument::parse(modify_json, false).expect("parse modify plan");
+    assert!(!modify_doc.modify_table_paths().is_empty(), "{modify_json}");
+    let mut modify_view = PlanView::default();
+    modify_view.ready(modify_doc.clone());
+    assert!(modify_view.jump_to_next_modify_table().is_some());
+    let selected = modify_view.selected_node().unwrap();
+    assert!(selected.is_modify_table());
+    assert!(
+        selected.facts.iter().any(|f| f.label == "Operation"),
+        "{:?}",
+        selected.facts
+    );
+    let modify_yaml = modify_doc.render_yaml().expect("render modify YAML");
+    assert!(modify_yaml.contains("modify-table"), "{modify_yaml}");
+}
+
+#[test]
+fn object_publications_extended_stats_index_io_and_column_whitespace_sql_work_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_whitespace_check_sql, build_table_extended_stats_sql,
+        build_table_index_io_sql, build_table_publications_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let table = format!("m80_probe_{pid}");
+
+    let ddl = format!(
+        "DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE; \
+         CREATE TABLE \"public\".\"{table}\" (id integer PRIMARY KEY, grp integer NOT NULL, note text); \
+         INSERT INTO \"public\".\"{table}\" (id, grp, note) VALUES \
+           (1, 1, ' lead'), \
+           (2, 1, 'trail '), \
+           (3, 1, '   '), \
+           (4, 2, E'a\\tb'), \
+           (5, 2, E'a\\nb'), \
+           (6, 2, 'caf\u{00e9}'), \
+           (7, 3, 'clean'), \
+           (8, 3, NULL); \
+         CREATE STATISTICS \"{table}_stats\" (dependencies, ndistinct) ON grp, note FROM \"public\".\"{table}\";"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(10032)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    // 1. Publications query executes cleanly across PG 14-18 with all 8 columns.
+    let pubs_sql = build_table_publications_sql("public", &table).expect("publications sql");
+    let pubs_res = fx.block_on(fx.session.execute(&pubs_sql, 100, JobId(10033)));
+    assert_eq!(pubs_res.status, ExecutionStatus::Succeeded, "{pubs_res:?}");
+    let pubs_set = pubs_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(pubs_set.columns.len(), 8, "{:?}", pubs_set.columns);
+
+    // 2. Extended statistics query returns the probe statistics object.
+    let ext_sql = build_table_extended_stats_sql("public", &table).expect("extended stats sql");
+    let ext_res = fx.block_on(fx.session.execute(&ext_sql, 100, JobId(10034)));
+    assert_eq!(ext_res.status, ExecutionStatus::Succeeded, "{ext_res:?}");
+    let ext_set = ext_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(ext_set.rows.len(), 1, "{ext_set:?}");
+    assert_eq!(ext_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(ext_set.rows[0][1], Cell::Text(format!("{table}_stats")));
+    let Cell::Text(def) = &ext_set.rows[0][4] else {
+        panic!("expected CREATE STATISTICS definition text");
+    };
+    assert!(def.contains("CREATE STATISTICS"), "{def}");
+
+    // 3. Per-index I/O query returns the primary key index for the table.
+    let io_sql = build_table_index_io_sql("public", &table).expect("index io sql");
+    let io_res = fx.block_on(fx.session.execute(&io_sql, 100, JobId(10035)));
+    assert_eq!(io_res.status, ExecutionStatus::Succeeded, "{io_res:?}");
+    let io_set = io_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(io_set.rows.len(), 1, "{io_set:?}");
+    assert_eq!(io_set.rows[0][0], Cell::Text(format!("{table}_pkey")));
+
+    // 4. Whitespace and non-ASCII column audit returns exact expected counts.
+    let ws_sql =
+        build_column_whitespace_check_sql("public", &table, "note").expect("whitespace check sql");
+    let ws_res = fx.block_on(fx.session.execute(&ws_sql, 100, JobId(10036)));
+    assert_eq!(ws_res.status, ExecutionStatus::Succeeded, "{ws_res:?}");
+    let ws_set = ws_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(ws_set.rows.len(), 1, "{ws_set:?}");
+    assert_eq!(ws_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(ws_set.rows[0][1], Cell::Text("2".into()));
+    assert_eq!(ws_set.rows[0][2], Cell::Text("1".into()));
+    assert_eq!(ws_set.rows[0][3], Cell::Text("2".into()));
+    assert_eq!(ws_set.rows[0][4], Cell::Text("1".into()));
+    assert_eq!(ws_set.rows[0][5], Cell::Text("1".into()));
+    assert_eq!(ws_set.rows[0][6], Cell::Text("8".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!("DROP TABLE IF EXISTS \"public\".\"{table}\" CASCADE;"),
+        100,
+        JobId(10037),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
+}
+
+#[test]
+fn results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        build_cell_ilike_clause, build_column_sql_literals, build_column_unnest_cte,
+        build_table_columnar_json,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let source_sql = "SELECT id, note FROM (VALUES \
+                      (1, 'prefix 100%_A\\B''s suffix'), \
+                      (2, '100X_A\\B''s'), \
+                      (3, NULL), \
+                      (4, '100X_A\\B''s')) AS t(id, note) \
+                      ORDER BY id";
+    let seed = fx.block_on(fx.session.execute(source_sql, 100, JobId(10038)));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let seed_set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(seed_set.rows.len(), 4);
+
+    let row_refs: Vec<&[Cell]> = seed_set.rows.iter().map(Vec::as_slice).collect();
+    let note_cells: Vec<&Cell> = seed_set.rows.iter().map(|row| &row[1]).collect();
+
+    // 1. Escaped ILIKE clause matches literal %, _, \, and ' without wildcard expansion.
+    let ilike_where = build_cell_ilike_clause("note", &Cell::Text("100%_a\\b's".into()))
+        .expect("build cell ilike clause");
+    let ilike_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT id FROM (VALUES \
+             (1, 'prefix 100%_A\\B''s suffix'), \
+             (2, '100X_A\\B''s'), \
+             (3, NULL)) AS t(id, note) {ilike_where}"
+        ),
+        100,
+        JobId(10039),
+    ));
+    assert_eq!(
+        ilike_exec.status,
+        ExecutionStatus::Succeeded,
+        "{ilike_exec:?}"
+    );
+    let ilike_set = ilike_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(ilike_set.rows.len(), 1);
+    assert_eq!(ilike_set.rows[0][0], Cell::Text("1".into()));
+
+    // 2. Column unnest CTE returns deduplicated non-NULL column values on live PG.
+    let (unnest_cte, unnest_count, _) =
+        build_column_unnest_cte("note", &note_cells, 100).expect("build unnest cte");
+    assert_eq!(unnest_count, 2);
+    let unnest_exec = fx.block_on(fx.session.execute(&unnest_cte, 100, JobId(10040)));
+    assert_eq!(
+        unnest_exec.status,
+        ExecutionStatus::Succeeded,
+        "{unnest_exec:?}"
+    );
+    let unnest_set = unnest_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(unnest_set.rows.len(), 2);
+    assert_eq!(
+        unnest_set.rows[0][0],
+        Cell::Text("prefix 100%_A\\B's suffix".into())
+    );
+    assert_eq!(unnest_set.rows[1][0], Cell::Text("100X_A\\B's".into()));
+
+    // 3. Columnar JSON parses cleanly in PostgreSQL jsonb and preserves NULL array slots.
+    let (col_json, included_rows, _) =
+        build_table_columnar_json(&seed_set.columns, &row_refs, 100).expect("columnar JSON");
+    assert_eq!(included_rows, 4);
+    let escaped_json = format!("'{}'", col_json.replace('\'', "''"));
+    let jsonb_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT key, jsonb_array_length(value) AS len \
+             FROM jsonb_each({escaped_json}::jsonb) \
+             ORDER BY key"
+        ),
+        100,
+        JobId(10041),
+    ));
+    assert_eq!(
+        jsonb_exec.status,
+        ExecutionStatus::Succeeded,
+        "{jsonb_exec:?}"
+    );
+    let jsonb_set = jsonb_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(jsonb_set.rows.len(), 2);
+    assert_eq!(
+        jsonb_set.rows[0],
+        vec![Cell::Text("id".into()), Cell::Text("4".into())]
+    );
+    assert_eq!(
+        jsonb_set.rows[1],
+        vec![Cell::Text("note".into()), Cell::Text("4".into())]
+    );
+
+    // 4. Column SQL literals feed cleanly into IN (...) on live PostgreSQL.
+    let (literals, lit_count, _) =
+        build_column_sql_literals(&note_cells, 100).expect("sql literals");
+    assert_eq!(lit_count, 2);
+    let lit_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT count(*) FROM (VALUES \
+             ('prefix 100%_A\\B''s suffix'), \
+             ('100X_A\\B''s'), \
+             ('other')) AS v(note) \
+             WHERE note IN ({literals})"
+        ),
+        100,
+        JobId(10042),
+    ));
+    assert_eq!(lit_exec.status, ExecutionStatus::Succeeded, "{lit_exec:?}");
+    let lit_set = lit_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(lit_set.rows[0][0], Cell::Text("2".into()));
+}
+
+#[test]
+fn statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_against_live_postgresql()
+ {
+    use ignatius::query::statement_ops::{
+        toggle_statement_offset_at, wrap_statement_in_distinct_count_at,
+        wrap_statement_in_explain_analyze_buffers_at, wrap_statement_in_row_json_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. EXPLAIN (ANALYZE, BUFFERS) executes cleanly on live PostgreSQL.
+    let exp_edit = wrap_statement_in_explain_analyze_buffers_at(
+        "SELECT order_id FROM orders ORDER BY order_id",
+        0,
+    )
+    .expect("wrap explain analyze buffers");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10043)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let exp_set = exp_exec.statements[0].result_set.as_ref().unwrap();
+    let exp_lines: String = exp_set
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(line)) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(exp_lines.contains("Execution Time"), "{exp_lines}");
+
+    // 2. to_jsonb(sub.*) AS row_json returns valid JSON objects per row.
+    let row_edit = wrap_statement_in_row_json_at(
+        "SELECT order_id, total FROM orders ORDER BY order_id LIMIT 2",
+        0,
+    )
+    .expect("wrap row json");
+    let row_exec = fx.block_on(fx.session.execute(&row_edit.replacement, 100, JobId(10044)));
+    assert_eq!(row_exec.status, ExecutionStatus::Succeeded, "{row_exec:?}");
+    let row_set = row_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(row_set.rows.len(), 2);
+    for row in &row_set.rows {
+        let Cell::Text(json_str) = &row[0] else {
+            panic!("expected row_json text cell");
+        };
+        let parsed: serde_json::Value = serde_json::from_str(json_str).expect("valid row_json");
+        assert!(parsed.get("order_id").is_some(), "{parsed}");
+    }
+
+    // 3. count(DISTINCT sub.*) and count(*) accurately distinguish duplicate rows vs total rows.
+    let cnt_edit = wrap_statement_in_distinct_count_at("VALUES (1, 'a'), (1, 'a'), (2, NULL)", 0)
+        .expect("wrap distinct count");
+    let cnt_exec = fx.block_on(fx.session.execute(&cnt_edit.replacement, 100, JobId(10045)));
+    assert_eq!(cnt_exec.status, ExecutionStatus::Succeeded, "{cnt_exec:?}");
+    let cnt_set = cnt_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(cnt_set.rows.len(), 1);
+    assert_eq!(cnt_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(cnt_set.rows[0][1], Cell::Text("3".into()));
+
+    // 4. toggle_statement_offset_at adds OFFSET 100 cleanly and toggles back off.
+    let orig = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let add_offset = toggle_statement_offset_at(orig, 0).expect("add offset");
+    let off_exec = fx.block_on(
+        fx.session
+            .execute(&add_offset.replacement, 100, JobId(10046)),
+    );
+    assert_eq!(off_exec.status, ExecutionStatus::Succeeded, "{off_exec:?}");
+    let off_set = off_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(off_set.rows.is_empty(), "{off_set:?}");
+
+    let rem_offset = toggle_statement_offset_at(&add_offset.replacement, 0).expect("remove offset");
+    assert_eq!(rem_offset.replacement, orig);
+}
+
+#[test]
+fn live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    for kind in [
+        SessionPlannerGuc::EnableTidscan,
+        SessionPlannerGuc::EnableAsyncAppend,
+        SessionPlannerGuc::Geqo,
+    ] {
+        let off = fx
+            .block_on(fx.session.set_planner_guc(kind, Some("off")))
+            .expect("disable bool planner GUC");
+        assert_eq!(off, "off");
+        let reset = fx
+            .block_on(fx.session.set_planner_guc(kind, None))
+            .expect("reset bool planner GUC");
+        assert_eq!(reset, "on");
+    }
+
+    let stats_target = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::DefaultStatisticsTarget, Some("250")),
+        )
+        .expect("set default_statistics_target 250");
+    assert_eq!(stats_target, "250");
+    let stats_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::DefaultStatisticsTarget, None),
+        )
+        .expect("reset default_statistics_target");
+    assert_eq!(stats_reset, "100");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::EnableTidscan, "maybe"),
+        (SessionPlannerGuc::EnableAsyncAppend, "on\n"),
+        (SessionPlannerGuc::Geqo, "off\0"),
+        (SessionPlannerGuc::DefaultStatisticsTarget, "0"),
+        (SessionPlannerGuc::DefaultStatisticsTarget, "10001"),
+        (SessionPlannerGuc::DefaultStatisticsTarget, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Tid Scan plan + NDJSON export.
+    let tid_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT ctid FROM pg_class WHERE ctid = '(0,1)'",
+        10,
+        JobId(10047),
+    ));
+    assert_eq!(tid_exec.status, ExecutionStatus::Succeeded, "{tid_exec:?}");
+    let Cell::Text(tid_json) = &tid_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let tid_doc = PlanDocument::parse(tid_json, false).expect("parse tid plan");
+    assert!(!tid_doc.tid_scan_paths().is_empty(), "{tid_json}");
+    let mut tid_view = PlanView::default();
+    tid_view.ready(tid_doc.clone());
+    assert!(tid_view.jump_to_next_tid_scan().is_some());
+    let tid_node = tid_view.selected_node().unwrap();
+    assert!(tid_node.is_tid_scan());
+    assert!(
+        tid_node.facts.iter().any(|f| f.label == "TID Cond"),
+        "{:?}",
+        tid_node.facts
+    );
+    let tid_ndjson = tid_doc.render_ndjson().expect("render tid NDJSON");
+    let tid_lines: Vec<serde_json::Value> = tid_ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid tid ndjson line"))
+        .collect();
+    assert!(
+        tid_lines.iter().any(|node| node["node_type"] == "Tid Scan"),
+        "{tid_ndjson}"
+    );
+
+    // 2. Live EXPLAIN (ANALYZE, FORMAT JSON) WindowAgg + multi-loop (Actual Loops > 1) + NDJSON.
+    let win_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT a.id, row_number() OVER (ORDER BY a.id), b.cnt \
+         FROM generate_series(1, 3) AS a(id) \
+         CROSS JOIN LATERAL (SELECT count(*) AS cnt FROM generate_series(1, a.id) AS g) AS b",
+        10,
+        JobId(10048),
+    ));
+    assert_eq!(win_exec.status, ExecutionStatus::Succeeded, "{win_exec:?}");
+    let Cell::Text(win_json) = &win_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN ANALYZE JSON text cell");
+    };
+    let win_doc = PlanDocument::parse(win_json, true).expect("parse window/multi-loop plan");
+    assert!(!win_doc.window_node_paths().is_empty(), "{win_json}");
+    assert!(!win_doc.multi_loop_paths().is_empty(), "{win_json}");
+
+    let mut win_view = PlanView::default();
+    win_view.ready(win_doc.clone());
+    assert!(win_view.jump_to_next_window().is_some());
+    assert!(win_view.selected_node().unwrap().is_window_node());
+    assert!(win_view.jump_to_next_multi_loop().is_some());
+    let looped_node = win_view.selected_node().unwrap();
+    assert!(looped_node.has_multi_loop());
+    assert!(looped_node.actual_loops.is_some_and(|l| l >= 3.0));
+
+    let win_ndjson = win_doc.render_ndjson().expect("render window NDJSON");
+    let win_lines: Vec<serde_json::Value> = win_ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid win ndjson line"))
+        .collect();
+    assert!(
+        win_lines
+            .iter()
+            .any(|node| node["node_type"] == "WindowAgg"),
+        "{win_ndjson}"
+    );
+    assert!(
+        win_lines.iter().any(|node| {
+            node["markers"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|tag| tag == "multi_loop"))
+        }),
+        "{win_ndjson}"
+    );
+}
+
+#[test]
+fn object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_work_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_case_conflicts_sql, build_table_comments_sql, build_table_inheritance_sql,
+        build_table_referencing_views_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let pid = std::process::id();
+    let parent = format!("m85_parent_{pid}");
+    let child = format!("m85_child_{pid}");
+    let view = format!("m85_view_{pid}");
+
+    let ddl = format!(
+        "DROP VIEW IF EXISTS \"public\".\"{view}\"; \
+         DROP TABLE IF EXISTS \"public\".\"{child}\" CASCADE; \
+         DROP TABLE IF EXISTS \"public\".\"{parent}\" CASCADE; \
+         CREATE TABLE \"public\".\"{parent}\" (id integer PRIMARY KEY, tag text); \
+         CREATE TABLE \"public\".\"{child}\" (extra integer) INHERITS (\"public\".\"{parent}\"); \
+         COMMENT ON TABLE \"public\".\"{parent}\" IS 'Parent events table'; \
+         COMMENT ON COLUMN \"public\".\"{parent}\".\"tag\" IS 'Event tag value'; \
+         CREATE VIEW \"public\".\"{view}\" AS SELECT id, tag FROM \"public\".\"{parent}\"; \
+         INSERT INTO \"public\".\"{parent}\" (id, tag) VALUES (1, 'Alpha'), (2, 'alpha'), (3, 'ALPHA'), (4, 'Beta'), (5, NULL);"
+    );
+    let setup = fx.block_on(fx.session.execute(&ddl, 100, JobId(10049)));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    // 1. Inheritance SQL returns child on parent and parent on child.
+    let parent_inh_sql = build_table_inheritance_sql("public", &parent).expect("parent inh sql");
+    let parent_inh = fx.block_on(fx.session.execute(&parent_inh_sql, 100, JobId(10050)));
+    assert_eq!(
+        parent_inh.status,
+        ExecutionStatus::Succeeded,
+        "{parent_inh:?}"
+    );
+    let parent_inh_set = parent_inh.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(parent_inh_set.rows.len(), 1, "{parent_inh_set:?}");
+    assert_eq!(parent_inh_set.rows[0][0], Cell::Text("child".into()));
+    assert_eq!(parent_inh_set.rows[0][2], Cell::Text(child.clone()));
+
+    let child_inh_sql = build_table_inheritance_sql("public", &child).expect("child inh sql");
+    let child_inh = fx.block_on(fx.session.execute(&child_inh_sql, 100, JobId(10051)));
+    assert_eq!(
+        child_inh.status,
+        ExecutionStatus::Succeeded,
+        "{child_inh:?}"
+    );
+    let child_inh_set = child_inh.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(child_inh_set.rows.len(), 1, "{child_inh_set:?}");
+    assert_eq!(child_inh_set.rows[0][0], Cell::Text("parent".into()));
+    assert_eq!(child_inh_set.rows[0][2], Cell::Text(parent.clone()));
+
+    // 2. Table and column comments return both catalog descriptions in attnum order.
+    let comments_sql = build_table_comments_sql("public", &parent).expect("comments sql");
+    let comments_res = fx.block_on(fx.session.execute(&comments_sql, 100, JobId(10052)));
+    assert_eq!(
+        comments_res.status,
+        ExecutionStatus::Succeeded,
+        "{comments_res:?}"
+    );
+    let comments_set = comments_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(comments_set.rows.len(), 2, "{comments_set:?}");
+    assert_eq!(comments_set.rows[0][0], Cell::Text("table".into()));
+    assert_eq!(
+        comments_set.rows[0][3],
+        Cell::Text("Parent events table".into())
+    );
+    assert_eq!(comments_set.rows[1][0], Cell::Text("column".into()));
+    assert_eq!(comments_set.rows[1][1], Cell::Text("tag".into()));
+    assert_eq!(
+        comments_set.rows[1][3],
+        Cell::Text("Event tag value".into())
+    );
+
+    // 3. Referencing views returns m85_view_{pid}.
+    let views_sql =
+        build_table_referencing_views_sql("public", &parent).expect("referencing views sql");
+    let views_res = fx.block_on(fx.session.execute(&views_sql, 100, JobId(10053)));
+    assert_eq!(
+        views_res.status,
+        ExecutionStatus::Succeeded,
+        "{views_res:?}"
+    );
+    let views_set = views_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(views_set.rows.len(), 1, "{views_set:?}");
+    assert_eq!(views_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(views_set.rows[0][1], Cell::Text(view.clone()));
+    assert_eq!(views_set.rows[0][2], Cell::Text("view".into()));
+
+    // 4. Case conflicts audit finds the 3 case variants of "alpha".
+    let clash_sql =
+        build_column_case_conflicts_sql("public", &parent, "tag").expect("case conflicts sql");
+    let clash_res = fx.block_on(fx.session.execute(&clash_sql, 100, JobId(10054)));
+    assert_eq!(
+        clash_res.status,
+        ExecutionStatus::Succeeded,
+        "{clash_res:?}"
+    );
+    let clash_set = clash_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(clash_set.rows.len(), 1, "{clash_set:?}");
+    assert_eq!(clash_set.rows[0][0], Cell::Text("alpha".into()));
+    assert_eq!(clash_set.rows[0][1], Cell::Text("3".into()));
+    assert_eq!(clash_set.rows[0][2], Cell::Text("3".into()));
+
+    let cleanup = fx.block_on(fx.session.execute(
+        &format!(
+            "DROP VIEW IF EXISTS \"public\".\"{view}\"; \
+             DROP TABLE IF EXISTS \"public\".\"{child}\" CASCADE; \
+             DROP TABLE IF EXISTS \"public\".\"{parent}\" CASCADE;"
+        ),
+        100,
+        JobId(10055),
+    ));
+    assert_eq!(cleanup.status, ExecutionStatus::Succeeded, "{cleanup:?}");
+}
+
+#[test]
+fn results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        build_cell_not_ilike_clause, build_column_markdown_list, build_column_values_cte,
+        build_table_html,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let source_sql = "SELECT id, note FROM (VALUES \
+                      (1, 'prefix 100%_A\\B''s suffix'), \
+                      (2, '100X_A\\B''s'), \
+                      (3, NULL), \
+                      (4, '100X_A\\B''s')) AS t(id, note) \
+                      ORDER BY id";
+    let seed = fx.block_on(fx.session.execute(source_sql, 100, JobId(10056)));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let seed_set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(seed_set.rows.len(), 4);
+
+    let row_refs: Vec<&[Cell]> = seed_set.rows.iter().map(Vec::as_slice).collect();
+    let note_cells: Vec<&Cell> = seed_set.rows.iter().map(|row| &row[1]).collect();
+
+    // 1. Escaped NOT ILIKE clause excludes wildcard match (row 1) and NULL (row 3), leaving 2 & 4.
+    let not_ilike_where = build_cell_not_ilike_clause("note", &Cell::Text("100%_a\\b's".into()))
+        .expect("build cell not ilike clause");
+    let not_ilike_exec = fx.block_on(fx.session.execute(
+        &format!(
+            "SELECT id FROM (VALUES \
+             (1, 'prefix 100%_A\\B''s suffix'), \
+             (2, '100X_A\\B''s'), \
+             (3, NULL), \
+             (4, '100X_A\\B''s')) AS t(id, note) {not_ilike_where} ORDER BY id"
+        ),
+        100,
+        JobId(10057),
+    ));
+    assert_eq!(
+        not_ilike_exec.status,
+        ExecutionStatus::Succeeded,
+        "{not_ilike_exec:?}"
+    );
+    let not_ilike_set = not_ilike_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(not_ilike_set.rows.len(), 2);
+    assert_eq!(not_ilike_set.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(not_ilike_set.rows[1][0], Cell::Text("4".into()));
+
+    // 2. Column VALUES CTE returns deduplicated non-NULL column values on live PG.
+    let (values_cte, values_count, _) =
+        build_column_values_cte("note", &note_cells, 100).expect("build values cte");
+    assert_eq!(values_count, 2);
+    let values_exec = fx.block_on(fx.session.execute(&values_cte, 100, JobId(10058)));
+    assert_eq!(
+        values_exec.status,
+        ExecutionStatus::Succeeded,
+        "{values_exec:?}"
+    );
+    let values_set = values_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(values_set.rows.len(), 2);
+    assert_eq!(
+        values_set.rows[0][0],
+        Cell::Text("prefix 100%_A\\B's suffix".into())
+    );
+    assert_eq!(values_set.rows[1][0], Cell::Text("100X_A\\B's".into()));
+
+    // 3. HTML table escapes entities and marks NULL explicitly.
+    let (html, included_rows, _) =
+        build_table_html(&seed_set.columns, &row_refs, 100).expect("build table html");
+    assert_eq!(included_rows, 4);
+    assert!(html.contains("<table>"), "{html}");
+    assert!(html.contains("<td>100X_A\\B&#39;s</td>"), "{html}");
+    assert!(html.contains("<td><em>NULL</em></td>"), "{html}");
+
+    // 4. Column Markdown list deduplicates and omits NULL.
+    let (md_list, md_count, _) =
+        build_column_markdown_list(&note_cells, 100).expect("build column markdown list");
+    assert_eq!(md_count, 2);
+    assert_eq!(md_list, "- prefix 100%_A\\B's suffix\n- 100X_A\\B's");
+}
+
+#[test]
+fn statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_against_live_postgresql()
+ {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_share_at, wrap_statement_in_declare_cursor_at,
+        wrap_statement_in_explain_analyze_json_at, wrap_statement_in_result_checksum_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. wrap_statement_in_explain_analyze_json_at executes and parses as an analyzed PlanDocument.
+    let base = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let exp_edit = wrap_statement_in_explain_analyze_json_at(base, 0).expect("wrap explain json+");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10059)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let Cell::Text(exp_json) = &exp_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN ANALYZE JSON output");
+    };
+    let plan_doc = PlanDocument::parse(exp_json, true).expect("parse analyzed EXPLAIN JSON");
+    assert!(plan_doc.analyzed);
+    assert!(plan_doc.node_count >= 1);
+
+    // 2. wrap_statement_in_result_checksum_at yields order-independent identical MD5 checksums.
+    let cksum_a =
+        wrap_statement_in_result_checksum_at("VALUES (1, 'a'), (2, NULL)", 0).expect("checksum a");
+    let cksum_b =
+        wrap_statement_in_result_checksum_at("VALUES (2, NULL), (1, 'a')", 0).expect("checksum b");
+    let exec_a = fx.block_on(fx.session.execute(&cksum_a.replacement, 100, JobId(10060)));
+    let exec_b = fx.block_on(fx.session.execute(&cksum_b.replacement, 100, JobId(10061)));
+    assert_eq!(exec_a.status, ExecutionStatus::Succeeded, "{exec_a:?}");
+    assert_eq!(exec_b.status, ExecutionStatus::Succeeded, "{exec_b:?}");
+    let set_a = exec_a.statements[0].result_set.as_ref().unwrap();
+    let set_b = exec_b.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set_a.rows[0][0], Cell::Text("2".into()));
+    assert_eq!(set_a.rows[0][1], set_b.rows[0][1]);
+    let Cell::Text(hash_hex) = &set_a.rows[0][1] else {
+        panic!("expected md5 hex string");
+    };
+    assert_eq!(hash_hex.len(), 32);
+
+    // 3. wrap_statement_in_declare_cursor_at works inside a transaction with FETCH ALL + CLOSE.
+    let cur_edit = wrap_statement_in_declare_cursor_at(base, 0).expect("wrap cursor");
+    let cur_sql = format!(
+        "BEGIN; {}; FETCH ALL FROM ignatius_cur; CLOSE ignatius_cur; ROLLBACK;",
+        cur_edit.replacement
+    );
+    let cur_exec = fx.block_on(fx.session.execute(&cur_sql, 100, JobId(10062)));
+    assert_eq!(cur_exec.status, ExecutionStatus::Succeeded, "{cur_exec:?}");
+    let fetch_stmt = cur_exec
+        .statements
+        .iter()
+        .find(|s| s.result_set.as_ref().is_some_and(|rs| !rs.rows.is_empty()))
+        .expect("cursor fetch result set");
+    assert_eq!(fetch_stmt.result_set.as_ref().unwrap().rows.len(), 2);
+
+    // 4. toggle_statement_for_share_at adds FOR SHARE cleanly, executes on live PG, and strips back.
+    let share_add = toggle_statement_for_share_at(base, 0).expect("add FOR SHARE");
+    let mut with_share = base.to_owned();
+    with_share.replace_range(share_add.range, &share_add.replacement);
+    assert_eq!(with_share, format!("{base} FOR SHARE"));
+    let share_exec = fx.block_on(fx.session.execute(&with_share, 100, JobId(10063)));
+    assert_eq!(
+        share_exec.status,
+        ExecutionStatus::Succeeded,
+        "{share_exec:?}"
+    );
+    assert_eq!(
+        share_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let share_rem = toggle_statement_for_share_at(&with_share, 0).expect("remove FOR SHARE");
+    let mut stripped = with_share;
+    stripped.replace_range(share_rem.range, &share_rem.replacement);
+    assert_eq!(stripped, base);
+}
+
+#[test]
+fn live_session_plan_cache_hash_mem_parallel_leader_and_constraint_exclusion_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let mode = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::PlanCacheMode, Some("force_custom_plan")),
+        )
+        .expect("set plan_cache_mode force_custom_plan");
+    assert_eq!(mode, "force_custom_plan");
+    let mode_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::PlanCacheMode, None),
+        )
+        .expect("reset plan_cache_mode");
+    assert_eq!(mode_reset, "auto");
+
+    let excl = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ConstraintExclusion, Some("on")),
+        )
+        .expect("set constraint_exclusion on");
+    assert_eq!(excl, "on");
+    let excl_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ConstraintExclusion, None),
+        )
+        .expect("reset constraint_exclusion");
+    assert_eq!(excl_reset, "partition");
+
+    let leader = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelLeaderParticipation, Some("off")),
+        )
+        .expect("set parallel_leader_participation off");
+    assert_eq!(leader, "off");
+    let leader_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelLeaderParticipation, None),
+        )
+        .expect("reset parallel_leader_participation");
+    assert_eq!(leader_reset, "on");
+
+    let mult = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::HashMemMultiplier, Some("4.5")),
+        )
+        .expect("set hash_mem_multiplier 4.5");
+    assert_eq!(mult, "4.5");
+    let mult_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::HashMemMultiplier, None),
+        )
+        .expect("reset hash_mem_multiplier");
+    assert!(
+        matches!(mult_reset.as_str(), "1" | "2"),
+        "expected PG 14-18 default hash_mem_multiplier (1 or 2), got {mult_reset:?}"
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::PlanCacheMode, "invalid"),
+        (SessionPlannerGuc::PlanCacheMode, "auto\n"),
+        (SessionPlannerGuc::ConstraintExclusion, "all"),
+        (SessionPlannerGuc::ParallelLeaderParticipation, "maybe"),
+        (SessionPlannerGuc::ParallelLeaderParticipation, "off\0"),
+        (SessionPlannerGuc::HashMemMultiplier, "0.5"),
+        (SessionPlannerGuc::HashMemMultiplier, "1000.5"),
+        (SessionPlannerGuc::HashMemMultiplier, "-1"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Subquery Scan plan + Mermaid export.
+    let sub_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT * FROM (SELECT order_id FROM orders LIMIT 5) s WHERE s.order_id > 0",
+        10,
+        JobId(10064),
+    ));
+    assert_eq!(sub_exec.status, ExecutionStatus::Succeeded, "{sub_exec:?}");
+    let Cell::Text(sub_json) = &sub_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sub_doc = PlanDocument::parse(sub_json, false).expect("parse subquery scan plan");
+    assert!(!sub_doc.subquery_scan_paths().is_empty(), "{sub_json}");
+    let mut sub_view = PlanView::default();
+    sub_view.ready(sub_doc.clone());
+    assert!(sub_view.jump_to_next_subquery_scan().is_some());
+    assert!(sub_view.selected_node().unwrap().is_subquery_scan());
+    let sub_mermaid = sub_doc.render_mermaid().expect("render subquery mermaid");
+    assert!(sub_mermaid.starts_with("flowchart TD\n"), "{sub_mermaid}");
+    assert!(sub_mermaid.contains("Subquery Scan"), "{sub_mermaid}");
+
+    // 2. Live SetOp plan (retaining Command fact) + Mermaid edges.
+    let setop_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT order_id FROM orders EXCEPT SELECT order_id FROM orders WHERE order_id < 0",
+        10,
+        JobId(10065),
+    ));
+    assert_eq!(
+        setop_exec.status,
+        ExecutionStatus::Succeeded,
+        "{setop_exec:?}"
+    );
+    let Cell::Text(setop_json) = &setop_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let setop_doc = PlanDocument::parse(setop_json, false).expect("parse setop plan");
+    assert!(!setop_doc.setop_node_paths().is_empty(), "{setop_json}");
+    let mut setop_view = PlanView::default();
+    setop_view.ready(setop_doc.clone());
+    assert!(setop_view.jump_to_next_setop().is_some());
+    let setop_node = setop_view.selected_node().unwrap();
+    assert!(setop_node.is_setop_node());
+    assert!(
+        setop_node.facts.iter().any(|f| f.label == "Command"),
+        "{:?}",
+        setop_node.facts
+    );
+    let setop_mermaid = setop_doc.render_mermaid().expect("render setop mermaid");
+    assert!(setop_mermaid.contains("SetOp"), "{setop_mermaid}");
+    assert!(setop_mermaid.contains("-->"), "{setop_mermaid}");
+
+    // 3. Live LockRows plan + jump + Mermaid export.
+    let lock_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT order_id FROM orders LIMIT 1 FOR SHARE",
+        10,
+        JobId(10066),
+    ));
+    assert_eq!(
+        lock_exec.status,
+        ExecutionStatus::Succeeded,
+        "{lock_exec:?}"
+    );
+    let Cell::Text(lock_json) = &lock_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let lock_doc = PlanDocument::parse(lock_json, false).expect("parse lock rows plan");
+    assert!(!lock_doc.lock_rows_paths().is_empty(), "{lock_json}");
+    let mut lock_view = PlanView::default();
+    lock_view.ready(lock_doc.clone());
+    assert!(lock_view.jump_to_next_lock_rows().is_some());
+    assert!(lock_view.selected_node().unwrap().is_lock_rows_node());
+    let lock_mermaid = lock_doc.render_mermaid().expect("render lock rows mermaid");
+    assert!(lock_mermaid.contains("LockRows"), "{lock_mermaid}");
+}
+
+#[test]
+fn object_replica_identity_defaults_bloat_and_column_cardinality_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_cardinality_sql, build_table_bloat_estimate_sql,
+        build_table_column_defaults_sql, build_table_replica_identity_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Replica identity, persistence & RLS metadata on seeded public.orders.
+    let repl_sql =
+        build_table_replica_identity_sql("public", "orders").expect("replica identity sql");
+    let repl_exec = fx.block_on(fx.session.execute(&repl_sql, 20, JobId(10067)));
+    assert_eq!(
+        repl_exec.status,
+        ExecutionStatus::Succeeded,
+        "{repl_exec:?}"
+    );
+    let repl_rs = repl_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(repl_rs.rows.len(), 1);
+    assert!(
+        matches!(&repl_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        repl_rs.rows
+    );
+    assert!(
+        matches!(&repl_rs.rows[0][1], Cell::Text(v) if v == "default"),
+        "{:?}",
+        repl_rs.rows
+    );
+    assert!(
+        matches!(&repl_rs.rows[0][3], Cell::Text(v) if v == "permanent"),
+        "{:?}",
+        repl_rs.rows
+    );
+
+    // 2. Column defaults, nullability & identity definitions on public.orders.
+    let defs_sql =
+        build_table_column_defaults_sql("public", "orders").expect("column defaults sql");
+    let defs_exec = fx.block_on(fx.session.execute(&defs_sql, 50, JobId(10068)));
+    assert_eq!(
+        defs_exec.status,
+        ExecutionStatus::Succeeded,
+        "{defs_exec:?}"
+    );
+    let defs_rs = defs_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(
+        defs_rs
+            .rows
+            .iter()
+            .any(|row| matches!(&row[1], Cell::Text(col) if col == "currency")),
+        "{:?}",
+        defs_rs.rows
+    );
+
+    // 3. Heap size, dead tuples & vacuum/analyze timestamps on public.orders.
+    let bloat_sql = build_table_bloat_estimate_sql("public", "orders").expect("bloat estimate sql");
+    let bloat_exec = fx.block_on(fx.session.execute(&bloat_sql, 20, JobId(10069)));
+    assert_eq!(
+        bloat_exec.status,
+        ExecutionStatus::Succeeded,
+        "{bloat_exec:?}"
+    );
+    let bloat_rs = bloat_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(bloat_rs.rows.len(), 1);
+    assert!(
+        matches!(&bloat_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        bloat_rs.rows
+    );
+
+    // 4. Column cardinality & selectivity audit on public.orders(currency).
+    let card_sql =
+        build_column_cardinality_sql("public", "orders", "currency").expect("cardinality sql");
+    let card_exec = fx.block_on(fx.session.execute(&card_sql, 20, JobId(10070)));
+    assert_eq!(
+        card_exec.status,
+        ExecutionStatus::Succeeded,
+        "{card_exec:?}"
+    );
+    let card_rs = card_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(card_rs.rows.len(), 1);
+    assert_eq!(card_rs.columns.len(), 6);
+}
+
+#[test]
+fn results_is_not_distinct_between_row_html_and_table_sql_values_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_is_not_distinct_clause, build_column_between_clause, build_row_html,
+        build_table_sql_values,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        20,
+        JobId(10071),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rs.rows.len(), 3);
+
+    // 1. IS NOT DISTINCT FROM (both non-NULL currency and NULL note).
+    let non_null_pred =
+        build_cell_is_not_distinct_clause("currency", &rs.rows[0][1]).expect("non-null distinct");
+    let sql_non_null = format!("SELECT order_id FROM public.orders {non_null_pred}");
+    let exec_non_null = fx.block_on(fx.session.execute(&sql_non_null, 20, JobId(10072)));
+    assert_eq!(
+        exec_non_null.status,
+        ExecutionStatus::Succeeded,
+        "{exec_non_null:?}"
+    );
+    assert_eq!(
+        exec_non_null.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let null_pred = build_cell_is_not_distinct_clause("note", &Cell::Null).expect("null distinct");
+    let sql_null = format!("SELECT order_id FROM public.orders {null_pred}");
+    let exec_null = fx.block_on(fx.session.execute(&sql_null, 20, JobId(10073)));
+    assert_eq!(
+        exec_null.status,
+        ExecutionStatus::Succeeded,
+        "{exec_null:?}"
+    );
+    assert!(
+        !exec_null.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    // 2. Column BETWEEN across numeric order_id values.
+    let id_cells: Vec<&Cell> = rs.rows.iter().map(|r| &r[0]).collect();
+    let (between_pred, id_count, truncated) =
+        build_column_between_clause("order_id", &id_cells, 20).expect("between clause");
+    assert_eq!(id_count, 3);
+    assert!(!truncated);
+    let sql_between = format!("SELECT order_id FROM public.orders {between_pred}");
+    let exec_between = fx.block_on(fx.session.execute(&sql_between, 20, JobId(10074)));
+    assert_eq!(
+        exec_between.status,
+        ExecutionStatus::Succeeded,
+        "{exec_between:?}"
+    );
+    assert_eq!(
+        exec_between.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    // 3. Row HTML on live row 0.
+    let row_html = build_row_html(&rs.columns, &rs.rows[0]).expect("row html");
+    assert!(row_html.starts_with("<table>\n"), "{row_html}");
+    assert!(row_html.contains("<th>order_id</th>"), "{row_html}");
+
+    // 4. Standalone Table SQL VALUES executed in live PostgreSQL.
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (values_sql, vals_count, vals_trunc) =
+        build_table_sql_values(&rs.columns, &row_refs, 20).expect("table sql values");
+    assert_eq!(vals_count, 3);
+    assert!(!vals_trunc);
+    let sql_values = format!("SELECT * FROM ({values_sql}) AS t(order_id, currency, note)");
+    let exec_values = fx.block_on(fx.session.execute(&sql_values, 20, JobId(10075)));
+    assert_eq!(
+        exec_values.status,
+        ExecutionStatus::Succeeded,
+        "{exec_values:?}"
+    );
+    assert_eq!(
+        exec_values.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn statement_explain_verbose_settings_duplicate_rows_temp_table_drop_and_for_no_key_update_work_against_live_postgresql()
+ {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_no_key_update_at, wrap_statement_in_duplicate_rows_at,
+        wrap_statement_in_explain_verbose_settings_at, wrap_statement_in_temp_table_drop_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. wrap_statement_in_explain_verbose_settings_at executes and parses as a verbose JSON plan.
+    let base = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let exp_edit = wrap_statement_in_explain_verbose_settings_at(base, 0)
+        .expect("wrap explain verbose settings");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10076)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let Cell::Text(exp_json) = &exp_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN VERBOSE SETTINGS JSON output");
+    };
+    let plan_doc = PlanDocument::parse(exp_json, false).expect("parse non-analyzed EXPLAIN JSON");
+    assert!(!plan_doc.analyzed);
+    assert!(plan_doc.node_count >= 1);
+    assert!(exp_json.contains("\"Output\""), "{exp_json}");
+
+    // 2. wrap_statement_in_duplicate_rows_at surfaces duplicated rows and exact duplicate count.
+    let dup_edit = wrap_statement_in_duplicate_rows_at("VALUES (1, 'a'), (1, 'a'), (2, 'b')", 0)
+        .expect("wrap duplicate rows");
+    let dup_exec = fx.block_on(fx.session.execute(&dup_edit.replacement, 100, JobId(10077)));
+    assert_eq!(dup_exec.status, ExecutionStatus::Succeeded, "{dup_exec:?}");
+    let dup_set = dup_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(dup_set.rows.len(), 1);
+    let Cell::Text(row_json) = &dup_set.rows[0][0] else {
+        panic!("expected duplicate row_json text cell");
+    };
+    assert!(row_json.contains("\"a\""), "{row_json}");
+    assert_eq!(dup_set.rows[0][1], Cell::Text("2".into()));
+
+    // 3. wrap_statement_in_temp_table_drop_at executes inside a transaction and leaves no lingering table.
+    let tmp_edit = wrap_statement_in_temp_table_drop_at(base, 0).expect("wrap temp table drop");
+    let tmp_sql = format!(
+        "BEGIN; {}; SELECT count(*) FROM tmp_result; ROLLBACK;",
+        tmp_edit.replacement
+    );
+    let tmp_exec = fx.block_on(fx.session.execute(&tmp_sql, 100, JobId(10078)));
+    assert_eq!(tmp_exec.status, ExecutionStatus::Succeeded, "{tmp_exec:?}");
+    let count_stmt = tmp_exec
+        .statements
+        .iter()
+        .find(|s| s.result_set.as_ref().is_some_and(|rs| !rs.rows.is_empty()))
+        .expect("temp table count result set");
+    assert_eq!(
+        count_stmt.result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("2".into())
+    );
+
+    // 4. toggle_statement_for_no_key_update_at adds FOR NO KEY UPDATE cleanly, executes on live PG, and strips back.
+    // The locked rows are this session's own: a row lock on public.orders here races the
+    // FOR SHARE NOWAIT and SKIP LOCKED tests that run beside this one.
+    let own_rows = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE lock_probe AS SELECT g AS order_id FROM generate_series(1, 3) AS g",
+        100,
+        JobId(10079),
+    ));
+    assert_eq!(own_rows.status, ExecutionStatus::Succeeded, "{own_rows:?}");
+    let base = "SELECT order_id FROM lock_probe ORDER BY order_id LIMIT 2";
+    let lock_add = toggle_statement_for_no_key_update_at(base, 0).expect("add FOR NO KEY UPDATE");
+    let mut with_lock = base.to_owned();
+    with_lock.replace_range(lock_add.range, &lock_add.replacement);
+    assert_eq!(with_lock, format!("{base} FOR NO KEY UPDATE"));
+    let lock_exec = fx.block_on(fx.session.execute(&with_lock, 100, JobId(10079)));
+    assert_eq!(
+        lock_exec.status,
+        ExecutionStatus::Succeeded,
+        "{lock_exec:?}"
+    );
+    assert_eq!(
+        lock_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let lock_rem =
+        toggle_statement_for_no_key_update_at(&with_lock, 0).expect("remove FOR NO KEY UPDATE");
+    let mut stripped = with_lock;
+    stripped.replace_range(lock_rem.range, &lock_rem.replacement);
+    assert_eq!(stripped, base);
+}
+
+#[test]
+fn live_session_cpu_tuple_parallel_costs_and_jit_above_cost_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let cpu_tuple = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuTupleCost, Some("0.05")),
+        )
+        .expect("set cpu_tuple_cost 0.05");
+    assert_eq!(cpu_tuple, "0.05");
+    let cpu_tuple_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuTupleCost, None),
+        )
+        .expect("reset cpu_tuple_cost");
+    assert_eq!(cpu_tuple_reset, "0.01");
+
+    let par_setup = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelSetupCost, Some("250")),
+        )
+        .expect("set parallel_setup_cost 250");
+    assert_eq!(par_setup, "250");
+    let par_setup_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelSetupCost, None),
+        )
+        .expect("reset parallel_setup_cost");
+    assert_eq!(par_setup_reset, "1000");
+
+    let par_tuple = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelTupleCost, Some("0")),
+        )
+        .expect("set parallel_tuple_cost 0");
+    assert_eq!(par_tuple, "0");
+    let par_tuple_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ParallelTupleCost, None),
+        )
+        .expect("reset parallel_tuple_cost");
+    assert_eq!(par_tuple_reset, "0.1");
+
+    let jit_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitAboveCost, Some("-1")),
+        )
+        .expect("set jit_above_cost -1");
+    assert_eq!(jit_off, "-1");
+    let jit_custom = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitAboveCost, Some("500000")),
+        )
+        .expect("set jit_above_cost 500000");
+    assert_eq!(jit_custom, "500000");
+    let jit_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitAboveCost, None),
+        )
+        .expect("reset jit_above_cost");
+    assert_eq!(jit_reset, "100000");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::CpuTupleCost, "-0.1"),
+        (SessionPlannerGuc::CpuTupleCost, "100.1"),
+        (SessionPlannerGuc::ParallelSetupCost, "1000001"),
+        (SessionPlannerGuc::ParallelTupleCost, "-0.5"),
+        (SessionPlannerGuc::JitAboveCost, "-0.5"),
+        (SessionPlannerGuc::JitAboveCost, "-2"),
+        (SessionPlannerGuc::JitAboveCost, "10000001"),
+        (SessionPlannerGuc::CpuTupleCost, "abc"),
+        (SessionPlannerGuc::ParallelSetupCost, "1\n"),
+        (SessionPlannerGuc::JitAboveCost, "1\0"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_values_scan_unique_result_jumps_and_dot_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Values Scan plan + Graphviz DOT export.
+    let val_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, label) WHERE v.id > 1",
+        10,
+        JobId(10080),
+    ));
+    assert_eq!(val_exec.status, ExecutionStatus::Succeeded, "{val_exec:?}");
+    let Cell::Text(val_json) = &val_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let val_doc = PlanDocument::parse(val_json, false).expect("parse values scan plan");
+    assert!(!val_doc.values_scan_paths().is_empty(), "{val_json}");
+    let mut val_view = PlanView::default();
+    val_view.ready(val_doc.clone());
+    assert!(val_view.jump_to_next_values_scan().is_some());
+    assert!(val_view.selected_node().unwrap().is_values_scan());
+    let val_dot = val_doc.render_dot().expect("render values scan dot");
+    assert!(val_dot.starts_with("digraph plan {\n"), "{val_dot}");
+    assert!(val_dot.contains("Values Scan"), "{val_dot}");
+
+    // 2. Live Unique plan + DOT edges.
+    let uniq_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT DISTINCT ON (order_id) order_id FROM orders ORDER BY order_id",
+        10,
+        JobId(10081),
+    ));
+    assert_eq!(
+        uniq_exec.status,
+        ExecutionStatus::Succeeded,
+        "{uniq_exec:?}"
+    );
+    let Cell::Text(uniq_json) = &uniq_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let uniq_doc = PlanDocument::parse(uniq_json, false).expect("parse unique plan");
+    assert!(!uniq_doc.unique_node_paths().is_empty(), "{uniq_json}");
+    let mut uniq_view = PlanView::default();
+    uniq_view.ready(uniq_doc.clone());
+    assert!(uniq_view.jump_to_next_unique().is_some());
+    assert!(uniq_view.selected_node().unwrap().is_unique_node());
+    let uniq_dot = uniq_doc.render_dot().expect("render unique dot");
+    assert!(uniq_dot.contains("Unique"), "{uniq_dot}");
+    assert!(uniq_dot.contains("->"), "{uniq_dot}");
+
+    // 3. Live Result plan (retaining One-Time Filter fact) + DOT export.
+    let res_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT order_id FROM orders WHERE false",
+        10,
+        JobId(10082),
+    ));
+    assert_eq!(res_exec.status, ExecutionStatus::Succeeded, "{res_exec:?}");
+    let Cell::Text(res_json) = &res_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let res_doc = PlanDocument::parse(res_json, false).expect("parse result plan");
+    assert!(!res_doc.result_node_paths().is_empty(), "{res_json}");
+    let mut res_view = PlanView::default();
+    res_view.ready(res_doc.clone());
+    assert!(res_view.jump_to_next_result().is_some());
+    let res_node = res_view.selected_node().unwrap();
+    assert!(res_node.is_result_node());
+    assert!(
+        res_node.facts.iter().any(|f| f.label == "One-Time Filter"),
+        "{:?}",
+        res_node.facts
+    );
+    let res_dot = res_doc.render_dot().expect("render result dot");
+    assert!(res_dot.contains("Result"), "{res_dot}");
+}
+
+#[test]
+fn object_autovacuum_thresholds_unused_indexes_column_grants_and_column_pattern_profile_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_pattern_profile_sql, build_table_autovacuum_thresholds_sql,
+        build_table_column_grants_sql, build_table_unused_indexes_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Per-table effective autovacuum and autoanalyze tuple thresholds on public.orders.
+    let autovac_sql = build_table_autovacuum_thresholds_sql("public", "orders")
+        .expect("autovacuum thresholds sql");
+    let autovac_exec = fx.block_on(fx.session.execute(&autovac_sql, 20, JobId(10083)));
+    assert_eq!(
+        autovac_exec.status,
+        ExecutionStatus::Succeeded,
+        "{autovac_exec:?}"
+    );
+    let autovac_rs = autovac_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(autovac_rs.rows.len(), 1);
+    assert_eq!(autovac_rs.columns.len(), 9);
+    assert!(
+        matches!(&autovac_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        autovac_rs.rows
+    );
+
+    // 2. Unused non-primary, non-unique indexes audit on public.orders.
+    let unused_sql =
+        build_table_unused_indexes_sql("public", "orders").expect("unused indexes sql");
+    let unused_exec = fx.block_on(fx.session.execute(&unused_sql, 50, JobId(10084)));
+    assert_eq!(
+        unused_exec.status,
+        ExecutionStatus::Succeeded,
+        "{unused_exec:?}"
+    );
+    let unused_rs = unused_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(unused_rs.columns.len(), 7);
+
+    // 3. Explicit column-level ACL privilege grants on public.orders.
+    let grants_sql = build_table_column_grants_sql("public", "orders").expect("column grants sql");
+    let grants_exec = fx.block_on(fx.session.execute(&grants_sql, 50, JobId(10085)));
+    assert_eq!(
+        grants_exec.status,
+        ExecutionStatus::Succeeded,
+        "{grants_exec:?}"
+    );
+    let grants_rs = grants_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(grants_rs.columns.len(), 6);
+
+    // 4. Value-shape pattern profile on public.orders(currency).
+    let pattern_sql = build_column_pattern_profile_sql("public", "orders", "currency")
+        .expect("column pattern profile sql");
+    let pattern_exec = fx.block_on(fx.session.execute(&pattern_sql, 50, JobId(10086)));
+    assert_eq!(
+        pattern_exec.status,
+        ExecutionStatus::Succeeded,
+        "{pattern_exec:?}"
+    );
+    let pattern_rs = pattern_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(pattern_rs.rows.len(), 1);
+    assert_eq!(pattern_rs.columns.len(), 4);
+    assert!(
+        matches!(&pattern_rs.rows[0][0], Cell::Text(v) if v == "AAA"),
+        "{:?}",
+        pattern_rs.rows
+    );
+}
+
+#[test]
+fn results_cell_is_distinct_column_not_between_row_toml_and_table_toml_work_against_live_postgresql()
+ {
+    use ignatius::query::copy_sql::{
+        build_cell_is_distinct_clause, build_column_not_between_clause, build_row_toml,
+        build_table_toml,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        20,
+        JobId(10087),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(rs.rows.len(), 3);
+
+    // 1. IS DISTINCT FROM non-NULL currency and NULL note.
+    let distinct_currency =
+        build_cell_is_distinct_clause("currency", &rs.rows[0][1]).expect("distinct currency");
+    let sql_distinct = format!("SELECT count(*) FROM public.orders {distinct_currency}");
+    let exec_distinct = fx.block_on(fx.session.execute(&sql_distinct, 20, JobId(10088)));
+    assert_eq!(
+        exec_distinct.status,
+        ExecutionStatus::Succeeded,
+        "{exec_distinct:?}"
+    );
+    assert!(
+        matches!(
+            &exec_distinct.statements[0]
+                .result_set
+                .as_ref()
+                .unwrap()
+                .rows[0][0],
+            Cell::Text(v) if v == "0"
+        ),
+        "{:?}",
+        exec_distinct.statements[0].result_set
+    );
+
+    // 2. Column NOT BETWEEN across numeric order_id values.
+    let order_id_cells: Vec<&Cell> = rs.rows.iter().map(|r| &r[0]).collect();
+    let (not_between_pred, id_count, truncated) =
+        build_column_not_between_clause("order_id", &order_id_cells, 100)
+            .expect("not between clause");
+    assert_eq!(id_count, 3);
+    assert!(!truncated);
+    let sql_not_between = format!("SELECT count(*) FROM public.orders {not_between_pred}");
+    let exec_not_between = fx.block_on(fx.session.execute(&sql_not_between, 20, JobId(10089)));
+    assert_eq!(
+        exec_not_between.status,
+        ExecutionStatus::Succeeded,
+        "{exec_not_between:?}"
+    );
+    assert!(
+        matches!(
+            &exec_not_between.statements[0]
+                .result_set
+                .as_ref()
+                .unwrap()
+                .rows[0][0],
+            Cell::Text(v) if v == "0"
+        ),
+        "{:?}",
+        exec_not_between.statements[0].result_set
+    );
+
+    // 3. Row TOML on live row 0.
+    let row_toml = build_row_toml(&rs.columns, &rs.rows[0]).expect("row toml");
+    let parsed_row: toml::Value = toml::from_str(&row_toml).expect("valid live row TOML");
+    assert!(parsed_row.get("order_id").is_some());
+    assert_eq!(
+        parsed_row.get("currency").and_then(|v| v.as_str()),
+        Some("ZAR")
+    );
+
+    // 4. Table TOML across all live rows.
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_toml, toml_count, toml_trunc) =
+        build_table_toml(&rs.columns, &row_refs, 100).expect("table toml");
+    assert_eq!(toml_count, 3);
+    assert!(!toml_trunc);
+    let parsed_table: toml::Value = toml::from_str(&table_toml).expect("valid live table TOML");
+    let rows = parsed_table
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .expect("rows array");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0].get("currency").and_then(|v| v.as_str()),
+        Some("ZAR")
+    );
+}
+
+#[test]
+fn statement_explain_analyze_verbose_sample_rows_distinct_rows_and_for_key_share_work_against_live_postgresql()
+ {
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::statement_ops::{
+        toggle_statement_for_key_share_at, wrap_statement_in_distinct_rows_at,
+        wrap_statement_in_explain_analyze_verbose_at, wrap_statement_in_sample_rows_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. wrap_statement_in_explain_analyze_verbose_at executes and parses as an analyzed verbose JSON plan.
+    let base = "SELECT order_id FROM orders ORDER BY order_id LIMIT 2";
+    let exp_edit = wrap_statement_in_explain_analyze_verbose_at(base, 0)
+        .expect("wrap explain analyze verbose");
+    let exp_exec = fx.block_on(fx.session.execute(&exp_edit.replacement, 100, JobId(10090)));
+    assert_eq!(exp_exec.status, ExecutionStatus::Succeeded, "{exp_exec:?}");
+    let Cell::Text(exp_json) = &exp_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN ANALYZE VERBOSE JSON output");
+    };
+    let plan_doc = PlanDocument::parse(exp_json, true).expect("parse analyzed EXPLAIN JSON");
+    assert!(plan_doc.analyzed);
+    assert!(plan_doc.node_count >= 1);
+    assert!(exp_json.contains("\"Output\""), "{exp_json}");
+
+    // 2. wrap_statement_in_sample_rows_at executes cleanly on public.orders.
+    let smpl_edit =
+        wrap_statement_in_sample_rows_at("SELECT order_id FROM orders", 0).expect("sample rows");
+    let smpl_exec = fx.block_on(fx.session.execute(&smpl_edit.replacement, 50, JobId(10091)));
+    assert_eq!(
+        smpl_exec.status,
+        ExecutionStatus::Succeeded,
+        "{smpl_exec:?}"
+    );
+    assert_eq!(
+        smpl_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    // 3. wrap_statement_in_distinct_rows_at deduplicates repeated rows.
+    let dist_edit = wrap_statement_in_distinct_rows_at("VALUES (1, 'a'), (1, 'a'), (2, 'b')", 0)
+        .expect("distinct rows");
+    let dist_exec = fx.block_on(fx.session.execute(&dist_edit.replacement, 50, JobId(10092)));
+    assert_eq!(
+        dist_exec.status,
+        ExecutionStatus::Succeeded,
+        "{dist_exec:?}"
+    );
+    assert_eq!(
+        dist_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+
+    // 4. toggle_statement_for_key_share_at adds FOR KEY SHARE cleanly, executes on live PG, and strips back.
+    let lock_add = toggle_statement_for_key_share_at(base, 0).expect("add FOR KEY SHARE");
+    let mut with_lock = base.to_owned();
+    with_lock.replace_range(lock_add.range, &lock_add.replacement);
+    assert_eq!(with_lock, format!("{base} FOR KEY SHARE"));
+    let lock_exec = fx.block_on(fx.session.execute(&with_lock, 100, JobId(10093)));
+    assert_eq!(
+        lock_exec.status,
+        ExecutionStatus::Succeeded,
+        "{lock_exec:?}"
+    );
+    assert_eq!(
+        lock_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let lock_rem = toggle_statement_for_key_share_at(&with_lock, 0).expect("remove FOR KEY SHARE");
+    let mut stripped = with_lock;
+    stripped.replace_range(lock_rem.range, &lock_rem.replacement);
+    assert_eq!(stripped, base);
+}
+
+#[test]
+fn live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let cpu_idx = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuIndexTupleCost, Some("0.02")),
+        )
+        .expect("set cpu_index_tuple_cost 0.02");
+    assert_eq!(cpu_idx, "0.02");
+    let cpu_idx_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuIndexTupleCost, None),
+        )
+        .expect("reset cpu_index_tuple_cost");
+    assert_eq!(cpu_idx_reset, "0.005");
+
+    let cpu_op = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuOperatorCost, Some("0.01")),
+        )
+        .expect("set cpu_operator_cost 0.01");
+    assert_eq!(cpu_op, "0.01");
+    let cpu_op_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CpuOperatorCost, None),
+        )
+        .expect("reset cpu_operator_cost");
+    assert_eq!(cpu_op_reset, "0.0025");
+
+    let jit_inline_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitInlineAboveCost, Some("-1")),
+        )
+        .expect("set jit_inline_above_cost -1");
+    assert_eq!(jit_inline_off, "-1");
+    let jit_inline_custom = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitInlineAboveCost, Some("250000")),
+        )
+        .expect("set jit_inline_above_cost 250000");
+    assert_eq!(jit_inline_custom, "250000");
+    let jit_inline_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitInlineAboveCost, None),
+        )
+        .expect("reset jit_inline_above_cost");
+    assert_eq!(jit_inline_reset, "500000");
+
+    let jit_optimize_off = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitOptimizeAboveCost, Some("-1")),
+        )
+        .expect("set jit_optimize_above_cost -1");
+    assert_eq!(jit_optimize_off, "-1");
+    let jit_optimize_custom = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitOptimizeAboveCost, Some("750000")),
+        )
+        .expect("set jit_optimize_above_cost 750000");
+    assert_eq!(jit_optimize_custom, "750000");
+    let jit_optimize_reset = fx
+        .block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitOptimizeAboveCost, None),
+        )
+        .expect("reset jit_optimize_above_cost");
+    assert_eq!(jit_optimize_reset, "500000");
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::CpuIndexTupleCost, "-0.1"),
+        (SessionPlannerGuc::CpuIndexTupleCost, "100.1"),
+        (SessionPlannerGuc::CpuOperatorCost, "-0.5"),
+        (SessionPlannerGuc::CpuOperatorCost, "100.1"),
+        (SessionPlannerGuc::JitInlineAboveCost, "-0.5"),
+        (SessionPlannerGuc::JitInlineAboveCost, "-2"),
+        (SessionPlannerGuc::JitInlineAboveCost, "10000001"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "-0.5"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "-2"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "10000001"),
+        (SessionPlannerGuc::CpuIndexTupleCost, "abc"),
+        (SessionPlannerGuc::CpuOperatorCost, "1\n"),
+        (SessionPlannerGuc::JitInlineAboveCost, "1\0"),
+        (SessionPlannerGuc::JitOptimizeAboveCost, "nan"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_project_set_recursive_union_worktable_jumps_and_toml_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live ProjectSet plan + TOML export.
+    let ps_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT generate_series(1, 3)",
+        10,
+        JobId(10094),
+    ));
+    assert_eq!(ps_exec.status, ExecutionStatus::Succeeded, "{ps_exec:?}");
+    let Cell::Text(ps_json) = &ps_exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let ps_doc = PlanDocument::parse(ps_json, false).expect("parse ProjectSet plan");
+    assert!(!ps_doc.project_set_node_paths().is_empty(), "{ps_json}");
+    let mut ps_view = PlanView::default();
+    ps_view.ready(ps_doc.clone());
+    assert!(ps_view.jump_to_next_project_set().is_some());
+    assert!(ps_view.selected_node().unwrap().is_project_set_node());
+    let ps_toml = ps_doc.render_toml().expect("render ProjectSet toml");
+    let ps_val: toml::Value = toml::from_str(&ps_toml).expect("valid ProjectSet toml");
+    let ps_nodes = ps_val["nodes"].as_array().expect("nodes array");
+    assert!(
+        ps_nodes
+            .iter()
+            .any(|node| node["node_type"].as_str() == Some("ProjectSet")),
+        "{ps_toml}"
+    );
+
+    // 2. Live Recursive Union + WorkTable Scan plan + TOML export.
+    let rec_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r",
+        10,
+        JobId(10095),
+    ));
+    assert_eq!(rec_exec.status, ExecutionStatus::Succeeded, "{rec_exec:?}");
+    let Cell::Text(rec_json) = &rec_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let rec_doc = PlanDocument::parse(rec_json, false).expect("parse recursive CTE plan");
+    assert!(
+        !rec_doc.recursive_union_node_paths().is_empty(),
+        "{rec_json}"
+    );
+    assert!(
+        !rec_doc.worktable_scan_node_paths().is_empty(),
+        "{rec_json}"
+    );
+    let mut rec_view = PlanView::default();
+    rec_view.ready(rec_doc.clone());
+    assert!(rec_view.jump_to_next_recursive_union().is_some());
+    assert!(rec_view.selected_node().unwrap().is_recursive_union_node());
+    assert!(rec_view.jump_to_next_worktable_scan().is_some());
+    assert!(rec_view.selected_node().unwrap().is_worktable_scan_node());
+    let rec_toml = rec_doc.render_toml().expect("render recursive toml");
+    let rec_val: toml::Value = toml::from_str(&rec_toml).expect("valid recursive toml");
+    let rec_nodes = rec_val["nodes"].as_array().expect("nodes array");
+    assert!(
+        rec_nodes
+            .iter()
+            .any(|node| node["node_type"].as_str() == Some("Recursive Union")),
+        "{rec_toml}"
+    );
+    assert!(
+        rec_nodes
+            .iter()
+            .any(|node| node["node_type"].as_str() == Some("WorkTable Scan")),
+        "{rec_toml}"
+    );
+}
+
+#[test]
+fn object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_empty_vs_null_sql, build_table_duplicate_indexes_sql,
+        build_table_freeze_age_sql, build_table_unindexed_fks_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. XID / multixact freeze wraparound age audit on public.orders.
+    let freeze_sql = build_table_freeze_age_sql("public", "orders").expect("freeze age sql");
+    let freeze_exec = fx.block_on(fx.session.execute(&freeze_sql, 20, JobId(10096)));
+    assert_eq!(
+        freeze_exec.status,
+        ExecutionStatus::Succeeded,
+        "{freeze_exec:?}"
+    );
+    let freeze_rs = freeze_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(freeze_rs.rows.len(), 1);
+    assert_eq!(freeze_rs.columns.len(), 8);
+    assert!(
+        matches!(&freeze_rs.rows[0][0], Cell::Text(v) if v == "orders"),
+        "{:?}",
+        freeze_rs.rows
+    );
+
+    // 2. Duplicate and prefix-redundant indexes audit on public.orders.
+    let dup_sql =
+        build_table_duplicate_indexes_sql("public", "orders").expect("duplicate indexes sql");
+    let dup_exec = fx.block_on(fx.session.execute(&dup_sql, 50, JobId(10097)));
+    assert_eq!(dup_exec.status, ExecutionStatus::Succeeded, "{dup_exec:?}");
+    let dup_rs = dup_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(dup_rs.columns.len(), 7);
+
+    // 3. Unindexed foreign key constraints audit on public.orders.
+    let fk_sql = build_table_unindexed_fks_sql("public", "orders").expect("unindexed fks sql");
+    let fk_exec = fx.block_on(fx.session.execute(&fk_sql, 50, JobId(10098)));
+    assert_eq!(fk_exec.status, ExecutionStatus::Succeeded, "{fk_exec:?}");
+    let fk_rs = fk_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(fk_rs.columns.len(), 4);
+
+    // 4. Column NULL vs empty string vs whitespace breakdown on public.orders(note).
+    let empty_sql =
+        build_column_empty_vs_null_sql("public", "orders", "note").expect("empty vs null sql");
+    let empty_exec = fx.block_on(fx.session.execute(&empty_sql, 20, JobId(10099)));
+    assert_eq!(
+        empty_exec.status,
+        ExecutionStatus::Succeeded,
+        "{empty_exec:?}"
+    );
+    let empty_rs = empty_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(empty_rs.rows.len(), 1);
+    assert_eq!(empty_rs.columns.len(), 6);
+    assert!(
+        matches!(&empty_rs.rows[0][0], Cell::Text(v) if v.parse::<i64>().is_ok_and(|n| n >= 1)),
+        "{:?}",
+        empty_rs.rows
+    );
+}
+
+#[test]
+fn results_cell_gte_lte_row_xml_and_table_xml_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_gte_clause, build_cell_lte_clause, build_row_xml, build_table_xml,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        50,
+        JobId(10100),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert!(rs.rows.len() >= 2, "{:?}", rs.rows);
+
+    let gte_where = build_cell_gte_clause("order_id", &rs.rows[0][0]).expect("build >= WHERE");
+    let gte_sql = format!("SELECT order_id FROM public.orders {gte_where} ORDER BY order_id");
+    let gte_exec = fx.block_on(fx.session.execute(&gte_sql, 50, JobId(10101)));
+    assert_eq!(gte_exec.status, ExecutionStatus::Succeeded, "{gte_exec:?}");
+    assert_eq!(
+        gte_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        rs.rows.len()
+    );
+
+    let lte_where = build_cell_lte_clause("order_id", &rs.rows[0][0]).expect("build <= WHERE");
+    let lte_sql = format!("SELECT order_id FROM public.orders {lte_where} ORDER BY order_id");
+    let lte_exec = fx.block_on(fx.session.execute(&lte_sql, 50, JobId(10102)));
+    assert_eq!(lte_exec.status, ExecutionStatus::Succeeded, "{lte_exec:?}");
+    assert_eq!(
+        lte_exec.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+
+    let null_note_row = rs
+        .rows
+        .iter()
+        .find(|row| matches!(row.get(2), Some(Cell::Null)))
+        .expect("expected one order row with NULL note");
+    let row_xml = build_row_xml(&rs.columns, null_note_row).expect("build row XML");
+    assert!(row_xml.starts_with("<row>\n"), "{row_xml}");
+    assert!(row_xml.ends_with("\n</row>"), "{row_xml}");
+    assert!(
+        row_xml.contains("<column name=\"note\" null=\"true\"/>"),
+        "{row_xml}"
+    );
+
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_xml, count, truncated) =
+        build_table_xml(&rs.columns, &row_refs, 50).expect("build table XML");
+    assert_eq!(count, rs.rows.len());
+    assert!(!truncated);
+    assert!(table_xml.starts_with("<table>\n  <row>\n"), "{table_xml}");
+    assert!(table_xml.ends_with("\n  </row>\n</table>"), "{table_xml}");
+    assert!(
+        table_xml.contains("<column name=\"note\" null=\"true\"/>"),
+        "{table_xml}"
+    );
+}
+
+#[test]
+fn statement_explain_costs_off_explain_wal_first_row_and_union_all_ops_execute_against_live_postgresql()
+ {
+    use ignatius::query::statement_ops::{
+        toggle_statement_union_all_at, wrap_statement_in_explain_costs_off_at,
+        wrap_statement_in_explain_wal_at, wrap_statement_in_first_row_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE m102_probe (id integer PRIMARY KEY, label text NOT NULL); \
+         INSERT INTO m102_probe VALUES (1, 'alpha'), (2, 'alpha'), (3, 'beta');",
+        100,
+        JobId(10103),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let ordered_query = "SELECT id, label FROM m102_probe ORDER BY id;";
+
+    // 1. EXPLAIN (COSTS OFF) wrapper executes cleanly on live PG 18.7 and omits planner costs.
+    let costs_off_sql = wrap_statement_in_explain_costs_off_at(ordered_query, 0)
+        .expect("wrap EXPLAIN (COSTS OFF)")
+        .replacement;
+    let costs_off_res = fx.block_on(fx.session.execute(&costs_off_sql, 100, JobId(10104)));
+    assert_eq!(
+        costs_off_res.status,
+        ExecutionStatus::Succeeded,
+        "{costs_off_res:?}"
+    );
+    let costs_off_lines: Vec<&str> = costs_off_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|row| match &row[0] {
+            Cell::Text(line) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!costs_off_lines.is_empty(), "{costs_off_lines:?}");
+    assert!(
+        costs_off_lines.iter().all(|line| !line.contains("cost=")),
+        "{costs_off_lines:?}"
+    );
+
+    // 2. EXPLAIN (ANALYZE, BUFFERS, WAL) wrapper executes cleanly and reports Execution Time.
+    let wal_sql = wrap_statement_in_explain_wal_at(ordered_query, 0)
+        .expect("wrap EXPLAIN (ANALYZE, BUFFERS, WAL)")
+        .replacement;
+    let wal_res = fx.block_on(fx.session.execute(&wal_sql, 100, JobId(10105)));
+    assert_eq!(wal_res.status, ExecutionStatus::Succeeded, "{wal_res:?}");
+    let wal_lines: Vec<&str> = wal_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|row| match &row[0] {
+            Cell::Text(line) => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        wal_lines
+            .iter()
+            .any(|line| line.contains("Execution Time:")),
+        "{wal_lines:?}"
+    );
+
+    // 3. First-row LIMIT 1 subquery wrapper returns strictly the first ordered row.
+    let first_row_sql = wrap_statement_in_first_row_at(ordered_query, 0)
+        .expect("wrap first-row LIMIT 1")
+        .replacement;
+    let first_row_res = fx.block_on(fx.session.execute(&first_row_sql, 100, JobId(10106)));
+    assert_eq!(
+        first_row_res.status,
+        ExecutionStatus::Succeeded,
+        "{first_row_res:?}"
+    );
+    assert_eq!(
+        first_row_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![vec![Cell::Text("1".into()), Cell::Text("alpha".into())]]
+    );
+
+    // 4. Top-level UNION <-> UNION ALL toggle preserves duplicates when switched to UNION ALL and deduplicates again on toggle back.
+    let union_sql = "SELECT label FROM m102_probe WHERE id <= 2 \
+                     UNION \
+                     SELECT label FROM m102_probe WHERE id >= 2 \
+                     ORDER BY label;";
+    let union_all_edit = toggle_statement_union_all_at(union_sql, 0).expect("UNION -> UNION ALL");
+    let union_all_res = fx.block_on(fx.session.execute(
+        &union_all_edit.replacement,
+        100,
+        JobId(10107),
+    ));
+    assert_eq!(
+        union_all_res.status,
+        ExecutionStatus::Succeeded,
+        "{union_all_res:?}"
+    );
+    assert_eq!(
+        union_all_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("beta".into())],
+        ]
+    );
+    let union_distinct_edit =
+        toggle_statement_union_all_at(&union_all_edit.replacement, 0).expect("UNION ALL -> UNION");
+    let union_distinct_res = fx.block_on(fx.session.execute(
+        &union_distinct_edit.replacement,
+        100,
+        JobId(10107),
+    ));
+    assert_eq!(
+        union_distinct_res.status,
+        ExecutionStatus::Succeeded,
+        "{union_distinct_res:?}"
+    );
+    assert_eq!(
+        union_distinct_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows,
+        vec![
+            vec![Cell::Text("alpha".into())],
+            vec![Cell::Text("beta".into())],
+        ]
+    );
+}
+
+#[test]
+fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelTableScanSize, Some("0"))
+        )
+        .expect("set min_parallel_table_scan_size 0"),
+        "0"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelTableScanSize, Some("1024kB"))
+        )
+        .expect("set min_parallel_table_scan_size 1MB"),
+        "1MB"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelTableScanSize, None)
+        )
+        .expect("reset min_parallel_table_scan_size"),
+        "8MB"
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelIndexScanSize, Some("0"))
+        )
+        .expect("set min_parallel_index_scan_size 0"),
+        "0"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelIndexScanSize, Some("64kB"))
+        )
+        .expect("set min_parallel_index_scan_size 64kB"),
+        "64kB"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::MinParallelIndexScanSize, None)
+        )
+        .expect("reset min_parallel_index_scan_size"),
+        "512kB"
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CursorTupleFraction, Some("0.5"))
+        )
+        .expect("set cursor_tuple_fraction 0.5"),
+        "0.5"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CursorTupleFraction, Some("-0.0"))
+        )
+        .expect("set cursor_tuple_fraction 0"),
+        "0"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CursorTupleFraction, None)
+        )
+        .expect("reset cursor_tuple_fraction"),
+        "0.1"
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoEffort, Some("8"))
+        )
+        .expect("set geqo_effort 8"),
+        "8"
+    );
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoEffort, None)
+        )
+        .expect("reset geqo_effort"),
+        "5"
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::MinParallelTableScanSize, "4kB"),
+        (SessionPlannerGuc::MinParallelTableScanSize, "65GB"),
+        (SessionPlannerGuc::MinParallelIndexScanSize, "7"),
+        (SessionPlannerGuc::MinParallelIndexScanSize, "1MB\0"),
+        (SessionPlannerGuc::CursorTupleFraction, "-0.1"),
+        (SessionPlannerGuc::CursorTupleFraction, "1.01"),
+        (SessionPlannerGuc::GeqoEffort, "0"),
+        (SessionPlannerGuc::GeqoEffort, "11"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_sample_scan_table_function_group_jumps_and_xml_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Sample Scan node + Sampling Method fact + XML export.
+    let sample_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT order_id FROM public.orders TABLESAMPLE SYSTEM (50);",
+        10,
+        JobId(10108),
+    ));
+    assert_eq!(
+        sample_exec.status,
+        ExecutionStatus::Succeeded,
+        "{sample_exec:?}"
+    );
+    let Cell::Text(sample_json) =
+        &sample_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sample_doc = PlanDocument::parse(sample_json, true).expect("parse Sample Scan plan");
+    assert!(!sample_doc.sample_scan_paths().is_empty(), "{sample_json}");
+    let mut sample_view = PlanView::default();
+    sample_view.ready(sample_doc.clone());
+    assert!(sample_view.jump_to_next_sample_scan().is_some());
+    let sample_node = sample_view.selected_node().unwrap();
+    assert!(sample_node.is_sample_scan_node());
+    assert!(
+        sample_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Sampling Method"),
+        "{:?}",
+        sample_node.facts
+    );
+    let sample_xml = sample_doc.render_xml().expect("render Sample Scan XML");
+    assert!(sample_xml.starts_with("<plan "), "{sample_xml}");
+    assert!(
+        sample_xml.contains("node_type=\"Sample Scan\"") && sample_xml.contains("sample-scan"),
+        "{sample_xml}"
+    );
+    assert!(
+        sample_xml.ends_with("\n  </nodes>\n</plan>"),
+        "{sample_xml}"
+    );
+
+    // 2. Live Table Function Scan node (xmltable) + Table Function Name fact + XML export.
+    let tf_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM xmltable('/r/i' PASSING xml '<r><i>1</i><i>2</i></r>' COLUMNS v int PATH '.');",
+        10,
+        JobId(10109),
+    ));
+    assert_eq!(tf_exec.status, ExecutionStatus::Succeeded, "{tf_exec:?}");
+    let Cell::Text(tf_json) = &tf_exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let tf_doc = PlanDocument::parse(tf_json, true).expect("parse Table Function Scan plan");
+    assert!(!tf_doc.table_function_scan_paths().is_empty(), "{tf_json}");
+    let mut tf_view = PlanView::default();
+    tf_view.ready(tf_doc.clone());
+    assert!(tf_view.jump_to_next_table_function().is_some());
+    let tf_node = tf_view.selected_node().unwrap();
+    assert!(tf_node.is_table_function_scan());
+    assert!(
+        tf_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Table Function Name"),
+        "{:?}",
+        tf_node.facts
+    );
+    let tf_xml = tf_doc.render_xml().expect("render Table Function Scan XML");
+    assert!(
+        tf_xml.contains("node_type=\"Table Function Scan\"") && tf_xml.contains("table-function"),
+        "{tf_xml}"
+    );
+
+    // 3. Live Group node (enable_hashagg = off forces Sort + Group) + XML export.
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashagg, Some("off")),
+    )
+    .expect("disable hashagg to emit Group node");
+    let group_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT order_id FROM public.orders GROUP BY order_id;",
+        10,
+        JobId(10110),
+    ));
+    fx.block_on(
+        fx.session
+            .set_planner_guc(SessionPlannerGuc::EnableHashagg, None),
+    )
+    .expect("reset enable_hashagg");
+    assert_eq!(
+        group_exec.status,
+        ExecutionStatus::Succeeded,
+        "{group_exec:?}"
+    );
+    let Cell::Text(group_json) = &group_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let group_doc = PlanDocument::parse(group_json, true).expect("parse Group plan");
+    assert!(!group_doc.group_node_paths().is_empty(), "{group_json}");
+    let mut group_view = PlanView::default();
+    group_view.ready(group_doc.clone());
+    assert!(group_view.jump_to_next_group().is_some());
+    assert!(group_view.selected_node().unwrap().is_group_node());
+    let group_xml = group_doc.render_xml().expect("render Group XML");
+    assert!(
+        group_xml.contains("node_type=\"Group\"") && group_xml.contains("group"),
+        "{group_xml}"
+    );
+}
+
+#[test]
+fn object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_sql_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_non_ascii_sql, build_table_column_storage_sql, build_table_hot_updates_sql,
+        build_table_invalid_indexes_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Invalid / unready / dead index query executes cleanly on public.orders.
+    let invalid_sql = build_table_invalid_indexes_sql("public", "orders").expect("invalid idx sql");
+    let invalid_res = fx.block_on(fx.session.execute(&invalid_sql, 100, JobId(10111)));
+    assert_eq!(
+        invalid_res.status,
+        ExecutionStatus::Succeeded,
+        "{invalid_res:?}"
+    );
+    let invalid_set = invalid_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(invalid_set.columns[0], "index_name");
+
+    // 2. HOT update ratio and reloptions query returns 1 row for public.orders.
+    let hot_sql = build_table_hot_updates_sql("public", "orders").expect("hot updates sql");
+    let hot_res = fx.block_on(fx.session.execute(&hot_sql, 100, JobId(10112)));
+    assert_eq!(hot_res.status, ExecutionStatus::Succeeded, "{hot_res:?}");
+    let hot_set = hot_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(hot_set.rows.len(), 1);
+    assert_eq!(hot_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(hot_set.rows[0][1], Cell::Text("orders".into()));
+
+    // 3. Column storage, compression, and alignment query returns all 6 columns of public.orders.
+    let storage_sql =
+        build_table_column_storage_sql("public", "orders").expect("column storage sql");
+    let storage_res = fx.block_on(fx.session.execute(&storage_sql, 100, JobId(10113)));
+    assert_eq!(
+        storage_res.status,
+        ExecutionStatus::Succeeded,
+        "{storage_res:?}"
+    );
+    let storage_set = storage_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(storage_set.rows.len(), 6);
+    assert_eq!(storage_set.rows[0][1], Cell::Text("order_id".into()));
+    assert_eq!(storage_set.rows[0][5], Cell::Text("plain".into()));
+    assert_eq!(storage_set.rows[4][1], Cell::Text("note".into()));
+    assert_eq!(storage_set.rows[4][5], Cell::Text("extended".into()));
+
+    // 4. Column non-ASCII check executes cleanly against public.orders(note).
+    let non_ascii_sql =
+        build_column_non_ascii_sql("public", "orders", "note").expect("non-ascii sql");
+    let non_ascii_res = fx.block_on(fx.session.execute(&non_ascii_sql, 100, JobId(10114)));
+    assert_eq!(
+        non_ascii_res.status,
+        ExecutionStatus::Succeeded,
+        "{non_ascii_res:?}"
+    );
+    let non_ascii_set = non_ascii_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(non_ascii_set.rows.len(), 1);
+    assert_eq!(non_ascii_set.rows[0][0], Cell::Text("0".into()));
+    assert_eq!(non_ascii_set.rows[0][1], Cell::Text("2".into()));
+    assert_eq!(non_ascii_set.rows[0][2], Cell::Text("3".into()));
+}
+
+#[test]
+fn results_cell_gt_lt_row_sql_values_and_table_ascii_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_gt_clause, build_cell_lt_clause, build_row_sql_values, build_table_ascii,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let seed = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id",
+        100,
+        JobId(10115),
+    ));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    // 1. Strict > and < cell clauses against numeric/bigint column order_id.
+    let gt_clause = build_cell_gt_clause(&set.columns[0], &set.rows[0][0]).expect("cell > clause");
+    let gt_sql = format!("SELECT COUNT(*) FROM public.orders {gt_clause}");
+    let gt_res = fx.block_on(fx.session.execute(&gt_sql, 100, JobId(10116)));
+    assert_eq!(gt_res.status, ExecutionStatus::Succeeded, "{gt_res:?}");
+    assert_eq!(
+        gt_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("2".into())
+    );
+
+    let lt_clause = build_cell_lt_clause(&set.columns[0], &set.rows[2][0]).expect("cell < clause");
+    let lt_sql = format!("SELECT COUNT(*) FROM public.orders {lt_clause}");
+    let lt_res = fx.block_on(fx.session.execute(&lt_sql, 100, JobId(10117)));
+    assert_eq!(lt_res.status, ExecutionStatus::Succeeded, "{lt_res:?}");
+    assert_eq!(
+        lt_res.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        Cell::Text("2".into())
+    );
+
+    let null_row = set
+        .rows
+        .iter()
+        .find(|row| matches!(row[2], Cell::Null))
+        .expect("public.orders fixture has a NULL note row");
+    assert!(build_cell_gt_clause("note", &null_row[2]).is_err());
+
+    // 2. Single-row SQL VALUES round-trips back through PostgreSQL preserving NULL.
+    let row_values = build_row_sql_values(&set.columns, null_row).expect("single-row VALUES tuple");
+    let values_sql = format!("SELECT * FROM ({row_values}) AS v(order_id, currency, note)");
+    let values_res = fx.block_on(fx.session.execute(&values_sql, 100, JobId(10118)));
+    assert_eq!(
+        values_res.status,
+        ExecutionStatus::Succeeded,
+        "{values_res:?}"
+    );
+    let values_set = values_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(values_set.rows.len(), 1);
+    assert_eq!(values_set.rows[0][0], null_row[0]);
+    assert_eq!(values_set.rows[0][1], null_row[1]);
+    assert_eq!(values_set.rows[0][2], Cell::Null);
+
+    // 3. Plain ASCII box table formats all retained live rows with NULL preserved.
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (ascii, count, truncated) =
+        build_table_ascii(&set.columns, &row_refs, 200).expect("ASCII box table");
+    assert_eq!(count, 3);
+    assert!(!truncated);
+    assert!(ascii.starts_with('+'), "{ascii}");
+    assert!(ascii.ends_with('+'), "{ascii}");
+    assert!(ascii.contains("order_id"), "{ascii}");
+    assert!(ascii.contains("NULL"), "{ascii}");
+}
+
+#[test]
+fn statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_execute_against_live_postgresql() {
+    use ignatius::query::statement_ops::{
+        toggle_statement_nowait_at, wrap_statement_in_explain_no_timing_at,
+        wrap_statement_in_explain_xml_at, wrap_statement_in_explain_yaml_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let base_sql = "SELECT order_id FROM public.orders ORDER BY order_id";
+
+    // 1. EXPLAIN (FORMAT YAML) wrapper executes and returns valid YAML plan text.
+    let yaml_edit = wrap_statement_in_explain_yaml_at(base_sql, 0).expect("explain yaml");
+    let yaml_res = fx.block_on(
+        fx.session
+            .execute(&yaml_edit.replacement, 100, JobId(10119)),
+    );
+    assert_eq!(yaml_res.status, ExecutionStatus::Succeeded, "{yaml_res:?}");
+    let yaml_text = yaml_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(yaml_text.contains("Plan:"), "{yaml_text}");
+
+    // 2. EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) omits actual time= while retaining actual rows=3.
+    let no_timing_edit =
+        wrap_statement_in_explain_no_timing_at(base_sql, 0).expect("explain no timing");
+    let no_timing_res = fx.block_on(fx.session.execute(
+        &no_timing_edit.replacement,
+        100,
+        JobId(10120),
+    ));
+    assert_eq!(
+        no_timing_res.status,
+        ExecutionStatus::Succeeded,
+        "{no_timing_res:?}"
+    );
+    let no_timing_text = no_timing_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(no_timing_text.contains("rows=3"), "{no_timing_text}");
+    assert!(!no_timing_text.contains("actual time="), "{no_timing_text}");
+
+    // 3. EXPLAIN (FORMAT XML) wrapper executes and returns XML explain output.
+    let xml_edit = wrap_statement_in_explain_xml_at(base_sql, 0).expect("explain xml");
+    let xml_res = fx.block_on(fx.session.execute(&xml_edit.replacement, 100, JobId(10121)));
+    assert_eq!(xml_res.status, ExecutionStatus::Succeeded, "{xml_res:?}");
+    let xml_text = xml_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(xml_text.contains("<explain"), "{xml_text}");
+
+    // 4. toggle_statement_nowait_at toggles FOR SHARE <-> FOR SHARE NOWAIT cleanly against live PostgreSQL.
+    let lock_base = "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE";
+    let add_nowait = toggle_statement_nowait_at(lock_base, 0).expect("add NOWAIT");
+    let mut locked_sql = lock_base.to_owned();
+    locked_sql.replace_range(add_nowait.range, &add_nowait.replacement);
+    assert_eq!(
+        locked_sql,
+        "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE NOWAIT"
+    );
+    let nowait_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10122)));
+    assert_eq!(
+        nowait_res.status,
+        ExecutionStatus::Succeeded,
+        "{nowait_res:?}"
+    );
+    assert_eq!(
+        nowait_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let remove_nowait = toggle_statement_nowait_at(&locked_sql, 0).expect("remove NOWAIT");
+    locked_sql.replace_range(remove_nowait.range, &remove_nowait.replacement);
+    assert_eq!(locked_sql, lock_base);
+    let share_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10123)));
+    assert_eq!(
+        share_res.status,
+        ExecutionStatus::Succeeded,
+        "{share_res:?}"
+    );
+    assert_eq!(
+        share_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitExpressions, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitExpressions, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitTupleDeforming, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::JitTupleDeforming, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSelectionBias, Some("1.75"))
+        ),
+        Ok("1.75".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSelectionBias, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSeed, Some("0.5"))
+        ),
+        Ok("0.5".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::GeqoSeed, None)
+        )
+        .is_ok()
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::JitExpressions, "maybe"),
+        (SessionPlannerGuc::GeqoSelectionBias, "1.4"),
+        (SessionPlannerGuc::GeqoSeed, "1.2"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid planner GUC should be rejected");
+        assert_eq!(
+            err.kind,
+            DiagnosticKind::Usage,
+            "{kind:?} should refuse {bad:?} with DiagnosticKind::Usage"
+        );
+    }
+}
+
+#[test]
+fn plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Memoize node + HTML export (pg_class outer scan joining pg_namespace via parameterized OID lookup).
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableHashjoin, Some("off")),
+        (SessionPlannerGuc::EnableMergejoin, Some("off")),
+        (SessionPlannerGuc::EnableMaterial, Some("off")),
+        (SessionPlannerGuc::EnableMemoize, Some("on")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure memoize GUCs");
+    }
+    let memo_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT c.relname, n.nspname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace;",
+        10,
+        JobId(10124),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableMemoize,
+        SessionPlannerGuc::EnableMaterial,
+        SessionPlannerGuc::EnableMergejoin,
+        SessionPlannerGuc::EnableHashjoin,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(
+        memo_exec.status,
+        ExecutionStatus::Succeeded,
+        "{memo_exec:?}"
+    );
+    let Cell::Text(memo_json) = &memo_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let memo_doc = PlanDocument::parse(memo_json, true).expect("parse Memoize plan");
+    assert!(!memo_doc.memoize_paths().is_empty(), "{memo_json}");
+    let mut memo_view = PlanView::default();
+    memo_view.ready(memo_doc.clone());
+    assert!(memo_view.jump_to_next_memoize().is_some());
+    assert!(memo_view.selected_node().unwrap().is_memoize_node());
+    let memo_html = memo_doc.render_html().expect("render Memoize HTML");
+    assert!(memo_html.starts_with("<table>\n"), "{memo_html}");
+    assert!(memo_html.contains("<td>Memoize</td>"), "{memo_html}");
+    assert!(memo_html.contains("memoize"), "{memo_html}");
+    assert!(memo_html.ends_with("\n  </tbody>\n</table>"), "{memo_html}");
+
+    // 2. Live Incremental Sort node + Presorted Key fact on pg_class_oid_index.
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableSeqscan, Some("off")),
+        (SessionPlannerGuc::EnableIncrementalSort, Some("on")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure incremental sort GUCs");
+    }
+    let inc_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT oid, relname FROM pg_catalog.pg_class ORDER BY oid, relname;",
+        10,
+        JobId(10125),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableIncrementalSort,
+        SessionPlannerGuc::EnableSeqscan,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(inc_exec.status, ExecutionStatus::Succeeded, "{inc_exec:?}");
+    let Cell::Text(inc_json) = &inc_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let inc_doc = PlanDocument::parse(inc_json, true).expect("parse Incremental Sort plan");
+    assert!(!inc_doc.incremental_sort_paths().is_empty(), "{inc_json}");
+    let mut inc_view = PlanView::default();
+    inc_view.ready(inc_doc.clone());
+    assert!(inc_view.jump_to_next_incremental_sort().is_some());
+    let inc_node = inc_view.selected_node().unwrap();
+    assert!(inc_node.is_incremental_sort_node());
+    assert!(
+        inc_node.facts.iter().any(|f| f.label == "Presorted Key"),
+        "{:?}",
+        inc_node.facts
+    );
+    let inc_html = inc_doc.render_html().expect("render Incremental Sort HTML");
+    assert!(inc_html.contains("Incremental Sort"), "{inc_html}");
+    assert!(inc_html.contains("incremental-sort"), "{inc_html}");
+
+    // 3. Live SubPlan node on correlated scalar subquery + HTML export.
+    let sub_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT o.order_id, (SELECT count(*) FROM public.orders o2 WHERE o2.total >= o.total) FROM public.orders o;",
+        10,
+        JobId(10126),
+    ));
+    assert_eq!(sub_exec.status, ExecutionStatus::Succeeded, "{sub_exec:?}");
+    let Cell::Text(sub_json) = &sub_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let sub_doc = PlanDocument::parse(sub_json, true).expect("parse SubPlan plan");
+    assert!(!sub_doc.subplan_paths().is_empty(), "{sub_json}");
+    let mut sub_view = PlanView::default();
+    sub_view.ready(sub_doc.clone());
+    assert!(sub_view.jump_to_next_subplan().is_some());
+    assert!(sub_view.selected_node().unwrap().is_subplan_node());
+    let sub_html = sub_doc.render_html().expect("render SubPlan HTML");
+    assert!(sub_html.contains("subplan"), "{sub_html}");
+}
+
+#[test]
+fn object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_rare_values_sql, build_table_disabled_triggers_sql,
+        build_table_not_valid_constraints_sql, build_table_seq_vs_idx_scans_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. NOT VALID table constraint audit executes cleanly on public.orders.
+    let not_valid_sql =
+        build_table_not_valid_constraints_sql("public", "orders").expect("not valid constraints");
+    let not_valid_res = fx.block_on(fx.session.execute(&not_valid_sql, 100, JobId(10127)));
+    assert_eq!(
+        not_valid_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_valid_res:?}"
+    );
+    let not_valid_set = not_valid_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        not_valid_set.columns,
+        vec!["constraint_name", "constraint_type", "definition"]
+    );
+
+    // 2. Disabled/replica/always trigger audit executes cleanly on public.orders.
+    let disabled_sql =
+        build_table_disabled_triggers_sql("public", "orders").expect("disabled triggers");
+    let disabled_res = fx.block_on(fx.session.execute(&disabled_sql, 100, JobId(10128)));
+    assert_eq!(
+        disabled_res.status,
+        ExecutionStatus::Succeeded,
+        "{disabled_res:?}"
+    );
+    let disabled_set = disabled_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        disabled_set.columns,
+        vec!["trigger_name", "state", "definition"]
+    );
+
+    // 3. Seq vs idx scan ratio audit returns 1 row for public.orders.
+    let scans_sql = build_table_seq_vs_idx_scans_sql("public", "orders").expect("seq vs idx scans");
+    let scans_res = fx.block_on(fx.session.execute(&scans_sql, 100, JobId(10129)));
+    assert_eq!(
+        scans_res.status,
+        ExecutionStatus::Succeeded,
+        "{scans_res:?}"
+    );
+    let scans_set = scans_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        scans_set.columns,
+        vec![
+            "schemaname",
+            "relname",
+            "seq_scan",
+            "seq_tup_read",
+            "avg_seq_rows",
+            "idx_scan",
+            "idx_tup_fetch",
+            "idx_scan_pct",
+            "n_live_tup",
+            "table_size",
+        ]
+    );
+    assert_eq!(scans_set.rows.len(), 1);
+    assert_eq!(scans_set.rows[0][0], Cell::Text("public".into()));
+    assert_eq!(scans_set.rows[0][1], Cell::Text("orders".into()));
+
+    // 4. Column rare values audit executes cleanly against public.orders(currency).
+    let rare_sql =
+        build_column_rare_values_sql("public", "orders", "currency").expect("column rare values");
+    let rare_res = fx.block_on(fx.session.execute(&rare_sql, 100, JobId(10130)));
+    assert_eq!(rare_res.status, ExecutionStatus::Succeeded, "{rare_res:?}");
+    let rare_set = rare_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        rare_set.columns,
+        vec!["value_text", "occurrences", "pct_of_non_null"]
+    );
+    assert!(!rare_set.rows.is_empty());
+    let mut prev_occ = 1_i64;
+    for row in &rare_set.rows {
+        let occ: i64 = match &row[1] {
+            Cell::Text(s) => s.parse().expect("occurrences integer text"),
+            other => panic!("expected text integer occurrence cell, got {other:?}"),
+        };
+        assert!(
+            occ >= prev_occ,
+            "occurrences should be non-decreasing: {occ} < {prev_occ}"
+        );
+        prev_occ = occ;
+    }
+}
+
+#[test]
+fn results_cell_like_not_like_row_ascii_and_table_psql_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_like_clause, build_cell_not_like_clause, build_row_ascii, build_table_psql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let seed = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id ASC",
+        100,
+        JobId(10131),
+    ));
+    assert_eq!(seed.status, ExecutionStatus::Succeeded, "{seed:?}");
+    let set = seed.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(set.rows.len(), 3);
+
+    // 1. Case-sensitive LIKE and NOT LIKE predicates against public.orders(currency).
+    let first_currency = &set.rows[0][1];
+    let first_currency_text = first_currency
+        .raw()
+        .expect("public.orders currency column should be non-null")
+        .to_owned();
+    let expected_match_count = set
+        .rows
+        .iter()
+        .filter(|row| row[1].raw() == Some(first_currency_text.as_str()))
+        .count();
+
+    let like_clause = build_cell_like_clause("currency", first_currency).expect("cell LIKE clause");
+    let like_sql = format!("SELECT order_id, currency FROM public.orders {like_clause}");
+    let like_res = fx.block_on(fx.session.execute(&like_sql, 100, JobId(10132)));
+    assert_eq!(like_res.status, ExecutionStatus::Succeeded, "{like_res:?}");
+    let like_set = like_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(like_set.rows.len(), expected_match_count);
+
+    // Verify case sensitivity when toggled to opposite case.
+    let swapped = if first_currency_text == first_currency_text.to_ascii_lowercase() {
+        first_currency_text.to_ascii_uppercase()
+    } else {
+        first_currency_text.to_ascii_lowercase()
+    };
+    let swapped_like =
+        build_cell_like_clause("currency", &Cell::Text(swapped)).expect("swapped case LIKE");
+    let swapped_sql = format!("SELECT order_id FROM public.orders {swapped_like}");
+    let swapped_res = fx.block_on(fx.session.execute(&swapped_sql, 100, JobId(10133)));
+    assert_eq!(
+        swapped_res.status,
+        ExecutionStatus::Succeeded,
+        "{swapped_res:?}"
+    );
+    assert_eq!(
+        swapped_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        0
+    );
+
+    let not_like_clause =
+        build_cell_not_like_clause("currency", first_currency).expect("cell NOT LIKE clause");
+    let not_like_sql = format!("SELECT order_id, currency FROM public.orders {not_like_clause}");
+    let not_like_res = fx.block_on(fx.session.execute(&not_like_sql, 100, JobId(10134)));
+    assert_eq!(
+        not_like_res.status,
+        ExecutionStatus::Succeeded,
+        "{not_like_res:?}"
+    );
+    let not_like_set = not_like_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        not_like_set.rows.len(),
+        set.rows.len() - expected_match_count
+    );
+
+    let null_row = set
+        .rows
+        .iter()
+        .find(|row| matches!(row[2], Cell::Null))
+        .expect("public.orders fixture has a NULL note row");
+
+    // 2. Single-row vertical ASCII box export preserves NULL.
+    let row_ascii = build_row_ascii(&set.columns, null_row).expect("single-row ASCII box");
+    assert!(row_ascii.starts_with("+---"), "{row_ascii}");
+    assert!(row_ascii.contains("| Column"), "{row_ascii}");
+    assert!(row_ascii.contains("| Value"), "{row_ascii}");
+    assert!(row_ascii.contains("NULL"), "{row_ascii}");
+
+    // 3. Classic psql aligned table formats all 3 live rows with footer.
+    let row_refs: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (psql_table, count, truncated) =
+        build_table_psql(&set.columns, &row_refs, 200).expect("psql aligned table");
+    assert_eq!(count, 3);
+    assert!(!truncated);
+    assert!(psql_table.contains("order_id |"), "{psql_table}");
+    assert!(psql_table.contains("----+"), "{psql_table}");
+    assert!(psql_table.contains("NULL"), "{psql_table}");
+    assert!(psql_table.ends_with("\n(3 rows)"), "{psql_table}");
+}
+
+#[test]
+fn statement_explain_summary_settings_verbose_and_skip_locked_ops_execute_against_live_postgresql()
+{
+    use ignatius::query::statement_ops::{
+        toggle_statement_skip_locked_at, wrap_statement_in_explain_settings_at,
+        wrap_statement_in_explain_summary_at, wrap_statement_in_explain_verbose_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let base_sql = "SELECT order_id FROM public.orders ORDER BY order_id";
+
+    // 1. EXPLAIN (SUMMARY ON) executes cleanly and includes Planning Time:.
+    let summary_edit = wrap_statement_in_explain_summary_at(base_sql, 0).expect("explain summary");
+    let summary_res = fx.block_on(
+        fx.session
+            .execute(&summary_edit.replacement, 100, JobId(10135)),
+    );
+    assert_eq!(
+        summary_res.status,
+        ExecutionStatus::Succeeded,
+        "{summary_res:?}"
+    );
+    let summary_text = summary_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(summary_text.contains("Planning Time:"), "{summary_text}");
+
+    // 2. EXPLAIN (SETTINGS ON) executes cleanly across PG 14..18.
+    let settings_edit =
+        wrap_statement_in_explain_settings_at(base_sql, 0).expect("explain settings");
+    let settings_res = fx.block_on(fx.session.execute(
+        &settings_edit.replacement,
+        100,
+        JobId(10136),
+    ));
+    assert_eq!(
+        settings_res.status,
+        ExecutionStatus::Succeeded,
+        "{settings_res:?}"
+    );
+    assert!(
+        !settings_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    // 3. EXPLAIN (VERBOSE) executes cleanly and includes Output: column projection.
+    let verbose_edit = wrap_statement_in_explain_verbose_at(base_sql, 0).expect("explain verbose");
+    let verbose_res = fx.block_on(
+        fx.session
+            .execute(&verbose_edit.replacement, 100, JobId(10137)),
+    );
+    assert_eq!(
+        verbose_res.status,
+        ExecutionStatus::Succeeded,
+        "{verbose_res:?}"
+    );
+    let verbose_text = verbose_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(verbose_text.contains("Output:"), "{verbose_text}");
+
+    // 4. toggle_statement_skip_locked_at toggles FOR SHARE <-> FOR SHARE SKIP LOCKED cleanly on PG.
+    let lock_base = "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE";
+    let add_skip = toggle_statement_skip_locked_at(lock_base, 0).expect("add SKIP LOCKED");
+    let mut locked_sql = lock_base.to_owned();
+    locked_sql.replace_range(add_skip.range, &add_skip.replacement);
+    assert_eq!(
+        locked_sql,
+        "SELECT order_id FROM public.orders ORDER BY order_id FOR SHARE SKIP LOCKED"
+    );
+    let skip_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10138)));
+    assert_eq!(skip_res.status, ExecutionStatus::Succeeded, "{skip_res:?}");
+    assert_eq!(
+        skip_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+
+    let remove_skip = toggle_statement_skip_locked_at(&locked_sql, 0).expect("remove SKIP LOCKED");
+    locked_sql.replace_range(remove_skip.range, &remove_skip.replacement);
+    assert_eq!(locked_sql, lock_base);
+    let restored_res = fx.block_on(fx.session.execute(&locked_sql, 100, JobId(10139)));
+    assert_eq!(
+        restored_res.status,
+        ExecutionStatus::Succeeded,
+        "{restored_res:?}"
+    );
+    assert_eq!(
+        restored_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SynchronousCommit, Some("local"))
+        ),
+        Ok("local".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::SynchronousCommit, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ByteaOutput, Some("escape"))
+        ),
+        Ok("escape".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ByteaOutput, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::IntervalStyle, Some("iso_8601"))
+        ),
+        Ok("iso_8601".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::IntervalStyle, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ExtraFloatDigits, Some("-2"))
+        ),
+        Ok("-2".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ExtraFloatDigits, None)
+        )
+        .is_ok()
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::SynchronousCommit, "bogus"),
+        (SessionPlannerGuc::ByteaOutput, "base64"),
+        (SessionPlannerGuc::IntervalStyle, "iso"),
+        (SessionPlannerGuc::ExtraFloatDigits, "4"),
+        (SessionPlannerGuc::ExtraFloatDigits, "-16"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}
+
+#[test]
+fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Index Only Scan + Heap Fetches fact + ASCII box table export.
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableSeqscan, Some("off")),
+        (SessionPlannerGuc::EnableBitmapscan, Some("off")),
+        (SessionPlannerGuc::EnableIndexonlyscan, Some("on")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure index only scan GUCs");
+    }
+    let ios_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT oid FROM pg_catalog.pg_class WHERE oid = 1259;",
+        10,
+        JobId(10140),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableSeqscan,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(ios_exec.status, ExecutionStatus::Succeeded, "{ios_exec:?}");
+    let Cell::Text(ios_json) = &ios_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let ios_doc = PlanDocument::parse(ios_json, true).expect("parse Index Only Scan plan");
+    assert!(!ios_doc.index_only_scan_paths().is_empty(), "{ios_json}");
+    let mut ios_view = PlanView::default();
+    ios_view.ready(ios_doc.clone());
+    assert!(ios_view.jump_to_next_index_only_scan().is_some());
+    let ios_node = ios_view.selected_node().unwrap();
+    assert!(ios_node.is_index_only_scan());
+    assert!(
+        ios_node.facts.iter().any(|f| f.label == "Heap Fetches"),
+        "{:?}",
+        ios_node.facts
+    );
+    let ios_ascii = ios_doc
+        .render_ascii()
+        .expect("render Index Only Scan ASCII");
+    assert!(ios_ascii.contains("+---"), "{ios_ascii}");
+    assert!(ios_ascii.contains("Index Only Scan"), "{ios_ascii}");
+    assert!(ios_ascii.contains("index-only-scan"), "{ios_ascii}");
+
+    // 2. Live Gather + Workers Planned fact + ASCII box table export.
+    for (guc, val) in [
+        (SessionPlannerGuc::ParallelWorkers, Some("2")),
+        (SessionPlannerGuc::ParallelSetupCost, Some("0")),
+        (SessionPlannerGuc::ParallelTupleCost, Some("0")),
+        (SessionPlannerGuc::MinParallelTableScanSize, Some("0")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure gather GUCs");
+    }
+    let gather_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) FROM pg_catalog.pg_attribute;",
+        10,
+        JobId(10141),
+    ));
+    for guc in [
+        SessionPlannerGuc::MinParallelTableScanSize,
+        SessionPlannerGuc::ParallelTupleCost,
+        SessionPlannerGuc::ParallelSetupCost,
+        SessionPlannerGuc::ParallelWorkers,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(
+        gather_exec.status,
+        ExecutionStatus::Succeeded,
+        "{gather_exec:?}"
+    );
+    let Cell::Text(gather_json) =
+        &gather_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let gather_doc = PlanDocument::parse(gather_json, true).expect("parse Gather plan");
+    assert!(!gather_doc.gather_paths().is_empty(), "{gather_json}");
+    let mut gather_view = PlanView::default();
+    gather_view.ready(gather_doc.clone());
+    assert!(gather_view.jump_to_next_gather().is_some());
+    let gather_node = gather_view.selected_node().unwrap();
+    assert!(gather_node.is_gather_node());
+    assert!(
+        gather_node
+            .facts
+            .iter()
+            .any(|f| f.label == "Workers Planned"),
+        "{:?}",
+        gather_node.facts
+    );
+    let gather_ascii = gather_doc.render_ascii().expect("render Gather ASCII");
+    assert!(gather_ascii.contains("Gather"), "{gather_ascii}");
+    assert!(gather_ascii.contains("gather"), "{gather_ascii}");
+
+    // 3. Live Merge Append + ASCII box table export.
+    for (guc, val) in [
+        (SessionPlannerGuc::EnableSeqscan, Some("off")),
+        (SessionPlannerGuc::EnableBitmapscan, Some("off")),
+    ] {
+        fx.block_on(fx.session.set_planner_guc(guc, val))
+            .expect("configure merge append GUCs");
+    }
+    let ma_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT oid FROM pg_catalog.pg_class UNION ALL SELECT oid FROM pg_catalog.pg_proc ORDER BY 1;",
+        10,
+        JobId(10142),
+    ));
+    for guc in [
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableSeqscan,
+    ] {
+        let _ = fx.block_on(fx.session.set_planner_guc(guc, None));
+    }
+    assert_eq!(ma_exec.status, ExecutionStatus::Succeeded, "{ma_exec:?}");
+    let Cell::Text(ma_json) = &ma_exec.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let ma_doc = PlanDocument::parse(ma_json, true).expect("parse Merge Append plan");
+    assert!(!ma_doc.merge_append_paths().is_empty(), "{ma_json}");
+    let mut ma_view = PlanView::default();
+    ma_view.ready(ma_doc.clone());
+    assert!(ma_view.jump_to_next_merge_append().is_some());
+    assert!(ma_view.selected_node().unwrap().is_merge_append_node());
+    let ma_ascii = ma_doc.render_ascii().expect("render Merge Append ASCII");
+    assert!(ma_ascii.contains("Merge Append"), "{ma_ascii}");
+    assert!(ma_ascii.contains("merge-append"), "{ma_ascii}");
+}
+
+#[test]
+fn object_check_constraints_dml_activity_column_collations_and_column_top_lengths_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_top_lengths_sql, build_table_check_constraints_sql,
+        build_table_column_collations_sql, build_table_dml_activity_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let checks_sql =
+        build_table_check_constraints_sql("public", "orders").expect("build check constraints SQL");
+    let dml_sql = build_table_dml_activity_sql("public", "orders").expect("build dml activity SQL");
+    let collations_sql =
+        build_table_column_collations_sql("public", "orders").expect("build collations SQL");
+    let top_lengths_sql = build_column_top_lengths_sql("public", "orders", "currency")
+        .expect("build column top lengths SQL");
+
+    let checks_exec = fx.block_on(fx.session.execute(&checks_sql, 50, JobId(10143)));
+    assert_eq!(
+        checks_exec.status,
+        ExecutionStatus::Succeeded,
+        "{checks_exec:?}"
+    );
+    let checks_rs = checks_exec.statements[0].result_set.as_ref().unwrap();
+    let checks_cols: Vec<&str> = checks_rs.columns.iter().map(String::as_str).collect();
+    assert!(checks_cols.contains(&"constraint_name"), "{checks_cols:?}");
+    assert!(checks_cols.contains(&"is_validated"), "{checks_cols:?}");
+    assert!(checks_cols.contains(&"definition"), "{checks_cols:?}");
+
+    let dml_exec = fx.block_on(fx.session.execute(&dml_sql, 50, JobId(10144)));
+    assert_eq!(dml_exec.status, ExecutionStatus::Succeeded, "{dml_exec:?}");
+    let dml_rs = dml_exec.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(dml_rs.rows.len(), 1);
+    let dml_cols: Vec<&str> = dml_rs.columns.iter().map(String::as_str).collect();
+    assert!(dml_cols.contains(&"total_writes"), "{dml_cols:?}");
+    assert!(dml_cols.contains(&"n_mod_since_analyze"), "{dml_cols:?}");
+    assert!(dml_cols.contains(&"n_ins_since_vacuum"), "{dml_cols:?}");
+
+    let coll_exec = fx.block_on(fx.session.execute(&collations_sql, 50, JobId(10145)));
+    assert_eq!(
+        coll_exec.status,
+        ExecutionStatus::Succeeded,
+        "{coll_exec:?}"
+    );
+    let coll_rs = coll_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(!coll_rs.rows.is_empty());
+    let coll_cols: Vec<&str> = coll_rs.columns.iter().map(String::as_str).collect();
+    assert!(coll_cols.contains(&"collation_name"), "{coll_cols:?}");
+    assert!(coll_cols.contains(&"provider"), "{coll_cols:?}");
+    assert!(coll_cols.contains(&"is_deterministic"), "{coll_cols:?}");
+
+    let len_exec = fx.block_on(fx.session.execute(&top_lengths_sql, 50, JobId(10146)));
+    assert_eq!(len_exec.status, ExecutionStatus::Succeeded, "{len_exec:?}");
+    let len_rs = len_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(!len_rs.rows.is_empty());
+    let len_cols: Vec<&str> = len_rs.columns.iter().map(String::as_str).collect();
+    assert!(len_cols.contains(&"char_len"), "{len_cols:?}");
+    assert!(len_cols.contains(&"octet_len"), "{len_cols:?}");
+    assert!(len_cols.contains(&"occurrences"), "{len_cols:?}");
+}
+
+#[test]
+fn results_cell_prefix_suffix_and_psql_expanded_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_prefix_clause, build_cell_suffix_clause, build_row_psql_expanded,
+        build_table_psql_expanded,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id ASC LIMIT 3;",
+        10,
+        JobId(10147),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert!(!rs.rows.is_empty());
+
+    let prefix_sql =
+        build_cell_prefix_clause("currency", &Cell::Text("ZA".to_owned())).expect("prefix SQL");
+    let suffix_sql =
+        build_cell_suffix_clause("currency", &Cell::Text("AR".to_owned())).expect("suffix SQL");
+
+    let prefix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {prefix_sql};"),
+        10,
+        JobId(10148),
+    ));
+    assert_eq!(
+        prefix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{prefix_exec:?}"
+    );
+    let Cell::Text(prefix_count) =
+        &prefix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(prefix_count.parse::<i64>().unwrap() >= 1, "{prefix_count}");
+
+    let suffix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {suffix_sql};"),
+        10,
+        JobId(10149),
+    ));
+    assert_eq!(
+        suffix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{suffix_exec:?}"
+    );
+    let Cell::Text(suffix_count) =
+        &suffix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(suffix_count.parse::<i64>().unwrap() >= 1, "{suffix_count}");
+
+    let row_exp = build_row_psql_expanded(&rs.columns, &rs.rows[0]).expect("row psql expanded");
+    assert!(row_exp.starts_with("-[ RECORD 1 ]"), "{row_exp}");
+    assert!(row_exp.contains("currency      | ZAR"), "{row_exp}");
+
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_exp, included, truncated) =
+        build_table_psql_expanded(&rs.columns, &row_refs, 10).expect("table psql expanded");
+    assert_eq!(included, rs.rows.len());
+    assert!(!truncated);
+    assert!(table_exp.contains("-[ RECORD 1 ]"), "{table_exp}");
+    if rs.rows.len() > 1 {
+        assert!(table_exp.contains("-[ RECORD 2 ]"), "{table_exp}");
+    }
+}
+
+#[test]
+fn statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execute_against_live_postgresql()
+ {
+    use ignatius::query::statement_ops::{
+        toggle_statement_except_all_at, toggle_statement_intersect_all_at,
+        wrap_statement_in_column_nulls_at, wrap_statement_in_explain_buffers_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. EXPLAIN (BUFFERS) executes cleanly and includes planner cost output.
+    let base_sql = "SELECT order_id FROM public.orders ORDER BY order_id";
+    let buffers_edit = wrap_statement_in_explain_buffers_at(base_sql, 0).expect("explain buffers");
+    let buffers_res = fx.block_on(
+        fx.session
+            .execute(&buffers_edit.replacement, 100, JobId(10150)),
+    );
+    assert_eq!(
+        buffers_res.status,
+        ExecutionStatus::Succeeded,
+        "{buffers_res:?}"
+    );
+    let buffers_text = buffers_res.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .filter_map(|r| match r.first() {
+            Some(Cell::Text(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(buffers_text.contains("cost="), "{buffers_text}");
+
+    // 2. Column NULL profile keeps column order and duplicate names apart, and
+    // counts SQL NULL and JSON null together. A column named `sub` must not
+    // capture the wrapper's row reference.
+    let profile_base = "SELECT 'null'::jsonb AS j, x.id AS id, y.id AS id, x.id AS sub \
+                        FROM (VALUES (1), (2)) x(id), (VALUES (NULL::int), (7)) y(id)";
+    let nulls_edit = wrap_statement_in_column_nulls_at(profile_base, 0).expect("column nulls");
+    let nulls_res = fx.block_on(
+        fx.session
+            .execute(&nulls_edit.replacement, 100, JobId(10151)),
+    );
+    assert_eq!(
+        nulls_res.status,
+        ExecutionStatus::Succeeded,
+        "{nulls_res:?}"
+    );
+    let profile = nulls_res.statements[0].result_set.as_ref().unwrap();
+    assert_eq!(
+        profile.columns,
+        [
+            "column_name",
+            "total_rows",
+            "null_or_json_null_count",
+            "other_value_count"
+        ]
+    );
+    let expected: Vec<Vec<Cell>> = [
+        ["j", "4", "4", "0"],
+        ["id", "4", "0", "4"],
+        ["id", "4", "2", "2"],
+        ["sub", "4", "0", "4"],
+    ]
+    .iter()
+    .map(|row| row.iter().map(|v| Cell::Text((*v).to_owned())).collect())
+    .collect();
+    assert_eq!(profile.rows, expected);
+
+    // 3. INTERSECT <-> INTERSECT ALL toggles multiplicity cleanly on live PG.
+    let intersect_base = "VALUES (1), (1), (2) INTERSECT VALUES (1), (1), (3)";
+    let intersect_res = fx.block_on(fx.session.execute(intersect_base, 100, JobId(10152)));
+    assert_eq!(
+        intersect_res.status,
+        ExecutionStatus::Succeeded,
+        "{intersect_res:?}"
+    );
+    assert_eq!(
+        intersect_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+
+    let add_intersect =
+        toggle_statement_intersect_all_at(intersect_base, 0).expect("add INTERSECT ALL");
+    let mut intersect_all_sql = intersect_base.to_owned();
+    intersect_all_sql.replace_range(add_intersect.range, &add_intersect.replacement);
+    let intersect_all_res = fx.block_on(fx.session.execute(&intersect_all_sql, 100, JobId(10153)));
+    assert_eq!(
+        intersect_all_res.status,
+        ExecutionStatus::Succeeded,
+        "{intersect_all_res:?}"
+    );
+    assert_eq!(
+        intersect_all_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let remove_intersect =
+        toggle_statement_intersect_all_at(&intersect_all_sql, 0).expect("remove INTERSECT ALL");
+    intersect_all_sql.replace_range(remove_intersect.range, &remove_intersect.replacement);
+    assert_eq!(intersect_all_sql, intersect_base);
+
+    // 4. EXCEPT <-> EXCEPT ALL toggles multiplicity cleanly on live PG.
+    let except_base = "VALUES (1), (1), (2) EXCEPT VALUES (1), (3)";
+    let except_res = fx.block_on(fx.session.execute(except_base, 100, JobId(10154)));
+    assert_eq!(
+        except_res.status,
+        ExecutionStatus::Succeeded,
+        "{except_res:?}"
+    );
+    assert_eq!(
+        except_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+
+    let add_except = toggle_statement_except_all_at(except_base, 0).expect("add EXCEPT ALL");
+    let mut except_all_sql = except_base.to_owned();
+    except_all_sql.replace_range(add_except.range, &add_except.replacement);
+    let except_all_res = fx.block_on(fx.session.execute(&except_all_sql, 100, JobId(10155)));
+    assert_eq!(
+        except_all_res.status,
+        ExecutionStatus::Succeeded,
+        "{except_all_res:?}"
+    );
+    assert_eq!(
+        except_all_res.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .len(),
+        2
+    );
+    let remove_except =
+        toggle_statement_except_all_at(&except_all_sql, 0).expect("remove EXCEPT ALL");
+    except_all_sql.replace_range(remove_except.range, &remove_except.replacement);
+    assert_eq!(except_all_sql, except_base);
+}
+
+#[test]
+fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ClientMinMessages, Some("warning"))
+        ),
+        Ok("warning".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::ClientMinMessages, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::QuoteAllIdentifiers, Some("on"))
+        ),
+        Ok("on".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::QuoteAllIdentifiers, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CheckFunctionBodies, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::CheckFunctionBodies, None)
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::RowSecurity, Some("off"))
+        ),
+        Ok("off".to_owned())
+    );
+    assert!(
+        fx.block_on(
+            fx.session
+                .set_planner_guc(SessionPlannerGuc::RowSecurity, None)
+        )
+        .is_ok()
+    );
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::ClientMinMessages, "fatal"),
+        (SessionPlannerGuc::QuoteAllIdentifiers, "maybe"),
+        (SessionPlannerGuc::CheckFunctionBodies, "bogus"),
+        (SessionPlannerGuc::RowSecurity, "2"),
+    ] {
+        let err = fx
+            .block_on(fx.session.set_planner_guc(kind, Some(bad)))
+            .expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}
+
+#[test]
+fn plan_anti_semi_outer_join_jumps_and_tree_copy_work_against_live_postgresql() {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanDocument;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // 1. Live Anti Join plan + Join Type fact + ASCII tree export.
+    let anti_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT o.order_id FROM public.orders o WHERE NOT EXISTS (SELECT 1 FROM generate_series(1, 5) AS g(id) WHERE g.id = o.order_id);",
+        10,
+        JobId(10156),
+    ));
+    assert_eq!(
+        anti_exec.status,
+        ExecutionStatus::Succeeded,
+        "{anti_exec:?}"
+    );
+    let Cell::Text(anti_json) = &anti_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let anti_doc = PlanDocument::parse(anti_json, false).expect("parse Anti Join plan");
+    assert!(!anti_doc.anti_join_paths().is_empty(), "{anti_json}");
+    let mut anti_view = PlanView::default();
+    anti_view.ready(anti_doc.clone());
+    assert!(anti_view.jump_to_next_anti_join().is_some());
+    let anti_node = anti_view.selected_node().unwrap();
+    assert!(anti_node.is_anti_join());
+    assert!(
+        anti_node.facts.iter().any(|f| f.label == "Join Type"),
+        "{:?}",
+        anti_node.facts
+    );
+    let anti_tree = anti_doc.render_tree().expect("anti tree");
+    assert!(anti_tree.contains("anti-join"), "{anti_tree}");
+    assert!(anti_tree.contains("`-- "), "{anti_tree}");
+
+    // 2. Live Semi Join plan + tree export.
+    let semi_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT o.order_id FROM public.orders o WHERE EXISTS (SELECT 1 FROM generate_series(1, 5) AS g(id) WHERE g.id = o.order_id);",
+        10,
+        JobId(10157),
+    ));
+    assert_eq!(
+        semi_exec.status,
+        ExecutionStatus::Succeeded,
+        "{semi_exec:?}"
+    );
+    let Cell::Text(semi_json) = &semi_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let semi_doc = PlanDocument::parse(semi_json, false).expect("parse Semi Join plan");
+    assert!(!semi_doc.semi_join_paths().is_empty(), "{semi_json}");
+    let semi_tree = semi_doc.render_tree().expect("semi tree");
+    assert!(semi_tree.contains("semi-join"), "{semi_tree}");
+
+    // 3. Live Left/Outer Join plan + tree export.
+    let outer_exec = fx.block_on(fx.session.execute(
+        "EXPLAIN (FORMAT JSON) SELECT o.order_id, g.id FROM public.orders o LEFT JOIN generate_series(1, 5) AS g(id) ON g.id = o.order_id;",
+        10,
+        JobId(10158),
+    ));
+    assert_eq!(
+        outer_exec.status,
+        ExecutionStatus::Succeeded,
+        "{outer_exec:?}"
+    );
+    let Cell::Text(outer_json) = &outer_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let outer_doc = PlanDocument::parse(outer_json, false).expect("parse Outer Join plan");
+    assert!(!outer_doc.outer_join_paths().is_empty(), "{outer_json}");
+    let outer_tree = outer_doc.render_tree().expect("outer tree");
+    assert!(outer_tree.contains("outer-join"), "{outer_tree}");
+}
+
+#[test]
+fn object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_prefix_distribution_sql, build_table_exclusion_constraints_sql,
+        build_table_generated_columns_sql, build_table_partial_indexes_sql,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let excl_sql =
+        build_table_exclusion_constraints_sql("public", "orders").expect("exclusion SQL");
+    let gen_sql = build_table_generated_columns_sql("public", "orders").expect("generated SQL");
+    let partial_sql = build_table_partial_indexes_sql("public", "orders").expect("partial SQL");
+    let prefix_sql =
+        build_column_prefix_distribution_sql("public", "orders", "currency").expect("prefix SQL");
+
+    let excl_exec = fx.block_on(fx.session.execute(&excl_sql, 50, JobId(10159)));
+    assert_eq!(
+        excl_exec.status,
+        ExecutionStatus::Succeeded,
+        "{excl_exec:?}"
+    );
+    let excl_cols: Vec<&str> = excl_exec.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .columns
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(excl_cols.contains(&"constraint_name"), "{excl_cols:?}");
+    assert!(excl_cols.contains(&"access_method"), "{excl_cols:?}");
+    assert!(excl_cols.contains(&"definition"), "{excl_cols:?}");
+
+    let gen_exec = fx.block_on(fx.session.execute(&gen_sql, 50, JobId(10160)));
+    assert_eq!(gen_exec.status, ExecutionStatus::Succeeded, "{gen_exec:?}");
+    let gen_cols: Vec<&str> = gen_exec.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .columns
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(gen_cols.contains(&"column_name"), "{gen_cols:?}");
+    assert!(gen_cols.contains(&"generated_kind"), "{gen_cols:?}");
+    assert!(gen_cols.contains(&"identity_kind"), "{gen_cols:?}");
+    assert!(gen_cols.contains(&"generation_expr"), "{gen_cols:?}");
+
+    let partial_exec = fx.block_on(fx.session.execute(&partial_sql, 50, JobId(10161)));
+    assert_eq!(
+        partial_exec.status,
+        ExecutionStatus::Succeeded,
+        "{partial_exec:?}"
+    );
+    let partial_cols: Vec<&str> = partial_exec.statements[0]
+        .result_set
+        .as_ref()
+        .unwrap()
+        .columns
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(partial_cols.contains(&"index_name"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"is_partial"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"is_expression"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"predicate"), "{partial_cols:?}");
+    assert!(partial_cols.contains(&"definition"), "{partial_cols:?}");
+
+    let prefix_exec = fx.block_on(fx.session.execute(&prefix_sql, 50, JobId(10162)));
+    assert_eq!(
+        prefix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{prefix_exec:?}"
+    );
+    let prefix_rs = prefix_exec.statements[0].result_set.as_ref().unwrap();
+    assert!(!prefix_rs.rows.is_empty());
+    let prefix_cols: Vec<&str> = prefix_rs.columns.iter().map(String::as_str).collect();
+    assert!(prefix_cols.contains(&"prefix"), "{prefix_cols:?}");
+    assert!(prefix_cols.contains(&"row_count"), "{prefix_cols:?}");
+    assert!(prefix_cols.contains(&"pct"), "{prefix_cols:?}");
+    assert_eq!(prefix_rs.rows[0][0], Cell::Text("ZAR".to_owned()));
+}
+
+#[test]
+fn results_cell_iprefix_isuffix_and_copy_stdin_work_against_live_postgresql() {
+    use ignatius::query::copy_sql::{
+        build_cell_iprefix_clause, build_cell_isuffix_clause, build_row_copy_stdin,
+        build_table_copy_stdin,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    let fetch = fx.block_on(fx.session.execute(
+        "SELECT order_id, currency, note FROM public.orders ORDER BY order_id ASC LIMIT 3;",
+        10,
+        JobId(10163),
+    ));
+    assert_eq!(fetch.status, ExecutionStatus::Succeeded, "{fetch:?}");
+    let rs = fetch.statements[0].result_set.as_ref().unwrap();
+    assert!(!rs.rows.is_empty());
+
+    let iprefix_sql =
+        build_cell_iprefix_clause("currency", &Cell::Text("za".to_owned())).expect("iprefix SQL");
+    let isuffix_sql =
+        build_cell_isuffix_clause("currency", &Cell::Text("ar".to_owned())).expect("isuffix SQL");
+
+    let iprefix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {iprefix_sql};"),
+        10,
+        JobId(10164),
+    ));
+    assert_eq!(
+        iprefix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{iprefix_exec:?}"
+    );
+    let Cell::Text(iprefix_count) =
+        &iprefix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(
+        iprefix_count.parse::<i64>().unwrap() >= 1,
+        "{iprefix_count}"
+    );
+
+    let isuffix_exec = fx.block_on(fx.session.execute(
+        &format!("SELECT count(*) FROM public.orders {isuffix_sql};"),
+        10,
+        JobId(10165),
+    ));
+    assert_eq!(
+        isuffix_exec.status,
+        ExecutionStatus::Succeeded,
+        "{isuffix_exec:?}"
+    );
+    let Cell::Text(isuffix_count) =
+        &isuffix_exec.statements[0].result_set.as_ref().unwrap().rows[0][0]
+    else {
+        panic!("expected text count");
+    };
+    assert!(
+        isuffix_count.parse::<i64>().unwrap() >= 1,
+        "{isuffix_count}"
+    );
+
+    let row_copy = build_row_copy_stdin(Some((Some("public"), "orders")), &rs.columns, &rs.rows[0])
+        .expect("row COPY STDIN");
+    assert!(row_copy.starts_with(
+        "COPY \"public\".\"orders\" (\"order_id\", \"currency\", \"note\") FROM STDIN;\n"
+    ));
+    assert!(row_copy.contains("ZAR"), "{row_copy}");
+    assert!(row_copy.ends_with("\n\\."), "{row_copy}");
+
+    let row_refs: Vec<&[Cell]> = rs.rows.iter().map(Vec::as_slice).collect();
+    let (table_copy, included, truncated) =
+        build_table_copy_stdin(Some((Some("public"), "orders")), &rs.columns, &row_refs, 10)
+            .expect("table COPY STDIN");
+    assert_eq!(included, rs.rows.len());
+    assert!(!truncated);
+    assert!(table_copy.starts_with(
+        "COPY \"public\".\"orders\" (\"order_id\", \"currency\", \"note\") FROM STDIN;\n"
+    ));
+    assert!(table_copy.contains("ZAR"), "{table_copy}");
+    assert!(table_copy.ends_with("\n\\."), "{table_copy}");
+}
+
+#[test]
+fn generated_copy_and_insert_replay_aliased_columns_into_their_source_columns() {
+    use ignatius::query::copy_sql::{
+        build_row_delete_sql, build_row_update_sql, build_table_copy_stdin, build_table_insert_sql,
+    };
+    use ignatius::query::map_insert_columns;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done
+    };
+    let rows_of = |done: ignatius::query::Execution| {
+        done.statements[0].result_set.as_ref().unwrap().rows.clone()
+    };
+
+    run(
+        "CREATE TEMP TABLE copy_replay (id integer, first_name text, last_name text)",
+        10166,
+    );
+    run(
+        "INSERT INTO copy_replay VALUES (1, 'Ada', 'Lovelace'), (2, NULL, ''), \
+         (3, E'tab\\there\\nand line', E'back\\\\slash \\\\N \\\\.')",
+        10167,
+    );
+    let stored = "SELECT id, first_name, last_name FROM copy_replay ORDER BY id";
+    let original = rows_of(run(stored, 10168));
+
+    let swapped = "SELECT id, last_name AS first_name, first_name AS last_name \
+                   FROM copy_replay ORDER BY id";
+    let fetched = run(swapped, 10169);
+    let set = fetched.statements[0].result_set.as_ref().unwrap();
+    let target = map_insert_columns(swapped, &set.columns, &[0, 1, 2])
+        .expect("every column maps")
+        .expect("one source relation");
+    let relation = (
+        target.relation.schema.as_deref(),
+        target.relation.relation.as_str(),
+    );
+    let rows: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+
+    // COPY: the header is pinned, then the data lines are loaded unchanged.
+    let (block, _, _) =
+        build_table_copy_stdin(Some(relation), &target.columns, &rows, 10).expect("COPY block");
+    let data = block
+        .strip_prefix("COPY \"copy_replay\" (\"id\", \"last_name\", \"first_name\") FROM STDIN;\n")
+        .unwrap_or_else(|| panic!("unexpected header: {block}"))
+        .strip_suffix("\\.")
+        .expect("end-of-data marker");
+    run("TRUNCATE copy_replay", 10170);
+    let loaded = fx
+        .block_on(fx.session.execute_import(
+            &ignatius::transfer::ImportOptions {
+                schema: String::new(),
+                table: relation.1.to_owned(),
+                format: ignatius::transfer::TransferFormat::Tsv,
+                has_header: false,
+                null_string: "\\N".to_owned(),
+                columns: target.columns.clone(),
+                dry_run: false,
+                transactional: true,
+                ..Default::default()
+            },
+            data.as_bytes(),
+        ))
+        .expect("replayed COPY data");
+    assert_eq!(loaded.rows_imported, 3);
+    assert_eq!(rows_of(run(stored, 10171)), original);
+
+    // INSERT: the generated statement runs as written.
+    let (insert, _, _) =
+        build_table_insert_sql(Some(relation), &target.columns, &rows, 10).expect("INSERT");
+    run("TRUNCATE copy_replay", 10172);
+    run(&insert, 10173);
+    assert_eq!(rows_of(run(stored, 10174)), original);
+
+    // Keyed drafts, keyed on the column labelled `first_name`, which holds the
+    // stored last name: the UPDATE rewrites nothing and the DELETE removes Ada.
+    let keyed = map_insert_columns(swapped, &set.columns, &[1, 2])
+        .expect("both columns map")
+        .expect("one source relation")
+        .columns;
+    let update =
+        build_row_update_sql(Some(relation), &keyed, &set.rows[0][1..], 0).expect("UPDATE");
+    assert_eq!(run(&update, 10175).statements[0].rows_affected, Some(1));
+    assert_eq!(rows_of(run(stored, 10176)), original);
+    let delete =
+        build_row_delete_sql(Some(relation), &keyed, &set.rows[0][1..], 0).expect("DELETE");
+    assert_eq!(run(&delete, 10177).statements[0].rows_affected, Some(1));
+    assert_eq!(rows_of(run(stored, 10178)), original[1..]);
+}
+
+#[test]
+fn row_wraps_read_whole_rows_when_a_column_shares_their_alias() {
+    use ignatius::query::statement_ops::{
+        wrap_statement_in_column_nulls_at, wrap_statement_in_distinct_count_at,
+        wrap_statement_in_duplicate_rows_at, wrap_statement_in_json_agg_at,
+        wrap_statement_in_json_pretty_at, wrap_statement_in_result_checksum_at,
+        wrap_statement_in_row_json_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let rows = |sql: &str, job: u64| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done.statements[0].result_set.as_ref().unwrap().rows.clone()
+    };
+    let text = |cell: &Cell| match cell {
+        Cell::Text(value) => value.clone(),
+        Cell::Null => "NULL".to_owned(),
+    };
+    let json = |cell: &Cell| -> serde_json::Value {
+        serde_json::from_str(&text(cell)).expect("JSON cell")
+    };
+
+    // Two distinct rows that share the value of the column named `sub`.
+    let distinct = "SELECT * FROM (VALUES (1, 1), (1, 2)) AS v(sub, kv)";
+    let repeated = "SELECT * FROM (VALUES (1, 1), (1, 1), (1, 2)) AS v(sub, kv)";
+    let wrapped = |wrap: fn(&str, usize) -> _, body: &str| {
+        let edit: Result<ignatius::query::statement_ops::StatementEdit, _> = wrap(body, 0);
+        edit.map_err(|error: ignatius::query::statement_ops::StatementOpError| error.message())
+            .expect("wraps")
+            .replacement
+    };
+    let whole = serde_json::json!([{"sub": 1, "kv": 1}, {"sub": 1, "kv": 2}]);
+
+    let agg = rows(&wrapped(wrap_statement_in_json_agg_at, distinct), 10179);
+    assert_eq!(json(&agg[0][0]), whole);
+    let pretty = rows(&wrapped(wrap_statement_in_json_pretty_at, distinct), 10180);
+    assert_eq!(json(&pretty[0][0]), whole);
+    let each = rows(&wrapped(wrap_statement_in_row_json_at, distinct), 10181);
+    assert_eq!(
+        serde_json::Value::Array(each.iter().map(|row| json(&row[0])).collect()),
+        whole
+    );
+    let counts = rows(
+        &wrapped(wrap_statement_in_distinct_count_at, distinct),
+        10182,
+    );
+    assert_eq!(counts[0].iter().map(text).collect::<Vec<_>>(), ["2", "2"]);
+    let checksum = rows(
+        &wrapped(wrap_statement_in_result_checksum_at, distinct),
+        10183,
+    );
+    let expected = rows("SELECT md5(md5('(1,1)') || md5('(1,2)'))", 10184);
+    assert_eq!(text(&checksum[0][0]), "2");
+    assert_eq!(checksum[0][1], expected[0][0]);
+    assert!(
+        rows(
+            &wrapped(wrap_statement_in_duplicate_rows_at, distinct),
+            10185
+        )
+        .is_empty()
+    );
+    let found = rows(
+        &wrapped(wrap_statement_in_duplicate_rows_at, repeated),
+        10186,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(json(&found[0][0]), serde_json::json!({"sub": 1, "kv": 1}));
+    assert_eq!(text(&found[0][1]), "2");
+
+    // The profile's own aliases, `sub` and `kv`, and its `kv(...)` column names.
+    let profile = rows(
+        &wrapped(
+            wrap_statement_in_column_nulls_at,
+            "SELECT 1 AS sub, NULL::int AS kv, 2 AS key, NULL::int AS value, 3 AS ordinality",
+        ),
+        10187,
+    );
+    let profile: Vec<Vec<String>> = profile
+        .iter()
+        .map(|row| row.iter().map(text).collect())
+        .collect();
+    assert_eq!(
+        profile,
+        [
+            ["sub", "1", "0", "1"],
+            ["kv", "1", "1", "0"],
+            ["key", "1", "0", "1"],
+            ["value", "1", "1", "0"],
+            ["ordinality", "1", "0", "1"],
+        ]
+    );
+}
+
+#[test]
+fn statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_against_live_postgresql()
+ {
+    use ignatius::query::result::TransactionState;
+    use ignatius::query::statement_ops::{
+        StatementEdit, StatementOpError, toggle_statement_concurrently_at,
+        toggle_statement_if_exists_at, toggle_statement_if_not_exists_at,
+        toggle_statement_not_valid_at,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+    let ok = |sql: &str, job: u64| {
+        let done = run(sql, job);
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done
+    };
+    let refused = |sql: &str, job: u64, code: &str| {
+        let done = run(sql, job);
+        assert_eq!(
+            sqlstate(done.error.as_ref().expect("server refusal")),
+            code,
+            "{sql}"
+        );
+    };
+    let toggled = |toggle: fn(&str, usize) -> Result<StatementEdit, StatementOpError>,
+                   sql: &str| { toggle(sql, 0).expect("toggles").replacement };
+
+    ok("CREATE TEMP TABLE ignatius_m122_nv (id int)", 10220);
+    ok("INSERT INTO ignatius_m122_nv VALUES (-1)", 10221);
+    let check = "ALTER TABLE ignatius_m122_nv ADD CONSTRAINT ignatius_m122_nv_chk CHECK (id > 0)";
+    refused(check, 10222, "23514");
+    let unvalidated = toggled(toggle_statement_not_valid_at, check);
+    assert_eq!(toggled(toggle_statement_not_valid_at, &unvalidated), check);
+    ok(&unvalidated, 10223);
+    let state = ok(
+        "SELECT convalidated FROM pg_catalog.pg_constraint \
+         WHERE conname = 'ignatius_m122_nv_chk' \
+         AND conrelid = 'ignatius_m122_nv'::pg_catalog.regclass",
+        10224,
+    );
+    assert_eq!(
+        state.statements[0].result_set.as_ref().unwrap().rows,
+        [vec![Cell::Text("f".to_owned())]]
+    );
+
+    let create = "CREATE TEMP TABLE ignatius_m122_nv (id int)";
+    refused(create, 10225, "42P07");
+    ok(&toggled(toggle_statement_if_not_exists_at, create), 10226);
+
+    let drop = "DROP TABLE ignatius_m122_missing_table";
+    refused(drop, 10227, "42P01");
+    ok(&toggled(toggle_statement_if_exists_at, drop), 10228);
+
+    // PostgreSQL may build a temporary table's index without concurrency, so
+    // this proves only that the drafted syntax is accepted in autocommit.
+    let index = "CREATE INDEX ignatius_m122_nv_idx ON ignatius_m122_nv (id)";
+    let concurrent = toggled(toggle_statement_concurrently_at, index);
+    let built = ok(&concurrent, 10229);
+    assert_eq!(built.transaction, TransactionState::Autocommit);
+    ok(
+        &toggled(
+            toggle_statement_concurrently_at,
+            "DROP INDEX ignatius_m122_nv_idx",
+        ),
+        10230,
+    );
+    // Control: a transaction block refuses it, so the calls above were not
+    // wrapped in one.
+    ok("BEGIN", 10231);
+    refused(&concurrent, 10232, "25001");
+    ok("ROLLBACK", 10233);
+}
+
+#[test]
+fn session_setting_made_inside_a_transaction_is_reverted_by_rollback_on_live_postgresql() {
+    use ignatius::connection::SessionPlannerGuc;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        assert!(execution.error.is_none(), "{sql}: {:?}", execution.error);
+        execution
+    };
+    let shown = |job: u64| {
+        run("SHOW row_security", job).statements[0]
+            .result_set
+            .as_ref()
+            .expect("SHOW returns a row")
+            .rows
+            .clone()
+    };
+    let turn_off = || {
+        assert_eq!(
+            fx.block_on(
+                fx.session
+                    .set_planner_guc(SessionPlannerGuc::RowSecurity, Some("off"))
+            ),
+            Ok("off".to_owned())
+        );
+    };
+
+    let baseline = shown(10240);
+    assert_eq!(baseline, [vec![Cell::Text("on".to_owned())]]);
+
+    run("BEGIN", 10241);
+    turn_off();
+    run("ROLLBACK", 10242);
+    assert_eq!(shown(10243), baseline);
+
+    run("BEGIN", 10244);
+    run("SAVEPOINT s", 10245);
+    turn_off();
+    run("ROLLBACK TO SAVEPOINT s", 10246);
+    assert_eq!(shown(10247), baseline);
+    run("ROLLBACK", 10248);
+}
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_controls_work_against_live_postgresql()
+ {
+    use ignatius::connection::SessionPlannerGuc;
+    use ignatius::diagnostics::DiagnosticKind;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let set = |kind: SessionPlannerGuc, value: Option<&str>| {
+        fx.block_on(fx.session.set_planner_guc(kind, value))
+    };
+    let ambiguous_date = |job: u64| {
+        let execution = fx.block_on(fx.session.execute(
+            "SELECT '01/02/2026'::date::text",
+            10,
+            JobId(job),
+        ));
+        assert!(execution.error.is_none(), "{:?}", execution.error);
+        execution.statements[0]
+            .result_set
+            .as_ref()
+            .expect("one row")
+            .rows
+            .clone()
+    };
+
+    assert_eq!(
+        set(SessionPlannerGuc::DateStyle, Some("dmy")),
+        Ok("ISO, DMY".to_owned())
+    );
+    assert_eq!(
+        ambiguous_date(10250),
+        [vec![Cell::Text("2026-02-01".to_owned())]]
+    );
+    assert_eq!(
+        set(SessionPlannerGuc::DateStyle, Some("mdy")),
+        Ok("ISO, MDY".to_owned())
+    );
+    assert_eq!(
+        ambiguous_date(10251),
+        [vec![Cell::Text("2026-01-02".to_owned())]]
+    );
+    assert!(set(SessionPlannerGuc::DateStyle, None).is_ok());
+
+    // RESET is only checked for success: the defaults differ by server version.
+    for (kind, value, shown) in [
+        (SessionPlannerGuc::ParallelMaintenanceWorkers, "4", "4"),
+        (SessionPlannerGuc::EffectiveIoConcurrency, "32", "32"),
+        (SessionPlannerGuc::VacuumCostDelay, "2", "2ms"),
+        (SessionPlannerGuc::VacuumCostDelay, "500us", "500us"),
+        // Finer than four decimals of a millisecond.
+        (SessionPlannerGuc::VacuumCostDelay, "0.04us", "0.04us"),
+        (SessionPlannerGuc::VacuumCostDelay, "1.23456", "1234.56us"),
+    ] {
+        assert_eq!(set(kind, Some(value)), Ok(shown.to_owned()), "{kind:?}");
+        assert!(set(kind, None).is_ok(), "{kind:?}");
+    }
+
+    for (kind, bad) in [
+        (SessionPlannerGuc::DateStyle, "german"),
+        (SessionPlannerGuc::ParallelMaintenanceWorkers, "1025"),
+        (SessionPlannerGuc::EffectiveIoConcurrency, "1001"),
+        (SessionPlannerGuc::VacuumCostDelay, "2s"),
+    ] {
+        let err = set(kind, Some(bad)).expect_err("invalid session GUC should be rejected");
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{err:?}");
+    }
+}
+
+#[test]
+fn connection_setup_with_every_startup_setting_leaves_no_transaction_open_on_live_postgresql() {
+    use ignatius::query::result::TransactionState;
+
+    let uri = target_or_skip!();
+    let mut target = resolve(
+        Some(&uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_process(),
+        &Config::default().connection,
+    )
+    .expect("target resolves");
+    target.read_only = true;
+    target.statement_timeout = Some(Duration::from_secs(30));
+    target.lock_timeout = Some(Duration::from_secs(5));
+    target.idle_in_transaction_session_timeout = Some(Duration::from_secs(60));
+    target.search_path = Some(vec!["public".to_owned()]);
+    let runtime = runtime();
+    let session = runtime
+        .block_on(session::connect(&target, Duration::from_secs(30)))
+        .expect("connects");
+
+    // The status comes from the server after the statement. Had setup left a
+    // transaction open, this would report it as `Open`. The workbench relies on
+    // a new session being in autocommit.
+    let execution = runtime.block_on(session.execute("SELECT 1", 10, JobId(10252)));
+    assert!(execution.error.is_none(), "{:?}", execution.error);
+    assert_eq!(execution.transaction, TransactionState::Autocommit);
+}
+
+/// Reads one `EXPLAIN (ANALYZE, FORMAT JSON)` plan and checks that one diagnostic jump lands on it.
+#[allow(clippy::type_complexity)]
+fn assert_plan_diagnostic_jump(
+    fx: &Fixture,
+    id: u64,
+    sql: &str,
+    jump: fn(&mut ignatius::app::plan::PlanView) -> Option<(usize, usize)>,
+    predicate: fn(&ignatius::query::plan::PlanNode) -> bool,
+    flag: &str,
+) -> ignatius::query::plan::PlanNode {
+    let execution = fx.block_on(fx.session.execute(sql, 10, JobId(id)));
+    assert_eq!(
+        execution.status,
+        ExecutionStatus::Succeeded,
+        "{execution:?}"
+    );
+    let Cell::Text(json) = &execution.statements[0].result_set.as_ref().unwrap().rows[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let doc = ignatius::query::plan::PlanDocument::parse(json, true).expect("parse plan");
+    let mut view = ignatius::app::plan::PlanView::default();
+    view.ready(doc.clone());
+    assert!(jump(&mut view).is_some(), "{flag}: {json}");
+    let node = view.selected_node().expect("selected node").clone();
+    assert!(predicate(&node), "{flag}: {json}");
+    let tree = doc.render_tree().expect("tree");
+    assert!(tree.contains(flag), "{tree}");
+    node
+}
+
+#[test]
+fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work_against_live_postgresql()
+ {
+    use ignatius::app::plan::PlanView;
+    use ignatius::query::plan::PlanNode;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |id: u64, sql: &str| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(id)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{sql}: {execution:?}"
+        );
+    };
+
+    assert_plan_diagnostic_jump(
+        &fx,
+        10260,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT order_id FROM public.orders WHERE pg_catalog.current_setting('server_version_num')::int < 0;",
+        PlanView::jump_to_next_never_executed,
+        PlanNode::is_never_executed,
+        "never-executed",
+    );
+
+    // Temp tables are never autovacuumed, so no page is all-visible and every row
+    // needs a heap fetch.
+    run(
+        10261,
+        "CREATE TEMP TABLE ignatius_m124_probe AS SELECT g AS id, repeat('x', 100) AS pad FROM generate_series(1, 120000) AS g;",
+    );
+    run(
+        10262,
+        "CREATE INDEX ignatius_m124_probe_idx ON ignatius_m124_probe (id);",
+    );
+    run(10263, "SET enable_seqscan = off;");
+    run(10264, "SET enable_bitmapscan = off;");
+    let node = assert_plan_diagnostic_jump(
+        &fx,
+        10265,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT id FROM ignatius_m124_probe WHERE id < 100;",
+        PlanView::jump_to_next_heap_fetches,
+        PlanNode::has_heap_fetches,
+        "heap-fetches",
+    );
+    assert!(node.is_index_only_scan(), "{node:?}");
+
+    run(10266, "RESET enable_bitmapscan;");
+    run(10267, "SET enable_indexscan = off;");
+    run(10268, "SET enable_indexonlyscan = off;");
+    run(10269, "SET work_mem = '64kB';");
+    let node = assert_plan_diagnostic_jump(
+        &fx,
+        10270,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(pad) FROM ignatius_m124_probe WHERE id > 0;",
+        PlanView::jump_to_next_lossy_bitmap,
+        PlanNode::has_lossy_bitmap,
+        "lossy-bitmap",
+    );
+    assert!(node.is_bitmap_scan(), "{node:?}");
+
+    run(10271, "RESET ALL;");
+    // No worker slots at all, so a planned Gather cannot launch any.
+    run(10272, "SET parallel_setup_cost = 0;");
+    run(10273, "SET parallel_tuple_cost = 0;");
+    run(10274, "SET min_parallel_table_scan_size = 0;");
+    run(10275, "SET max_parallel_workers_per_gather = 2;");
+    run(10276, "SET max_parallel_workers = 0;");
+    let node = assert_plan_diagnostic_jump(
+        &fx,
+        10277,
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(*) FROM pg_catalog.pg_attribute;",
+        PlanView::jump_to_next_worker_shortfall,
+        PlanNode::has_worker_shortfall,
+        "worker-shortfall",
+    );
+    assert!(node.is_gather_node(), "{node:?}");
+    assert!(
+        node.worker_shortfall()
+            .is_some_and(|(planned, launched)| launched < planned),
+        "{node:?}"
+    );
+    run(10278, "RESET ALL;");
+    run(10279, "DROP TABLE ignatius_m124_probe;");
+}
+
+#[test]
+fn object_select_sample_column_indexes_visibility_map_and_time_buckets_execute_against_live_postgresql()
+ {
+    use ignatius::query::object_sql::{
+        build_column_indexes_sql, build_column_time_buckets_sql, build_select_sample_sql,
+        build_table_visibility_map_sql,
+    };
+    use ignatius::query::plan::PlanDocument;
+    use ignatius::query::result::Execution;
+
+    const HOSTILE: &str = "we\"ird \"; DROP TABLE orders; --";
+    const SCHEMA: &str = "m125 Sch.\u{e9}\"s";
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job: u64| -> Execution {
+        fx.block_on(fx.session.execute(sql, 200, JobId(job)))
+    };
+    let rows = |sql: &str, job: u64| -> (Vec<String>, Vec<Vec<Cell>>) {
+        let exec = run(sql, job);
+        assert_eq!(exec.status, ExecutionStatus::Succeeded, "{sql}: {exec:?}");
+        let set = exec.statements[0].result_set.as_ref().unwrap();
+        (set.columns.clone(), set.rows.clone())
+    };
+    let text = |value: &str| Cell::Text(value.to_owned());
+    let number = |cell: &Cell| -> i64 {
+        let Cell::Text(value) = cell else {
+            panic!("expected a number, got {cell:?}");
+        };
+        value.parse().expect("integer")
+    };
+
+    // The shared fixtures first, outside any transaction.
+    let sample = build_select_sample_sql("public", "orders").expect("sample SQL");
+    let (columns, sampled) = rows(&sample, 10280);
+    assert_eq!(
+        columns,
+        [
+            "order_id",
+            "customer_id",
+            "total",
+            "currency",
+            "note",
+            "created_at"
+        ]
+    );
+    assert!(sampled.len() <= 3);
+    let (_, plan) = rows(&format!("EXPLAIN (FORMAT JSON) {sample}"), 10281);
+    let Cell::Text(json) = &plan[0][0] else {
+        panic!("expected EXPLAIN JSON text cell");
+    };
+    let doc = PlanDocument::parse(json, false).expect("parse sample plan");
+    assert!(!doc.sample_scan_paths().is_empty(), "{json}");
+    rows(
+        &build_select_sample_sql("public", HOSTILE).expect("hostile sample SQL"),
+        10282,
+    );
+
+    let (_, key) = rows(
+        &build_column_indexes_sql("public", "orders", "order_id").expect("index SQL"),
+        10283,
+    );
+    assert_eq!(key.len(), 1, "{key:?}");
+    assert_eq!(key[0][0], text("orders_pkey"));
+    assert_eq!(key[0][2], text("t"));
+    assert_eq!(key[0][5], text("1"));
+    assert_eq!(key[0][6], text("t"));
+    let (_, none) = rows(
+        &build_column_indexes_sql("public", "orders", "note").expect("index SQL"),
+        10284,
+    );
+    assert!(none.is_empty(), "{none:?}");
+    let (_, hostile_key) = rows(
+        &build_column_indexes_sql("public", HOSTILE, "id").expect("index SQL"),
+        10285,
+    );
+    assert_eq!(hostile_key.len(), 1, "{hostile_key:?}");
+    assert_eq!(hostile_key[0][5], text("1"));
+
+    let (_, map) = rows(
+        &build_table_visibility_map_sql("public", "orders").expect("map SQL"),
+        10286,
+    );
+    assert_eq!(map.len(), 1);
+    assert!(number(&map[0][1]) <= number(&map[0][0]), "{map:?}");
+    let (_, hostile_map) = rows(
+        &build_table_visibility_map_sql("public", HOSTILE).expect("map SQL"),
+        10287,
+    );
+    assert_eq!(hostile_map.len(), 1);
+
+    let (_, buckets) = rows(
+        &build_column_time_buckets_sql(
+            "public",
+            "orders",
+            "created_at",
+            "timestamp with time zone",
+        )
+        .expect("bucket SQL"),
+        10288,
+    );
+    assert!((1..=2).contains(&buckets.len()), "{buckets:?}");
+    assert_eq!(buckets.iter().map(|row| number(&row[1])).sum::<i64>(), 3);
+
+    // The reducer never drafts a sample of a view, and PostgreSQL refuses one.
+    let view_sample = run(
+        &build_select_sample_sql("reporting", "order_totals").expect("sample SQL"),
+        10294,
+    );
+    assert_eq!(
+        view_sample.error.as_ref().map(sqlstate),
+        Some("0A000"),
+        "{view_sample:?}"
+    );
+
+    // Hostile schema, table and column names on a partitioned table and a view,
+    // all inside a transaction that is rolled back.
+    let setup = r#"BEGIN;
+CREATE SCHEMA "m125 Sch.é""s";
+CREATE TABLE "m125 Sch.é""s"."select" ("order" int, "it's ""x""" text, "é.day" date, p int)
+    PARTITION BY RANGE ("order");
+CREATE TABLE "m125 Sch.é""s".part PARTITION OF "m125 Sch.é""s"."select"
+    FOR VALUES FROM (0) TO (1000);
+CREATE INDEX "Idx on.parent" ON "m125 Sch.é""s"."select" ("é.day") INCLUDE (p);
+CREATE INDEX "expr é" ON "m125 Sch.é""s"."select" ("order", (lower("it's ""x"""))) WHERE p > 0;
+INSERT INTO "m125 Sch.é""s"."select"
+    SELECT g, 'v' || g, DATE '2026-01-01' + (g % 3), g FROM generate_series(1, 30) g;
+INSERT INTO "m125 Sch.é""s"."select" ("order", "é.day") VALUES (31, 'infinity'), (32, '-infinity');
+CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."select";"#;
+    // Never drafted for these two (no pages of their own), but the SQL is valid.
+    let setup = [
+        setup.to_owned(),
+        build_table_visibility_map_sql(SCHEMA, "select").expect("map SQL"),
+        build_table_visibility_map_sql(SCHEMA, "Order View").expect("map SQL"),
+    ]
+    .join("\n");
+    let made = run(&setup, 10289);
+    assert_eq!(made.status, ExecutionStatus::Succeeded, "{made:?}");
+
+    let (_, sampled) = rows(
+        &build_select_sample_sql(SCHEMA, "select").expect("sample SQL"),
+        10290,
+    );
+    assert!(sampled.len() <= 32);
+
+    // Used only inside an index expression: no key position.
+    let (_, expression) = rows(
+        &build_column_indexes_sql(SCHEMA, "select", "it's \"x\"").expect("index SQL"),
+        10291,
+    );
+    assert_eq!(expression.len(), 1, "{expression:?}");
+    assert_eq!(expression[0][0], text("expr é"));
+    assert_eq!(expression[0][5], Cell::Null);
+    assert_eq!(expression[0][6], Cell::Null);
+    // Key column of one index; INCLUDE column and predicate column elsewhere.
+    let (_, included) = rows(
+        &build_column_indexes_sql(SCHEMA, "select", "p").expect("index SQL"),
+        10292,
+    );
+    assert_eq!(included.len(), 2, "{included:?}");
+    assert_eq!(included[0][0], text("Idx on.parent"));
+    assert_eq!(included[0][6], text("f"));
+    assert_eq!(included[1][5], Cell::Null);
+    let (_, on_view) = rows(
+        &build_column_indexes_sql(SCHEMA, "Order View", "order").expect("index SQL"),
+        10293,
+    );
+    assert!(on_view.is_empty(), "{on_view:?}");
+
+    let (_, leaf) = rows(
+        &build_table_visibility_map_sql(SCHEMA, "part").expect("map SQL"),
+        10295,
+    );
+    assert_eq!(leaf.len(), 1);
+    for (relation, job) in [("select", 10296), ("Order View", 10297)] {
+        let (_, days) = rows(
+            &build_column_time_buckets_sql(SCHEMA, relation, "é.day", "date").expect("bucket SQL"),
+            job,
+        );
+        assert_eq!(days.len(), 3, "{days:?}");
+        assert_eq!(days[0][0], text("2026-01-03"), "{days:?}");
+        assert_eq!(days.iter().map(|row| number(&row[1])).sum::<i64>(), 30);
+    }
+
+    // A column that does not exist fails rather than returning something else.
+    let missing = run(
+        &build_column_time_buckets_sql(SCHEMA, "select", "created_at", "date").expect("bucket SQL"),
+        10298,
+    );
+    assert_eq!(
+        missing.error.as_ref().map(sqlstate),
+        Some("42703"),
+        "{missing:?}"
+    );
+    let ended = run("ROLLBACK", 10299);
+    assert_eq!(ended.status, ExecutionStatus::Succeeded, "{ended:?}");
+}
+
+fn m126_result(
+    fx: &Fixture,
+    sql: &str,
+    job: u64,
+) -> (ignatius::query::result::Execution, Vec<String>) {
+    let execution = fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+    assert_eq!(
+        execution.status,
+        ExecutionStatus::Succeeded,
+        "{sql}: {execution:?}"
+    );
+    let columns = execution
+        .statements
+        .iter()
+        .find_map(|statement| statement.result_set.as_ref())
+        .map_or_else(Vec::new, |set| set.columns.clone());
+    (execution, columns)
+}
+
+type M126Rows = (Vec<Option<String>>, Vec<Vec<Cell>>);
+
+fn m126_rows(fx: &Fixture, sql: &str, job: u64) -> M126Rows {
+    let (execution, _) = m126_result(fx, sql, job);
+    let set = execution.statements[0].result_set.as_ref().expect("rows");
+    (set.column_types.clone(), set.rows.clone())
+}
+
+fn m126_sqlstate(fx: &Fixture, sql: &str, job: u64) -> String {
+    let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+    execution
+        .error
+        .as_ref()
+        .map(sqlstate)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Stages one table export through the workbench reducer, so the replayed text
+/// carries the real source mapping, hidden columns and cursor key.
+fn m126_export(
+    fx: &Fixture,
+    sql: &str,
+    execution: &ignatius::query::result::Execution,
+    hidden: &[usize],
+    cursor: usize,
+    action: ignatius::app::message::Action,
+) -> String {
+    use ignatius::app::{
+        message::{Action, Effect, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let mut model = Model::new(100);
+    model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = true;
+    model.last_sql = Some(sql.to_owned());
+    model.last_execution = Some(execution.clone());
+    let columns = model.visible_result().expect("result").columns.clone();
+    model.result_grid.reset_for_result(&columns);
+    for &column in hidden {
+        model.selected_column = column;
+        assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    }
+    model.selected_column = cursor;
+    assert!(update(&mut model, Message::Action(action)).is_empty());
+    match update(&mut model, Message::Action(Action::Activate)).as_slice() {
+        [Effect::CopyValue { payload }] => payload.clone().into_inner(),
+        other => panic!(
+            "expected a copy, got {other:?}; notice {:?}",
+            model.clipboard_notice
+        ),
+    }
+}
+
+#[test]
+fn results_table_upsert_typed_values_cte_and_create_table_exports_work_against_live_postgresql() {
+    use ignatius::app::message::Action;
+    use ignatius::query::copy_sql::{
+        build_result_create_table_sql, build_table_upsert_sql, build_typed_values_cte,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // The source-column mapping of the aliased read, and the pure builders over
+    // its retained rows, replayed against a temporary target only.
+    let sql =
+        "SELECT order_id AS id, total, note AS n, created_at FROM public.orders ORDER BY order_id";
+    let (execution, columns) = m126_result(&fx, sql, 10300);
+    let set = execution.statements[0].result_set.as_ref().expect("orders");
+    let target = ignatius::query::map_insert_columns(sql, &columns, &[0, 1, 2, 3])
+        .expect("plain columns")
+        .expect("one relation");
+    assert_eq!(target.relation.relation, "orders");
+    assert_eq!(target.columns, ["order_id", "total", "note", "created_at"]);
+    let types: Vec<Option<&str>> = (0..4).map(|index| set.column_type(index)).collect();
+    assert!(types.iter().all(Option::is_some), "{types:?}");
+
+    let temp = Some((None, "ignatius_m126_copy"));
+    let create =
+        build_result_create_table_sql(temp, &target.columns, &types).expect("create table");
+    let create = create.replacen("CREATE TABLE", "CREATE TEMP TABLE", 1);
+    m126_result(&fx, &create, 10301);
+    let (copied_types, empty) = m126_rows(&fx, "SELECT * FROM ignatius_m126_copy", 10302);
+    assert_eq!(copied_types, set.column_types);
+    assert!(empty.is_empty());
+
+    let rows: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (upsert, included, _) =
+        build_table_upsert_sql(temp, &target.columns, &rows, 0, 200).expect("upsert");
+    assert_eq!(included, 3);
+    // No unique constraint yet: the key is not checked by the client.
+    assert_eq!(m126_sqlstate(&fx, &upsert, 10303), "42P10");
+    m126_result(
+        &fx,
+        "ALTER TABLE ignatius_m126_copy ADD PRIMARY KEY (order_id)",
+        10304,
+    );
+    m126_result(&fx, &upsert, 10305);
+    let mut changed = set.rows.clone();
+    changed[0][2] = Cell::Text("changed 'note' \\ \u{e9}".to_owned());
+    let changed_rows: Vec<&[Cell]> = changed.iter().map(Vec::as_slice).collect();
+    let (update_again, _, _) =
+        build_table_upsert_sql(temp, &target.columns, &changed_rows, 0, 200).expect("upsert");
+    m126_result(&fx, &update_again, 10306);
+    let (_, stored) = m126_rows(
+        &fx,
+        "SELECT * FROM ignatius_m126_copy ORDER BY order_id",
+        10307,
+    );
+    assert_eq!(stored, changed);
+
+    let (cte, _, _) = build_typed_values_cte(&columns, &types, &rows, 200).expect("cte");
+    let (cte_types, cte_rows) = m126_rows(&fx, &cte, 10308);
+    assert_eq!(cte_types, set.column_types);
+    assert_eq!(cte_rows, set.rows);
+
+    // The whole route: swapped aliases, a renamed key, a hidden column, values
+    // of many types with NULL, quotes, backslashes and multi-byte text.
+    let setup = r#"
+        CREATE TYPE pg_temp.ignatius_m126_mood AS ENUM ('calm', 'it''s "odd"');
+        CREATE DOMAIN pg_temp.ignatius_m126_posint AS int4 CHECK (VALUE > 0);
+        CREATE TYPE pg_temp.ignatius_m126_pair AS (a int4, b text);
+        CREATE TEMP TABLE ignatius_m126_src (
+            id int8 PRIMARY KEY, first_name text, last_name text, hidden text,
+            small int2, medium int4, amount numeric(12,2), real4 float4, real8 float8,
+            flag bool, short varchar(40), padded char(5), one "char", label name,
+            bytes bytea, day date, clock time, zoned timetz, stamp timestamp,
+            instant timestamptz, span interval, uid uuid, doc json, docb jsonb,
+            numbers int4[], words text[], bits bit(3), varbits varbit, host inet,
+            span4 int4range, mood pg_temp.ignatius_m126_mood,
+            positive pg_temp.ignatius_m126_posint, pair pg_temp.ignatius_m126_pair);
+        INSERT INTO ignatius_m126_src VALUES
+          (1, 'Ada', 'Lovelace', 'keep', 1, 2, 1234.50, 0.1, 0.1, true,
+           'it''s a\b $$x$$; --', 'ab', 'q', 'na"me', '\x00ff275c', '2026-12-17',
+           '13:14:15.123456', '13:14:15+02', '2026-12-17 13:14:15.5',
+           '2026-12-17 13:14:15.5+02', '1 year -2 days 03:04:05',
+           'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '{"a": "it''s\\n"}', '{"b": [1, null]}',
+           '{1,NULL,3}', ARRAY['a,b', 'c"d', 'e\f', NULL, 'NULL', ''], B'101', B'1101',
+           '10.1.2.3/24', '[1,5)', 'it''s "odd"', 7, ROW(1, 'x,"y" \z')),
+          (2, E'line1\nline2\ttab', '', NULL, NULL, NULL, NULL, 'NaN', '-Infinity', NULL,
+           'café 漢字', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+          (3, NULL, 'NULL', 'other', -32768, 2147483647, -0.01, -1.5e-7, 1e300, false,
+           '\N', 'x y', 'z', '', '\x', '0001-01-01 BC', '00:00', '00:00-12',
+           'infinity', '-infinity', '-1 mon', '00000000-0000-0000-0000-000000000000',
+           'null', '""', '{}', '{}', B'000', B'', '::1', 'empty', 'calm', 1,
+           ROW(NULL, ''));
+    "#;
+    m126_result(&fx, setup, 10309);
+
+    const PLAIN: &str = "small, medium, amount, real4, real8, flag, short, padded, one, label, \
+         bytes, day, clock, zoned, stamp, instant, span, uid, doc, docb, numbers, words, \
+         bits, varbits, host, span4, mood, positive, pair";
+    let source = format!(
+        "SELECT last_name AS first_name, id AS key, first_name AS last_name, hidden, {PLAIN} \
+         FROM ignatius_m126_src ORDER BY id"
+    );
+    let (execution, _) = m126_result(&fx, &source, 10310);
+    let set = execution.statements[0].result_set.as_ref().expect("source");
+    assert!(
+        set.column_types.iter().all(Option::is_some),
+        "{:?}",
+        set.column_types
+    );
+    // Result position 3 (`hidden`) is hidden; the cursor is on the key alias.
+    let export = |action| m126_export(&fx, &source, &execution, &[3], 1, action);
+    let upsert = export(Action::CopyTableUpsertSql);
+    let create = export(Action::CopyTableCreateTableSql);
+    let cte = export(Action::CopyTableTypedValuesCte);
+    assert!(
+        upsert.starts_with(
+            "INSERT INTO \"ignatius_m126_src\" (\"last_name\", \"id\", \"first_name\", \"small\""
+        ),
+        "{upsert}"
+    );
+    assert!(
+        upsert.contains("ON CONFLICT (\"id\") DO UPDATE"),
+        "{upsert}"
+    );
+    assert!(!upsert.contains("hidden"), "{upsert}");
+
+    let visible =
+        |table: &str| format!("SELECT id, first_name, last_name, {PLAIN} FROM {table} ORDER BY id");
+    let snapshot = "CREATE TEMP TABLE ignatius_m126_snap AS TABLE ignatius_m126_src; \
+         TRUNCATE ignatius_m126_src";
+    m126_result(&fx, snapshot, 10311);
+    let original = m126_rows(&fx, &visible("ignatius_m126_snap"), 10312);
+    assert_eq!(original.1.len(), 3);
+    assert!(original.0.iter().all(Option::is_some), "{:?}", original.0);
+    // Insert path, then the conflict path over scrambled rows.
+    m126_result(&fx, &upsert, 10313);
+    assert_eq!(
+        m126_rows(&fx, &visible("ignatius_m126_src"), 10314),
+        original
+    );
+    let scramble = format!(
+        "UPDATE ignatius_m126_src SET first_name = 'z', last_name = 'z', {}; {upsert}",
+        PLAIN
+            .split(',')
+            .map(|column| format!("{} = NULL", column.trim()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    m126_result(&fx, &scramble, 10315);
+    assert_eq!(
+        m126_rows(&fx, &visible("ignatius_m126_src"), 10316),
+        original
+    );
+
+    // The DDL names the real source table, so move that out of the way, create
+    // the copy as a temporary table and load it with the same upsert text.
+    assert!(
+        create.starts_with("CREATE TABLE \"ignatius_m126_src\" (\n    \"last_name\" \"text\""),
+        "{create}"
+    );
+    let load = format!(
+        "ALTER TABLE ignatius_m126_src RENAME TO ignatius_m126_orig; {}; \
+         ALTER TABLE ignatius_m126_src ADD UNIQUE (id); {upsert}",
+        create
+            .replacen("CREATE TABLE", "CREATE TEMP TABLE", 1)
+            .trim_end_matches(';')
+    );
+    m126_result(&fx, &load, 10317);
+    assert_eq!(
+        m126_rows(&fx, &visible("ignatius_m126_src"), 10318),
+        original
+    );
+    // Bare server type names: no typmod, and a domain is described by the
+    // server as its base type, so the copy does not keep the domain.
+    for column in [
+        "\"amount\" \"numeric\"",
+        "\"padded\" \"bpchar\"",
+        "\"one\" \"char\"",
+        "\"numbers\" \"_int4\"",
+        "\"bits\" \"bit\"",
+        "\"mood\" \"ignatius_m126_mood\"",
+        "\"positive\" \"int4\"",
+        "\"pair\" \"ignatius_m126_pair\"",
+    ] {
+        assert!(create.contains(column), "{column}: {create}");
+    }
+
+    let (cte_types, cte_rows) = m126_rows(&fx, &cte, 10319);
+    let kept = |index: &usize| *index != 3;
+    let expected_types: Vec<_> = (0..set.columns.len())
+        .filter(kept)
+        .map(|index| set.column_types[index].clone())
+        .collect();
+    let expected_rows: Vec<Vec<Cell>> = set
+        .rows
+        .iter()
+        .map(|row| {
+            (0..row.len())
+                .filter(kept)
+                .map(|index| row[index].clone())
+                .collect()
+        })
+        .collect();
+    assert_eq!(cte_types, expected_types);
+    assert_eq!(cte_rows, expected_rows);
+}
+
+#[test]
+fn keyed_row_drafts_refuse_to_write_back_floats_rounded_by_extra_float_digits() {
+    use ignatius::app::{
+        message::{Action, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_float (id int4 PRIMARY KEY, v float8); \
+         INSERT INTO ignatius_m126_float VALUES (1, 3.14159265358979); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    let sql = "SELECT id, v FROM ignatius_m126_float";
+    let (execution, columns) = m126_result(&fx, sql, 10301);
+    let row = execution.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0]
+        .clone();
+    assert_eq!(row[1].raw(), Some("3"), "the server rounds the text");
+
+    for action in [Action::InsertRowUpdateSql, Action::InsertRowUpsertSql] {
+        let mut model = Model::new(10);
+        model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+        model.focus = Focus::Results;
+        model.last_sql = Some(sql.to_owned());
+        model.last_execution = Some(execution.clone());
+        model.session_extra_float_digits = Some("-15".to_owned());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "", "{action:?}");
+        let notice = model.buffer_notice.unwrap_or_default();
+        assert!(notice.contains("extra_float_digits"), "{notice}");
+    }
+
+    // What the refused draft would have done with those cells.
+    let unguarded = ignatius::query::copy_sql::build_row_update_sql(
+        Some((None, "ignatius_m126_float")),
+        &columns,
+        &row,
+        0,
+    )
+    .expect("draft");
+    m126_result(&fx, &format!("{unguarded} RESET extra_float_digits"), 10302);
+    let (_, stored) = m126_rows(&fx, "SELECT v FROM ignatius_m126_float", 10303);
+    assert_eq!(stored[0][0].raw(), Some("3"), "precision is lost for good");
+}
+
+#[test]
+fn a_cell_update_keyed_by_a_rounded_float_is_refused_against_live_postgresql() {
+    use ignatius::app::{
+        message::{Action, Effect, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_floatkey (id float8 PRIMARY KEY, note text); \
+         INSERT INTO ignatius_m126_floatkey VALUES (3.14159265358979, 'a'), (3, 'a'); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    // The first row is the unrounded key; both display as 3.
+    let sql = "SELECT id, note FROM ignatius_m126_floatkey ORDER BY id DESC";
+    let (execution, columns) = m126_result(&fx, sql, 10301);
+    let row = execution.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0]
+        .clone();
+    assert_eq!(row[0].raw(), Some("3"));
+
+    let mut model = Model::new(10);
+    model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+    model.focus = Focus::Results;
+    model.last_sql = Some(sql.to_owned());
+    model.last_execution = Some(execution);
+    model.session_extra_float_digits = Some("-15".to_owned());
+    model.selected_column = 1;
+    let effects = update(&mut model, Message::Action(Action::GenerateCellUpdate));
+    let [Effect::LoadUpdateTarget { request, relation }] = effects.as_slice() else {
+        panic!("expected the metadata request: {effects:?}");
+    };
+    let metadata = fx
+        .block_on(fx.session.update_relation(None, &relation.relation))
+        .expect("metadata");
+    update(
+        &mut model,
+        Message::UpdateTargetLoaded {
+            request: *request,
+            result: Box::new(Ok(metadata.clone())),
+            transaction: None,
+        },
+    );
+    assert!(model.update_prompt.is_none() && model.pending_update.is_none());
+    let notice = model.cell_update_notice.unwrap_or_default();
+    assert!(notice.contains("extra_float_digits"), "{notice}");
+
+    // What the planner would have sent for that row changes the other one.
+    let source = ignatius::query::parse_update_source(sql, &columns, 1).expect("source");
+    let relation_columns: Vec<_> = metadata
+        .columns
+        .iter()
+        .map(|column| ignatius::query::UpdateColumn {
+            name: column.name.clone(),
+            primary_key: column.primary_key,
+        })
+        .collect();
+    let plan = ignatius::query::plan_update(
+        &source,
+        &metadata.schema,
+        &metadata.relation,
+        &columns,
+        &row,
+        &relation_columns,
+        "typed",
+    )
+    .expect("plan");
+    let bound = plan.bound_sql().expect("bound SQL");
+    m126_result(&fx, &format!("{bound}; RESET extra_float_digits"), 10302);
+    let (_, stored) = m126_rows(
+        &fx,
+        "SELECT id, note FROM ignatius_m126_floatkey ORDER BY id DESC",
+        10303,
+    );
+    let pair = |id: &str, note: &str| vec![Cell::Text(id.to_owned()), Cell::Text(note.to_owned())];
+    assert_eq!(
+        stored,
+        [pair("3.14159265358979", "a"), pair("3", "typed")],
+        "the selected row was the first one"
+    );
+}
+
+#[test]
+fn a_browsed_page_names_its_column_types_against_live_postgresql() {
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_browse (id float8 PRIMARY KEY, v float4); \
+         INSERT INTO ignatius_m126_browse VALUES (3.14159265358979, 2.5); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    let (_, schema) = m126_rows(
+        &fx,
+        "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = pg_catalog.pg_my_temp_schema()",
+        10301,
+    );
+    let request = ignatius::app::model::DataBrowserState::new(
+        schema[0][0].raw().expect("temp schema"),
+        "ignatius_m126_browse",
+    )
+    .request;
+    let loaded = fx
+        .block_on(fx.session.browse_table_page(&request))
+        .expect("page");
+    // The reviewed drafts need the types to tell rounded text from exact text.
+    assert_eq!(
+        loaded.result_set.column_types,
+        [Some("float8".to_owned()), Some("float4".to_owned())]
+    );
+    assert_eq!(loaded.page.rows[0][0].as_deref(), Some("3"));
+}
+
+// ------------------------------------------------- post-quantum key exchange
+
+/// Host and port from a `postgres://user:pass@host:port/db` URI.
+fn host_and_port(uri: &str) -> Option<(String, u16)> {
+    let authority = uri.split_once("://")?.1.split(['/', '?']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, rest)| rest);
+    let (host, port) = host_port.rsplit_once(':')?;
+    Some((host.to_owned(), port.parse().ok()?))
+}
+
+/// Does a real handshake with the server and reports the key exchange group it
+/// settled on. `pg_stat_ssl` carries no such column, so SQL cannot answer this.
+fn negotiated_key_exchange_group(host: &str, port: u16) -> Result<rustls::NamedGroup, String> {
+    use std::io::{Read, Write};
+
+    let config = ignatius::postgres::tls::client_config(&ignatius::postgres::tls::TlsOptions {
+        mode: SslMode::Require,
+        ..Default::default()
+    })
+    .map_err(|diagnostic| diagnostic.to_string())?
+    .ok_or("TLS configuration was not built")?;
+
+    let mut tcp = std::net::TcpStream::connect((host, port)).map_err(|err| err.to_string())?;
+    tcp.set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|err| err.to_string())?;
+    // The PostgreSQL SSLRequest: length 8, then request code 80877103.
+    tcp.write_all(&[0, 0, 0, 8, 4, 210, 22, 47])
+        .map_err(|err| err.to_string())?;
+    let mut answer = [0_u8; 1];
+    tcp.read_exact(&mut answer).map_err(|err| err.to_string())?;
+    if answer[0] != b'S' {
+        return Err(format!("the server answered {:?} to SSLRequest", answer[0]));
+    }
+
+    let name = rustls::pki_types::ServerName::try_from("localhost").map_err(|e| e.to_string())?;
+    let mut connection = rustls::ClientConnection::new(std::sync::Arc::new(config), name)
+        .map_err(|err| err.to_string())?;
+    while connection.is_handshaking() {
+        connection
+            .complete_io(&mut tcp)
+            .map_err(|err| err.to_string())?;
+    }
+    connection
+        .negotiated_key_exchange_group()
+        .map(|group| group.name())
+        .ok_or_else(|| "the handshake reported no key exchange group".to_owned())
+}
+
+/// What was seen after the server was reconfigured: the probe handshake with the
+/// hybrid group on, then a session with it on, then a session with TLS 1.3 off.
+struct ReconfiguredServer {
+    probe_after: Result<rustls::NamedGroup, String>,
+    hybrid: Result<TlsState, String>,
+    tls12: Result<TlsState, String>,
+}
+
+#[test]
+fn a_server_that_offers_the_hybrid_group_negotiates_it() {
+    let uri = tls_target_or_skip!();
+    let Some((host, port)) = host_and_port(&uri) else {
+        eprintln!("skipping: could not read a host and port from the TLS test URI");
+        return;
+    };
+    let fx = fixture(&format!("{uri}?sslmode=require"));
+
+    let version = fx.block_on(
+        fx.session
+            .execute("SHOW server_version_num", 10, JobId(11000)),
+    );
+    let number: u32 = version.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0][0]
+        .raw()
+        .expect("text")
+        .parse()
+        .expect("number");
+    if number < 180_000 {
+        eprintln!(
+            "skipping: ssl_groups needs PostgreSQL 18, and this server is {number}. \
+             The hybrid group cannot be configured on it, so nothing was proved here."
+        );
+        return;
+    }
+
+    // Statements are run by the session opened above, which keeps its own
+    // connection however the server is configured. A failure is returned, not
+    // raised, so it cannot stop the run before the server is put back.
+    let mut job = 11000_u64;
+    let mut run = |sql: &str| -> Result<(), String> {
+        job += 1;
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        if execution.status == ExecutionStatus::Succeeded {
+            Ok(())
+        } else {
+            Err(format!("{sql}: {:?}", execution.error))
+        }
+    };
+    let restore = |run: &mut dyn FnMut(&str) -> Result<(), String>| -> Result<(), String> {
+        run("ALTER SYSTEM RESET ssl_max_protocol_version")?;
+        run("ALTER SYSTEM RESET ssl_groups")?;
+        run("SELECT pg_reload_conf()")
+    };
+    let target = tls_target(&uri, "sslmode=require");
+    // A new session each time: only a connection opened after a reload can show
+    // what the reloaded server does.
+    let reconnect = || -> Result<TlsState, String> {
+        fx.block_on(session::connect(&target, Duration::ZERO))
+            .map(|opened| opened.info().tls.clone())
+            .map_err(|diagnostic| diagnostic.to_string())
+    };
+
+    // An earlier run that stopped half way would leave the server configured.
+    // Start from the defaults so the control below is a control.
+    restore(&mut run).expect("the fixture can be reset");
+    let mut settled = negotiated_key_exchange_group(&host, port);
+    for _ in 0..25 {
+        if settled != Ok(rustls::NamedGroup::X25519MLKEM768) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        settled = negotiated_key_exchange_group(&host, port);
+    }
+
+    // The control. PostgreSQL's own default is X25519:prime256v1, so with no
+    // configuration a server never negotiates the hybrid group, whatever the
+    // client offers.
+    let before = negotiated_key_exchange_group(&host, port);
+    eprintln!("key exchange group before configuring the server: {before:?}");
+    let session_before = reconnect();
+
+    // The hybrid group, then TLS 1.2 only, each read from a session opened after
+    // the reload. Everything that can fail is collected, then the server is put
+    // back, and only then is anything asserted.
+    let mut changed = || -> Result<ReconfiguredServer, String> {
+        run("ALTER SYSTEM SET ssl_groups = 'X25519MLKEM768:X25519:prime256v1'")?;
+        run("SELECT pg_reload_conf()")?;
+
+        // A reload is a signal, so give the postmaster a moment to apply it.
+        let mut after = negotiated_key_exchange_group(&host, port);
+        for _ in 0..25 {
+            if after == Ok(rustls::NamedGroup::X25519MLKEM768) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            after = negotiated_key_exchange_group(&host, port);
+        }
+        let hybrid = reconnect();
+
+        // With TLS 1.3 refused there is no group to read, and the session must
+        // say so instead of keeping the one from the handshake before it.
+        run("ALTER SYSTEM SET ssl_max_protocol_version = 'TLSv1.2'")?;
+        run("SELECT pg_reload_conf()")?;
+        let mut tls12 = reconnect();
+        for _ in 0..25 {
+            if matches!(&tls12, Ok(TlsState::Active { version, .. }) if version == "TLSv1.2") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            tls12 = reconnect();
+        }
+        Ok(ReconfiguredServer {
+            probe_after: after,
+            hybrid,
+            tls12,
+        })
+    };
+    let outcome = changed();
+
+    // Put the fixture back before judging anything.
+    restore(&mut run).expect("the fixture can be put back");
+    let ReconfiguredServer {
+        probe_after: after,
+        hybrid: session_hybrid,
+        tls12: session_tls12,
+    } = outcome.expect("the fixture can be configured");
+
+    // The session opened before the change reports the classical group it used.
+    // That it is named at all shows the group is read back from the handshake
+    // and is neither absent nor assumed.
+    let session_before = session_before.expect("the TLS fixture accepts a connection");
+    let before_group = match &session_before {
+        TlsState::Active {
+            key_exchange: KeyExchange::Negotiated(group),
+            ..
+        } => *group,
+        state => panic!("the session did not report a key exchange group: {state:?}"),
+    };
+    // The probe is a second handshake and only a cross-check: it must have seen
+    // the group the session reports.
+    assert_eq!(before, Ok(before_group));
+    assert!(
+        !before_group.post_quantum_secure(),
+        "the fixture's own default is classical: {before_group:?}"
+    );
+    assert!(session_before.description().contains("is classical"));
+
+    let session_hybrid = session_hybrid.expect("a session after configuring the hybrid group");
+    match &session_hybrid {
+        TlsState::Active {
+            key_exchange: KeyExchange::Negotiated(group),
+            version,
+            ..
+        } => {
+            assert_eq!(*group, rustls::NamedGroup::X25519MLKEM768);
+            assert_eq!(version, "TLSv1.3");
+        }
+        state => {
+            panic!("the session after configuring the hybrid group did not report it: {state:?}")
+        }
+    }
+    assert!(session_hybrid.label().ends_with("X25519MLKEM768"));
+    assert!(session_hybrid.description().contains("is post-quantum"));
+
+    let session_tls12 = session_tls12.expect("a session with TLS 1.3 refused");
+    match &session_tls12 {
+        TlsState::Active {
+            key_exchange,
+            version,
+            ..
+        } => {
+            assert_eq!(version, "TLSv1.2", "the server was told to refuse TLS 1.3");
+            assert_eq!(*key_exchange, KeyExchange::Unknown);
+        }
+        state => panic!("expected an encrypted TLS 1.2 session: {state:?}"),
+    }
+    assert!(session_tls12.description().contains("not read back"));
+    assert!(!session_tls12.label().contains("X25519"));
+
+    assert_eq!(
+        after,
+        Ok(rustls::NamedGroup::X25519MLKEM768),
+        "the server was told to offer X25519MLKEM768 and the client offers it first. \
+         A server built against OpenSSL older than 3.5 cannot do this, which is a \
+         fixture problem and not a client one"
+    );
 }

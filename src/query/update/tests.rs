@@ -367,3 +367,182 @@ fn empty_values_are_valid_but_nul_and_oversized_values_are_refused() {
     .expect_err("bound");
     assert!(matches!(refusal, UpdateRefusal::TooLarge { .. }));
 }
+
+#[test]
+fn insert_columns_follow_the_projection_not_the_result_labels() {
+    let mapped = |sql: &str, labels: &[&str], positions: &[usize]| {
+        let labels: Vec<String> = labels.iter().map(|label| (*label).to_owned()).collect();
+        map_insert_columns(sql, &labels, positions)
+            .map(|target| target.map(|target| target.columns))
+    };
+    let names = |columns: &[&str]| {
+        Ok(Some(
+            columns.iter().map(|column| (*column).to_owned()).collect(),
+        ))
+    };
+
+    for (sql, labels, expected) in [
+        ("SELECT b AS a, a AS b FROM t", ["a", "b"], ["b", "a"]),
+        (
+            "SELECT DISTINCT x.one AS \"A\", two b FROM s.t AS x",
+            ["A", "b"],
+            ["one", "two"],
+        ),
+        (
+            "SELECT DISTINCT ON (one) one, two FROM t",
+            ["one", "two"],
+            ["", "two"],
+        ),
+        (
+            "SELECT public.t.b, public.t.a AS z FROM public.t",
+            ["b", "z"],
+            ["b", "a"],
+        ),
+        ("SELECT * FROM t", ["a", "b"], ["a", "b"]),
+        ("SELECT t.* FROM t", ["a", "b"], ["a", "b"]),
+        (
+            "SELECT \"null\" AS a, \"user\" AS b FROM t",
+            ["a", "b"],
+            ["null", "user"],
+        ),
+    ] {
+        // An empty expectation marks a position that must be refused.
+        let positions: Vec<usize> = (0..2).filter(|&i| !expected[i].is_empty()).collect();
+        let wanted: Vec<&str> = positions.iter().map(|&i| expected[i]).collect();
+        assert_eq!(mapped(sql, &labels, &positions), names(&wanted), "{sql}");
+    }
+
+    for sql in [
+        "SELECT a + 1 AS a, b FROM t",
+        "SELECT true AS a, b FROM t",
+        "SELECT CURRENT_TIMESTAMP AS a, b FROM t",
+        "SELECT 1 AS a, b FROM t",
+        "SELECT a::text AS a, b FROM t",
+        "SELECT other.a AS a, b FROM t",
+        "SELECT other.t.a, b FROM public.t",
+        "SELECT *, b FROM t",
+        "SELECT c FROM t",
+        "SELECT z AS stale, b FROM t",
+    ] {
+        assert_eq!(
+            mapped(sql, &["a", "b"], &[0, 1]),
+            Err(InsertColumnRefusal::Unmapped("a".to_owned())),
+            "{sql}"
+        );
+    }
+    assert_eq!(
+        mapped("SELECT a, a AS b FROM t", &["a", "b"], &[0, 1]),
+        Err(InsertColumnRefusal::Repeated("a".to_owned()))
+    );
+
+    for sql in [
+        "SELECT a, b FROM t JOIN u ON true",
+        "SELECT a, b FROM t UNION SELECT c, d FROM u",
+        "WITH c AS (SELECT 1) SELECT a, b FROM c",
+        "SELECT 1 AS a, 2 AS b",
+    ] {
+        assert_eq!(mapped(sql, &["a", "b"], &[0, 1]), Ok(None), "{sql}");
+    }
+}
+
+#[test]
+fn insert_columns_refuse_rather_than_guess_past_an_unknown_expansion() {
+    let labels =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
+    // `(t).*` expands to an unknown number of columns, and the array's comma
+    // makes the item count agree with the column count by accident.
+    let repro = "SELECT (t).*, a AS b, ARRAY[1,2] FROM t";
+    let result = labels(&["a", "b", "b", "array"]);
+    for (position, label) in result.iter().enumerate() {
+        assert_eq!(
+            map_insert_columns(repro, &result, &[position]),
+            Err(InsertColumnRefusal::Unmapped(label.clone())),
+            "{position}"
+        );
+    }
+    for (sql, names) in [
+        ("SELECT (f(t)).* FROM t", &["a"][..]),
+        ("SELECT (t).* FROM t", &["a", "b"]),
+        ("SELECT (t).*, a FROM t", &["a", "b", "a"]),
+        ("SELECT other.* FROM t", &["a"]),
+        ("SELECT a, (t).* FROM t", &["a", "b"]),
+    ] {
+        let names = labels(names);
+        assert_eq!(
+            map_insert_columns(sql, &names, &[0]),
+            Err(InsertColumnRefusal::Unmapped("a".to_owned())),
+            "{sql}"
+        );
+    }
+    // The source relation's own star, however it is qualified, is not unknown.
+    for sql in ["SELECT public.t.* FROM public.t", "SELECT x.* FROM t AS x"] {
+        let names = labels(&["a", "b"]);
+        let mapped = map_insert_columns(sql, &names, &[0, 1])
+            .expect("star columns map")
+            .expect("one relation");
+        assert_eq!(mapped.columns, ["a", "b"], "{sql}");
+    }
+    // A comma inside brackets is not an item boundary.
+    let names = labels(&["a", "array", "c"]);
+    let mapped = map_insert_columns("SELECT a, ARRAY[1,2], c FROM t", &names, &[0, 2])
+        .expect("plain columns map")
+        .expect("one relation");
+    assert_eq!(mapped.columns, ["a", "c"]);
+}
+
+#[test]
+fn insert_columns_name_the_relation_that_is_really_read() {
+    for sql in [
+        "SELECT a, name'\\' FROM real_t WHERE n = ' FROM decoy'",
+        "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy'",
+        "SELECT a, ARRAY[x IS DISTINCT FROM y] FROM real_t",
+    ] {
+        let names = vec!["a".to_owned(), "tag".to_owned()];
+        let mapped = map_insert_columns(sql, &names, &[0])
+            .expect("the first column maps")
+            .expect("one relation");
+        assert_eq!(mapped.relation.relation, "real_t", "{sql}");
+        assert_eq!(mapped.columns, ["a"], "{sql}");
+    }
+    // With standard_conforming_strings off these read `FROM decoy`, so no
+    // relation is named for them.
+    for sql in [
+        "SELECT a, name'\\' FROM real_t -- ' FROM decoy",
+        "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'",
+    ] {
+        let names = vec!["a".to_owned(), "tag".to_owned()];
+        assert_eq!(map_insert_columns(sql, &names, &[0]), Ok(None), "{sql}");
+    }
+}
+
+#[test]
+fn insert_columns_read_a_relation_after_a_comment_ended_by_a_carriage_return() {
+    let names = vec!["a".to_owned()];
+    let mapped = map_insert_columns("SELECT a -- c\rFROM real_t", &names, &[0])
+        .expect("maps")
+        .expect("one relation");
+    assert_eq!(mapped.relation.relation, "real_t");
+}
+
+#[test]
+fn a_source_that_reads_differently_with_the_setting_off_is_not_mapped() {
+    let names = ["id".to_owned(), "name".to_owned()];
+    let hidden = r"SELECT id, name FROM t WHERE note = '\'' --'";
+    assert_eq!(map_insert_columns(hidden, &names, &[0, 1]), Ok(None));
+    assert!(!may_update_source(hidden));
+    assert!(matches!(
+        parse_source(hidden, &names, 0),
+        Err(UpdateRefusal::UnsupportedSource(_))
+    ));
+    // Neither a Windows path nor a client-built literal is in the way.
+    for portable in [
+        r"SELECT id, name FROM t WHERE note = 'C:\'",
+        r"SELECT id, name FROM t WHERE note = E'x\\''; DELETE FROM t; --'",
+    ] {
+        assert!(
+            matches!(map_insert_columns(portable, &names, &[0, 1]), Ok(Some(_))),
+            "{portable}"
+        );
+        assert!(may_update_source(portable), "{portable}");
+    }
+}

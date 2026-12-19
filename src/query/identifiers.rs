@@ -21,6 +21,24 @@ pub(crate) fn unquoted_identifier_end(bytes: &[u8], start: usize) -> usize {
     end
 }
 
+/// `value` as a string literal that PostgreSQL reads the same way whether
+/// `standard_conforming_strings` is on or off. With it off, a backslash in a
+/// plain `'...'` literal escapes the next character, so a value could close its
+/// own literal and run the rest of itself as SQL. A value holding a backslash
+/// is therefore written as an `E'...'` string.
+///
+/// Every client-built literal goes through here. NUL has no literal form, and
+/// callers that can meet one refuse it first.
+#[must_use]
+pub fn quote_literal(value: &str) -> String {
+    let doubled = value.replace('\'', "''");
+    if value.contains('\\') {
+        format!("E'{}'", doubled.replace('\\', "\\\\"))
+    } else {
+        format!("'{doubled}'")
+    }
+}
+
 /// Quotes an identifier for safe inclusion in SQL.
 ///
 /// PostgreSQL doubles an embedded quote inside a quoted identifier. Quoting

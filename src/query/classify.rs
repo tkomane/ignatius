@@ -13,11 +13,15 @@
 //!   are handled, but the list of shapes is finite and SQL is not.
 //! - A statement built at runtime, or one hidden inside `DO $$ ... $$`, is not
 //!   inspected beyond its first keyword.
+//! - It over-warns where a string holds SQL after a backslash-quote, such as
+//!   `'C:\dir\', 'x; DROP TABLE t; --'`: SQL is read both with
+//!   `standard_conforming_strings` on and off, and the more dangerous reading
+//!   wins, because the client does not know which the server will use.
 //!
 //! The classification is deliberately blunt: it looks at leading keywords only.
 //! A cleverer version would be wrong in subtler ways, which is worse.
 
-use crate::query::statements::Statement;
+use crate::query::statements::{Statement, Strings, legacy_reading, split, strip_comments_in};
 
 /// What a statement appears to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,17 +65,32 @@ impl Impact {
     }
 }
 
-/// Classifies one statement by its leading keywords.
+/// Classifies one statement by its leading keywords, taking the more dangerous
+/// of the two string readings.
 #[must_use]
 pub fn classify(statement: &Statement) -> Impact {
-    let words = leading_words(&statement.text);
+    classify_in(statement, Strings::Standard).max(legacy_impact(&statement.text))
+}
+
+/// The strongest impact the reading with `standard_conforming_strings` off adds.
+fn legacy_impact(sql: &str) -> Impact {
+    legacy_reading(sql)
+        .into_iter()
+        .flatten()
+        .map(|statement| classify_in(&statement, Strings::Legacy))
+        .max()
+        .unwrap_or(Impact::Read)
+}
+
+fn classify_in(statement: &Statement, strings: Strings) -> Impact {
+    let words = leading_words(&statement.text, strings);
     let Some(first) = words.first().map(String::as_str) else {
         return Impact::Read;
     };
 
     // A CTE can hide a write in its tail, and that is common enough to handle.
     if first == "with" {
-        let text = crate::query::statements::strip_comments(&statement.text).to_lowercase();
+        let text = strip_comments_in(&statement.text, strings).to_lowercase();
         for keyword in ["delete", "update", "insert", "merge"] {
             if contains_word(&text, keyword) {
                 return if keyword == "delete" {
@@ -89,12 +108,15 @@ pub fn classify(statement: &Statement) -> Impact {
     // own impact applies. Anything the parser cannot read with confidence is
     // treated as a write, as for any unrecognised statement.
     if first == "explain" {
-        return match explain_target(&statement.text) {
+        return match explain_target(&statement.text, strings) {
             ExplainTarget::PlanOnly => Impact::Read,
-            ExplainTarget::Executes(target) => classify(&Statement {
-                text: target,
-                ..statement.clone()
-            }),
+            ExplainTarget::Executes(target) => classify_in(
+                &Statement {
+                    text: target,
+                    ..statement.clone()
+                },
+                strings,
+            ),
             ExplainTarget::Unclear => Impact::Write,
         };
     }
@@ -133,13 +155,46 @@ pub fn classify_all(statements: &[Statement]) -> Impact {
         .unwrap_or(Impact::Read)
 }
 
+/// The impact of everything PostgreSQL might run for `sql`: each statement, and
+/// the whole text read as one message with `standard_conforming_strings` off.
+/// Never lower than [`classify_all`] over [`split`].
+#[must_use]
+pub fn classify_sql(sql: &str) -> Impact {
+    classify_all(&split(sql)).max(legacy_impact(sql))
+}
+
+/// The sentence a review or refusal of `sqls` adds when only the reading with
+/// `standard_conforming_strings` off raised their impact, so that nobody is told
+/// flatly that a `SELECT` destroys data.
+#[must_use]
+pub fn legacy_only_note(sqls: &[&str]) -> Option<String> {
+    let standard = sqls
+        .iter()
+        .flat_map(|sql| split(sql))
+        .map(|statement| classify_in(&statement, Strings::Standard))
+        .max()
+        .unwrap_or(Impact::Read);
+    let either = sqls
+        .iter()
+        .map(|sql| classify_sql(sql))
+        .max()
+        .unwrap_or(Impact::Read);
+    (either > standard).then(|| {
+        format!(
+            "It {} only if standard_conforming_strings is off; with it on, it {}.",
+            either.label(),
+            standard.label()
+        )
+    })
+}
+
 /// The leading words of a statement, with comments removed first.
 ///
 /// Removing them first is the point: stopping at a comment would classify
 /// `-- note\nDROP TABLE orders` as a read, which is exactly the mistake this
 /// module exists to prevent.
-fn leading_words(text: &str) -> Vec<String> {
-    let without_comments = crate::query::statements::strip_comments(text);
+fn leading_words(text: &str, strings: Strings) -> Vec<String> {
+    let without_comments = strip_comments_in(text, strings);
     let mut words = Vec::new();
     for raw in without_comments.split_whitespace() {
         let word: String = raw
@@ -188,8 +243,8 @@ const PLAN_ONLY_OPTIONS: [&str; 11] = [
 /// (`EXPLAIN (ANALYZE, BUFFERS) ...`), where `ANALYZE false`, `off`, `no` or
 /// `0` turns execution back off. Comments count as whitespace, as they do for
 /// the server, so `EXPLAIN ANALYZE/* note */DELETE` is still read correctly.
-fn explain_target(text: &str) -> ExplainTarget {
-    let spaced = comments_as_spaces(text);
+fn explain_target(text: &str, strings: Strings) -> ExplainTarget {
+    let spaced = strip_comments_in(text, strings);
     let Some(rest) = spaced.trim_start().get("explain".len()..) else {
         return ExplainTarget::Unclear;
     };
@@ -261,46 +316,6 @@ fn target_of(remainder: &str) -> ExplainTarget {
     } else {
         ExplainTarget::Executes(target.to_owned())
     }
-}
-
-/// The text with every comment replaced by one space, as the server's lexer
-/// treats it. Line comments keep their newline; block comments nest.
-fn comments_as_spaces(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (c, chars.peek()) {
-            ('-', Some('-')) => {
-                for next in chars.by_ref() {
-                    if next == '\n' {
-                        break;
-                    }
-                }
-                out.push(' ');
-                out.push('\n');
-            }
-            ('/', Some('*')) => {
-                chars.next();
-                let mut depth = 1usize;
-                let mut previous = '\0';
-                while depth > 0 {
-                    let Some(next) = chars.next() else { break };
-                    if previous == '/' && next == '*' {
-                        depth += 1;
-                        previous = '\0';
-                    } else if previous == '*' && next == '/' {
-                        depth -= 1;
-                        previous = '\0';
-                    } else {
-                        previous = next;
-                    }
-                }
-                out.push(' ');
-            }
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// Whether a keyword appears as a whole word.

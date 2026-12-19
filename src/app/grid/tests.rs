@@ -412,3 +412,137 @@ fn frozen_first_column_still_shows_adjacent_columns_when_col_zero_selected() {
         vec![0]
     );
 }
+
+#[test]
+fn parse_row_jump_accepts_grouped_digits_and_hash_and_rejects_invalid_bounds() {
+    assert_eq!(parse_row_jump("1", 10).unwrap(), 0);
+    assert_eq!(parse_row_jump(" #42 ", 100).unwrap(), 41);
+    assert_eq!(parse_row_jump("1,420", 2000).unwrap(), 1419);
+
+    assert!(
+        parse_row_jump("0", 10)
+            .unwrap_err()
+            .contains("1 or greater")
+    );
+    assert!(
+        parse_row_jump("11", 10)
+            .unwrap_err()
+            .contains("out of range")
+    );
+    assert!(
+        parse_row_jump("-3", 10)
+            .unwrap_err()
+            .contains("Invalid row number")
+    );
+    assert!(
+        parse_row_jump("1,,2", 500)
+            .unwrap_err()
+            .contains("Invalid row number")
+    );
+    assert!(
+        parse_row_jump(",5", 500)
+            .unwrap_err()
+            .contains("Invalid row number")
+    );
+    assert!(
+        parse_row_jump("5,", 500)
+            .unwrap_err()
+            .contains("Invalid row number")
+    );
+    assert!(
+        parse_row_jump("abc", 10)
+            .unwrap_err()
+            .contains("Invalid row number")
+    );
+    assert!(
+        parse_row_jump("", 10)
+            .unwrap_err()
+            .contains("Invalid row number")
+    );
+    assert!(
+        parse_row_jump("1", 0)
+            .unwrap_err()
+            .contains("no visible rows")
+    );
+}
+
+#[test]
+fn column_jump_preview_sanitizes_collapses_and_truncates() {
+    assert_eq!(column_jump_preview(None), None);
+    assert_eq!(
+        column_jump_preview(Some(&Cell::Null)),
+        Some("NULL".to_owned())
+    );
+    let empty = Cell::Text("   ".into());
+    assert_eq!(column_jump_preview(Some(&empty)), None);
+
+    let multiline = Cell::Text("hello\x1b[31m   world\nnext".into());
+    let preview = column_jump_preview(Some(&multiline)).expect("sanitized preview");
+    assert!(preview.contains("hello"));
+    assert!(preview.contains("world"));
+    assert!(preview.contains("next"));
+    assert!(!preview.contains("   "));
+    assert!(!preview.contains('\x1b'));
+    assert!(!preview.contains('\n'));
+
+    let long = Cell::Text("a".repeat(MAX_COLUMN_JUMP_PREVIEW_WIDTH + 20));
+    let preview = column_jump_preview(Some(&long)).expect("long preview");
+    assert!(display_width(&preview) <= MAX_COLUMN_JUMP_PREVIEW_WIDTH);
+    assert_ne!(preview, "a".repeat(MAX_COLUMN_JUMP_PREVIEW_WIDTH + 20));
+}
+
+#[test]
+fn show_all_columns_restores_hidden_columns_and_preserves_other_view_settings() {
+    let mut grid = ResultGridState::new();
+    grid.freeze_first = true;
+    grid.sort = Some(SortSpec {
+        column: 1,
+        direction: SortDirection::Descending,
+    });
+    grid.widths.insert(1, 24);
+    assert!(grid.toggle_column(0, 3));
+    assert!(grid.toggle_column(2, 3));
+    assert_eq!(grid.visible_columns(3), vec![1]);
+
+    assert_eq!(grid.show_all_columns(), 2);
+    assert!(grid.hidden_columns.is_empty());
+    assert!(grid.note.is_none());
+    assert_eq!(grid.visible_columns(3), vec![0, 1, 2]);
+    assert!(grid.freeze_first);
+    assert!(grid.sort.is_some());
+    assert_eq!(grid.widths.get(&1), Some(&24));
+
+    assert_eq!(grid.show_all_columns(), 0);
+    assert!(
+        grid.note
+            .as_deref()
+            .is_some_and(|note| note.contains("already shown"))
+    );
+}
+
+#[test]
+fn column_quick_stats_render_summary_formats_numeric_filtered_and_sanitized_headers() {
+    let result = set(&[
+        &[Some("1"), Some("10")],
+        &[Some("2"), None],
+        &[Some("3"), Some("20.5")],
+    ]);
+    let stats = ColumnQuickStats::compute(&result, &[0, 2], 1);
+    let summary = stats
+        .render_summary("amount\n\x1b[31mbad", result.rows.len(), true)
+        .expect("bounded summary renders cleanly");
+    assert!(!summary.contains('\x1b'));
+    assert!(summary.contains("column: amount\\n\\x1B[31mbad"));
+    assert!(summary.contains("rows: 2 visible of 3 retained"));
+    assert!(summary.contains("non_null: 2"));
+    assert!(summary.contains("nulls: 0"));
+    assert!(summary.contains("distinct: 2"));
+    assert!(summary.contains("min: 10\nmax: 20.5\nsum: 30.5\navg: 15.25"));
+
+    let text_col = ColumnQuickStats::compute(&set(&[&[Some("a"), Some("ok")]]), &[0], 1);
+    let text_summary = text_col
+        .render_summary("status", 1, false)
+        .expect("non-numeric summary");
+    assert!(text_summary.contains("rows: 1\nnon_null: 1"));
+    assert!(!text_summary.contains("min:"));
+}

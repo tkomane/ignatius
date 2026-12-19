@@ -1325,3 +1325,1881 @@ fn live_session_timeout_and_readonly_sql_helpers_stay_bounded_and_round_trip() {
         "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE"
     );
 }
+
+#[test]
+fn timezone_and_application_name_validators_enforce_postgresql_bounds() {
+    assert_eq!(parse_timezone_input(""), Ok(None));
+    assert_eq!(parse_timezone_input("  default "), Ok(None));
+    assert_eq!(parse_timezone_input("RESET"), Ok(None));
+    assert_eq!(
+        parse_timezone_input("  America/New_York "),
+        Ok(Some("America/New_York".to_owned()))
+    );
+    assert_eq!(parse_timezone_input("UTC+2"), Ok(Some("UTC+2".to_owned())));
+    assert!(parse_timezone_input("bad\0tz").is_err());
+    assert!(parse_timezone_input("America/New;DROP").is_err());
+    assert!(parse_timezone_input(&"A".repeat(MAX_TIMEZONE_BYTES + 1)).is_err());
+
+    assert_eq!(validate_application_name_input(""), Ok(None));
+    assert_eq!(validate_application_name_input(" default "), Ok(None));
+    assert_eq!(validate_application_name_input("reset"), Ok(None));
+    assert_eq!(
+        validate_application_name_input("  ignatius-prod-01 "),
+        Ok(Some("ignatius-prod-01".to_owned()))
+    );
+    let max_app = "a".repeat(MAX_APPLICATION_NAME_BYTES);
+    assert_eq!(validate_application_name_input(&max_app), Ok(Some(max_app)));
+    assert!(validate_application_name_input(&"a".repeat(MAX_APPLICATION_NAME_BYTES + 1)).is_err());
+    assert!(validate_application_name_input("ignatius\0").is_err());
+    assert!(validate_application_name_input("ignatius\u{00e9}").is_err());
+}
+
+#[test]
+fn role_and_work_mem_validators_enforce_postgresql_bounds_and_normalization() {
+    assert_eq!(parse_role_name_input(""), Ok(None));
+    assert_eq!(parse_role_name_input("  none "), Ok(None));
+    assert_eq!(parse_role_name_input("default"), Ok(None));
+    assert_eq!(parse_role_name_input("RESET"), Ok(None));
+    assert_eq!(
+        parse_role_name_input("  readonly_analyst "),
+        Ok(Some("readonly_analyst".to_owned()))
+    );
+    let max_role = "r".repeat(MAX_ROLE_NAME_BYTES);
+    assert_eq!(parse_role_name_input(&max_role), Ok(Some(max_role)));
+    assert!(parse_role_name_input(&"r".repeat(MAX_ROLE_NAME_BYTES + 1)).is_err());
+    assert!(parse_role_name_input("bad\0role").is_err());
+    assert!(parse_role_name_input("bad\nrole").is_err());
+
+    assert_eq!(parse_work_mem_input(""), Ok(None));
+    assert_eq!(parse_work_mem_input(" default "), Ok(None));
+    assert_eq!(parse_work_mem_input("RESET"), Ok(None));
+    assert_eq!(parse_work_mem_input("64"), Ok(Some("64kB".to_owned())));
+    assert_eq!(parse_work_mem_input("4096kb"), Ok(Some("4MB".to_owned())));
+    assert_eq!(
+        parse_work_mem_input(" 256 mb "),
+        Ok(Some("256MB".to_owned()))
+    );
+    assert_eq!(parse_work_mem_input("1024MB"), Ok(Some("1GB".to_owned())));
+    assert_eq!(parse_work_mem_input("16gb"), Ok(Some("16GB".to_owned())));
+    assert!(parse_work_mem_input("63kB").is_err());
+    assert!(parse_work_mem_input("0MB").is_err());
+    assert!(parse_work_mem_input("17GB").is_err());
+    assert!(parse_work_mem_input("64TB").is_err());
+    assert!(parse_work_mem_input("-64MB").is_err());
+    assert!(parse_work_mem_input("bad\0mem").is_err());
+}
+
+#[test]
+fn planner_guc_validators_normalize_aliases_and_enforce_bounds() {
+    assert_eq!(SessionPlannerGuc::Jit.parse_input(""), Ok(None));
+    assert_eq!(SessionPlannerGuc::Jit.parse_input(" default "), Ok(None));
+    assert_eq!(SessionPlannerGuc::Jit.parse_input("RESET"), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::Jit.parse_input("true"),
+        Ok(Some("on".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableSeqscan.parse_input("FALSE"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableSeqscan.parse_input("1"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EnableSeqscan
+            .parse_input("maybe")
+            .is_err()
+    );
+    assert!(SessionPlannerGuc::Jit.parse_input("bad\0jit").is_err());
+
+    assert_eq!(SessionPlannerGuc::ParallelWorkers.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::ParallelWorkers.parse_input("0"),
+        Ok(Some("0".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelWorkers.parse_input("64"),
+        Ok(Some("64".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::ParallelWorkers
+            .parse_input("65")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::ParallelWorkers
+            .parse_input("-1")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::ParallelWorkers
+            .parse_input("2\nworkers")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexscan.parse_input("OFF"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableHashjoin.parse_input("0"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableNestloop.parse_input("yes"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EnableHashjoin
+            .parse_input("sometimes")
+            .is_err()
+    );
+
+    assert_eq!(SessionPlannerGuc::RandomPageCost.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::RandomPageCost.parse_input(" reset "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::RandomPageCost.parse_input("1.100"),
+        Ok(Some("1.1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::RandomPageCost.parse_input("4.0"),
+        Ok(Some("4".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("0.05")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("100.1")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("nan")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::RandomPageCost
+            .parse_input("1\n")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableBitmapscan.parse_input("FALSE"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMergejoin.parse_input("yes"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EnableBitmapscan
+            .parse_input("maybe")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::EnableMergejoin
+            .parse_input("on\n")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input("256mb"),
+        Ok(Some("256MB".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input("2048kB"),
+        Ok(Some("2MB".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::MaintenanceWorkMem.parse_input("64GB"),
+        Ok(Some("64GB".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("512kB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("65GB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("abc")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::MaintenanceWorkMem
+            .parse_input("64MB\0")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EffectiveCacheSize.parse_input(" RESET "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::EffectiveCacheSize.parse_input("4096mb"),
+        Ok(Some("4GB".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::EffectiveCacheSize.parse_input("1024GB"),
+        Ok(Some("1024GB".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::EffectiveCacheSize
+            .parse_input("512kB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::EffectiveCacheSize
+            .parse_input("1025GB")
+            .is_err()
+    );
+    assert!(
+        SessionPlannerGuc::EffectiveCacheSize
+            .parse_input("1TB")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexonlyscan.guc_name(),
+        "enable_indexonlyscan"
+    );
+    assert_eq!(SessionPlannerGuc::EnableSort.guc_name(), "enable_sort");
+    assert_eq!(
+        SessionPlannerGuc::EnableHashagg.guc_name(),
+        "enable_hashagg"
+    );
+    assert_eq!(SessionPlannerGuc::SeqPageCost.guc_name(), "seq_page_cost");
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexonlyscan.prompt_label(),
+        "Index-only scan: "
+    );
+    assert_eq!(SessionPlannerGuc::EnableSort.prompt_label(), "Sort: ");
+    assert_eq!(
+        SessionPlannerGuc::EnableHashagg.prompt_label(),
+        "Hash agg: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.prompt_label(),
+        "Seq page cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableIndexonlyscan.prompt_title(),
+        "Set enable_indexonlyscan"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableSort.prompt_title(),
+        "Set enable_sort"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableHashagg.prompt_title(),
+        "Set enable_hashagg"
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.prompt_title(),
+        "Set seq_page_cost"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableSort,
+        SessionPlannerGuc::EnableHashagg,
+    ] {
+        assert_eq!(kind.parse_input("true"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("off\0").is_err());
+    }
+
+    assert_eq!(SessionPlannerGuc::SeqPageCost.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("0.1"),
+        Ok(Some("0.1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("2.5000"),
+        Ok(Some("2.5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::SeqPageCost.parse_input("100.0"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["0", "0.05", "100.1", "NaN", "inf", "-1", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::SeqPageCost.parse_input(bad).is_err(),
+            "seq_page_cost should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn session_material_memoize_incremental_sort_and_join_collapse_validate_cleanly() {
+    assert_eq!(
+        SessionPlannerGuc::EnableMaterial.guc_name(),
+        "enable_material"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMemoize.guc_name(),
+        "enable_memoize"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableIncrementalSort.guc_name(),
+        "enable_incremental_sort"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.guc_name(),
+        "join_collapse_limit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMaterial.prompt_label(),
+        "Materialize: "
+    );
+    assert_eq!(SessionPlannerGuc::EnableMemoize.prompt_label(), "Memoize: ");
+    assert_eq!(
+        SessionPlannerGuc::EnableIncrementalSort.prompt_label(),
+        "Incremental sort: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.prompt_label(),
+        "Join collapse: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMaterial.prompt_title(),
+        "Set enable_material"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableMemoize.prompt_title(),
+        "Set enable_memoize"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableIncrementalSort.prompt_title(),
+        "Set enable_incremental_sort"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.prompt_title(),
+        "Set join_collapse_limit"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableMaterial,
+        SessionPlannerGuc::EnableMemoize,
+        SessionPlannerGuc::EnableIncrementalSort,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert!(kind.parse_input("invalid").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JoinCollapseLimit.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0", "1001", "-1", "8.5", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::JoinCollapseLimit
+                .parse_input(bad)
+                .is_err(),
+            "join_collapse_limit should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn gathermerge_parallel_hash_partition_pruning_and_from_collapse_gucs_validate_inputs() {
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.guc_name(),
+        "enable_gathermerge"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.guc_name(),
+        "enable_parallel_hash"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.guc_name(),
+        "enable_partition_pruning"
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.guc_name(),
+        "from_collapse_limit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.label(),
+        "enable_gathermerge"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.label(),
+        "enable_parallel_hash"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.label(),
+        "enable_partition_pruning"
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.label(),
+        "from_collapse_limit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.prompt_label(),
+        "Gather merge: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.prompt_label(),
+        "Parallel hash: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.prompt_label(),
+        "Partition pruning: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.prompt_label(),
+        "From collapse: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableGathermerge.prompt_title(),
+        "Set enable_gathermerge"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelHash.prompt_title(),
+        "Set enable_parallel_hash"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionPruning.prompt_title(),
+        "Set enable_partition_pruning"
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.prompt_title(),
+        "Set from_collapse_limit"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableGathermerge,
+        SessionPlannerGuc::EnableParallelHash,
+        SessionPlannerGuc::EnablePartitionPruning,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input("1"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::FromCollapseLimit.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0", "1001", "-1", "8.5", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::FromCollapseLimit
+                .parse_input(bad)
+                .is_err(),
+            "from_collapse_limit should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn parallel_append_partitionwise_and_geqo_threshold_gucs_validate_inputs() {
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.guc_name(),
+        "enable_parallel_append"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.guc_name(),
+        "enable_partitionwise_join"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.guc_name(),
+        "enable_partitionwise_aggregate"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.guc_name(),
+        "geqo_threshold"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.label(),
+        "enable_parallel_append"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.label(),
+        "enable_partitionwise_join"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.label(),
+        "enable_partitionwise_aggregate"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoThreshold.label(), "geqo_threshold");
+
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.prompt_label(),
+        "Parallel append: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.prompt_label(),
+        "Partitionwise join: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.prompt_label(),
+        "Partitionwise agg: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.prompt_label(),
+        "GEQO threshold: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableParallelAppend.prompt_title(),
+        "Set enable_parallel_append"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseJoin.prompt_title(),
+        "Set enable_partitionwise_join"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnablePartitionwiseAggregate.prompt_title(),
+        "Set enable_partitionwise_aggregate"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.prompt_title(),
+        "Set geqo_threshold"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableParallelAppend,
+        SessionPlannerGuc::EnablePartitionwiseJoin,
+        SessionPlannerGuc::EnablePartitionwiseAggregate,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input("1"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(SessionPlannerGuc::GeqoThreshold.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("2"),
+        Ok(Some("2".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("12"),
+        Ok(Some("12".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoThreshold.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0", "1", "1001", "-1", "12.5", "abc", "2\n", "2\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoThreshold.parse_input(bad).is_err(),
+            "geqo_threshold should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn tidscan_async_append_geqo_and_statistics_target_planner_guc_validate_and_label() {
+    assert_eq!(
+        SessionPlannerGuc::EnableTidscan.guc_name(),
+        "enable_tidscan"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.guc_name(),
+        "enable_async_append"
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.guc_name(), "geqo");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.guc_name(),
+        "default_statistics_target"
+    );
+
+    assert_eq!(SessionPlannerGuc::EnableTidscan.label(), "enable_tidscan");
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.label(),
+        "enable_async_append"
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.label(), "geqo");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.label(),
+        "default_statistics_target"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableTidscan.prompt_label(),
+        "TID scan: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.prompt_label(),
+        "Async append: "
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.prompt_label(), "GEQO: ");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.prompt_label(),
+        "Stats target: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::EnableTidscan.prompt_title(),
+        "Set enable_tidscan"
+    );
+    assert_eq!(
+        SessionPlannerGuc::EnableAsyncAppend.prompt_title(),
+        "Set enable_async_append"
+    );
+    assert_eq!(SessionPlannerGuc::Geqo.prompt_title(), "Set geqo");
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.prompt_title(),
+        "Set default_statistics_target"
+    );
+
+    for kind in [
+        SessionPlannerGuc::EnableTidscan,
+        SessionPlannerGuc::EnableAsyncAppend,
+        SessionPlannerGuc::Geqo,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input("1"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("0"), Ok(Some("off".to_owned())));
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert!(kind.parse_input("maybe").is_err());
+        assert!(kind.parse_input("on\0").is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::DefaultStatisticsTarget.parse_input("10000"),
+        Ok(Some("10000".to_owned()))
+    );
+    for bad in ["0", "10001", "-1", "100.5", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::DefaultStatisticsTarget
+                .parse_input(bad)
+                .is_err(),
+            "default_statistics_target should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_gucs_validate_and_label() {
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.guc_name(),
+        "plan_cache_mode"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.guc_name(),
+        "constraint_exclusion"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.guc_name(),
+        "parallel_leader_participation"
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.guc_name(),
+        "hash_mem_multiplier"
+    );
+
+    assert_eq!(SessionPlannerGuc::PlanCacheMode.label(), "plan_cache_mode");
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.label(),
+        "constraint_exclusion"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.label(),
+        "parallel_leader_participation"
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.label(),
+        "hash_mem_multiplier"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.prompt_label(),
+        "Plan cache mode: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.prompt_label(),
+        "Constraint exclusion: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.prompt_label(),
+        "Parallel leader: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.prompt_label(),
+        "Hash mem mult: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.prompt_title(),
+        "Set plan_cache_mode"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.prompt_title(),
+        "Set constraint_exclusion"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.prompt_title(),
+        "Set parallel_leader_participation"
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.prompt_title(),
+        "Set hash_mem_multiplier"
+    );
+
+    assert_eq!(SessionPlannerGuc::PlanCacheMode.parse_input(""), Ok(None));
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input(" AUTO "),
+        Ok(Some("auto".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input("Force_Generic_Plan"),
+        Ok(Some("force_generic_plan".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::PlanCacheMode.parse_input("force_custom_plan"),
+        Ok(Some("force_custom_plan".to_owned()))
+    );
+    for bad in ["custom", "on", "auto\n", "auto\0"] {
+        assert!(
+            SessionPlannerGuc::PlanCacheMode.parse_input(bad).is_err(),
+            "plan_cache_mode should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("default"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("RESET"),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("PARTITION"),
+        Ok(Some("partition".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("ON"),
+        Ok(Some("on".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ConstraintExclusion.parse_input("off"),
+        Ok(Some("off".to_owned()))
+    );
+    for bad in ["all", "partition\n", "on\0"] {
+        assert!(
+            SessionPlannerGuc::ConstraintExclusion
+                .parse_input(bad)
+                .is_err(),
+            "constraint_exclusion should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.parse_input("OFF"),
+        Ok(Some("off".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelLeaderParticipation.parse_input("1"),
+        Ok(Some("on".to_owned()))
+    );
+    assert!(
+        SessionPlannerGuc::ParallelLeaderParticipation
+            .parse_input("maybe")
+            .is_err()
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input(""),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input(" default "),
+        Ok(None)
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input("4.5000"),
+        Ok(Some("4.5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::HashMemMultiplier.parse_input("1000"),
+        Ok(Some("1000".to_owned()))
+    );
+    for bad in ["0.99", "1000.1", "-1", "abc", "2\n", "2\0"] {
+        assert!(
+            SessionPlannerGuc::HashMemMultiplier
+                .parse_input(bad)
+                .is_err(),
+            "hash_mem_multiplier should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn session_cpu_tuple_parallel_costs_and_jit_above_cost_validate_bounds_and_reset() {
+    assert_eq!(SessionPlannerGuc::CpuTupleCost.guc_name(), "cpu_tuple_cost");
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.guc_name(),
+        "parallel_setup_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.guc_name(),
+        "parallel_tuple_cost"
+    );
+    assert_eq!(SessionPlannerGuc::JitAboveCost.guc_name(), "jit_above_cost");
+
+    assert_eq!(SessionPlannerGuc::CpuTupleCost.label(), "cpu_tuple_cost");
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.label(),
+        "parallel_setup_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.label(),
+        "parallel_tuple_cost"
+    );
+    assert_eq!(SessionPlannerGuc::JitAboveCost.label(), "jit_above_cost");
+
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.prompt_label(),
+        "CPU tuple cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.prompt_label(),
+        "Parallel setup cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.prompt_label(),
+        "Parallel tuple cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.prompt_label(),
+        "JIT above cost: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.prompt_title(),
+        "Set cpu_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.prompt_title(),
+        "Set parallel_setup_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.prompt_title(),
+        "Set parallel_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.prompt_title(),
+        "Set jit_above_cost"
+    );
+
+    for kind in [
+        SessionPlannerGuc::CpuTupleCost,
+        SessionPlannerGuc::ParallelSetupCost,
+        SessionPlannerGuc::ParallelTupleCost,
+        SessionPlannerGuc::JitAboveCost,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input(" default "), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert_eq!(kind.parse_input("-0"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0.0000"), Ok(Some("0".to_owned())));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.parse_input("0.0500"),
+        Ok(Some("0.05".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuTupleCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::CpuTupleCost.parse_input(bad).is_err(),
+            "cpu_tuple_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.parse_input("250"),
+        Ok(Some("250".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelSetupCost.parse_input("1000000"),
+        Ok(Some("1000000".to_owned()))
+    );
+    for bad in ["-0.1", "1000000.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::ParallelSetupCost
+                .parse_input(bad)
+                .is_err(),
+            "parallel_setup_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.parse_input("0.2500"),
+        Ok(Some("0.25".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ParallelTupleCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::ParallelTupleCost
+                .parse_input(bad)
+                .is_err(),
+            "parallel_tuple_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input("-1"),
+        Ok(Some("-1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input(" -1.0 "),
+        Ok(Some("-1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input("500000"),
+        Ok(Some("500000".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitAboveCost.parse_input("10000000"),
+        Ok(Some("10000000".to_owned()))
+    );
+    for bad in [
+        "-0.5",
+        "-2",
+        "10000000.1",
+        "NaN",
+        "inf",
+        "abc",
+        "1\n",
+        "1\0",
+    ] {
+        assert!(
+            SessionPlannerGuc::JitAboveCost.parse_input(bad).is_err(),
+            "jit_above_cost should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn session_cpu_index_operator_and_jit_inline_optimize_costs_validate_bounds_and_reset() {
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.guc_name(),
+        "cpu_index_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.guc_name(),
+        "cpu_operator_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.guc_name(),
+        "jit_inline_above_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.guc_name(),
+        "jit_optimize_above_cost"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.label(),
+        "cpu_index_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.label(),
+        "cpu_operator_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.label(),
+        "jit_inline_above_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.label(),
+        "jit_optimize_above_cost"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.prompt_label(),
+        "CPU index tuple cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.prompt_label(),
+        "CPU operator cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.prompt_label(),
+        "JIT inline above cost: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.prompt_label(),
+        "JIT optimize above cost: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.prompt_title(),
+        "Set cpu_index_tuple_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.prompt_title(),
+        "Set cpu_operator_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitInlineAboveCost.prompt_title(),
+        "Set jit_inline_above_cost"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitOptimizeAboveCost.prompt_title(),
+        "Set jit_optimize_above_cost"
+    );
+
+    for kind in [
+        SessionPlannerGuc::CpuIndexTupleCost,
+        SessionPlannerGuc::CpuOperatorCost,
+        SessionPlannerGuc::JitInlineAboveCost,
+        SessionPlannerGuc::JitOptimizeAboveCost,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input(" default "), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+        assert_eq!(kind.parse_input("-0"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0.0000"), Ok(Some("0".to_owned())));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.parse_input("0.0050"),
+        Ok(Some("0.005".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuIndexTupleCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::CpuIndexTupleCost
+                .parse_input(bad)
+                .is_err(),
+            "cpu_index_tuple_cost should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.parse_input("0.0025"),
+        Ok(Some("0.0025".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CpuOperatorCost.parse_input("100"),
+        Ok(Some("100".to_owned()))
+    );
+    for bad in ["-0.1", "100.1", "abc", "1\n", "1\0"] {
+        assert!(
+            SessionPlannerGuc::CpuOperatorCost.parse_input(bad).is_err(),
+            "cpu_operator_cost should reject {bad:?}"
+        );
+    }
+
+    for kind in [
+        SessionPlannerGuc::JitInlineAboveCost,
+        SessionPlannerGuc::JitOptimizeAboveCost,
+    ] {
+        assert_eq!(kind.parse_input("-1"), Ok(Some("-1".to_owned())));
+        assert_eq!(kind.parse_input(" -1.0 "), Ok(Some("-1".to_owned())));
+        assert_eq!(kind.parse_input("500000"), Ok(Some("500000".to_owned())));
+        assert_eq!(
+            kind.parse_input("10000000"),
+            Ok(Some("10000000".to_owned()))
+        );
+        for bad in [
+            "-0.5",
+            "-2",
+            "10000000.1",
+            "NaN",
+            "inf",
+            "abc",
+            "1\n",
+            "1\0",
+        ] {
+            assert!(
+                kind.parse_input(bad).is_err(),
+                "{kind:?} should reject {bad:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_validate_bounds_and_reset() {
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.guc_name(),
+        "min_parallel_table_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.guc_name(),
+        "min_parallel_index_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.guc_name(),
+        "cursor_tuple_fraction"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoEffort.guc_name(), "geqo_effort");
+
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.label(),
+        "min_parallel_table_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.label(),
+        "min_parallel_index_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.label(),
+        "cursor_tuple_fraction"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoEffort.label(), "geqo_effort");
+
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.prompt_label(),
+        "Min par table scan: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.prompt_label(),
+        "Min par index scan: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.prompt_label(),
+        "Cursor tuple fraction: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.prompt_label(),
+        "GEQO effort: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::MinParallelTableScanSize.prompt_title(),
+        "Set min_parallel_table_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::MinParallelIndexScanSize.prompt_title(),
+        "Set min_parallel_index_scan_size"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.prompt_title(),
+        "Set cursor_tuple_fraction"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.prompt_title(),
+        "Set geqo_effort"
+    );
+
+    for kind in [
+        SessionPlannerGuc::MinParallelTableScanSize,
+        SessionPlannerGuc::MinParallelIndexScanSize,
+        SessionPlannerGuc::CursorTupleFraction,
+        SessionPlannerGuc::GeqoEffort,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input(" default "), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    for kind in [
+        SessionPlannerGuc::MinParallelTableScanSize,
+        SessionPlannerGuc::MinParallelIndexScanSize,
+    ] {
+        assert_eq!(kind.parse_input("0"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0kB"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0MB"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("0GB"), Ok(Some("0".to_owned())));
+        assert_eq!(kind.parse_input("8kB"), Ok(Some("8kB".to_owned())));
+        assert_eq!(kind.parse_input("1024kB"), Ok(Some("1MB".to_owned())));
+        assert_eq!(kind.parse_input("8MB"), Ok(Some("8MB".to_owned())));
+        assert_eq!(kind.parse_input("64GB"), Ok(Some("64GB".to_owned())));
+        for bad in ["-1", "4kB", "7", "65GB", "8TB", "abc", "1MB\n", "1MB\0"] {
+            assert!(
+                kind.parse_input(bad).is_err(),
+                "{kind:?} should reject {bad:?}"
+            );
+        }
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.parse_input("-0.0"),
+        Ok(Some("0".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.parse_input("0.1000"),
+        Ok(Some("0.1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::CursorTupleFraction.parse_input("1.0"),
+        Ok(Some("1".to_owned()))
+    );
+    for bad in ["-0.1", "1.01", "NaN", "inf", "abc", "0.5\n", "0.5\0"] {
+        assert!(
+            SessionPlannerGuc::CursorTupleFraction
+                .parse_input(bad)
+                .is_err(),
+            "cursor_tuple_fraction should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.parse_input("1"),
+        Ok(Some("1".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.parse_input(" 5 "),
+        Ok(Some("5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoEffort.parse_input("10"),
+        Ok(Some("10".to_owned()))
+    );
+    for bad in ["0", "-1", "11", "5.5", "abc", "5\n", "5\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoEffort.parse_input(bad).is_err(),
+            "geqo_effort should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_validate_bounds_and_reset()
+{
+    assert_eq!(
+        SessionPlannerGuc::JitExpressions.guc_name(),
+        "jit_expressions"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.guc_name(),
+        "jit_tuple_deforming"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.guc_name(),
+        "geqo_selection_bias"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.guc_name(), "geqo_seed");
+
+    assert_eq!(SessionPlannerGuc::JitExpressions.label(), "jit_expressions");
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.label(),
+        "jit_tuple_deforming"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.label(),
+        "geqo_selection_bias"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.label(), "geqo_seed");
+
+    assert_eq!(
+        SessionPlannerGuc::JitExpressions.prompt_label(),
+        "JIT expressions: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.prompt_label(),
+        "JIT tuple deform: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.prompt_label(),
+        "GEQO selection bias: "
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.prompt_label(), "GEQO seed: ");
+
+    assert_eq!(
+        SessionPlannerGuc::JitExpressions.prompt_title(),
+        "Set jit_expressions"
+    );
+    assert_eq!(
+        SessionPlannerGuc::JitTupleDeforming.prompt_title(),
+        "Set jit_tuple_deforming"
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.prompt_title(),
+        "Set geqo_selection_bias"
+    );
+    assert_eq!(SessionPlannerGuc::GeqoSeed.prompt_title(), "Set geqo_seed");
+
+    for kind in [
+        SessionPlannerGuc::JitExpressions,
+        SessionPlannerGuc::JitTupleDeforming,
+        SessionPlannerGuc::GeqoSelectionBias,
+        SessionPlannerGuc::GeqoSeed,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("   "), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    for kind in [
+        SessionPlannerGuc::JitExpressions,
+        SessionPlannerGuc::JitTupleDeforming,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("false"), Ok(Some("off".to_owned())));
+        for bad in ["maybe", "2", "off\n", "on\0"] {
+            assert!(
+                kind.parse_input(bad).is_err(),
+                "{kind:?} should reject {bad:?}"
+            );
+        }
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.parse_input("1.5"),
+        Ok(Some("1.5".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSelectionBias.parse_input(" 2.0 "),
+        Ok(Some("2".to_owned()))
+    );
+    for bad in ["1.49", "2.01", "NaN", "inf", "abc", "1.5\n", "1.5\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoSelectionBias
+                .parse_input(bad)
+                .is_err(),
+            "geqo_selection_bias should reject {bad:?}"
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::GeqoSeed.parse_input("-0.0"),
+        Ok(Some("0".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSeed.parse_input("0.250"),
+        Ok(Some("0.25".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::GeqoSeed.parse_input("1.0"),
+        Ok(Some("1".to_owned()))
+    );
+    for bad in ["-0.1", "1.01", "NaN", "inf", "abc", "0.5\n", "0.5\0"] {
+        assert!(
+            SessionPlannerGuc::GeqoSeed.parse_input(bad).is_err(),
+            "geqo_seed should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_validate_bounds_and_reset()
+ {
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.guc_name(),
+        "synchronous_commit"
+    );
+    assert_eq!(SessionPlannerGuc::ByteaOutput.guc_name(), "bytea_output");
+    assert_eq!(SessionPlannerGuc::IntervalStyle.guc_name(), "intervalstyle");
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.guc_name(),
+        "extra_float_digits"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.label(),
+        "synchronous_commit"
+    );
+    assert_eq!(SessionPlannerGuc::ByteaOutput.label(), "bytea_output");
+    assert_eq!(SessionPlannerGuc::IntervalStyle.label(), "intervalstyle");
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.label(),
+        "extra_float_digits"
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.prompt_label(),
+        "Sync commit: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.prompt_label(),
+        "Bytea output: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.prompt_label(),
+        "Interval style: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.prompt_label(),
+        "Float digits: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.prompt_title(),
+        "Set synchronous_commit"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.prompt_title(),
+        "Set bytea_output"
+    );
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.prompt_title(),
+        "Set intervalstyle"
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.prompt_title(),
+        "Set extra_float_digits"
+    );
+
+    for kind in [
+        SessionPlannerGuc::SynchronousCommit,
+        SessionPlannerGuc::ByteaOutput,
+        SessionPlannerGuc::IntervalStyle,
+        SessionPlannerGuc::ExtraFloatDigits,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("   "), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.parse_input("REMOTE_APPLY"),
+        Ok(Some("remote_apply".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::SynchronousCommit.parse_input(" local "),
+        Ok(Some("local".to_owned()))
+    );
+    for bad in ["sync", "2", "on\n", "off\0"] {
+        assert!(
+            SessionPlannerGuc::SynchronousCommit
+                .parse_input(bad)
+                .is_err()
+        );
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.parse_input("HEX"),
+        Ok(Some("hex".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ByteaOutput.parse_input(" Escape "),
+        Ok(Some("escape".to_owned()))
+    );
+    for bad in ["base64", "binary", "hex\n", "escape\0"] {
+        assert!(SessionPlannerGuc::ByteaOutput.parse_input(bad).is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.parse_input("ISO_8601"),
+        Ok(Some("iso_8601".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::IntervalStyle.parse_input(" sql_standard "),
+        Ok(Some("sql_standard".to_owned()))
+    );
+    for bad in ["iso", "postgres_short", "iso_8601\n", "postgres\0"] {
+        assert!(SessionPlannerGuc::IntervalStyle.parse_input(bad).is_err());
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.parse_input("-15"),
+        Ok(Some("-15".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.parse_input(" +3 "),
+        Ok(Some("3".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ExtraFloatDigits.parse_input("-0"),
+        Ok(Some("0".to_owned()))
+    );
+    for bad in ["-16", "4", "1.5", "abc", "1\n", "0\0"] {
+        assert!(
+            SessionPlannerGuc::ExtraFloatDigits
+                .parse_input(bad)
+                .is_err(),
+            "extra_float_digits should reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_validate_and_reset() {
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.guc_name(),
+        "client_min_messages"
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.guc_name(),
+        "quote_all_identifiers"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.guc_name(),
+        "check_function_bodies"
+    );
+    assert_eq!(SessionPlannerGuc::RowSecurity.guc_name(), "row_security");
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.label(),
+        "client_min_messages"
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.label(),
+        "quote_all_identifiers"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.label(),
+        "check_function_bodies"
+    );
+    assert_eq!(SessionPlannerGuc::RowSecurity.label(), "row_security");
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.prompt_label(),
+        "Client msgs: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.prompt_label(),
+        "Quote idents: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.prompt_label(),
+        "Check fn bodies: "
+    );
+    assert_eq!(
+        SessionPlannerGuc::RowSecurity.prompt_label(),
+        "Row security: "
+    );
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.prompt_title(),
+        "Set client_min_messages"
+    );
+    assert_eq!(
+        SessionPlannerGuc::QuoteAllIdentifiers.prompt_title(),
+        "Set quote_all_identifiers"
+    );
+    assert_eq!(
+        SessionPlannerGuc::CheckFunctionBodies.prompt_title(),
+        "Set check_function_bodies"
+    );
+    assert_eq!(
+        SessionPlannerGuc::RowSecurity.prompt_title(),
+        "Set row_security"
+    );
+
+    for kind in [
+        SessionPlannerGuc::ClientMinMessages,
+        SessionPlannerGuc::QuoteAllIdentifiers,
+        SessionPlannerGuc::CheckFunctionBodies,
+        SessionPlannerGuc::RowSecurity,
+    ] {
+        assert_eq!(kind.parse_input(""), Ok(None));
+        assert_eq!(kind.parse_input("   "), Ok(None));
+        assert_eq!(kind.parse_input("default"), Ok(None));
+        assert_eq!(kind.parse_input("RESET"), Ok(None));
+    }
+
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.parse_input("WARNING"),
+        Ok(Some("warning".to_owned()))
+    );
+    assert_eq!(
+        SessionPlannerGuc::ClientMinMessages.parse_input(" debug3 "),
+        Ok(Some("debug3".to_owned()))
+    );
+    for bad in ["fatal", "panic", "info", "notice\n", "error\0"] {
+        assert!(
+            SessionPlannerGuc::ClientMinMessages
+                .parse_input(bad)
+                .is_err()
+        );
+    }
+
+    for kind in [
+        SessionPlannerGuc::QuoteAllIdentifiers,
+        SessionPlannerGuc::CheckFunctionBodies,
+        SessionPlannerGuc::RowSecurity,
+    ] {
+        assert_eq!(kind.parse_input("ON"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input("yes"), Ok(Some("on".to_owned())));
+        assert_eq!(kind.parse_input(" Off "), Ok(Some("off".to_owned())));
+        for bad in ["maybe", "bogus", "2", "on\n", "off\0"] {
+            assert!(kind.parse_input(bad).is_err(), "{kind:?} rejected {bad:?}");
+        }
+    }
+}
+
+#[test]
+fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_validate_and_reset() {
+    for (kind, guc, prompt, title) in [
+        (
+            SessionPlannerGuc::DateStyle,
+            "DateStyle",
+            "Date style: ",
+            "Set DateStyle input order",
+        ),
+        (
+            SessionPlannerGuc::ParallelMaintenanceWorkers,
+            "max_parallel_maintenance_workers",
+            "Par maint workers: ",
+            "Set max_parallel_maintenance_workers",
+        ),
+        (
+            SessionPlannerGuc::EffectiveIoConcurrency,
+            "effective_io_concurrency",
+            "IO concurrency: ",
+            "Set effective_io_concurrency",
+        ),
+        (
+            SessionPlannerGuc::VacuumCostDelay,
+            "vacuum_cost_delay",
+            "Vacuum delay (ms): ",
+            "Set vacuum_cost_delay",
+        ),
+    ] {
+        assert_eq!(kind.guc_name(), guc);
+        assert_eq!(kind.label(), guc);
+        assert_eq!(kind.prompt_label(), prompt);
+        assert_eq!(kind.prompt_title(), title);
+        for reset in ["", "  ", "default", "RESET"] {
+            assert_eq!(kind.parse_input(reset), Ok(None), "{guc} {reset:?}");
+        }
+        for control in ["1\n", "1\0"] {
+            assert_eq!(
+                kind.parse_input(control),
+                Err(format!("{guc} must not contain control characters")),
+            );
+        }
+    }
+
+    for (input, order) in [
+        ("dmy", "ISO, DMY"),
+        (" DMY ", "ISO, DMY"),
+        ("ISO, DMY", "ISO, DMY"),
+        ("iso,dmy", "ISO, DMY"),
+        ("dmy iso", "ISO, DMY"),
+        ("ymd", "ISO, YMD"),
+        ("MDY", "ISO, MDY"),
+    ] {
+        assert_eq!(
+            parse_datestyle_order_input(input),
+            Ok(Some(order.to_owned())),
+            "{input:?}"
+        );
+    }
+    for input in [
+        "german",
+        "sql, dmy",
+        "iso",
+        "dmy, mdy",
+        "iso, dmy, ymd",
+        "iso, iso, dmy",
+        ",",
+        "euro",
+        "us",
+        "dmy; DROP TABLE x",
+        "'dmy'",
+        "dmy--",
+        "$$dmy$$",
+        "\"dmy\"",
+        "dmy\n",
+        "dmy\0",
+    ] {
+        assert!(parse_datestyle_order_input(input).is_err(), "{input:?}");
+    }
+
+    let workers = SessionPlannerGuc::ParallelMaintenanceWorkers;
+    for input in ["0", "4", "1024"] {
+        assert_eq!(workers.parse_input(input), Ok(Some(input.to_owned())));
+    }
+    for input in ["1025", "-1", "2.5", "4;", "4 -- x", "0x10", "+4"] {
+        assert!(workers.parse_input(input).is_err(), "{input:?}");
+    }
+
+    let concurrency = SessionPlannerGuc::EffectiveIoConcurrency;
+    for input in ["0", "32", "1000"] {
+        assert_eq!(concurrency.parse_input(input), Ok(Some(input.to_owned())));
+    }
+    for input in ["1001", "-1", "32kB"] {
+        assert!(concurrency.parse_input(input).is_err(), "{input:?}");
+    }
+
+    // The suffixed forms are what SHOW prints, so a prefill resubmits cleanly.
+    for (input, milliseconds) in [
+        ("0", "0"),
+        ("2", "2"),
+        ("0.5", "0.5"),
+        ("2ms", "2"),
+        ("2 ms", "2"),
+        ("500us", "0.5"),
+        ("1us", "0.001"),
+        ("100ms", "100"),
+        ("100", "100"),
+    ] {
+        assert_eq!(
+            parse_vacuum_cost_delay_input(input),
+            Ok(Some(milliseconds.to_owned())),
+            "{input:?}"
+        );
+    }
+    for input in [
+        "101",
+        "-1",
+        "2s",
+        "2min",
+        "2MS",
+        "NaN",
+        "inf",
+        "ms",
+        "default ms",
+        "2ms; RESET ALL",
+        "'2'",
+    ] {
+        assert_eq!(
+            parse_vacuum_cost_delay_input(input),
+            Err(
+                "Invalid vacuum_cost_delay: use 0..=100 (milliseconds) or empty/default to RESET"
+                    .to_owned()
+            ),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn vacuum_cost_delay_is_not_rounded_before_it_is_sent() {
+    for (input, milliseconds) in [("1.23456", 1.23456), ("0.04us", 0.00004)] {
+        let sent = parse_vacuum_cost_delay_input(input)
+            .expect("in range")
+            .expect("not a reset");
+        let value: f64 = sent.parse().expect("milliseconds");
+        assert!(
+            (value - milliseconds).abs() <= milliseconds * 1e-12,
+            "{input:?} was sent as {sent:?}"
+        );
+        assert_eq!(
+            parse_vacuum_cost_delay_input(&sent),
+            Ok(Some(sent.clone())),
+            "the session parses the value again"
+        );
+    }
+    assert_eq!(
+        parse_vacuum_cost_delay_input("-0"),
+        Ok(Some("0".to_owned()))
+    );
+}

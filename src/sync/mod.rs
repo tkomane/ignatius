@@ -1,5 +1,6 @@
 //! Pure domain models and topological dependency ordering for cross-database data sync pipelines.
 
+use crate::query::identifiers::quote_identifier;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
@@ -27,9 +28,9 @@ impl TableKey {
     #[must_use]
     pub fn qualified_sql(&self) -> String {
         format!(
-            "\"{}\".\"{}\"",
-            self.schema.replace('"', "\"\""),
-            self.table.replace('"', "\"\"")
+            "{}.{}",
+            quote_identifier(&self.schema),
+            quote_identifier(&self.table)
         )
     }
 

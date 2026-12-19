@@ -8,6 +8,443 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Security: TLS 1.3 connections now offer the hybrid post-quantum key exchange `X25519MLKEM768` first, so a recorded session is protected against later decryption by a quantum computer when the server offers the group. The TLS provider changed from `ring` to `aws-lc-rs`, which adds a C library to the build ([ADR-0004](docs/architecture/decisions/0004-tls-and-trust.md)). PostgreSQL does not offer the group by default: it needs PostgreSQL 18 built against OpenSSL 3.5 or later and `ssl_groups` including `X25519MLKEM768`. Other servers get a classical group and still connect. Certificates stay classical.
+- Security: The connection details, the plain connection summary and the `--check` report now name the TLS key exchange group a session negotiated, for example `TLS TLSv1.3 verify-full X25519MLKEM768`, and call a session post-quantum only when that group was read back and is one. PostgreSQL cannot report it, so it is read from the client's own TLS 1.3 handshake. A TLS 1.2 session shows the group as not read back, which claims neither classical nor post-quantum ([ADR-0004](docs/architecture/decisions/0004-tls-and-trust.md)).
+- Security: Names holding a `"` were written into SQL without doubling it, so a crafted `NOTIFY`, `LISTEN` or `UNLISTEN` channel could run a second statement, and a `COPY` table or column name could change the statement. Maintenance, index advisor, routine call and `plpgsql_check` SQL had the same flaw. Every name now goes through one identifier quoter. This predates the M122 to M126 milestones.
+- Security: With `standard_conforming_strings` off, a stored value holding a backslash could close a client-built literal and run as SQL. A Data Browser page request did this with no review, and `LIKE` drafts, result-filter drafts, exports, reviewed DDL and `COPY` options had the same flaw. Every client-built literal holding a backslash is now written as an `E'...'` string. A Data Browser page is refused when its filter would swallow a cursor value under that setting.
+- Security: With the setting off, SQL that looks like a read could run a write. Production reviews and refusals, plan, plan diff, benchmark, `\watch`, result refresh, runbooks, query wraps and source-column mapping now also read SQL that way. See the string limitations in [compatibility](docs/support/compatibility.md).
+- Fixed: `COPY` with a `\N` NULL marker, the column whitespace check and the email mask expression kept their backslashes only with `standard_conforming_strings` on.
+- Fixed: With `extra_float_digits` below 1 the server sends rounded floats, and `insert-row-update-sql` and `insert-row-upsert-sql` could draft them back over stored values, or `insert-row-delete-sql` could match another row by a rounded float key. These drafts, and the new `copy-table-upsert-sql`, are now refused; reset the setting and run the query again. The draft defect predates the M122 to M126 milestones.
+- Fixed: The reviewed result-cell `UPDATE` is refused when a primary-key column is float-based and the result was received with `extra_float_digits` below 1. The rounded key could match, and update, a different row. This predates the M122 to M126 milestones.
+- Fixed: Data Browser `UPDATE` and `DELETE` drafts are refused for a page read on the session connection with `extra_float_digits` below 1, when the key or the written cell is float-based. This predates the M122 to M126 milestones.
+- New: Results Grid exports for a keyed `INSERT ... ON CONFLICT` upsert (`copy-table-upsert-sql`, cursor column is the key), a `VALUES` CTE typed by the server column types (`copy-table-typed-values-cte`) and a `CREATE TABLE` of the result shape (`copy-table-create-table-sql`) in [172](specs/172-results-table-upsert-typed-values-cte-and-create-table-exports/spec.md). All three go through the opt-in OSC 52 review and run nothing. The upsert and `CREATE TABLE` name source columns, never result aliases, of a known source table.
+- New: Object Tree block sample `SELECT` (`object-select-sample`), indexes that use a column (`object-column-indexes`), visibility map estimate (`object-table-visibility-map`) and rows-per-day buckets (`object-column-time-buckets`) SQL builders in [171](specs/171-object-select-sample-column-indexes-visibility-map-and-column-time-buckets-sql/spec.md). Each inserts one undoable draft and runs nothing. Buckets leave out `infinity` and `-infinity`, and a `date` column is bucketed on the date itself.
+- New: Query Plan diagnostic jumps for `EXPLAIN ANALYZE` plans in [170](specs/170-query-plan-heap-fetches-lossy-bitmap-worker-shortfall-and-never-executed-jumps/spec.md): heap fetches (`plan-jump-heap-fetches`), lossy bitmap heap blocks (`plan-jump-lossy-bitmap`), fewer workers launched than planned (`plan-jump-worker-shortfall`) and never-executed nodes (`plan-jump-never-executed`), with matching flags and counts in plan exports. Lossy blocks reported per parallel worker are counted. An empty result on a truncated plan says that only retained nodes were searched.
+- New: Live PostgreSQL session `DateStyle` input order (`set-datestyle-order`, output stays ISO), `max_parallel_maintenance_workers` (`set-parallel-maintenance-workers`), `effective_io_concurrency` (`set-effective-io-concurrency`) and `vacuum_cost_delay` (`set-vacuum-cost-delay`) controls in [169](specs/169-live-session-datestyle-order-parallel-maintenance-workers-io-concurrency-and-vacuum-cost-delay-controls/spec.md).
+- Fixed: Session-setting controls (`set-search-path`, timeouts, TimeZone, `application_name`, `ROLE`, `work_mem` and the planner and output settings) are refused while a transaction is open. PostgreSQL reverts such a change on `ROLLBACK` or `ROLLBACK TO SAVEPOINT`, so **Connection details** could show a value the server no longer had; use `SET LOCAL` in the editor for a transaction-scoped value. A connection chosen from the picker is now shown in autocommit straight away, not as an unknown transaction state.
+- Security: A `--` comment now ends at a carriage return as well as a line feed, as PostgreSQL reads it, so a write after a lone carriage return can no longer be hidden from the statement guard. A parenthesised data-modifying `WITH` is also refused by the read query wraps.
+- Fixed: Transaction wrap, duplicate statement, copy statement and the clause-removing toggles no longer move a `;` or other text onto a trailing `--` comment.
+- Known limitations: With `standard_conforming_strings` off, sending still splits statements as if it were on, and highlighting, formatting, outline, caret mapping and statement-at-cursor still assume it on.
+- Security: Some statements could be classified as reads, or split as one statement, while PostgreSQL ran a write inside them: a quote after a word ending in `e` (such as `name'\'`) was read as an `E'...'` escape string, the continued lines of an escape string were not, `--` or `/*` inside a quoted string hid the rest of a `WITH` statement, and a comment used as the only separator (`DELETE/**/FROM`) joined two words. The same lexing let a browse filter close its wrapping parentheses and could make a generated `DELETE` name the wrong table.
+- Fixed: The row-JSON, JSON aggregate, pretty JSON, distinct count, result checksum and duplicate row wraps read whole rows (`sub.*`), so a column named `sub` no longer replaces the row and gives wrong results.
+- Fixed: Generated `COPY ... FROM STDIN;` and `INSERT` statements (`copy-row-copy-stdin`, `copy-table-copy-stdin`, `copy-table-insert-sql`, `insert-row-sql`) and keyed row drafts (`insert-row-update-sql`, `insert-row-delete-sql`, `insert-row-upsert-sql`) name the source table's columns instead of result aliases, which could load values into swapped columns, change or delete the wrong rows, or name columns that do not exist. A column that is not one plain column of that table, or that would be named twice, is now refused.
+- Fixed: The column NULL profile (`wrap-statement-in-column-nulls`) keeps duplicate column names separate and in column order, works when a column is named `sub`, labels the count of SQL NULL and JSON `null` as `null_or_json_null_count`, and refuses a data-modifying `WITH`.
+- Fixed: The other query wraps that read rows (count, subquery, temporary table and view, CTE, cursor and the rest of that family) also refuse a data-modifying `WITH`. `PREPARE` and `EXPLAIN` wraps still accept it.
+- New: Statement DDL safety toggles in [168](specs/168-statement-concurrently-not-valid-if-exists-and-if-not-exists-toggles/spec.md): `CONCURRENTLY` on `CREATE INDEX`, `DROP INDEX`, `REINDEX` and `REFRESH MATERIALIZED VIEW` (`toggle-statement-concurrently`), `NOT VALID` on `ALTER TABLE ... ADD` `CHECK` or `FOREIGN KEY` (`toggle-statement-not-valid`), `IF EXISTS` on `DROP` (`toggle-statement-if-exists`) and `IF NOT EXISTS` on `CREATE` (`toggle-statement-if-not-exists`). Each is one undoable text edit that runs nothing and refuses other statement shapes.
+- Known limitations: The DDL toggles do not know the transaction state (concurrent `CREATE INDEX`, `DROP INDEX` and `REINDEX` fail inside a transaction block), whether a table is partitioned, or whether a materialized view has the unique index a concurrent refresh needs. `NOT VALID` leaves existing rows unchecked, and `IF NOT EXISTS` keeps an existing object without comparing its definition.
+- New: Results Grid case-insensitive prefix & suffix `ILIKE` cell predicates (`insert-cell-iprefix-clause`, `insert-cell-isuffix-clause`), single-row `COPY ... FROM STDIN;` export (`copy-row-copy-stdin`), and bounded multi-row `COPY ... FROM STDIN;` export (`copy-table-copy-stdin`) in [167](specs/167-results-cell-iprefix-isuffix-and-copy-stdin-export/spec.md).
+- New: Object Tree `EXCLUDE` constraints audit (`object-table-exclusion-constraints`), generated & identity columns audit (`object-table-generated-columns`), partial & expression indexes audit (`object-table-partial-indexes`), and 3-char column prefix frequency distribution (`object-column-prefix-distribution`) SQL builders in [166](specs/166-object-exclusion-constraints-generated-columns-partial-indexes-and-column-prefix-distribution-sql/spec.md).
+- New: Query Plan Anti Join (`plan-jump-anti-join`, matching `Anti` / `Right Anti`), Semi Join (`plan-jump-semi-join`, matching `Semi` / `Right Semi`), and Outer Join (`plan-jump-outer-join`, matching `Left` / `Right` / `Full`) depth-first jumps retaining `Join Type` in `DISPLAY_FACTS`, plus sanitized bounded indented ASCII tree export (`copy-plan-tree`, `render_tree`, `CopyKind::PlanTree`) in [165](specs/165-query-plan-anti-semi-outer-join-jumps-and-tree-copy/spec.md).
+- New: Live PostgreSQL session `client_min_messages` (`set-client-min-messages`), `quote_all_identifiers` (`set-quote-all-identifiers`), `check_function_bodies` (`set-check-function-bodies`), and `row_security` (`set-row-security`) controls with enum/boolean validation, palette prefill, Connection details rows (`Client msgs`, `Quote idents`, `Check fn bodies`, `Row security`), disconnect reset, and live round-trip coverage in [164](specs/164-live-session-client-min-messages-quote-idents-check-fn-bodies-and-row-security-controls/spec.md).
+- New: Statement `EXPLAIN (BUFFERS)` wrapping (`wrap-statement-in-explain-buffers`), per-column `NULL` vs non-`NULL` profile wrapping (`wrap-statement-in-column-nulls`), top-level `INTERSECT` / `INTERSECT ALL` toggling (`toggle-statement-intersect-all`), and top-level `EXCEPT` / `EXCEPT ALL` toggling (`toggle-statement-except-all`) in [163](specs/163-statement-explain-buffers-column-nulls-intersect-all-and-except-all-ops/spec.md).
+- New: Results Grid case-sensitive prefix & suffix `LIKE` cell predicates (`insert-cell-prefix-clause`, `insert-cell-suffix-clause`), single-row `psql \x` expanded export (`copy-row-psql-expanded`), and bounded multi-row `psql \x` expanded export (`copy-table-psql-expanded`) in [162](specs/162-results-cell-prefix-suffix-and-psql-expanded-export/spec.md).
+- New: Object Tree table `CHECK` constraints audit (`object-table-check-constraints`), insert/update/delete DML activity & maintenance counters (`object-table-dml-activity`), per-column collation provider & determinism audit (`object-table-column-collations`), and longest non-null column values audit (`object-column-top-lengths`) SQL builders in [161](specs/161-object-check-constraints-dml-activity-column-collations-and-column-top-lengths-sql/spec.md).
+- New: Query Plan `Index Only Scan` (`plan-jump-index-only-scan`, retaining `Heap Fetches` in `DISPLAY_FACTS`), `Gather` / `Gather Merge` (`plan-jump-gather`, retaining `Single Copy` in `DISPLAY_FACTS`), and `Merge Append` (`plan-jump-merge-append`) depth-first jumps plus sanitized bounded fixed-width ASCII box table export (`copy-plan-ascii`, `render_ascii`, `CopyKind::PlanAscii`) in [160](specs/160-query-plan-index-only-scan-gather-merge-append-jumps-and-ascii-copy/spec.md).
+- New: Live PostgreSQL session `synchronous_commit` (`set-synchronous-commit`), `bytea_output` (`set-bytea-output`), `intervalstyle` (`set-intervalstyle`), and `extra_float_digits` (`set-extra-float-digits`) controls with enum/integer validation, palette prefill, Connection details rows (`Sync commit`, `Bytea output`, `Interval style`, `Float digits`), disconnect reset, and live round-trip coverage in [159](specs/159-live-session-synchronous-commit-bytea-output-intervalstyle-and-extra-float-digits-controls/spec.md).
+- New: Statement `EXPLAIN (SUMMARY ON)` wrapping (`wrap-statement-in-explain-summary`), `EXPLAIN (SETTINGS ON)` wrapping (`wrap-statement-in-explain-settings`), `EXPLAIN (VERBOSE)` wrapping (`wrap-statement-in-explain-verbose`), and `SKIP LOCKED` row-lock modifier toggling (`toggle-statement-skip-locked`) in [158](specs/158-statement-explain-summary-settings-verbose-and-skip-locked-ops/spec.md).
+- New: Results Grid case-sensitive `LIKE` / `NOT LIKE` cell predicates (`insert-cell-like-clause`, `insert-cell-not-like-clause`), single-row vertical ASCII box export (`copy-row-ascii`), and bounded classic `psql` aligned table export (`copy-table-psql`) in [157](specs/157-results-cell-like-not-like-row-ascii-box-and-table-psql-export/spec.md).
+- New: Object Tree `NOT VALID` constraints audit (`object-table-not-valid-constraints`), disabled/replica/always trigger audit (`object-table-disabled-triggers`), sequential vs index scan ratio (`object-table-seq-vs-idx-scans`), and least-frequent column values (`object-column-rare-values`) SQL builders in [156](specs/156-object-not-valid-constraints-disabled-triggers-seq-vs-idx-scans-and-column-rare-values-sql/spec.md).
+- New: Query Plan `Memoize` (`plan-jump-memoize`, retaining `Cache Overflows` in `DISPLAY_FACTS`), `Incremental Sort` (`plan-jump-incremental-sort`, retaining `Presorted Key` in `DISPLAY_FACTS`), and `SubPlan` / `InitPlan` (`plan-jump-subplan`) depth-first jumps plus sanitized bounded HTML `<table>` export (`copy-plan-html`, `render_html`, `CopyKind::PlanHtml`) in [155](specs/155-plan-memoize-incremental-sort-subplan-jumps-and-html-copy/spec.md).
+- New: Live PostgreSQL session planner `jit_expressions` (`set-jit-expressions`), `jit_tuple_deforming` (`set-jit-tuple-deforming`), `geqo_selection_bias` (`set-geqo-selection-bias`), and `geqo_seed` (`set-geqo-seed`) controls with bounded parsing, palette prefill, Connection details display, disconnect reset, and live round-trip coverage in [154](specs/154-live-session-jit-expressions-tuple-deforming-geqo-selection-bias-and-seed-controls/spec.md).
+- New: Statement `EXPLAIN (FORMAT YAML)` wrapping (`wrap-statement-in-explain-yaml`), `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` wrapping (`wrap-statement-in-explain-no-timing`), `EXPLAIN (FORMAT XML)` wrapping (`wrap-statement-in-explain-xml`), and `NOWAIT` row-lock modifier toggling (`toggle-statement-nowait`) in [153](specs/153-statement-explain-yaml-no-timing-explain-xml-and-nowait-ops/spec.md).
+- New: Results Grid `>` and `<` cell range predicates (`insert-cell-gt-clause`, `insert-cell-lt-clause`), single-row escaped SQL `VALUES (...)` tuple export (`copy-row-sql-values`), and bounded plain ASCII box table export (`copy-table-ascii`) in [152](specs/152-results-cell-gt-lt-row-sql-values-and-table-ascii-box/spec.md).
+- New: Object Tree invalid/unready/dead index audit (`object-table-invalid-indexes`), HOT update ratio & fillfactor inspection (`object-table-hot-updates`), per-column TOAST storage & compression audit (`object-table-column-storage`), and column non-ASCII / control-character audit (`object-column-non-ascii`) SQL builders in [151](specs/151-object-invalid-indexes-hot-updates-column-storage-and-column-non-ascii-sql/spec.md).
+- New: Query Plan `Sample Scan` (`plan-jump-sample-scan`, retaining `Sampling Method` in `DISPLAY_FACTS`), `Table Function Scan` (`plan-jump-table-function`, retaining `Table Function Name` in `DISPLAY_FACTS`), and `Group` (`plan-jump-group`) depth-first jumps plus sanitized bounded XML document export (`copy-plan-xml`, `render_xml`, `CopyKind::PlanXml`) in [150](specs/150-plan-sample-scan-table-function-group-jumps-and-xml-copy/spec.md).
+- New: Live PostgreSQL session planner `min_parallel_table_scan_size` (`set-min-parallel-table-scan-size`), `min_parallel_index_scan_size` (`set-min-parallel-index-scan-size`), `cursor_tuple_fraction` (`set-cursor-tuple-fraction`), and `geqo_effort` (`set-geqo-effort`) controls with bounded parsing, palette prefill, Connection details display, disconnect reset, and live round-trip coverage in [149](specs/149-live-session-min-parallel-scan-sizes-cursor-fraction-and-geqo-effort-controls/spec.md).
+- New: Statement `EXPLAIN (COSTS OFF)` wrapping (`wrap-statement-in-explain-costs-off`), `EXPLAIN (ANALYZE, BUFFERS, WAL)` wrapping (`wrap-statement-in-explain-wal`), first-row `SELECT * FROM (...) AS sub LIMIT 1` wrapping (`wrap-statement-in-first-row`), and top-level `UNION` / `UNION ALL` toggling (`toggle-statement-union-all`) in [148](specs/148-statement-explain-costs-off-explain-wal-first-row-and-union-all-ops/spec.md).
+- New: Results Grid `>=` and `<=` cell range predicates (`insert-cell-gte-clause`, `insert-cell-lte-clause`), single-row XML element export (`copy-row-xml`), and bounded XML `<table>` document export (`copy-table-xml`) in [147](specs/147-results-cell-gte-lte-row-xml-and-table-xml/spec.md).
+- New: Object Tree per-table XID/multixact freeze age (`object-table-freeze-age`), exact and prefix-covered duplicate valid indexes (`object-table-duplicate-indexes`), unindexed outgoing foreign keys (`object-table-unindexed-fks`), and column NULL vs empty string vs whitespace breakdown (`object-column-empty-vs-null`) SQL builders in [146](specs/146-object-freeze-age-duplicate-indexes-unindexed-fks-and-column-empty-vs-null-sql/spec.md).
+- New: Query Plan `ProjectSet` (`plan-jump-project-set`), `Recursive Union` (`plan-jump-recursive-union`), and `WorkTable Scan` (`plan-jump-worktable-scan`) depth-first jumps plus sanitized bounded TOML 1.0 document export (`copy-plan-toml`, `render_toml`, `CopyKind::PlanToml`) in [145](specs/145-plan-project-set-recursive-union-worktable-jumps-and-toml-copy/spec.md).
+- New: Live PostgreSQL session planner `cpu_index_tuple_cost` (`set-cpu-index-tuple-cost`), `cpu_operator_cost` (`set-cpu-operator-cost`), `jit_inline_above_cost` (`set-jit-inline-above-cost`), and `jit_optimize_above_cost` (`set-jit-optimize-above-cost`) controls with bounded parsing, palette prefill, Connection details display, disconnect reset, and live round-trip coverage in [144](specs/144-live-session-cpu-index-operator-and-jit-inline-optimize-cost-controls/spec.md).
+- New: Statement `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)` wrapping (`wrap-statement-in-explain-analyze-verbose`), random 20-row sample wrapping (`wrap-statement-in-sample-rows`), `SELECT DISTINCT *` deduplication wrapping (`wrap-statement-in-distinct-rows`), and `FOR KEY SHARE` row-lock toggling (`toggle-statement-for-key-share`) in [143](specs/143-statement-explain-analyze-verbose-sample-rows-distinct-rows-and-for-key-share-ops/spec.md).
+- New: Results Grid NULL-safe `IS DISTINCT FROM` cell predicates (`insert-cell-is-distinct-clause`), numeric/lexicographical column `NOT BETWEEN` predicates (`insert-column-not-between-clause`), single-row TOML 1.0 documents (`copy-row-toml`), and bounded `[[rows]]` TOML array-of-tables export (`copy-table-toml`) in [142](specs/142-results-cell-is-distinct-column-not-between-row-toml-and-table-toml/spec.md).
+- New: Object Tree per-table effective autovacuum/autoanalyze thresholds (`object-table-autovacuum-thresholds`), unused non-unique indexes (`object-table-unused-indexes`), explicit column-level ACL grants (`object-table-column-grants`), and column value-shape pattern profiles (`object-column-pattern-profile`) in [141](specs/141-object-autovacuum-thresholds-unused-indexes-column-grants-and-column-pattern-profile-sql/spec.md).
+- New: Query Plan `Values Scan` (`plan-jump-values-scan`), `Unique` (`plan-jump-unique`), and `Result` (`plan-jump-result`, retaining `One-Time Filter` in `DISPLAY_FACTS`) depth-first jumps plus sanitized bounded Graphviz DOT `digraph plan` export (`copy-plan-dot`, `render_dot`, `CopyKind::PlanDot`) in [140](specs/140-plan-values-scan-unique-result-jumps-and-dot-copy/spec.md).
+- New: Live session `cpu_tuple_cost` (`0.0..=100.0`), `parallel_setup_cost` (`0.0..=1000000.0`), `parallel_tuple_cost` (`0.0..=100.0`), and `jit_above_cost` (`-1` or `0.0..=10000000.0`) controls (`set-cpu-tuple-cost`, `set-parallel-setup-cost`, `set-parallel-tuple-cost`, `set-jit-above-cost`) with `-0.0` normalization, conditional **Connection details** rows, and disconnect cleanup in [139](specs/139-live-session-cpu-tuple-parallel-costs-and-jit-above-cost-controls/spec.md).
+- New: Statement `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)` wrapping (`wrap-statement-in-explain-verbose-settings`), duplicate-row grouping wrapping (`wrap-statement-in-duplicate-rows`), transaction-scoped `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS` wrapping (`wrap-statement-in-temp-table-drop`), and `FOR NO KEY UPDATE` row-lock toggling (`toggle-statement-for-no-key-update`) in [138](specs/138-statement-explain-verbose-settings-duplicate-rows-temp-drop-and-for-no-key-update-ops/spec.md).
+- Fixed: Multi-address DNS connection attempts now preserve more specific `Tls` and `Authentication` failures instead of overwriting them when a trailing resolved IP (such as IPv6 `::1` alongside IPv4 `127.0.0.1`) refuses TCP.
+- New: Results Grid NULL-safe `IS NOT DISTINCT FROM` cell predicates (`insert-cell-is-not-distinct-clause`), numeric/lexicographical column `BETWEEN` predicates (`insert-column-between-clause`), vertical single-row HTML tables (`copy-row-html`), and standalone PostgreSQL `VALUES (...), (...)` tuple export (`copy-table-sql-values`) in [137](specs/137-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values/spec.md).
+- New: Object Tree replica identity/RLS metadata (`object-table-replica-identity`), column defaults/identity/generated expressions (`object-table-column-defaults`), heap bloat & dead-tuple ratio estimates (`object-table-bloat-estimate`), and column cardinality/selectivity audits (`object-column-cardinality`) in [136](specs/136-object-replica-identity-defaults-bloat-and-column-cardinality-sql/spec.md).
+- New: Query Plan `Subquery Scan` (`plan-jump-subquery-scan`), `SetOp` (`plan-jump-setop`, retaining `Command` in `DISPLAY_FACTS`), and `LockRows` (`plan-jump-lock-rows`) depth-first jumps plus sanitized bounded Mermaid `flowchart TD` export (`copy-plan-mermaid`, `render_mermaid`, `CopyKind::PlanMermaid`) in [135](specs/135-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy/spec.md).
+- New: Live session `plan_cache_mode` (`auto`/`force_generic_plan`/`force_custom_plan`), `constraint_exclusion` (`partition`/`on`/`off`), `parallel_leader_participation` (`on`/`off`), and `hash_mem_multiplier` (`1.0..=1000.0`) controls (`set-plan-cache-mode`, `set-constraint-exclusion`, `set-parallel-leader-participation`, `set-hash-mem-multiplier`) with conditional **Connection details** rows and disconnect reset in [134](specs/134-live-session-plan-cache-hash-mem-parallel-leader-and-constraint-exclusion-controls/spec.md).
+- New: Statement `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` wrapping (`wrap-statement-in-explain-analyze-json`), deterministic PG 18.7 result MD5 checksum wrapping (`wrap-statement-in-result-checksum`), transactional `DECLARE ignatius_cur CURSOR FOR ...; FETCH ALL; CLOSE; ROLLBACK;` wrapping (`wrap-statement-in-declare-cursor`), and `FOR SHARE` row-lock toggling (`toggle-statement-for-share`) in [133](specs/133-statement-explain-analyze-json-result-checksum-cursor-and-for-share-ops/spec.md).
+- New: Results Grid negated `NOT ILIKE` cell predicates, deduplicated column
+  `WITH vals("col") AS (VALUES ...)` CTE queries, HTML-escaped `<table>`
+  export with `<em>NULL</em>` cells, and deduplicated column Markdown bulleted
+  list copy (`insert-cell-not-ilike-clause`, `insert-column-values-cte`,
+  `copy-table-html`, `copy-column-markdown-list`) in `src/query/copy_sql.rs`,
+  `src/app/`, `src/ui/keymap.rs`, and `src/ui/review.rs`, escaping LIKE
+  wildcards and HTML entities cleanly, enforcing 1 MiB bounds, and drafting SQL
+  into the active editor as one undoable edit (`132`).
+- New: Object Tree `pg_inherits` table inheritance hierarchy, `pg_description`
+  relation/column comments, `pg_depend`/`pg_rewrite` referencing views and
+  materialized views, and column case-only string collision audit SQL builders
+  (`object-table-inheritance`, `object-table-comments`,
+  `object-table-referencing-views`, `object-column-case-conflicts`) in
+  `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped non-executing PostgreSQL catalog and data quality
+  queries into the active editor as one undoable edit (`131`).
+- New: Query Plan `Tid Scan` / `Tid Range Scan`, `WindowAgg`, and multi-loop
+  (`Actual Loops > 1`) depth-first node jumps (`plan-jump-tid-scan`,
+  `plan-jump-window`, `plan-jump-multi-loop`) plus opt-in OSC 52 bounded NDJSON
+  export (`copy-plan-ndjson`) and `Run Condition` / `TID Cond` fact retention
+  in `src/query/plan.rs`, `src/app/plan.rs`, `src/app/`, `src/ui/review.rs`,
+  and `src/ui/keymap.rs` (`130`).
+- New: Live session `enable_tidscan`, `enable_async_append`, `geqo`, and
+  `default_statistics_target` (`1..=10000`) planner controls
+  (`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+  `set-default-statistics-target`) in `src/connection/target.rs`, `src/app/`,
+  and `src/ui/`, applying parameterized `pg_catalog.set_config(...)` or
+  `RESET` with `SHOW` read-back under `user_sql_gate` and conditional `TID scan`,
+  `Async append`, `GEQO`, and `Stats target` rows in **Connection details**
+  (`129`).
+- New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` wrap, `to_jsonb(sub.*) AS
+  row_json` wrap, `count(DISTINCT sub.*)` + `count(*)` wrap, and composable
+  `OFFSET 100` toggle (`wrap-statement-in-explain-analyze-buffers`,
+  `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
+  `toggle-statement-offset`) in `src/query/statement_ops.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, operating offline on only
+  the active statement under the cursor as one undoable edit (`128`).
+- New: Results Grid case-insensitive `ILIKE` cell predicates, deduplicated
+  column `unnest(ARRAY[...])` CTE queries, bounded columnar JSON object export,
+  and deduplicated column SQL literals copy (`insert-cell-ilike-clause`,
+  `insert-column-unnest-cte`, `copy-table-columnar-json`,
+  `copy-column-sql-literals`) in `src/query/copy_sql.rs`, `src/app/`,
+  `src/ui/keymap.rs`, and `src/ui/review.rs`, escaping LIKE wildcards safely,
+  preserving JSON `null` slots, enforcing 1 MiB bounds, and drafting SQL into
+  the active editor as one undoable edit (`127`).
+- New: Object Tree logical replication publications, extended planner
+  statistics, per-index buffer I/O hit ratios, and column leading/trailing
+  whitespace and non-ASCII check SQL builders
+  (`object-table-publications`, `object-table-extended-stats`,
+  `object-table-index-io`, `object-column-whitespace-check`) in
+  `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped non-executing PostgreSQL catalog and data quality
+  queries into the active editor as one undoable edit (`126`).
+- New: Query Plan `Limit`, `ModifyTable` / `LockRows`, and `Function Scan` /
+  `Values Scan` / `ProjectSet` node jumps plus opt-in OSC 52 bounded YAML 1.2
+  plan export (`plan-jump-limit`, `plan-jump-modify-table`,
+  `plan-jump-function-scan`, `copy-plan-yaml`) in `src/query/plan.rs`,
+  `src/app/plan.rs`, `src/ui/review.rs`, and `src/app/update.rs`, retaining
+  `Operation` and `Conflict Resolution` facts in `DISPLAY_FACTS`, sharing
+  `begin_copy_plan_document` across delimited/YAML exports, and routing
+  sanitized YAML export through confirmation review (`125`).
+- New: Live PostgreSQL session parallel append, partitionwise join,
+  partitionwise aggregate, and `geqo_threshold` controls
+  (`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+  `set-enable-partitionwise-aggregate`, `set-geqo-threshold`) extending
+  `SessionPlannerGuc` with bounded `geqo_threshold` validation (`2..=1000` via
+  `parse_geqo_threshold_input`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Parallel append`, `Partitionwise join`,
+  `Partitionwise agg`, and `GEQO threshold` rows inside **Connection details**
+  (`124`).
+- New: Statement-level `NOT EXISTS (...) AS is_empty` wrap,
+  `jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb))` wrap,
+  `EXPLAIN (FORMAT JSON)` wrap, and SQL-standard `FETCH FIRST 100 ROWS ONLY`
+  toggle (`wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`,
+  `wrap-statement-in-explain-json`, `toggle-statement-fetch-first`) in
+  `src/query/statement_ops.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, operating offline on only the active statement under
+  the cursor as one undoable edit (`123`).
+- New: Results Grid `<> ALL(ARRAY[...])` column exclusion and negated cell
+  `WHERE` (`<>` / `IS NOT NULL`) predicate drafts plus opt-in OSC 52
+  visible-table YAML 1.2 sequence and row-ordered JSON array column copy
+  (`insert-column-not-any-clause`, `insert-cell-not-equal-clause`,
+  `copy-table-yaml`, `copy-column-json-array`) in `src/query/copy_sql.rs`,
+  `src/app/`, `src/ui/keymap.rs`, and `src/ui/review.rs`, preserving NULLs
+  where appropriate, enforcing 1 MiB bounds, and drafting SQL into the active
+  editor as one undoable edit (`122`).
+- New: Object Tree rewrite rules, owned/identity sequences, dependent
+  views/relations, and discrete column percentile (`p05`..`p99`) SQL builders
+  (`object-table-rules`, `object-table-sequences`, `object-table-dependencies`,
+  `object-column-percentiles`) in `src/query/object_sql.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, drafting quoted/escaped
+  non-executing PostgreSQL catalog and distribution queries into the active
+  editor as one undoable edit (`121`).
+- New: Query Plan merge join, materialize/memoize, and append/recursive-union
+  node jumps plus opt-in OSC 52 bounded TSV plan export (`plan-jump-merge-join`,
+  `plan-jump-materialize`, `plan-jump-append`, `copy-plan-tsv`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Cache Key`/`Mode`/`Hits`/`Misses`/
+  `Evictions` and `Subplans Removed` facts in `DISPLAY_FACTS`, extracting
+  shared `node_flags`/`append_node_delimited` helpers for CSV and TSV, and
+  routing sanitized TSV export through confirmation review (`120`).
+- New: Live PostgreSQL session gather merge, parallel hash, partition pruning,
+  and `FROM` collapse limit controls (`set-enable-gathermerge`,
+  `set-enable-parallel-hash`, `set-enable-partition-pruning`,
+  `set-from-collapse-limit`) extending `SessionPlannerGuc` with bounded
+  `from_collapse_limit` validation (`1..=1000` via
+  `parse_from_collapse_limit_input`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Gather merge`, `Parallel hash`,
+  `Partition pruning`, and `From collapse` rows inside **Connection details**
+  (`119`).
+- New: Statement-level `NOT MATERIALIZED` CTE wrap, `row_number() OVER ()`
+  wrap, `PREPARE ignatius_stmt AS` wrap, and `ON CONFLICT DO NOTHING` toggle
+  (`wrap-statement-in-not-materialized-cte`, `wrap-statement-in-row-number`,
+  `wrap-statement-in-prepare`, `toggle-statement-on-conflict-do-nothing`) in
+  `src/query/statement_ops.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  operating offline on only the active statement under the cursor as a single
+  undoable edit (`118`).
+- New: Results Grid `= ANY(ARRAY[...])` and `NOT IN (...)` column predicate
+  drafts plus opt-in OSC 52 visible-table `WITH sample (VALUES ...)` CTE and
+  YAML 1.2 row mapping copy (`insert-column-any-clause`,
+  `insert-column-not-in-list`, `copy-table-values-cte`, `copy-row-yaml`) in
+  `src/query/copy_sql.rs`, `src/ui/review.rs`, and `src/app/update.rs`,
+  extracting `collect_distinct_sql_literals` and `insert_column_collection_sql`
+  helpers for single-undo column drafts and bounded YAML/CTE confirmation
+  review (`117`).
+- New: Object Tree index definitions/validity, vacuum/dead-tuple/XID-age status,
+  ordered column metadata with defaults/comments, and column text
+  length/empty-string stats SQL builders (`object-table-indexes`,
+  `object-table-vacuum-status`, `object-table-columns`,
+  `object-column-length-stats`) in `src/query/object_sql.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, drafting quoted/escaped
+  non-executing PostgreSQL diagnostic queries into the active editor as one
+  undoable edit (`116`).
+- New: Query Plan CTE/subplan, bitmap scan, and aggregate/window node jumps
+  plus opt-in OSC 52 RFC 4180 CSV plan export (`plan-jump-cte`,
+  `plan-jump-bitmap-scan`, `plan-jump-aggregate`, `copy-plan-csv`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Exact Heap Blocks` and `Lossy Heap Blocks`,
+  cycling depth-first with collapsed ancestor expansion, and escaping CSV
+  formulas/quotes safely through confirmation review (`115`).
+- New: Live PostgreSQL session materialization, memoize, incremental sort, and
+  join collapse limit controls (`set-enable-material`, `set-enable-memoize`,
+  `set-enable-incremental-sort`, `set-join-collapse-limit`) extending
+  `SessionPlannerGuc` with shared bounded integer parsing (`1..=1000` via
+  `parse_pg_uint_guc_input` / `parse_join_collapse_limit_input`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Materialize`, `Memoize`,
+  `Incremental sort`, and `Join collapse` rows inside **Connection details**
+  (`114`).
+- New: Statement-level `EXISTS` wrap, temporary view wrap, materialized CTE
+  wrap, and `FOR UPDATE SKIP LOCKED` toggle (`wrap-statement-in-exists`,
+  `wrap-statement-in-temp-view`, `wrap-statement-in-materialized-cte`,
+  `toggle-statement-for-update`) in `src/query/statement_ops.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, operating offline on only the
+  active statement under the cursor as a single undoable edit (`113`).
+- New: Results Grid keyed row `DELETE` SQL drafting, `ON CONFLICT` upsert
+  SQL drafting, encounter-order deduplicated non-NULL column copy, and
+  sanitized two-line row TSV copy (`insert-row-delete-sql`,
+  `insert-row-upsert-sql`, `copy-column-distinct-values`, `copy-row-tsv`) in
+  `src/query/copy_sql.rs`, `src/ui/review.rs`, and `src/app/update.rs`,
+  extracting a shared `insert_row_keyed_sql` helper for single-undo
+  non-executing row drafts and routing bounded TSV/distinct-value copies
+  through opt-in OSC 52 confirmation review (`112`).
+- New: Object Tree outgoing/incoming foreign keys, table options
+  (`reloptions`/persistence/replica identity/RLS/tablespace), TOAST storage
+  breakdown, and column `min`/`max`/distinct SQL builders
+  (`object-table-foreign-keys`, `object-table-options`, `object-table-toast`,
+  `object-column-minmax`) in `src/query/object_sql.rs`, `src/app/discovery.rs`,
+  and `src/app/update.rs`, drafting quoted/escaped non-executing PostgreSQL
+  diagnostic queries into the active editor as one undoable edit (`111`).
+- New: Query Plan `Sort`, hash (`Hash`, `Hash Join`, `HashAggregate`), and
+  physical/local/temp buffer read node jumps plus structured JSON plan export
+  (`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`, `copy-plan-json`)
+  in `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Local Read Blocks` and `Shared Read Blocks`,
+  cycling depth-first across matching nodes with collapsed ancestor expansion,
+  and routing sanitized bounded JSON reports through opt-in OSC 52
+  confirmation review (`110`).
+- New: Live PostgreSQL session index-only scan, sort, hash aggregate, and
+  sequential page cost controls (`set-enable-indexonlyscan`, `set-enable-sort`,
+  `set-enable-hashagg`, `set-seq-page-cost`) extending `SessionPlannerGuc` with
+  shared bounded cost parsing (`0.1..=100.0` via `parse_pg_cost_guc_input`),
+  parameterized `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW`
+  read-back under `user_sql_gate`, and conditional `Index-only scan`, `Sort`,
+  `Hash agg`, and `Seq page cost` rows inside **Connection details** (`109`).
+- New: Statement-level `DISTINCT` toggle, trailing `RETURNING *` toggle,
+  `jsonb_agg(to_jsonb(sub.*))` wrap, and collision-safe PL/pgSQL `DO` block wrap
+  (`toggle-statement-distinct`, `toggle-statement-returning`,
+  `wrap-statement-in-json-agg`, `wrap-statement-in-do-block`) in
+  `src/query/statement_ops.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  operating offline on only the active statement under the cursor as a single
+  undoable edit (`108`).
+- New: Results Grid bounded NDJSON copy, multi-row `INSERT INTO ... VALUES ...`
+  copy, column `ARRAY[...]` literal drafting, and selected-row `UPDATE` SQL
+  drafting (`copy-table-ndjson`, `copy-table-insert-sql`,
+  `insert-column-array-literal`, `insert-row-update-sql`) in
+  `src/query/copy_sql.rs`, `src/ui/review.rs`, and `src/app/update.rs`,
+  projecting visible columns/rows through opt-in OSC 52 confirmation review or
+  inserting quoted/escaped non-executing PostgreSQL drafts into the active
+  editor as one undoable edit (`107`).
+- New: Object Tree grants, buffer I/O stats, child partitions, and column
+  planner stats SQL builders (`object-table-grants`, `object-table-io-stats`,
+  `object-table-partitions`, `object-column-stats`) in
+  `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped `pg_catalog.aclexplode`,
+  `pg_catalog.pg_statio_user_tables`, `pg_catalog.pg_inherits`, and
+  `pg_catalog.pg_stats` diagnostic queries into the active editor as one
+  undoable edit without executing SQL (`106`).
+- New: Query Plan `Nested Loop`, index scan, and parallel node jumps plus
+  GitHub-flavored Markdown table export (`plan-jump-nested-loop`,
+  `plan-jump-index-scan`, `plan-jump-parallel`, `copy-plan-markdown`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, cycling depth-first across `Nested Loop`, index/bitmap
+  scans, and `Gather`/`Gather Merge`/`Parallel ...` nodes with collapsed
+  ancestor expansion and routing sanitized bounded plan tables through opt-in
+  OSC 52 confirmation review (`105`).
+- New: Live PostgreSQL session bitmap scan, merge join, `maintenance_work_mem`,
+  and `effective_cache_size` controls (`set-enable-bitmapscan`,
+  `set-enable-mergejoin`, `set-maintenance-work-mem`,
+  `set-effective-cache-size`) extending `SessionPlannerGuc` with bounded
+  PostgreSQL memory parsing (`1MB..=64GB` and `1MB..=1024GB` across
+  `kB`/`MB`/`GB`), parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Maint work_mem`, `Effective cache`,
+  `Bitmap scan`, and `Merge join` rows inside **Connection details** (`104`).
+- New: Statement-level `EXPLAIN (ANALYZE, BUFFERS)` toggle, subquery wrap,
+  `CREATE TEMP TABLE tmp_result AS` wrap, and isolated statement delete
+  (`toggle-statement-explain`, `wrap-statement-in-subquery`,
+  `wrap-statement-in-temp-table`, `delete-statement`) in
+  `src/query/statement_ops.rs` and `src/app/update.rs`, operating offline on
+  only the active statement under the cursor as a single undoable edit (`103`).
+- New: Results Grid bounded TSV copy, composite row `WHERE`, PostgreSQL
+  `jsonb` row literal, and column `IN (...)` OSC 52 copy (`copy-table-tsv`,
+  `insert-row-where-clause`, `insert-row-jsonb-literal`,
+  `copy-column-in-list`) in `src/query/copy_sql.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, sanitizing embedded tabs/CR/LF in TSV export, drafting
+  visible-column row predicates or `'{"col":...}'::jsonb` literals as one
+  undo step without executing SQL, and copying deduplicated `IN (...)` lists
+  via opt-in OSC 52 confirmation review (`102`).
+- New: Object Tree constraints, triggers, RLS policies, and `VACUUM
+  (VERBOSE, ANALYZE)` SQL builders (`object-table-constraints`,
+  `object-table-triggers`, `object-table-policies`, `object-vacuum-template`)
+  in `src/query/object_sql.rs`, `src/app/discovery.rs`, and `src/app/update.rs`,
+  drafting quoted/escaped `pg_catalog.pg_constraint`, `pg_catalog.pg_trigger`,
+  `pg_catalog.pg_policies`, and non-executing `VACUUM` statements into the
+  active editor as one undoable edit (`101`).
+- New: Query Plan `Seq Scan`, disk-spill, and filter-discard node jumps plus
+  selected node detail OSC 52 copy (`plan-jump-seq-scan`,
+  `plan-jump-disk-spill`, `plan-jump-filter-discard`, `copy-plan-node`) in
+  `src/query/plan.rs`, `src/app/plan.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, retaining `Hash Batches`, `Sort Method`, `Sort Space
+  Type`, and `Sort Space Used` in `DISPLAY_FACTS`, cycling depth-first with
+  auto-expanded ancestors, and copying sanitized bounded node details through
+  opt-in OSC 52 confirmation review (`100`).
+- New: Live PostgreSQL session index scan, join, and random page cost
+  controls (`set-enable-indexscan`, `set-enable-hashjoin`,
+  `set-enable-nestloop`, `set-random-page-cost`) extending `SessionPlannerGuc`
+  with finite `0.1..=100.0` `random_page_cost` parsing, parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, and conditional `Index scan`, `Hash join`, `Nested loop`, and
+  `Random page cost` rows inside **Connection details** (`099`).
+- New: Object Tree navigation controls and duplicate, locks, and concurrent
+  index SQL builders (`object-collapse-all`, `clear-object-filter`,
+  `object-column-duplicates`, `object-table-locks`,
+  `object-create-index-template`) in `src/app/tree.rs`,
+  `src/query/object_sql.rs`, and `src/app/update.rs`, collapsing branches or
+  clearing tree filters while preserving focused rows and drafting non-executing
+  63-byte-bounded index and diagnostic SQL as one undo step (`098`).
+- New: Statement-level `LIMIT 100` toggle, rollback transaction wrapper, comment
+  stripper, and safe single-line minifier (`toggle-statement-limit`,
+  `wrap-statement-in-transaction`, `strip-statement-comments`,
+  `minify-statement`) in `src/query/statement_ops.rs` and `src/app/update.rs`,
+  isolating only the active statement as a single undoable edit without
+  executing SQL while preserving `'...'`, `E'...'`, `"..."`, and `$tag$...$tag$`
+  literals (`097`).
+- New: Results filter-to-SQL `WHERE` compiler, active sort `ORDER BY`,
+  cell SQL literal paste, and column quick-stats OSC 52 summary copy
+  (`insert-filter-where-clause`, `insert-result-order-by`,
+  `insert-cell-sql-literal`, `copy-column-stats`) in `src/app/result_filter.rs`,
+  `src/query/copy_sql.rs`, `src/app/grid.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs`, compiling structured filters with quoted identifiers and
+  escaped `ILIKE`/`=`/`IS DISTINCT FROM`/`BETWEEN` predicates into one undoable
+  editor edit without executing SQL and routing `ColumnQuickStats::render_summary`
+  through value-free opt-in OSC 52 review (`096`).
+- New: Object Tree health stats, index usage, column NULL coverage, and
+  `ANALYZE VERBOSE` template builders (`object-table-stats`,
+  `object-index-usage`, `object-column-null-check`, `object-analyze-template`)
+  in `src/query/object_sql.rs` and `src/app/update.rs`, inserting quoted/escaped
+  SQL into the active editor as a single undo step without executing SQL (`095`).
+- New: Query Plan Explorer local navigation and bounded summary copy
+  (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-expand-all`,
+  `plan-collapse-all`, and `copy-plan-summary`) in `src/query/plan.rs`,
+  `src/app/plan.rs`, `src/ui/review.rs`, and `src/app/update.rs`, jumping
+  directly to bottleneck/mismatch nodes while expanding collapsed ancestors and
+  staging a sanitized <= 1 MiB plain-text plan summary through the opt-in
+  OSC 52 confirmation review without re-executing SQL (`094`).
+- New: Live PostgreSQL session planner diagnostic controls (`set-session-jit`,
+  `set-enable-seqscan`, and `set-parallel-workers`) using parameterized
+  `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW` read-back under
+  `user_sql_gate`, surfacing `JIT`, `Seq scan`, and `Parallel workers` rows in
+  **Connection details** with warning emphasis on non-default overrides (`093`).
+- New: Zero-SQL Results column visibility and projection identifier actions
+  (`hide-result-column`, `show-all-result-columns`,
+  `insert-result-column-name`, and `insert-visible-column-list`) in
+  `src/app/grid.rs`, `src/query/copy_sql.rs`, and `src/app/update.rs`, hiding or
+  restoring columns while preserving sort/widths/freeze and pasting
+  PostgreSQL-quoted column names or visible column projection lists into the
+  active editor as one undo step without executing SQL (`092`).
+- New: Offline statement-level SQL transforms (`wrap-statement-in-count`,
+  `uppercase-statement-keywords`, `lowercase-statement-keywords`, and
+  `duplicate-statement`) in `src/query/statement_ops.rs` and
+  `src/app/update.rs`, wrapping `SELECT`/`VALUES`/`WITH` queries in `SELECT
+  count(*) AS row_count`, re-casing only lexer-recognized SQL keywords
+  (preserving dot-qualified members, `::` casts, strings, quoted identifiers,
+  and comments), and duplicating the active statement cleanly as a single undo
+  step without executing SQL (`091`).
+- New: Object Tree column analytics and relation-size quick SQL builders
+  (`object-select-latest`, `object-column-distribution`,
+  `object-column-distinct`, and `object-table-size`) in
+  `src/query/object_sql.rs`, `src/app/tree.rs`, and `src/app/update.rs`,
+  inserting quoted read-only exploration queries and `regclass`-escaped size
+  inspection SQL into the active editor as a single undo step without
+  executing SQL (`090`).
+- New: Composable structured Results filter operators (`col:^prefix`,
+  `col:$suffix`, `col:empty`, `col:!empty`, `col:min..max`) and zero-SQL
+  actions (`exclude-by-cell`, `filter-column-null`, `filter-column-not-null`,
+  and `clear-result-filter`) in `src/app/result_filter.rs` and
+  `src/app/update.rs`, stacking terms idempotently within `MAX_FILTER_TERMS =
+  16` and `1024` bytes and preserving the selected source row on filter clear
+  (`089`).
+- New: Live session `ROLE` and `work_mem` controls (`set-session-role` and
+  `set-work-mem`) via `NamePrompt`, executing `SET ROLE` / `RESET ROLE` with
+  `SELECT current_user::text` read-back and parameterized
+  `pg_catalog.set_config('work_mem', ...)` / `RESET work_mem` (`64kB..16GB`)
+  under `user_sql_gate`, and surfacing conditional `Effective role` and
+  `work_mem` rows inside **Connection details** (`088`).
+- New: Offline editor buffer switcher (`switch-buffer`), buffer duplication
+  (`duplicate-buffer`), safe cleanup (`close-other-buffers` preserving the
+  active and pinned tabs), lexer-aware statement jumps (`next-statement`,
+  `prev-statement`), and single-undo `delete-line` preserving LF/CRLF separators
+  and UTF-8 caret column clamping (`087`).
+- New: Result-grid direct navigation and quick controls (`jump-to-column`,
+  `jump-to-row`, `sort-result-column`, `toggle-freeze-column`, and
+  `reset-result-view`) plus **Jump to result column** and **Jump to result row**
+  entries inside Result grid controls (`Ctrl+K g`), enabling searchable
+  column jumping with cell previews (`MAX_COLUMN_JUMP_ENTRIES = 512`,
+  auto-unhiding hidden columns) and 1-based visible row jumping without
+  rerunning SQL (`086`).
+- New: Live session `TimeZone` and `application_name` controls
+  (`set-session-timezone` and `set-application-name`) via `NamePrompt`,
+  validating IANA/POSIX zones (`<= 128` bytes) and printable-ASCII names
+  (`<= 63` bytes) or empty/`default`/`reset` resets, executing parameterized
+  `pg_catalog.set_config(...)` / `RESET` under `user_sql_gate` with `SHOW`
+  read-back, and surfacing `Time zone` and `App name` in **Connection details**
+  (`085`).
+- New: Retained-result table CSV/JSON copy, column values copy, and `VALUES`
+  CTE builder (`copy-table-csv`, `copy-table-json`, `copy-column-values`, and
+  `insert-values-cte`) in `src/query/copy_sql.rs`, honoring visible columns,
+  active structured filters, and local grid sort within `MAX_TABLE_COPY_ROWS = 200`
+  and `1 MiB` via opt-in value-free OSC 52 confirmation or single-undo editor
+  insertion (`084`).
+- New: Object Tree quick `UPDATE`, `DELETE`, and qualified `"schema"."object"`
+  actions (`object-update-template`, `object-delete-template`,
+  `object-insert-name`, and opt-in OSC 52 `object-copy-name`) in
+  `src/query/object_sql.rs`, drafting parameterized `UPDATE`/`DELETE` templates
+  always guarded by primary keys or `WHERE /* add condition */ false;` without
+  executing SQL (`083`).
+- New: Live transaction isolation controls (`set-session-isolation` and
+  `begin-transaction-isolation`) via searchable Command Palette pickers in
+  `Autocommit`, executing `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION
+  LEVEL ...` and `BEGIN ISOLATION LEVEL ...` under `user_sql_gate` with `SHOW`
+  read-back without mutating the editor draft or history. Elevated transactions
+  show `[iso: RR]` or `[iso: SER]` in the header, and **Connection details**
+  surfaces compact `Backend` PID/version, active transaction/savepoint status,
+  and session/transaction isolation (`082`).
 - New: Statement-level offline editor transforms (`format-statement`,
   `toggle-statement-comment`, `wrap-statement-in-cte`, and opt-in OSC 52
   `copy-statement-sql`) backed by `src/query/statement_ops.rs`

@@ -459,9 +459,15 @@ const fn purpose_icon(purpose: crate::app::palette::Purpose) -> Icon {
         | Purpose::ConfirmSavedReplacement
         | Purpose::PreparePsql
         | Purpose::RemovePsql
-        | Purpose::StatementOutline => Icon::Editor,
-        Purpose::ResultControls | Purpose::ResultColumns | Purpose::ExportFormats => Icon::Rows,
-        Purpose::Connections => Icon::Database,
+        | Purpose::StatementOutline
+        | Purpose::EditorBuffers => Icon::Editor,
+        Purpose::ResultControls
+        | Purpose::ResultColumns
+        | Purpose::ResultColumnJump
+        | Purpose::ExportFormats => Icon::Rows,
+        Purpose::Connections | Purpose::SetSessionIsolation | Purpose::BeginWithIsolation => {
+            Icon::Database
+        }
     }
 }
 
@@ -1958,7 +1964,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 32), 8, OverlayAnchor::Center);
+    let box_area = overlay_box(area, presentation, (96, 96), 8, OverlayAnchor::Center);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -2031,12 +2037,639 @@ pub(crate) fn render_connection_details(
     );
     push_detail(&mut lines, "Posture", posture, theme.style(Token::Info));
     if let Some(info) = model.connection.info() {
+        let backend = match (
+            !info.backend_pid.is_empty(),
+            !info.server_version.is_empty(),
+        ) {
+            (true, true) => format!("PID {} ({})", info.backend_pid, info.server_version),
+            (true, false) => format!("PID {}", info.backend_pid),
+            (false, true) => info.server_version.clone(),
+            (false, false) => String::new(),
+        };
+        if !backend.is_empty() {
+            push_detail(&mut lines, "Backend", backend, theme.style(Token::Text));
+        }
         push_detail(
             &mut lines,
             "Search path",
             sanitize_for_display(&info.search_path),
             theme.style(Token::Text),
         );
+        if let Some(tz) = &model.session_timezone {
+            push_detail(
+                &mut lines,
+                "Time zone",
+                sanitize_for_display(tz),
+                theme.style(Token::Text),
+            );
+        }
+        if let Some(app_name) = &model.session_application_name {
+            push_detail(
+                &mut lines,
+                "App name",
+                sanitize_for_display(app_name),
+                theme.style(Token::Text),
+            );
+        }
+        if let Some(role) = &model.session_role {
+            let elevated = role != &info.user;
+            push_detail(
+                &mut lines,
+                "Effective role",
+                sanitize_for_display(role),
+                theme.style(if elevated {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
+        for (label, value_opt) in [
+            ("work_mem", &model.session_work_mem),
+            ("Maint work_mem", &model.session_maintenance_work_mem),
+            ("Effective cache", &model.session_effective_cache_size),
+        ] {
+            if let Some(value) = value_opt {
+                push_detail(
+                    &mut lines,
+                    label,
+                    sanitize_for_display(value),
+                    theme.style(Token::Text),
+                );
+            }
+        }
+        for (label, value_opt) in [
+            ("JIT", &model.session_jit),
+            ("Seq scan", &model.session_enable_seqscan),
+            ("Index scan", &model.session_enable_indexscan),
+            ("Index-only scan", &model.session_enable_indexonlyscan),
+            ("Bitmap scan", &model.session_enable_bitmapscan),
+            ("Sort", &model.session_enable_sort),
+            ("Hash agg", &model.session_enable_hashagg),
+            ("Hash join", &model.session_enable_hashjoin),
+            ("Nested loop", &model.session_enable_nestloop),
+            ("Merge join", &model.session_enable_mergejoin),
+            ("Materialize", &model.session_enable_material),
+            ("Memoize", &model.session_enable_memoize),
+            ("Incremental sort", &model.session_enable_incremental_sort),
+            ("Gather merge", &model.session_enable_gathermerge),
+            ("Parallel hash", &model.session_enable_parallel_hash),
+            ("Partition pruning", &model.session_enable_partition_pruning),
+            ("Parallel append", &model.session_enable_parallel_append),
+            ("TID scan", &model.session_enable_tidscan),
+            ("Async append", &model.session_enable_async_append),
+            ("GEQO", &model.session_geqo),
+            (
+                "Parallel leader",
+                &model.session_parallel_leader_participation,
+            ),
+        ] {
+            if let Some(value) = value_opt {
+                push_detail(
+                    &mut lines,
+                    label,
+                    sanitize_for_display(value),
+                    theme.style(if value == "off" {
+                        Token::Warning
+                    } else {
+                        Token::Text
+                    }),
+                );
+            }
+        }
+        for (label, value_opt) in [
+            (
+                "Partitionwise join",
+                &model.session_enable_partitionwise_join,
+            ),
+            (
+                "Partitionwise agg",
+                &model.session_enable_partitionwise_aggregate,
+            ),
+        ] {
+            if let Some(value) = value_opt {
+                push_detail(
+                    &mut lines,
+                    label,
+                    sanitize_for_display(value),
+                    theme.style(if value == "off" {
+                        Token::Text
+                    } else {
+                        Token::Warning
+                    }),
+                );
+            }
+        }
+        if let Some(workers) = &model.session_parallel_workers {
+            push_detail(
+                &mut lines,
+                "Parallel workers",
+                sanitize_for_display(workers),
+                theme.style(if workers == "0" {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_random_page_cost {
+            push_detail(
+                &mut lines,
+                "Random page cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "4" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_seq_page_cost {
+            push_detail(
+                &mut lines,
+                "Seq page cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(limit) = &model.session_join_collapse_limit {
+            push_detail(
+                &mut lines,
+                "Join collapse",
+                sanitize_for_display(limit),
+                theme.style(if limit == "8" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(limit) = &model.session_from_collapse_limit {
+            push_detail(
+                &mut lines,
+                "From collapse",
+                sanitize_for_display(limit),
+                theme.style(if limit == "8" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(limit) = &model.session_geqo_threshold {
+            push_detail(
+                &mut lines,
+                "GEQO threshold",
+                sanitize_for_display(limit),
+                theme.style(if limit == "12" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(target) = &model.session_default_statistics_target {
+            push_detail(
+                &mut lines,
+                "Stats target",
+                sanitize_for_display(target),
+                theme.style(if target == "100" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(mode) = &model.session_plan_cache_mode {
+            push_detail(
+                &mut lines,
+                "Plan cache mode",
+                sanitize_for_display(mode),
+                theme.style(if mode == "auto" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(excl) = &model.session_constraint_exclusion {
+            push_detail(
+                &mut lines,
+                "Constraint excl",
+                sanitize_for_display(excl),
+                theme.style(if excl == "partition" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(mult) = &model.session_hash_mem_multiplier {
+            push_detail(
+                &mut lines,
+                "Hash mem mult",
+                sanitize_for_display(mult),
+                theme.style(if mult == "1" || mult == "2" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_cpu_tuple_cost {
+            push_detail(
+                &mut lines,
+                "CPU tuple cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "0.01" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_parallel_setup_cost {
+            push_detail(
+                &mut lines,
+                "Par setup cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "1000" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_parallel_tuple_cost {
+            push_detail(
+                &mut lines,
+                "Par tuple cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "0.1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_jit_above_cost {
+            push_detail(
+                &mut lines,
+                "JIT above cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "100000" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_cpu_index_tuple_cost {
+            push_detail(
+                &mut lines,
+                "CPU idx cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "0.005" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_cpu_operator_cost {
+            push_detail(
+                &mut lines,
+                "CPU op cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "0.0025" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_jit_inline_above_cost {
+            push_detail(
+                &mut lines,
+                "JIT inline cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "500000" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(cost) = &model.session_jit_optimize_above_cost {
+            push_detail(
+                &mut lines,
+                "JIT opt cost",
+                sanitize_for_display(cost),
+                theme.style(if cost == "500000" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(size) = &model.session_min_parallel_table_scan_size {
+            push_detail(
+                &mut lines,
+                "Min par table",
+                sanitize_for_display(size),
+                theme.style(if size == "8MB" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(size) = &model.session_min_parallel_index_scan_size {
+            push_detail(
+                &mut lines,
+                "Min par index",
+                sanitize_for_display(size),
+                theme.style(if size == "512kB" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(fraction) = &model.session_cursor_tuple_fraction {
+            push_detail(
+                &mut lines,
+                "Cursor fraction",
+                sanitize_for_display(fraction),
+                theme.style(if fraction == "0.1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(effort) = &model.session_geqo_effort {
+            push_detail(
+                &mut lines,
+                "GEQO effort",
+                sanitize_for_display(effort),
+                theme.style(if effort == "5" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(jit_expr) = &model.session_jit_expressions {
+            push_detail(
+                &mut lines,
+                "JIT exprs",
+                sanitize_for_display(jit_expr),
+                theme.style(if jit_expr == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(jit_deform) = &model.session_jit_tuple_deforming {
+            push_detail(
+                &mut lines,
+                "JIT deform",
+                sanitize_for_display(jit_deform),
+                theme.style(if jit_deform == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(bias) = &model.session_geqo_selection_bias {
+            push_detail(
+                &mut lines,
+                "GEQO bias",
+                sanitize_for_display(bias),
+                theme.style(if bias == "2" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(seed) = &model.session_geqo_seed {
+            push_detail(
+                &mut lines,
+                "GEQO seed",
+                sanitize_for_display(seed),
+                theme.style(if seed == "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(sync_commit) = &model.session_synchronous_commit {
+            push_detail(
+                &mut lines,
+                "Sync commit",
+                sanitize_for_display(sync_commit),
+                theme.style(if sync_commit == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(bytea_output) = &model.session_bytea_output {
+            push_detail(
+                &mut lines,
+                "Bytea output",
+                sanitize_for_display(bytea_output),
+                theme.style(if bytea_output == "hex" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(interval_style) = &model.session_intervalstyle {
+            push_detail(
+                &mut lines,
+                "Interval style",
+                sanitize_for_display(interval_style),
+                theme.style(if interval_style == "postgres" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(float_digits) = &model.session_extra_float_digits {
+            push_detail(
+                &mut lines,
+                "Float digits",
+                sanitize_for_display(float_digits),
+                theme.style(if float_digits == "1" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(client_min_messages) = &model.session_client_min_messages {
+            push_detail(
+                &mut lines,
+                "Client msgs",
+                sanitize_for_display(client_min_messages),
+                theme.style(if client_min_messages == "notice" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(quote_idents) = &model.session_quote_all_identifiers {
+            push_detail(
+                &mut lines,
+                "Quote idents",
+                sanitize_for_display(quote_idents),
+                theme.style(if quote_idents == "off" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(check_fn_bodies) = &model.session_check_function_bodies {
+            push_detail(
+                &mut lines,
+                "Check fn bodies",
+                sanitize_for_display(check_fn_bodies),
+                theme.style(if check_fn_bodies == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(row_security) = &model.session_row_security {
+            push_detail(
+                &mut lines,
+                "Row security",
+                sanitize_for_display(row_security),
+                theme.style(if row_security == "on" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(datestyle) = &model.session_datestyle {
+            push_detail(
+                &mut lines,
+                "Date style",
+                sanitize_for_display(datestyle),
+                theme.style(if datestyle == "ISO, MDY" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(workers) = &model.session_parallel_maintenance_workers {
+            push_detail(
+                &mut lines,
+                "Par maint workers",
+                sanitize_for_display(workers),
+                theme.style(if workers != "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(concurrency) = &model.session_effective_io_concurrency {
+            push_detail(
+                &mut lines,
+                "IO concurrency",
+                sanitize_for_display(concurrency),
+                theme.style(if concurrency != "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if let Some(delay) = &model.session_vacuum_cost_delay {
+            push_detail(
+                &mut lines,
+                "Vacuum delay",
+                sanitize_for_display(delay),
+                theme.style(if delay == "0" {
+                    Token::Text
+                } else {
+                    Token::Warning
+                }),
+            );
+        }
+        if matches!(
+            model.transaction,
+            crate::query::result::TransactionState::Open
+                | crate::query::result::TransactionState::Failed
+        ) {
+            let mut tx_summary =
+                if model.transaction == crate::query::result::TransactionState::Failed {
+                    "Failed (ROLLBACK required)".to_owned()
+                } else {
+                    "In transaction".to_owned()
+                };
+            if !model.savepoints.is_empty() {
+                tx_summary.push_str(&format!(
+                    " ({} savepoint{})",
+                    model.savepoints.len(),
+                    if model.savepoints.len() == 1 { "" } else { "s" }
+                ));
+            }
+            push_detail(
+                &mut lines,
+                "Transaction",
+                tx_summary,
+                theme.style(
+                    if model.transaction == crate::query::result::TransactionState::Failed {
+                        Token::Danger
+                    } else {
+                        Token::Info
+                    },
+                ),
+            );
+            if let Some(level) = model.active_tx_isolation {
+                push_detail(
+                    &mut lines,
+                    "Isolation",
+                    format!("{} (active transaction)", level.label()),
+                    theme.style(if level.is_elevated() {
+                        Token::Warning
+                    } else {
+                        Token::Text
+                    }),
+                );
+            }
+        } else if let Some(level) = model.session_isolation {
+            push_detail(
+                &mut lines,
+                "Isolation",
+                format!("{} (session default)", level.label()),
+                theme.style(if level.is_elevated() {
+                    Token::Warning
+                } else {
+                    Token::Text
+                }),
+            );
+        }
         if let Some(timeout) = info.statement_timeout {
             push_detail(
                 &mut lines,

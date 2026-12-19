@@ -19,7 +19,7 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
-use crate::postgres::tls::{TlsState, client_config};
+use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
     DescriptionAdmission, RetentionBudget, RowAdmission, TypeAdmission,
@@ -47,6 +47,8 @@ use tokio_postgres::{
 pub struct TxControlOutcome {
     /// Server-confirmed transaction state after the attempt.
     pub transaction: crate::query::result::TransactionState,
+    /// Server-confirmed isolation level read back when a transaction starts cleanly.
+    pub isolation: Option<crate::query::tx::IsolationLevel>,
     /// Diagnostic if the control statement was refused or failed.
     pub error: Option<Diagnostic>,
 }
@@ -667,6 +669,7 @@ impl Session {
                 };
                 return TxControlOutcome {
                     transaction,
+                    isolation: None,
                     error: Some(Diagnostic::new(
                         DiagnosticKind::Usage,
                         reason,
@@ -692,7 +695,58 @@ impl Session {
         } else {
             self.transaction_state().await
         };
-        TxControlOutcome { transaction, error }
+        let isolation = if error.is_none()
+            && transaction == crate::query::result::TransactionState::Open
+            && matches!(
+                operation,
+                crate::query::tx::TxOperation::Begin
+                    | crate::query::tx::TxOperation::BeginWithIsolation(_)
+            ) {
+            single_row(&self.client, "SHOW transaction_isolation")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|row| {
+                    row.get("transaction_isolation")
+                        .and_then(crate::query::tx::IsolationLevel::from_pg_setting)
+                })
+        } else {
+            None
+        };
+        TxControlOutcome {
+            transaction,
+            isolation,
+            error,
+        }
+    }
+
+    /// Updates `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`
+    /// serialized under `user_sql_gate` and reads back PostgreSQL's authoritative
+    /// `SHOW default_transaction_isolation` string.
+    pub async fn set_session_isolation(
+        &self,
+        level: crate::query::tx::IsolationLevel,
+    ) -> Result<String, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        let sql = crate::query::tx::format_set_session_isolation_sql(level);
+        self.client
+            .batch_execute(&sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?;
+        let row = single_row(&self.client, "SHOW default_transaction_isolation")
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    "PostgreSQL did not report default_transaction_isolation",
+                    "reading updated default_transaction_isolation",
+                )
+            })?;
+        Ok(row
+            .get("default_transaction_isolation")
+            .unwrap_or_default()
+            .to_owned())
     }
 
     /// Updates a live session timeout (`statement_timeout`, `lock_timeout`, or
@@ -757,6 +811,147 @@ impl Session {
         let ro = matches!(row.get("ro"), Some("on" | "t" | "true"));
         let in_recovery = matches!(row.get("in_recovery"), Some("t" | "true"));
         Ok(ro || in_recovery)
+    }
+
+    /// Applies or resets one session setting and reads it back with `SHOW`.
+    ///
+    /// Inside a transaction block the change is transactional: `ROLLBACK`, or
+    /// `ROLLBACK TO SAVEPOINT`, restores the old value after this returned the
+    /// new one. Callers must be in autocommit.
+    async fn apply_session_guc_setting(
+        &self,
+        setting: &'static str,
+        validated: Option<String>,
+    ) -> Result<String, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        match validated {
+            Some(value) => {
+                self.client
+                    .query_one(
+                        "SELECT pg_catalog.set_config($1, $2, false)",
+                        &[&setting, &value],
+                    )
+                    .await
+                    .map_err(|err| from_query_error(&err, 0))?;
+            }
+            None => {
+                let reset_sql = format!("RESET {setting}");
+                self.client
+                    .batch_execute(&reset_sql)
+                    .await
+                    .map_err(|err| from_query_error(&err, 0))?;
+            }
+        }
+        let show_sql = format!("SHOW {setting}");
+        let row = single_row(&self.client, &show_sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    format!("PostgreSQL did not report updated {setting}"),
+                    format!("reading updated {setting}"),
+                )
+            })?;
+        Ok(row.get(0).unwrap_or_default().to_owned())
+    }
+
+    /// Updates or resets PostgreSQL's session `TimeZone` under `user_sql_gate`
+    /// and reads back PostgreSQL's authoritative `SHOW TimeZone` setting.
+    pub async fn set_session_timezone(&self, timezone: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match timezone {
+            Some(raw) => crate::connection::parse_timezone_input(raw).map_err(|reason| {
+                Diagnostic::new(DiagnosticKind::Usage, reason, "updating session TimeZone")
+            })?,
+            None => None,
+        };
+        self.apply_session_guc_setting("TimeZone", validated).await
+    }
+
+    /// Updates or resets PostgreSQL's session `application_name` under
+    /// `user_sql_gate` and reads back `SHOW application_name`.
+    pub async fn set_application_name(&self, name: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match name {
+            Some(raw) => {
+                crate::connection::validate_application_name_input(raw).map_err(|reason| {
+                    Diagnostic::new(
+                        DiagnosticKind::Usage,
+                        reason,
+                        "updating session application_name",
+                    )
+                })?
+            }
+            None => None,
+        };
+        self.apply_session_guc_setting("application_name", validated)
+            .await
+    }
+
+    /// Switches or resets PostgreSQL's effective session `ROLE` under
+    /// `user_sql_gate` and reads back `SELECT current_user::text`.
+    pub async fn set_session_role(&self, role: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match role {
+            Some(raw) => crate::connection::parse_role_name_input(raw).map_err(|reason| {
+                Diagnostic::new(DiagnosticKind::Usage, reason, "updating session ROLE")
+            })?,
+            None => None,
+        };
+        let _guard = self.user_sql_gate.lock().await;
+        let sql = match validated {
+            Some(name) => format!("SET ROLE {}", crate::query::quote_identifier(&name)),
+            None => "RESET ROLE".to_owned(),
+        };
+        self.client
+            .batch_execute(&sql)
+            .await
+            .map_err(|err| from_query_error(&err, 0))?;
+        let row = single_row(&self.client, "SELECT current_user::text")
+            .await
+            .map_err(|err| from_query_error(&err, 0))?
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Query,
+                    "PostgreSQL did not report effective session role",
+                    "reading updated current_user",
+                )
+            })?;
+        Ok(row.get(0).unwrap_or_default().to_owned())
+    }
+
+    /// Updates or resets PostgreSQL's session `work_mem` under `user_sql_gate`
+    /// and reads back `SHOW work_mem`.
+    pub async fn set_work_mem(&self, work_mem: Option<&str>) -> Result<String, Diagnostic> {
+        let validated = match work_mem {
+            Some(raw) => crate::connection::parse_work_mem_input(raw).map_err(|reason| {
+                Diagnostic::new(DiagnosticKind::Usage, reason, "updating session work_mem")
+            })?,
+            None => None,
+        };
+        self.apply_session_guc_setting("work_mem", validated).await
+    }
+
+    /// Updates or resets one configured `SessionPlannerGuc` variant under
+    /// `user_sql_gate` and reads back `SHOW <guc>`.
+    ///
+    /// Inside a transaction block the change is transactional and `ROLLBACK`
+    /// reverts it, so callers must be in autocommit.
+    pub async fn set_planner_guc(
+        &self,
+        kind: crate::connection::SessionPlannerGuc,
+        value: Option<&str>,
+    ) -> Result<String, Diagnostic> {
+        let validated = match value {
+            Some(raw) => kind.parse_input(raw).map_err(|reason| {
+                Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    reason,
+                    format!("updating session {}", kind.guc_name()),
+                )
+            })?,
+            None => None,
+        };
+        self.apply_session_guc_setting(kind.guc_name(), validated)
+            .await
     }
 
     /// Payload-only compatibility boundary for idle notices. Does not drain
@@ -1753,10 +1948,7 @@ impl Session {
 
         let mut findings = Vec::new();
         if has_plpgsql_check {
-            let check_query = format!(
-                "SELECT * FROM plpgsql_check_function_tb('\"{}\".\"{}\"');",
-                routine.schema, routine.name
-            );
+            let check_query = crate::routine::plpgsql_check_sql(&routine.schema, &routine.name);
             if let Ok(check_rows) = self.client.query(&check_query, &[]).await {
                 for row in check_rows {
                     let msg: String = row.get("message");
@@ -3191,10 +3383,13 @@ async fn connect_candidate(
         client_cert: target.client_cert.clone(),
         client_key: target.client_key.clone(),
     };
-    let tls_config = client_config(&tls)?;
+    let connector = observed_connector(&tls)?;
     let notice_privacy = Arc::new(AtomicBool::new(false));
 
-    let (client, notices, notifications, connection_lost) = match tls_config {
+    // Read once the connection is open, from the handshake that opened it. With
+    // no TLS configured there is no handshake and so nothing to read.
+    let key_exchange_observer = connector.as_ref().map(|connector| connector.observer());
+    let (client, notices, notifications, connection_lost) = match connector {
         None => {
             establish(
                 &config,
@@ -3204,16 +3399,12 @@ async fn connect_candidate(
             )
             .await?
         }
-        Some(rustls_config) => {
-            establish(
-                &config,
-                tokio_postgres_rustls::MakeRustlsConnect::new(rustls_config),
-                target,
-                Arc::clone(&notice_privacy),
-            )
-            .await?
+        Some(connector) => {
+            establish(&config, connector, target, Arc::clone(&notice_privacy)).await?
         }
     };
+    let key_exchange =
+        key_exchange_observer.map_or(KeyExchange::Unknown, |observer| observer.key_exchange());
 
     *observed = Some(Arc::clone(&notices));
 
@@ -3272,7 +3463,8 @@ async fn connect_candidate(
             .map_err(|err| from_connect_error(&err, target))?;
     }
 
-    let (info, in_recovery) = bootstrap(&client, target, effective_statement_timeout).await?;
+    let (info, in_recovery) =
+        bootstrap(&client, target, effective_statement_timeout, key_exchange).await?;
     if let Err(diagnostic) = verify_target_session_attrs(target, info.read_only, in_recovery) {
         drop(client);
         return Err(diagnostic);
@@ -3341,6 +3533,77 @@ type Established = (
     Arc<AtomicBool>,
 );
 
+fn connect_diagnostic_specificity(kind: DiagnosticKind) -> u8 {
+    match kind {
+        DiagnosticKind::Tls | DiagnosticKind::Authentication => 3,
+        DiagnosticKind::Connection => 1,
+        _ => 2,
+    }
+}
+
+fn select_preferred_connect_diagnostic(
+    existing: Option<Diagnostic>,
+    candidate: Diagnostic,
+) -> Diagnostic {
+    match existing {
+        Some(prev)
+            if connect_diagnostic_specificity(prev.kind)
+                > connect_diagnostic_specificity(candidate.kind) =>
+        {
+            prev
+        }
+        _ => candidate,
+    }
+}
+
+async fn connect_across_resolved_addresses<T>(
+    config: &tokio_postgres::Config,
+    tls: T,
+    target: &ConnectionTarget,
+) -> Result<(Client, tokio_postgres::Connection<Socket, T::Stream>), Diagnostic>
+where
+    T: MakeTlsConnect<Socket> + Clone + Send + 'static,
+    T::Stream: Send + 'static,
+    T::TlsConnect: Send,
+    <T::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    if let Host::Tcp(host) = &target.host
+        && host.parse::<std::net::IpAddr>().is_err()
+        && let Ok(addrs) = tokio::net::lookup_host((host.as_str(), target.port)).await
+    {
+        let mut unique_ips = Vec::new();
+        for addr in addrs {
+            if !unique_ips.contains(&addr.ip()) {
+                unique_ips.push(addr.ip());
+            }
+        }
+        if unique_ips.len() > 1 {
+            let mut best_error = None;
+            for ip in unique_ips {
+                let mut single = config.clone();
+                single.hostaddr(ip);
+                match single.connect(tls.clone()).await {
+                    Ok(pair) => return Ok(pair),
+                    Err(err) => {
+                        best_error = Some(select_preferred_connect_diagnostic(
+                            best_error,
+                            from_connect_error(&err, target),
+                        ));
+                    }
+                }
+            }
+            if let Some(err) = best_error {
+                return Err(err);
+            }
+        }
+    }
+
+    config
+        .connect(tls)
+        .await
+        .map_err(|err| from_connect_error(&err, target))
+}
+
 /// Connects, then moves the connection onto a task that forwards notices and notifications.
 async fn establish<T>(
     config: &tokio_postgres::Config,
@@ -3349,15 +3612,18 @@ async fn establish<T>(
     notice_privacy: Arc<AtomicBool>,
 ) -> Result<Established, Diagnostic>
 where
-    T: MakeTlsConnect<Socket> + Send + 'static,
+    T: MakeTlsConnect<Socket> + Clone + Send + 'static,
     T::Stream: Send + 'static,
     T::TlsConnect: Send,
     <T::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    let attempt = tokio::time::timeout(target.connect_timeout, config.connect(tls));
+    let attempt = tokio::time::timeout(
+        target.connect_timeout,
+        connect_across_resolved_addresses(config, tls, target),
+    );
     let (client, mut connection) = match attempt.await {
         Ok(Ok(pair)) => pair,
-        Ok(Err(err)) => return Err(from_connect_error(&err, target)),
+        Ok(Err(diag)) => return Err(diag),
         Err(_elapsed) => {
             return Err(Diagnostic::new(
                 DiagnosticKind::Connection,
@@ -3474,6 +3740,7 @@ async fn bootstrap(
     client: &Client,
     target: &ConnectionTarget,
     effective_statement_timeout: Option<Duration>,
+    key_exchange: KeyExchange,
 ) -> Result<(SessionInfo, bool), Diagnostic> {
     const FULL: &str = "SELECT current_setting('server_version') AS server_version, \
          pg_backend_pid()::text AS backend_pid, \
@@ -3523,6 +3790,10 @@ async fn bootstrap(
                 version: non_empty(get("ssl_version"), "TLS"),
                 cipher: non_empty(get("ssl_cipher"), "unknown cipher"),
                 mode: target.sslmode,
+                // The group is the client's own record of its handshake and the
+                // version is the server's view of it. They are kept only when
+                // the two agree on TLS 1.3, the one protocol the group is read for.
+                key_exchange: key_exchange.confirmed_against(&get("ssl_version")),
             },
             "f" | "false" => TlsState::NotNegotiated,
             _ => TlsState::Unknown,

@@ -2243,6 +2243,19 @@ pub struct DataBrowserState {
     pub loading: bool,
     /// Status or diagnostic message shown in overlay footer.
     pub status_message: Option<String>,
+    /// Whether the page in flight reads rounded floats: it runs on the session
+    /// connection while its tracked `extra_float_digits` is below 1.
+    pub requested_rounded: bool,
+    /// [`Self::requested_rounded`] for the loaded page.
+    pub page_rounded: bool,
+    /// Server type names of the loaded page's columns, where described.
+    pub page_column_types: Vec<Option<String>>,
+}
+
+/// Whether a column's text may be rounded by a low `extra_float_digits`: it is
+/// float-based, or its type is unknown.
+fn may_round(type_name: Option<&str>) -> bool {
+    type_name.is_none_or(crate::query::copy_sql::is_float_text_type)
 }
 
 impl DataBrowserState {
@@ -2272,6 +2285,9 @@ impl DataBrowserState {
             selected_col: 0,
             loading: true,
             status_message: None,
+            requested_rounded: false,
+            page_rounded: false,
+            page_column_types: Vec::new(),
         }
     }
 
@@ -2326,6 +2342,23 @@ impl DataBrowserState {
                 "Table has no primary key; reviewed UPDATE/DELETE is disabled for safety."
                     .to_owned(),
             );
+        }
+        // DELETE matches the key; UPDATE also writes the selected cell back.
+        let selected =
+            (!delete_row).then(|| self.selected_col.min(page.columns.len().saturating_sub(1)));
+        let rounded = self.page_rounded
+            && page
+                .pk_columns
+                .iter()
+                .filter_map(|pk| page.columns.iter().position(|c| c == pk))
+                .chain(selected)
+                .any(|idx| may_round(self.page_column_types.get(idx).and_then(Option::as_deref)));
+        if rounded {
+            let op = if delete_row { "DELETE" } else { "UPDATE" };
+            return Err(format!(
+                "Cannot draft {op} statement: {}.",
+                crate::app::update::ROUNDED_FLOAT_REASON
+            ));
         }
         let row = &page.rows[self.selected_row.min(page.rows.len() - 1)];
         let mut pk_match = Vec::with_capacity(page.pk_columns.len());
@@ -2884,10 +2917,22 @@ pub enum NamePurpose {
     RenameBuffer,
     /// Jumping the editor caret to a 1-based line number.
     JumpToLine,
+    /// Jumping the Results cursor to a 1-based visible row number.
+    JumpToResultRow,
     /// Updating the active PostgreSQL session `search_path`.
     SetSearchPath,
     /// Updating one live PostgreSQL session timeout setting.
     SetSessionTimeout(crate::connection::SessionTimeoutKind),
+    /// Updating or resetting PostgreSQL session `TimeZone`.
+    SetSessionTimezone,
+    /// Updating or resetting PostgreSQL session `application_name`.
+    SetApplicationName,
+    /// Updating or resetting effective PostgreSQL session `ROLE`.
+    SetSessionRole,
+    /// Updating or resetting PostgreSQL session `work_mem`.
+    SetWorkMem,
+    /// Updating or resetting a PostgreSQL session planner diagnostic GUC.
+    SetPlannerGuc(crate::connection::SessionPlannerGuc),
     /// Defining a named savepoint inside an active transaction.
     CreateSavepoint,
     /// Rolling back to a named savepoint inside an active or failed transaction.
@@ -3258,6 +3303,21 @@ impl NamePrompt {
         }
     }
 
+    /// Opens a prompt for jumping to a 1-based visible row in the active Results view.
+    #[must_use]
+    pub fn for_jump_to_result_row(current_row_1based: usize, total_rows: usize) -> Self {
+        Self {
+            typed: String::new(),
+            caret: None,
+            subject: format!("Jump to result row (1-{total_rows}, currently {current_row_1based})"),
+            purpose: NamePurpose::JumpToResultRow,
+            note: "Enter a 1-based visible row number (commas allowed, e.g. 1,420). Moves selection without rerunning SQL."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
     /// Opens a prompt for updating the active session's PostgreSQL `search_path`.
     #[must_use]
     pub fn for_search_path(suggestion: impl Into<String>, current_search_path: &str) -> Self {
@@ -3269,7 +3329,7 @@ impl NamePrompt {
                 crate::query::value::sanitize_for_display(current_search_path)
             ),
             purpose: NamePurpose::SetSearchPath,
-            note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; reverts on ROLLBACK if inside a transaction."
+            note: "Comma-separated schema names (e.g. \"$user\", public). Applied with SET search_path TO ...; refused while a transaction is open."
                 .to_owned(),
             export_format: None,
             prepare_picker: None,
@@ -3298,6 +3358,293 @@ impl NamePrompt {
             note: format!(
                 "Use 0 to disable, integer seconds, or ms/s/m/h up to 24h; sent as SET {setting} = <ms>."
             ),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset PostgreSQL session `TimeZone`.
+    #[must_use]
+    pub fn for_session_timezone(current: Option<&str>) -> Self {
+        Self {
+            typed: current.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session TimeZone (currently {})",
+                current.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetSessionTimezone,
+            note: "Enter IANA/POSIX zone (e.g. UTC, America/New_York) or leave empty/default to RESET TimeZone."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset PostgreSQL session `application_name`.
+    #[must_use]
+    pub fn for_application_name(current: Option<&str>) -> Self {
+        Self {
+            typed: current.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session application_name (currently {})",
+                current.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetApplicationName,
+            note: "Enter up to 63 printable ASCII bytes or leave empty/default to RESET application_name."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to switch or reset PostgreSQL effective session `ROLE`.
+    #[must_use]
+    pub fn for_session_role(current_role: Option<&str>) -> Self {
+        Self {
+            typed: current_role.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session ROLE (currently {})",
+                current_role.unwrap_or("login role")
+            ),
+            purpose: NamePurpose::SetSessionRole,
+            note: "Enter target PostgreSQL role name (<= 63 bytes) or leave empty/none/reset to RESET ROLE."
+                .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset PostgreSQL session `work_mem`.
+    #[must_use]
+    pub fn for_work_mem(current_work_mem: Option<&str>) -> Self {
+        Self {
+            typed: current_work_mem.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "Set session work_mem (currently {})",
+                current_work_mem.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetWorkMem,
+            note:
+                "Enter memory budget (64kB..16GB, e.g. 64MB, 256MB, 1GB) or empty/default to RESET."
+                    .to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt to update or reset a PostgreSQL session planner diagnostic GUC.
+    #[must_use]
+    pub fn for_planner_guc(
+        kind: crate::connection::SessionPlannerGuc,
+        current: Option<&str>,
+    ) -> Self {
+        let note = match kind {
+            crate::connection::SessionPlannerGuc::Jit
+            | crate::connection::SessionPlannerGuc::EnableSeqscan
+            | crate::connection::SessionPlannerGuc::EnableIndexscan
+            | crate::connection::SessionPlannerGuc::EnableIndexonlyscan
+            | crate::connection::SessionPlannerGuc::EnableBitmapscan
+            | crate::connection::SessionPlannerGuc::EnableSort
+            | crate::connection::SessionPlannerGuc::EnableHashagg
+            | crate::connection::SessionPlannerGuc::EnableHashjoin
+            | crate::connection::SessionPlannerGuc::EnableNestloop
+            | crate::connection::SessionPlannerGuc::EnableMergejoin
+            | crate::connection::SessionPlannerGuc::EnableMaterial
+            | crate::connection::SessionPlannerGuc::EnableMemoize
+            | crate::connection::SessionPlannerGuc::EnableIncrementalSort
+            | crate::connection::SessionPlannerGuc::EnableGathermerge
+            | crate::connection::SessionPlannerGuc::EnableParallelHash
+            | crate::connection::SessionPlannerGuc::EnablePartitionPruning
+            | crate::connection::SessionPlannerGuc::EnableParallelAppend
+            | crate::connection::SessionPlannerGuc::EnablePartitionwiseJoin
+            | crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate
+            | crate::connection::SessionPlannerGuc::EnableTidscan
+            | crate::connection::SessionPlannerGuc::EnableAsyncAppend
+            | crate::connection::SessionPlannerGuc::Geqo
+            | crate::connection::SessionPlannerGuc::ParallelLeaderParticipation => format!(
+                "Enter on or off for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ParallelWorkers => format!(
+                "Enter integer 0..={} for {} (or empty/default to RESET).",
+                crate::connection::MAX_PARALLEL_WORKERS_PER_GATHER,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JoinCollapseLimit => format!(
+                "Enter integer {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_JOIN_COLLAPSE_LIMIT,
+                crate::connection::MAX_JOIN_COLLAPSE_LIMIT,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::FromCollapseLimit => format!(
+                "Enter integer {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_FROM_COLLAPSE_LIMIT,
+                crate::connection::MAX_FROM_COLLAPSE_LIMIT,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::GeqoThreshold => format!(
+                "Enter integer {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_GEQO_THRESHOLD,
+                crate::connection::MAX_GEQO_THRESHOLD,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::DefaultStatisticsTarget => format!(
+                "Enter integer {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_DEFAULT_STATISTICS_TARGET,
+                crate::connection::MAX_DEFAULT_STATISTICS_TARGET,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::SeqPageCost => format!(
+                "Enter {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_SEQ_PAGE_COST,
+                crate::connection::MAX_SEQ_PAGE_COST,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::RandomPageCost => format!(
+                "Enter {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_RANDOM_PAGE_COST,
+                crate::connection::MAX_RANDOM_PAGE_COST,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::MaintenanceWorkMem => format!(
+                "Enter 1MB..=64GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::EffectiveCacheSize => format!(
+                "Enter 1MB..=1024GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::PlanCacheMode => format!(
+                "Enter auto, force_generic_plan, or force_custom_plan for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ConstraintExclusion => format!(
+                "Enter partition, on, or off for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::HashMemMultiplier => format!(
+                "Enter {}..={} for {} (or empty/default to RESET).",
+                crate::connection::MIN_HASH_MEM_MULTIPLIER,
+                crate::connection::MAX_HASH_MEM_MULTIPLIER,
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::CpuTupleCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ParallelSetupCost => format!(
+                "Enter 0..=1000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ParallelTupleCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitAboveCost => format!(
+                "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::CpuIndexTupleCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::CpuOperatorCost => format!(
+                "Enter 0..=100 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitInlineAboveCost => format!(
+                "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => format!(
+                "Enter -1 to disable or 0..=10000000 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::MinParallelTableScanSize => format!(
+                "Enter 0 or 8kB..=64GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::MinParallelIndexScanSize => format!(
+                "Enter 0 or 8kB..=64GB for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::CursorTupleFraction => format!(
+                "Enter 0.0..=1.0 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::GeqoEffort => format!(
+                "Enter 1..=10 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::JitExpressions
+            | crate::connection::SessionPlannerGuc::JitTupleDeforming
+            | crate::connection::SessionPlannerGuc::QuoteAllIdentifiers
+            | crate::connection::SessionPlannerGuc::CheckFunctionBodies
+            | crate::connection::SessionPlannerGuc::RowSecurity => {
+                format!(
+                    "Enter on/off for {} (or empty/default to RESET).",
+                    kind.guc_name()
+                )
+            }
+            crate::connection::SessionPlannerGuc::DateStyle => {
+                "Enter MDY, DMY, or YMD for DateStyle input order; output stays ISO (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+                "Enter integer 0..=1024 for max_parallel_maintenance_workers (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+                "Enter integer 0..=1000 for effective_io_concurrency (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+                "Enter 0..=100 milliseconds for vacuum_cost_delay (or empty/default to RESET)."
+                    .to_owned()
+            }
+            crate::connection::SessionPlannerGuc::GeqoSelectionBias => format!(
+                "Enter 1.5..=2.0 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::GeqoSeed => format!(
+                "Enter 0.0..=1.0 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::SynchronousCommit => format!(
+                "Enter on, off, local, remote_write, or remote_apply for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ByteaOutput => format!(
+                "Enter hex or escape for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::IntervalStyle => format!(
+                "Enter postgres, postgres_verbose, sql_standard, or iso_8601 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ExtraFloatDigits => format!(
+                "Enter -15..=3 for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+            crate::connection::SessionPlannerGuc::ClientMinMessages => format!(
+                "Enter debug5..debug1, log, notice, warning, or error for {} (or empty/default to RESET).",
+                kind.guc_name()
+            ),
+        };
+        Self {
+            typed: current.unwrap_or("").to_owned(),
+            caret: None,
+            subject: format!(
+                "{} (currently {})",
+                kind.prompt_title(),
+                current.unwrap_or("server default")
+            ),
+            purpose: NamePurpose::SetPlannerGuc(kind),
+            note,
             export_format: None,
             prepare_picker: None,
         }
@@ -3616,12 +3963,114 @@ pub enum CopyKind {
     RowJson,
     /// A full selected result row serialized as RFC 4180 CSV with header.
     RowCsv,
+    /// A full selected result row serialized as sanitized TSV with header.
+    RowTsv,
     /// A full selected result row serialized as a Markdown table.
     RowMarkdown,
+    /// A full selected result row serialized as a YAML 1.2 key-value document.
+    RowYaml,
+    /// A full selected result row serialized as a vertical HTML-escaped `<table>`.
+    RowHtml,
+    /// A full selected result row serialized as a TOML 1.0 key-value document.
+    RowToml,
+    /// A full selected result row serialized as an XML `<row>` element.
+    RowXml,
+    /// A full selected result row serialized as an escaped SQL `VALUES (...)` tuple.
+    RowSqlValues,
+    /// A full selected result row serialized as a vertical 2-column ASCII box table.
+    RowAscii,
+    /// A full selected result row formatted as PostgreSQL `psql \x` expanded output.
+    RowPsqlExpanded,
+    /// A full selected result row formatted as a PostgreSQL `COPY ... FROM STDIN;` text block.
+    RowCopyStdin,
     /// Visible retained result rows serialized as a bounded Markdown table.
     TableMarkdown,
+    /// Visible retained result rows serialized as RFC 4180 CSV.
+    TableCsv,
+    /// Visible retained result rows serialized as a compact JSON array.
+    TableJson,
+    /// Visible retained result rows serialized as bounded TSV.
+    TableTsv,
+    /// Visible retained result rows serialized as bounded NDJSON lines.
+    TableNdjson,
+    /// Visible retained result rows serialized as a bounded multi-row INSERT statement.
+    TableInsertSql,
+    /// Visible retained result rows serialized as a PostgreSQL `WITH sample (VALUES ...)` CTE.
+    TableValuesCte,
+    /// Visible retained result rows serialized as a bounded YAML 1.2 sequence of mappings.
+    TableYaml,
+    /// Visible retained result rows serialized as a bounded columnar JSON object.
+    TableColumnarJson,
+    /// Visible retained result rows serialized as an HTML-escaped `<table>`.
+    TableHtml,
+    /// Visible retained result rows serialized as standalone PostgreSQL `VALUES` tuples.
+    TableSqlValues,
+    /// Visible retained result rows serialized as a TOML 1.0 `[[rows]]` array of tables.
+    TableToml,
+    /// Visible retained result rows serialized as an XML `<table>` document.
+    TableXml,
+    /// Visible retained result rows formatted as a plain ASCII box table.
+    TableAscii,
+    /// Visible retained result rows formatted as a classic aligned `psql` table.
+    TablePsql,
+    /// Visible retained result rows formatted as PostgreSQL `psql \x` expanded records.
+    TablePsqlExpanded,
+    /// Visible retained result rows formatted as a PostgreSQL `COPY ... FROM STDIN;` text block.
+    TableCopyStdin,
+    /// Visible retained result rows as a keyed PostgreSQL `INSERT ... ON CONFLICT` statement.
+    TableUpsertSql,
+    /// Visible retained result rows as a `VALUES` CTE whose first row casts to the server types.
+    TableTypedValuesCte,
+    /// The visible result shape as a PostgreSQL `CREATE TABLE` statement.
+    TableCreateTableSql,
+    /// Visible non-NULL values of the selected result column joined by newlines.
+    ColumnValues,
+    /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
+    ColumnDistinctValues,
+    /// Visible distinct non-NULL `"col" IN (...)` predicate for the selected column.
+    ColumnInList,
+    /// Visible values of the selected result column serialized as a compact JSON array preserving NULL.
+    ColumnJsonArray,
+    /// Distinct escaped non-NULL values of the selected column joined as comma-separated SQL literals.
+    ColumnSqlLiterals,
+    /// Distinct non-NULL values of the selected column joined as a Markdown bulleted list.
+    ColumnMarkdownList,
+    /// Plain-text quick-stats summary of the selected result column.
+    ColumnStats,
     /// Active SQL statement extracted from the editor buffer.
     StatementSql,
+    /// Double-quoted `"schema"."object"` name from Objects tree.
+    ObjectQualifiedName,
+    /// Deterministic plain-text summary of the active query plan.
+    PlanSummary,
+    /// Deterministic plain-text detail block for the selected query plan node.
+    PlanNode,
+    /// Deterministic Markdown report and table for the active query plan.
+    PlanMarkdown,
+    /// Deterministic sanitized structured JSON report for the active query plan.
+    PlanJson,
+    /// Deterministic sanitized RFC 4180 CSV export for the active query plan.
+    PlanCsv,
+    /// Deterministic sanitized TSV export for the active query plan.
+    PlanTsv,
+    /// Deterministic sanitized YAML 1.2 export for the active query plan.
+    PlanYaml,
+    /// Deterministic sanitized newline-delimited JSON export for the active query plan.
+    PlanNdjson,
+    /// Deterministic sanitized Mermaid flowchart export for the active query plan.
+    PlanMermaid,
+    /// Deterministic sanitized Graphviz DOT export for the active query plan.
+    PlanDot,
+    /// Deterministic sanitized TOML 1.0 export for the active query plan.
+    PlanToml,
+    /// Deterministic sanitized XML export for the active query plan.
+    PlanXml,
+    /// Deterministic sanitized HTML table export for the active query plan.
+    PlanHtml,
+    /// Deterministic sanitized fixed-width ASCII box table export for the active query plan.
+    PlanAscii,
+    /// Deterministic sanitized indented ASCII tree export for the active query plan.
+    PlanTree,
 }
 
 /// A value-free identity held while a clipboard copy awaits confirmation.
@@ -3788,6 +4237,8 @@ pub enum ClipboardNotice {
     TooLarge { bytes: usize },
     /// The retained result or selection changed while confirmation was open.
     Stale,
+    /// The requested text could not be generated truthfully.
+    Refused { reason: String },
     /// The terminal write completed, but acceptance remains unknowable.
     Sent { bytes: usize, characters: usize },
 }
@@ -3810,6 +4261,7 @@ impl ClipboardNotice {
                 "The selected result changed before confirmation; nothing was sent. Select the current cell and try again."
                     .into()
             }
+            Self::Refused { reason } => format!("{reason}; nothing was sent."),
             Self::Sent { bytes, characters } => format!(
                 "Sent {bytes} bytes ({characters} characters) through the terminal; clipboard acceptance is unconfirmed."
             ),
@@ -4525,6 +4977,149 @@ pub struct Model {
     pub transaction: crate::query::result::TransactionState,
     /// Savepoint names created in the current open transaction, oldest to newest.
     pub savepoints: Vec<String>,
+    /// Last server-confirmed session default isolation level (`default_transaction_isolation`).
+    pub session_isolation: Option<crate::query::tx::IsolationLevel>,
+    /// Server-confirmed session `TimeZone` when explicitly updated via session controls.
+    pub session_timezone: Option<String>,
+    /// Server-confirmed session `application_name` when explicitly updated via session controls.
+    pub session_application_name: Option<String>,
+    /// Server-confirmed effective `current_user` when updated via session `ROLE` controls.
+    pub session_role: Option<String>,
+    /// Server-confirmed session `work_mem` when updated via session controls.
+    pub session_work_mem: Option<String>,
+    /// Server-confirmed session `jit` when updated via session controls.
+    pub session_jit: Option<String>,
+    /// Server-confirmed session `enable_seqscan` when updated via session controls.
+    pub session_enable_seqscan: Option<String>,
+    /// Server-confirmed session `enable_indexscan` when updated via session controls.
+    pub session_enable_indexscan: Option<String>,
+    /// Server-confirmed session `enable_hashjoin` when updated via session controls.
+    pub session_enable_hashjoin: Option<String>,
+    /// Server-confirmed session `enable_nestloop` when updated via session controls.
+    pub session_enable_nestloop: Option<String>,
+    /// Server-confirmed session `max_parallel_workers_per_gather` when updated via session controls.
+    pub session_parallel_workers: Option<String>,
+    /// Server-confirmed session `random_page_cost` when updated via session controls.
+    pub session_random_page_cost: Option<String>,
+    /// Server-confirmed session `enable_bitmapscan` when updated via session controls.
+    pub session_enable_bitmapscan: Option<String>,
+    /// Server-confirmed session `enable_mergejoin` when updated via session controls.
+    pub session_enable_mergejoin: Option<String>,
+    /// Server-confirmed session `maintenance_work_mem` when updated via session controls.
+    pub session_maintenance_work_mem: Option<String>,
+    /// Server-confirmed session `effective_cache_size` when updated via session controls.
+    pub session_effective_cache_size: Option<String>,
+    /// Server-confirmed session `enable_indexonlyscan` when updated via session controls.
+    pub session_enable_indexonlyscan: Option<String>,
+    /// Server-confirmed session `enable_sort` when updated via session controls.
+    pub session_enable_sort: Option<String>,
+    /// Server-confirmed session `enable_hashagg` when updated via session controls.
+    pub session_enable_hashagg: Option<String>,
+    /// Server-confirmed session `seq_page_cost` when updated via session controls.
+    pub session_seq_page_cost: Option<String>,
+    /// Server-confirmed session `enable_material` when updated via session controls.
+    pub session_enable_material: Option<String>,
+    /// Server-confirmed session `enable_memoize` when updated via session controls.
+    pub session_enable_memoize: Option<String>,
+    /// Server-confirmed session `enable_incremental_sort` when updated via session controls.
+    pub session_enable_incremental_sort: Option<String>,
+    /// Server-confirmed session `join_collapse_limit` when updated via session controls.
+    pub session_join_collapse_limit: Option<String>,
+    /// Server-confirmed session `enable_gathermerge` when updated via session controls.
+    pub session_enable_gathermerge: Option<String>,
+    /// Server-confirmed session `enable_parallel_hash` when updated via session controls.
+    pub session_enable_parallel_hash: Option<String>,
+    /// Server-confirmed session `enable_partition_pruning` when updated via session controls.
+    pub session_enable_partition_pruning: Option<String>,
+    /// Server-confirmed session `from_collapse_limit` when updated via session controls.
+    pub session_from_collapse_limit: Option<String>,
+    /// Server-confirmed session `enable_parallel_append` when updated via session controls.
+    pub session_enable_parallel_append: Option<String>,
+    /// Server-confirmed session `enable_partitionwise_join` when updated via session controls.
+    pub session_enable_partitionwise_join: Option<String>,
+    /// Server-confirmed session `enable_partitionwise_aggregate` when updated via session controls.
+    pub session_enable_partitionwise_aggregate: Option<String>,
+    /// Server-confirmed session `geqo_threshold` when updated via session controls.
+    pub session_geqo_threshold: Option<String>,
+    /// Server-confirmed session `enable_tidscan` when updated via session controls.
+    pub session_enable_tidscan: Option<String>,
+    /// Server-confirmed session `enable_async_append` when updated via session controls.
+    pub session_enable_async_append: Option<String>,
+    /// Server-confirmed session `geqo` when updated via session controls.
+    pub session_geqo: Option<String>,
+    /// Server-confirmed session `default_statistics_target` when updated via session controls.
+    pub session_default_statistics_target: Option<String>,
+    /// Server-confirmed session `plan_cache_mode` when updated via session controls.
+    pub session_plan_cache_mode: Option<String>,
+    /// Server-confirmed session `constraint_exclusion` when updated via session controls.
+    pub session_constraint_exclusion: Option<String>,
+    /// Server-confirmed session `parallel_leader_participation` when updated via session controls.
+    pub session_parallel_leader_participation: Option<String>,
+    /// Server-confirmed session `hash_mem_multiplier` when updated via session controls.
+    pub session_hash_mem_multiplier: Option<String>,
+    /// Server-confirmed session `cpu_tuple_cost` when updated via session controls.
+    pub session_cpu_tuple_cost: Option<String>,
+    /// Server-confirmed session `parallel_setup_cost` when updated via session controls.
+    pub session_parallel_setup_cost: Option<String>,
+    /// Server-confirmed session `parallel_tuple_cost` when updated via session controls.
+    pub session_parallel_tuple_cost: Option<String>,
+    /// Server-confirmed session `jit_above_cost` when updated via session controls.
+    pub session_jit_above_cost: Option<String>,
+    /// Server-confirmed session `cpu_index_tuple_cost` when updated via session controls.
+    pub session_cpu_index_tuple_cost: Option<String>,
+    /// Server-confirmed session `cpu_operator_cost` when updated via session controls.
+    pub session_cpu_operator_cost: Option<String>,
+    /// Server-confirmed session `jit_inline_above_cost` when updated via session controls.
+    pub session_jit_inline_above_cost: Option<String>,
+    /// Server-confirmed session `jit_optimize_above_cost` when updated via session controls.
+    pub session_jit_optimize_above_cost: Option<String>,
+    /// Server-confirmed session `min_parallel_table_scan_size` when updated via session controls.
+    pub session_min_parallel_table_scan_size: Option<String>,
+    /// Server-confirmed session `min_parallel_index_scan_size` when updated via session controls.
+    pub session_min_parallel_index_scan_size: Option<String>,
+    /// Server-confirmed session `cursor_tuple_fraction` when updated via session controls.
+    pub session_cursor_tuple_fraction: Option<String>,
+    /// Server-confirmed session `geqo_effort` when updated via session controls.
+    pub session_geqo_effort: Option<String>,
+    /// Server-confirmed session `jit_expressions` when updated via session controls.
+    pub session_jit_expressions: Option<String>,
+    /// Server-confirmed session `jit_tuple_deforming` when updated via session controls.
+    pub session_jit_tuple_deforming: Option<String>,
+    /// Server-confirmed session `geqo_selection_bias` when updated via session controls.
+    pub session_geqo_selection_bias: Option<String>,
+    /// Server-confirmed session `geqo_seed` when updated via session controls.
+    pub session_geqo_seed: Option<String>,
+    /// Server-confirmed session `synchronous_commit` when updated via session controls.
+    pub session_synchronous_commit: Option<String>,
+    /// Server-confirmed session `bytea_output` when updated via session controls.
+    pub session_bytea_output: Option<String>,
+    /// Server-confirmed session `intervalstyle` when updated via session controls.
+    pub session_intervalstyle: Option<String>,
+    /// Server-confirmed session `extra_float_digits` when updated via session controls.
+    pub session_extra_float_digits: Option<String>,
+    /// Whether the retained result was received while the tracked
+    /// `extra_float_digits` was below 1, so its float text is rounded.
+    pub result_floats_rounded: bool,
+    /// Server-confirmed session `client_min_messages` when updated via session controls.
+    pub session_client_min_messages: Option<String>,
+    /// Server-confirmed session `quote_all_identifiers` when updated via session controls.
+    pub session_quote_all_identifiers: Option<String>,
+    /// Server-confirmed session `check_function_bodies` when updated via session controls.
+    pub session_check_function_bodies: Option<String>,
+    /// Server-confirmed session `row_security` when updated via session controls.
+    pub session_row_security: Option<String>,
+    /// Server-confirmed session `DateStyle` when updated via session controls.
+    pub session_datestyle: Option<String>,
+    /// Server-confirmed session `max_parallel_maintenance_workers` when updated via session controls.
+    pub session_parallel_maintenance_workers: Option<String>,
+    /// Server-confirmed session `effective_io_concurrency` when updated via session controls.
+    pub session_effective_io_concurrency: Option<String>,
+    /// Server-confirmed session `vacuum_cost_delay` when updated via session controls.
+    pub session_vacuum_cost_delay: Option<String>,
+    /// Server-confirmed isolation level for the active or failed transaction (`SHOW transaction_isolation`).
+    pub active_tx_isolation: Option<crate::query::tx::IsolationLevel>,
+    /// Whether a session default isolation update is currently in flight.
+    pub session_isolation_in_flight: bool,
     /// An explicit transaction or savepoint control statement currently in flight.
     pub tx_control_in_flight: Option<crate::query::tx::TxOperation>,
     /// True when `pending_run` holds an explicit `COMMIT` confirmation on PROD.
@@ -4803,7 +5398,9 @@ impl Model {
     /// Whether a statement, plan, or explicit transaction-control round trip is in flight.
     #[must_use]
     pub const fn is_tx_or_query_busy(&self) -> bool {
-        self.phase.is_busy() || self.tx_control_in_flight.is_some()
+        self.phase.is_busy()
+            || self.tx_control_in_flight.is_some()
+            || self.session_isolation_in_flight
     }
 
     /// Whether a short transition is active, which the runtime drives with
@@ -4999,6 +5596,37 @@ impl Model {
         } else {
             format!("matching {matching} of {retained} rows")
         }
+    }
+
+    /// Whether the tracked `extra_float_digits` makes the server round floats.
+    /// A typed `SET` is not tracked.
+    #[must_use]
+    pub fn extra_float_digits_rounds(&self) -> bool {
+        self.session_extra_float_digits
+            .as_deref()
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .is_some_and(|digits| digits < 1)
+    }
+
+    /// Whether any of these columns of the retained result may hold rounded
+    /// float text: the setting was low when it was received or is low now, and
+    /// the column is float-based or of unknown type.
+    #[must_use]
+    pub fn floats_rounded(&self, columns: &[usize]) -> bool {
+        (self.result_floats_rounded || self.extra_float_digits_rounds())
+            && self.visible_result().is_some_and(|set| {
+                columns
+                    .iter()
+                    .any(|&column| may_round(set.column_type(column)))
+            })
+    }
+
+    /// [`Self::floats_rounded`] over the visible columns.
+    #[must_use]
+    pub fn visible_floats_rounded(&self) -> bool {
+        self.visible_result().is_some_and(|set| {
+            self.floats_rounded(&self.result_grid.visible_columns(set.columns.len()))
+        })
     }
 
     /// The first result set of the last execution, which the grid displays.

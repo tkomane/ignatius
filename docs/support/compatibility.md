@@ -165,6 +165,23 @@ decided from the literal address and never guessed from a name. A TLS failure is
 never retried without TLS. The state shown is read back from `pg_stat_ssl`, and
 is shown as unknown when that view is not readable.
 
+**Post-quantum key exchange.** On TLS 1.3 the client offers the hybrid
+`X25519MLKEM768` group first and falls back to a classical group when the server
+does not offer it. PostgreSQL does not offer it by default: it needs PostgreSQL
+18 built against OpenSSL 3.5 or later and `ssl_groups` set to include
+`X25519MLKEM768`. Certificates stay classical. Hosted evidence for older servers
+is only that they still connect. See
+[ADR-0004](../architecture/decisions/0004-tls-and-trust.md).
+
+**Negotiated key exchange group.** The connection details, the plain connection
+summary and the `--check` report name the group a session actually negotiated, for
+example `TLS TLSv1.3 verify-full X25519MLKEM768`, and call it post-quantum only
+when that group is. It is read from the client's own TLS 1.3 handshake, because
+`pg_stat_ssl` has no column for it. A TLS 1.2 session, a handshake that reported
+no group, or a server that does not report `TLSv1.3` shows the group as not read
+back, which is neither a claim of classical nor of post-quantum. Behind a proxy
+that ends TLS the group describes the leg to the proxy.
+
 ## Connection parameters
 
 **Applied**: `service`, `passfile`, `host`, `port`, `dbname`, `user`, `password`,
@@ -215,11 +232,143 @@ redacted reason. Active `statement_timeout`, `lock_timeout`, and
 `idle_in_transaction_session_timeout` bounds also surface in the connection
 picker, **Connection and auth details**, and `ignatius doctor`. Inside the TUI,
 `set-statement-timeout`, `set-lock-timeout`, and `set-idle-in-tx-timeout` update
-the live session timeout (`0..=24h`) with `SHOW` read-back whenever not busy or
-in a failed transaction, and `toggle-read-only` switches session `READ ONLY` /
+the live session timeout (`0..=24h`) with `SHOW` read-back in `Autocommit` when
+not busy, and `toggle-read-only` switches session `READ ONLY` /
 `READ WRITE` in `Autocommit` (requiring explicit confirmation before switching
 off read-only on `[PROD]`, and reporting server/replica read-only enforcement
-honestly via `pg_is_in_recovery()`).
+honestly via `pg_is_in_recovery()`). Additionally, in `Autocommit`,
+`set-session-isolation` updates `SET SESSION CHARACTERISTICS AS TRANSACTION
+ISOLATION LEVEL` with `SHOW default_transaction_isolation` read-back, and
+`begin-transaction-isolation` executes `BEGIN ISOLATION LEVEL <LEVEL>` (`Read
+Committed`, `Repeatable Read`, `Serializable`) with `SHOW transaction_isolation`
+read-back without mutating the editor draft or recording into history. Active
+elevated transactions display `[iso: RR]` or `[iso: SER]` in the header, and
+read-only **Connection details** surfaces compact `Backend` (`PID ...`),
+conditional `Transaction`, and `Isolation` rows. `set-session-timezone` and
+`set-application-name` validate IANA/POSIX time zones (`MAX_TIMEZONE_BYTES =
+128`) and printable-ASCII names (`MAX_APPLICATION_NAME_BYTES = 63`, or empty /
+`default` / `reset` to `RESET`), execute parameterized `pg_catalog.set_config`
+with `SHOW` read-back under `user_sql_gate`, and surface `Time zone` and `App
+name` rows in **Connection details**. `set-session-role` (`<= 63` byte role
+name or empty/`none`/`default`/`reset` to `RESET ROLE` with `SELECT
+current_user::text` read-back) and `set-work-mem` (`64kB..=16GB` normalized
+across `kB`/`MB`/`GB` or empty/`default`/`reset` to `RESET work_mem` with
+`SHOW work_mem` read-back) operate under the same `user_sql_gate` guard and
+surface conditional `Effective role` and `work_mem` rows in **Connection details**.
+`set-session-jit`, `set-enable-seqscan`, `set-enable-indexscan`,
+`set-enable-indexonlyscan`, `set-enable-sort`, `set-enable-hashagg`,
+`set-enable-hashjoin`, `set-enable-nestloop`, `set-enable-bitmapscan`,
+`set-enable-mergejoin`, `set-enable-material`, `set-enable-memoize`,
+`set-enable-incremental-sort`, `set-enable-gathermerge`,
+`set-enable-parallel-hash`, `set-enable-partition-pruning`,
+`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+`set-enable-partitionwise-aggregate`, `set-parallel-workers`,
+`set-join-collapse-limit`, `set-from-collapse-limit`, `set-geqo-threshold`,
+`set-enable-tidscan`, `set-enable-async-append`, `set-geqo`,
+`set-default-statistics-target`, `set-plan-cache-mode`, `set-constraint-exclusion`,
+`set-parallel-leader-participation`, `set-hash-mem-multiplier`,
+`set-cpu-tuple-cost`, `set-cpu-index-tuple-cost`, `set-cpu-operator-cost`,
+`set-parallel-setup-cost`, `set-parallel-tuple-cost`,
+`set-jit-above-cost`, `set-jit-inline-above-cost`,
+`set-jit-optimize-above-cost`,
+`set-min-parallel-table-scan-size`, `set-min-parallel-index-scan-size`,
+  `set-cursor-tuple-fraction`, `set-geqo-effort`, `set-jit-expressions`,
+  `set-jit-tuple-deforming`, `set-geqo-selection-bias`, `set-geqo-seed`,
+  `set-synchronous-commit`, `set-bytea-output`, `set-intervalstyle`,
+  `set-extra-float-digits`, `set-client-min-messages`,
+  `set-quote-all-identifiers`, `set-check-function-bodies`, `set-row-security`,
+  `set-datestyle-order`, `set-parallel-maintenance-workers`,
+  `set-effective-io-concurrency`, `set-vacuum-cost-delay`,
+  `set-maintenance-work-mem`, `set-effective-cache-size`, `set-seq-page-cost`,
+  and `set-random-page-cost` validate boolean aliases
+  (`on`/`off`/`true`/`false`/`yes`/`no`/`1`/`0`), enum options
+  (`plan_cache_mode`: `auto`/`force_generic_plan`/`force_custom_plan`;
+  `constraint_exclusion`: `partition`/`on`/`off`; `synchronous_commit`:
+  `on`/`off`/`local`/`remote_write`/`remote_apply`; `bytea_output`:
+  `hex`/`escape`; `intervalstyle`:
+  `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`;
+  `client_min_messages`:
+  `debug5`/`debug4`/`debug3`/`debug2`/`debug1`/`log`/`notice`/`warning`/`error`), integer bounds
+  (`-15..=3` via `MIN_EXTRA_FLOAT_DIGITS..=MAX_EXTRA_FLOAT_DIGITS`, `0..=64` via
+  `MAX_PARALLEL_WORKERS_PER_GATHER`, `1..=1000` via
+  `MIN_JOIN_COLLAPSE_LIMIT..=MAX_JOIN_COLLAPSE_LIMIT` and
+  `MIN_FROM_COLLAPSE_LIMIT..=MAX_FROM_COLLAPSE_LIMIT`, `2..=1000` via
+  `MIN_GEQO_THRESHOLD..=MAX_GEQO_THRESHOLD`, `1..=10` via
+  `MIN_GEQO_EFFORT..=MAX_GEQO_EFFORT`, and `1..=10000` via
+  `MIN_DEFAULT_STATISTICS_TARGET..=MAX_DEFAULT_STATISTICS_TARGET`), PostgreSQL memory sizes
+  (`1MB..=64GB` for `maintenance_work_mem`, `1MB..=1024GB` for
+  `effective_cache_size`, and `0` or `8kB..=64GB` for
+  `min_parallel_table_scan_size` / `min_parallel_index_scan_size`, normalized across `kB`/`MB`/`GB`), or finite
+  `cursor_tuple_fraction` (`0.0..=1.0` via
+  `MIN_CURSOR_TUPLE_FRACTION..=MAX_CURSOR_TUPLE_FRACTION`),
+  `geqo_selection_bias` (`1.5..=2.0` via
+  `MIN_GEQO_SELECTION_BIAS..=MAX_GEQO_SELECTION_BIAS`),
+  `geqo_seed` (`0.0..=1.0` via `MIN_GEQO_SEED..=MAX_GEQO_SEED`),
+  `seq_page_cost` / `random_page_cost` (`0.1..=100.0`), `hash_mem_multiplier`
+(`1.0..=1000.0` via `MIN_HASH_MEM_MULTIPLIER..=MAX_HASH_MEM_MULTIPLIER`),
+`cpu_tuple_cost` (`0.0..=100.0` via `MIN_CPU_TUPLE_COST..=MAX_CPU_TUPLE_COST`),
+`cpu_index_tuple_cost` (`0.0..=100.0` via
+`MIN_CPU_INDEX_TUPLE_COST..=MAX_CPU_INDEX_TUPLE_COST`), `cpu_operator_cost`
+(`0.0..=100.0` via `MIN_CPU_OPERATOR_COST..=MAX_CPU_OPERATOR_COST`),
+`parallel_setup_cost` (`0.0..=1000000.0` via
+`MIN_PARALLEL_SETUP_COST..=MAX_PARALLEL_SETUP_COST`), `parallel_tuple_cost`
+(`0.0..=100.0` via `MIN_PARALLEL_TUPLE_COST..=MAX_PARALLEL_TUPLE_COST`),
+`jit_above_cost` (`-1` or `0.0..=10000000.0` via
+`MIN_JIT_ABOVE_COST..=MAX_JIT_ABOVE_COST`), `jit_inline_above_cost` (`-1` or
+`0.0..=10000000.0` via
+`MIN_JIT_INLINE_ABOVE_COST..=MAX_JIT_INLINE_ABOVE_COST`), and
+`jit_optimize_above_cost` (`-1` or `0.0..=10000000.0` via
+`MIN_JIT_OPTIMIZE_ABOVE_COST..=MAX_JIT_OPTIMIZE_ABOVE_COST`, plus empty/`default`/`reset` to `RESET`), execute parameterized
+`pg_catalog.set_config` with `SHOW` read-back under `user_sql_gate`, and surface
+`JIT`, `Seq scan`, `Index scan`, `Index-only scan`, `Sort`, `Hash agg`,
+`Hash join`, `Nested loop`, `Bitmap scan`, `Merge join`, `Materialize`,
+`Memoize`, `Incremental sort`, `Gather merge`, `Parallel hash`,
+`Partition pruning`, `Parallel append`, `Partitionwise join`,
+`Partitionwise agg`, `TID scan`, `Async append`, `GEQO`, `Stats target`,
+`Plan cache mode`, `Constraint excl`, `Parallel leader`, `Hash mem mult`,
+`CPU tuple cost`, `CPU idx cost`, `CPU op cost`, `Par setup cost`,
+`Par tuple cost`, `JIT above cost`, `JIT inline cost`, `JIT opt cost`,
+`Min par table`, `Min par index`, `Cursor fraction`, `GEQO effort`,
+`Parallel workers`, `Join collapse`, `From collapse`,
+`GEQO threshold`, `Maint work_mem`, `Effective cache`, `Random page cost`, and
+`Seq page cost` rows in **Connection details** (highlighted with
+`Token::Warning` when default-on booleans including `enable_tidscan`,
+`enable_async_append`, `geqo`, and `parallel_leader_participation` are `off`,
+partitionwise defaults are `on`, workers are `0`, join/FROM collapse limit is
+non-`8`, GEQO threshold is non-`12`, default statistics target is non-`100`,
+`plan_cache_mode` is non-`auto`, `constraint_exclusion` is non-`partition`,
+`hash_mem_multiplier` is outside PostgreSQL defaults `1`/`2`, `cpu_tuple_cost` is
+non-`0.01`, `parallel_setup_cost` is non-`1000`, `parallel_tuple_cost` is
+non-`0.1`, `jit_above_cost` is non-`100000`, random page cost
+is non-`4`, or seq page cost is non-`1`).
+
+**Date style, maintenance workers, IO concurrency and vacuum delay**:
+`set-datestyle-order` changes only how PostgreSQL reads ambiguous date input
+(`MDY`, `DMY` or `YMD`, with an optional `ISO`). Output stays ISO: a server or
+role default with another output style is replaced by ISO while the override is
+set, and such a default shown as the prefill is not accepted back unchanged.
+`set-parallel-maintenance-workers` (`0..=1024`) affects `CREATE INDEX` and
+`VACUUM` run in this session, still capped by `max_parallel_workers` and
+`max_worker_processes`. `set-effective-io-concurrency` (`0..=1000`) is a hint.
+The [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/runtime-config-resource.html)
+says that where `posix_fadvise` is missing any non-zero value is an error; the
+[PostgreSQL 18 page](https://www.postgresql.org/docs/18/runtime-config-resource.html)
+does not say so (both checked 2026-12-17). A server error is shown as is. `set-vacuum-cost-delay` (`0..=100`
+milliseconds, `ms` or `us` suffix allowed) throttles manual `VACUUM` and
+`ANALYZE` in this session only; autovacuum uses `autovacuum_vacuum_cost_delay`.
+**Connection details** rows are `Date style`, `Par maint workers`,
+`IO concurrency` and `Vacuum delay`. PG 14-18 in hosted CI, 18.7 locally.
+
+**Session settings need autocommit**: every live session-setting control
+(`set-search-path`, the three timeouts, TimeZone, `application_name`, `ROLE`,
+`work_mem` and the planner and output settings) is refused while a transaction is
+open or failed, because PostgreSQL would revert the change on `ROLLBACK` or
+`ROLLBACK TO SAVEPOINT` while **Connection details** kept showing the new value.
+For a transaction-scoped value, type `SET LOCAL` in the editor. A newly opened
+session is in autocommit; the controls are also refused when the transaction
+state could not be read. A value changed by SQL you type (`SET`,
+`RESET ALL`, `DISCARD ALL`) is not observed: **Connection details** shows the
+value last confirmed by a session control.
 
 **Session `search_path`**: `search_path` accepts a comma-separated list of up to
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
@@ -230,8 +379,8 @@ segments or control characters and applies `SET search_path TO ...` using
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
 current `search_path`) and refuses updates while disconnected, busy, or inside
-a failed transaction. The live editor confirms the setting with
-`SHOW search_path`, preserving isolation setup before the first query. Internal
+an open or failed transaction. The live editor confirms the setting with
+`SHOW search_path`. Internal
 object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
@@ -324,8 +473,31 @@ Deliberate differences:
 
 - **Command tags.** The driver exposes a row count rather than the full tag text,
   so a completed statement reads "3 rows affected" rather than "INSERT 0 3".
-- **Statement boundaries** assume `standard_conforming_strings = on`, the default
-  since PostgreSQL 9.1. Backslash escapes are honoured only inside `E'...'`.
+- **Statement boundaries** used for sending assume
+  `standard_conforming_strings = on`, the default since PostgreSQL 9.1.
+  Backslash escapes are honoured only inside `E'...'`,
+  where the `E` is a token of its own (`name'...'` and `LIKE'...'` are not
+  escape strings), including the segments continued onto later lines. A `--`
+  comment ends at a carriage return or a line feed.
+  The client does not track the setting. Instead, SQL holding a backslash is
+  also read as the server would with it off, when that reading lexes to the end:
+  the write guard, production reviews and refusals, plain mode, runbooks,
+  benchmarks, `\watch` and result refresh act on the more dangerous reading and
+  say when only that reading raised it. Plan, plan diff and benchmark refuse
+  SQL that reads as more than one statement, and the editor's query wraps and
+  source-column mapping refuse SQL that reads differently. A Data Browser page
+  whose filter and cursor values would read differently is not requested.
+  Literals the client builds (page cursors, drafts, exports, reviewed DDL,
+  catalog queries and `COPY` options) are written as `E'...'` when they hold a
+  backslash, so they read the same under either setting.
+  Known limitations with the setting off: sending still splits on the reading
+  with it on, so one piece can hold several server statements, which the review
+  has covered but the result view does not show separately; highlighting,
+  formatting, outline, caret mapping and statement-at-cursor still assume it on;
+  and SQL you type keeps its own meaning, including what a backslash does. A
+  string holding SQL after a backslash-quote, such as
+  `'C:\dir\', 'x; DROP TABLE t; --'`, is over-reported on every server.
+  Classification remains advisory: database permissions are the boundary.
   Dollar tags follow PostgreSQL's identifier byte rules with exact case
   matching. A dollar sign inside an unquoted identifier remains part of
   that identifier.
@@ -396,9 +568,13 @@ literal search/replace with zero disk I/O and zero database calls:
   leading `-- ` comments while preserving indentation; `duplicate-line`
   (`Ctrl+Shift+D`) duplicates the active line below; `move-line-up` (`Alt+Up`)
   and `move-line-down` (`Alt+Down`) swap adjacent lines without adding undo
-  history on boundary no-ops; and `jump-to-line` (`Ctrl+L`) moves the caret to
-  a 1-based line without mutating SQL text, `modified`, revision, or undo
-  history. Each mutating operation records one undoable edit.
+  history on boundary no-ops; `delete-line` removes the active line as one undo
+  step while preserving LF/CRLF separators and clamping the UTF-8 caret column;
+  `jump-to-line` (`Ctrl+L`) moves the caret to a 1-based line without mutating
+  SQL text, `modified`, revision, or undo history; and `next-statement` /
+  `prev-statement` jump across statement boundaries using the `query::statements`
+  lexer (honoring quoted strings and dollar quotes) without mutating buffer state.
+  Each mutating operation records one undoable edit.
 - **Bounded literal Find & Replace**: `find-in-buffer` (`Ctrl+F`),
   `replace-in-buffer` (`Ctrl+H`), `find-next` (`F3`), and `find-prev`
   (`Shift+F3`) perform non-overlapping UTF-8-safe literal search capped at
@@ -414,12 +590,142 @@ literal search/replace with zero disk I/O and zero database calls:
   and jumps the editor cursor without modifying SQL text, undo history, disk
   state, or database sessions.
 - **Statement-level editor transforms**: `format-statement`,
-  `toggle-statement-comment`, and `wrap-statement-in-cte` (`SELECT`/`VALUES`
-  into `WITH base AS (...) SELECT * FROM base`) transform only the active
-  statement under the cursor within `MAX_STATEMENT_OP_BYTES` (`1 MiB`) as single
-  undoable edits while preserving neighboring SQL and LF/CRLF line endings.
-  `copy-statement-sql` routes the active statement strictly through the opt-in
-  `[clipboard] osc52 = true` value-free confirmation review.
+  `toggle-statement-comment`, `wrap-statement-in-cte` (`SELECT`/`VALUES`
+  into `WITH base AS (...) SELECT * FROM base`), `wrap-statement-in-count`
+  (`SELECT`/`VALUES`/`WITH` into `SELECT count(*) AS row_count FROM (...) AS
+  sub`), `wrap-statement-in-subquery` (`SELECT`/`VALUES`/`WITH`/`TABLE` into
+  `SELECT * FROM (...) AS sub`), `wrap-statement-in-temp-table`
+  `CREATE TEMP TABLE tmp_result AS`), `wrap-statement-in-json-agg`
+  (`SELECT COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb) AS rows_json FROM (...)
+  AS sub`), `wrap-statement-in-do-block` (wrapping eligible statements in a
+  collision-safe `DO $$ ... $$;` block while refusing transaction-control and
+  `VACUUM`/`CLUSTER`/`REINDEX`), `wrap-statement-in-exists` (wrapping
+  `SELECT`/`VALUES`/`WITH`/`TABLE` queries in `SELECT EXISTS (...) AS has_rows`),
+  `wrap-statement-in-temp-view` (wrapping queries in
+  `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`),
+  `wrap-statement-in-materialized-cte` (wrapping queries in
+  `WITH base AS MATERIALIZED (...) SELECT * FROM base`),
+  `toggle-statement-for-update` (toggling trailing `FOR UPDATE SKIP LOCKED` on
+  `SELECT`/`TABLE`/`WITH SELECT` queries while stripping `FOR UPDATE`/`NOWAIT`
+  and refusing `FOR SHARE` or `OF ...` clauses),
+  `wrap-statement-in-not-materialized-cte` (wrapping queries in
+  `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`),
+  `wrap-statement-in-row-number` (wrapping queries with
+  `SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`),
+  `wrap-statement-in-prepare` (wrapping `SELECT`/`VALUES`/`WITH`/`TABLE`/`INSERT`/`UPDATE`/`DELETE`/`MERGE`
+  statements in `PREPARE ignatius_stmt AS ...`),
+  `toggle-statement-on-conflict-do-nothing` (toggling untargeted
+  `ON CONFLICT DO NOTHING` on `INSERT` statements before any `RETURNING` clause
+  while refusing targeted or `DO UPDATE` conflict clauses),
+  `wrap-statement-in-not-exists` (wrapping queries in
+  `SELECT NOT EXISTS (...) AS is_empty`), `wrap-statement-in-json-pretty`
+  (wrapping queries in
+  `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)) AS rows_json FROM (...) AS sub`),
+  `wrap-statement-in-explain-json` (wrapping explainable non-`EXPLAIN`
+  statements in `EXPLAIN (FORMAT JSON)`), `toggle-statement-fetch-first`
+  (toggling trailing `FETCH FIRST 100 ROWS ONLY` on queries and stripping
+  simple `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses while refusing
+  `LIMIT`, `OFFSET`, `FOR UPDATE/SHARE`, or `WITH TIES`),
+  `wrap-statement-in-explain-analyze-buffers` (wrapping explainable
+  non-`EXPLAIN` statements in `EXPLAIN (ANALYZE, BUFFERS)`),
+  `wrap-statement-in-row-json` (wrapping queries in
+  `SELECT to_jsonb(sub.*) AS row_json FROM (...) AS sub`),
+  `wrap-statement-in-distinct-count` (wrapping queries in
+  `SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows FROM (...) AS sub`),
+  `wrap-statement-in-explain-analyze-json` (wrapping eligible statements in
+  `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`), `wrap-statement-in-result-checksum`
+  (wrapping read queries in deterministic `row_count` and `result_md5`
+  checksumming), `wrap-statement-in-declare-cursor` (wrapping read queries in a
+  transactional `BEGIN; DECLARE ignatius_cur CURSOR FOR ...; FETCH ALL; CLOSE;
+  ROLLBACK;` script), `toggle-statement-for-share` (toggling trailing `FOR SHARE`
+  on eligible `SELECT` statements without conflicting row locks or `FETCH`),
+  `wrap-statement-in-explain-verbose-settings` (wrapping eligible statements in
+  `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`), `wrap-statement-in-duplicate-rows`
+  (wrapping read queries in `SELECT to_jsonb(sub.*) AS row_json, count(*) AS duplicate_count ... HAVING count(*) > 1`),
+  `wrap-statement-in-temp-table-drop` (wrapping read queries in
+  `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`),
+  `toggle-statement-for-no-key-update` (toggling trailing `FOR NO KEY UPDATE`
+  on eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing
+  conflicting or table-targeted row locks),
+  `wrap-statement-in-explain-analyze-verbose` (wrapping eligible statements in
+  `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)`),
+  `wrap-statement-in-sample-rows` (wrapping read queries in
+  `SELECT * FROM (...) AS sub ORDER BY random() LIMIT 20`),
+  `wrap-statement-in-distinct-rows` (wrapping read queries in
+  `SELECT DISTINCT * FROM (...) AS sub`),
+  `toggle-statement-for-key-share` (toggling trailing `FOR KEY SHARE` on
+  eligible `SELECT`, `TABLE`, or read-only `WITH` queries while refusing
+  conflicting or table-targeted row locks),
+  `wrap-statement-in-explain-costs-off` (wrapping eligible statements in
+  `EXPLAIN (COSTS OFF)`),
+  `wrap-statement-in-explain-wal` (wrapping eligible statements in
+  `EXPLAIN (ANALYZE, BUFFERS, WAL)`),
+  `wrap-statement-in-first-row` (wrapping read queries in
+  `SELECT * FROM (...) AS sub LIMIT 1`),
+  `toggle-statement-union-all` (toggling top-level `UNION` and `UNION ALL` on
+  eligible set queries while refusing `UNION DISTINCT` or mixed operators),
+  `wrap-statement-in-explain-yaml` (wrapping eligible statements in
+  `EXPLAIN (FORMAT YAML)`), `wrap-statement-in-explain-no-timing` (wrapping
+  eligible statements in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)`),
+  `wrap-statement-in-explain-xml` (wrapping eligible statements in
+  `EXPLAIN (FORMAT XML)`), `toggle-statement-nowait` (toggling `NOWAIT` on a
+  trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY
+  SHARE` row lock while refusing `SKIP LOCKED` or table-targeted lock clauses),
+  `wrap-statement-in-explain-summary` (wrapping eligible statements in
+  `EXPLAIN (SUMMARY ON)`), `wrap-statement-in-explain-settings` (wrapping
+  eligible statements in `EXPLAIN (SETTINGS ON)`),
+  `wrap-statement-in-explain-verbose` (wrapping eligible statements in
+  `EXPLAIN (VERBOSE)`), `toggle-statement-skip-locked` (toggling `SKIP LOCKED`
+  on a trailing simple `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR
+  KEY SHARE` row lock while refusing `NOWAIT` or table-targeted lock clauses),
+  `wrap-statement-in-explain-buffers` (wrapping eligible statements in
+  `EXPLAIN (BUFFERS)`), `wrap-statement-in-column-nulls` (wrapping eligible
+  read queries in a `json_each(to_json(sub.*))` per-column profile in column
+  order, where `null_or_json_null_count` counts SQL `NULL` and JSON `null`
+  alike and `other_value_count` counts the rest, refusing a data-modifying `WITH`; a query that returns no rows yields
+  no profile rows, not one row per column with a zero count),
+  `toggle-statement-intersect-all` (toggling top-level `INTERSECT` and
+  `INTERSECT ALL` on eligible set queries while refusing `INTERSECT DISTINCT` or
+  mixed operators), `toggle-statement-except-all` (toggling top-level `EXCEPT`
+  and `EXCEPT ALL` on eligible set queries while refusing `EXCEPT DISTINCT` or
+  mixed operators),
+  `toggle-statement-concurrently`, `toggle-statement-not-valid`,
+  `toggle-statement-if-exists`, and `toggle-statement-if-not-exists` (DDL text
+  edits that run nothing and refuse other statement shapes; they do not know the
+  transaction state (concurrent `CREATE INDEX`, `DROP INDEX` and `REINDEX` fail
+  inside a transaction block), partitioning, or whether a materialized view has
+  the unique index a concurrent refresh needs; `NOT VALID` leaves existing rows
+  unchecked and `IF NOT EXISTS` does not compare an existing definition),
+  `toggle-statement-offset` (toggling trailing `OFFSET 100` after compatible
+  `LIMIT` clauses and stripping simple `OFFSET <n> [ROW|ROWS]` while refusing
+  `FETCH`, `FOR UPDATE/SHARE`, or non-trailing `OFFSET`),
+  `toggle-statement-limit` (appending or
+  removing a trailing simple `LIMIT 100` while refusing `OFFSET`, `FETCH`, or
+  `FOR UPDATE`/`SHARE`), `toggle-statement-explain` (adding
+  `EXPLAIN (ANALYZE, BUFFERS)` or stripping modern `EXPLAIN (...)` and legacy
+  `EXPLAIN ANALYZE/VERBOSE` prefixes on explainable statements),
+  `toggle-statement-distinct` (toggling top-level `DISTINCT` on `SELECT` while
+  replacing `ALL` and refusing `DISTINCT ON (...)`),
+  `toggle-statement-returning` (appending or stripping trailing `RETURNING *` on
+  `INSERT`/`UPDATE`/`DELETE`/`MERGE` while refusing custom `RETURNING` clauses),
+  `wrap-statement-in-transaction` (`BEGIN; ... ROLLBACK;` while refusing
+  transaction-control, `VACUUM`/`CLUSTER`/`REINDEX`, `CREATE`/`DROP DATABASE`,
+  `ALTER SYSTEM`, and `CONCURRENTLY` statements), `strip-statement-comments`
+  (removing `--` and nested `/* ... */` comments while preserving strings,
+  quoted identifiers, dollar quotes, and token separation),
+  `minify-statement` (collapsing whitespace onto one line while refusing `--`
+  line comments and multi-line tokens), lexer-aware `uppercase-statement-keywords` /
+  `lowercase-statement-keywords` (skipping strings, comments, quoted
+  identifiers, `.` members, and `::` casts), `duplicate-statement`, and
+  `delete-statement` (removing only the active statement and redundant blank
+  separator lines) transform only the active statement under the cursor within
+  `MAX_STATEMENT_OP_BYTES`
+  (`1 MiB`) as single undoable edits while preserving neighboring SQL and
+  LF/CRLF line endings. `copy-statement-sql` routes the active statement strictly
+  through the opt-in `[clipboard] osc52 = true` value-free confirmation review.
+  Wraps that read a query (count, subquery, temporary table and view, CTE,
+  cursor and the rest of that family) refuse a data-modifying `WITH`;
+  `PREPARE` and `EXPLAIN` wraps accept it.
 
 ## Prompted named parameters
 
@@ -552,8 +858,11 @@ a user transaction. In plain mode, a cold `\complete` offers keywords while
 a transaction is open and can load the schema on the next `\complete` after
 the session returns to idle.
 
-Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`)
-and session renaming (`Ctrl+K 0` / `rename-buffer`). Pinned tabs display an
+Up to 16 SQL editor buffers support session pinning (`Ctrl+K 9` / `pin-buffer`),
+session renaming (`Ctrl+K 0` / `rename-buffer`), searchable tab switching
+(`switch-buffer`), scratch duplication (`duplicate-buffer`, clearing saved-file
+associations), and pinned-safe cleanup (`close-other-buffers`, keeping the
+active tab, pinned tabs, and split-mode invariants intact). Pinned tabs display an
 explicit marker (`◆ ` in Unicode or `[P] ` in ASCII) and refuse `close-buffer`
 (`Ctrl+K -`) with `"Buffer is pinned; unpin it before closing."` until unpinned.
 Buffer renaming uses a single-line prompt that sanitizes control and bidi
@@ -733,10 +1042,65 @@ Actual startup and total time, rows, and loops are displayed only when supplied;
 observed values are per-loop where PostgreSQL defines them. The slowest analyzed
 node is marked using measured time, while a plain plan uses estimated cost.
 
-Plan selection, expansion, collapse and dismissal are local presentation state.
-They do not issue another request, change the editor, alter the retained result,
-or add a history entry. A malformed, failed, connection-lost, or bounded plan
+Plan selection, expansion, collapse, hotspot/mismatch/scan/join/parallel/sort/hash/buffer/spill/filter
+navigation (`plan-jump-hotspot`, `plan-jump-mismatch`, `plan-jump-seq-scan`,
+`plan-jump-nested-loop`, `plan-jump-index-scan`, `plan-jump-parallel`,
+`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
+`plan-jump-cte`, `plan-jump-bitmap-scan`, `plan-jump-aggregate`,
+`plan-jump-merge-join`, `plan-jump-materialize`, `plan-jump-append`,
+`plan-jump-limit`, `plan-jump-modify-table`, `plan-jump-function-scan`,
+`plan-jump-tid-scan`, `plan-jump-window`, `plan-jump-multi-loop`,
+`plan-jump-subquery-scan`, `plan-jump-setop`, `plan-jump-lock-rows`,
+`plan-jump-values-scan`, `plan-jump-unique`, `plan-jump-result`,
+`plan-jump-project-set`, `plan-jump-recursive-union`, `plan-jump-worktable-scan`,
+`plan-jump-sample-scan`, `plan-jump-table-function`, `plan-jump-group`,
+`plan-jump-memoize`, `plan-jump-incremental-sort`, `plan-jump-subplan`,
+`plan-jump-index-only-scan`, `plan-jump-gather`, `plan-jump-merge-append`,
+`plan-jump-anti-join`, `plan-jump-semi-join`, `plan-jump-outer-join`,
+`plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`,
+`plan-jump-worker-shortfall`, `plan-jump-never-executed`,
+`plan-jump-disk-spill`, `plan-jump-filter-discard`, `plan-expand-all`,
+`plan-collapse-all`), and dismissal are local presentation state. They do not
+issue another request, change the editor, alter the retained result, or add a
+history entry. `DISPLAY_FACTS` retains `Shared Read Blocks`, `Local Read Blocks`,
+`Temp Read Blocks`, `Exact Heap Blocks`, `Lossy Heap Blocks`, `Heap Fetches`,
+`Single Copy`, `Cache Key`,
+`Cache Mode`, `Cache Hits`, `Cache Misses`, `Cache Evictions`, `Cache Overflows`,
+`Subplans Removed`, `Operation`, `Conflict Resolution`, `Command`,
+`One-Time Filter`, `Run Condition`, `TID Cond`, `Sampling Method`,
+`Table Function Name`, `Join Type`, and `Presorted Key` alongside planner conditions.
+`copy-plan-summary`, `copy-plan-node`, `copy-plan-markdown`, `copy-plan-json`,
+`copy-plan-csv`, `copy-plan-tsv`, `copy-plan-yaml`, `copy-plan-ndjson`,
+`copy-plan-mermaid`, `copy-plan-dot`, `copy-plan-toml`, `copy-plan-xml`,
+`copy-plan-html`, `copy-plan-ascii`, and `copy-plan-tree` format deterministic,
+control-char sanitized plain-text outlines, node details, GitHub-flavored
+Markdown plan tables, structured JSON plan reports, RFC 4180 CSV tables,
+tab-escaped TSV tables, YAML 1.2 documents, NDJSON node lines, Mermaid
+`flowchart TD` diagrams, Graphviz DOT `digraph plan` graphs, TOML 1.0
+documents, entity-escaped XML documents, HTML `<table>` exports, fixed-width
+ASCII box tables, or indented ASCII trees (bounded to `MAX_PLAN_JSON_BYTES = 1 MiB`)
+and route strictly through the value-free opt-in `[clipboard] osc52 = true`
+confirmation review. A malformed, failed, connection-lost, or bounded plan
 response remains an unavailable or incomplete plan with a recovery action.
+
+`plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`,
+`plan-jump-worker-shortfall` and `plan-jump-never-executed` need an
+`EXPLAIN ANALYZE` plan; a plain `EXPLAIN` reports none of the fields they read.
+They report what PostgreSQL measured, not a verdict: heap fetches are normal on
+recently changed pages, lossy blocks mean the bitmap exceeded `work_mem`, a
+shortfall means fewer workers were available at run time, and a never-executed
+node may be correct (`LIMIT` reached, empty outer side, false one-time filter).
+A node that never ran is not counted as a worker shortfall. A Gather run more
+than once reports only its last execution's launched count, so an earlier
+shortfall is invisible. Zero launched also happens when parallel mode is off at
+execution (for example in a cursor). When the plan is truncated, an empty notice
+says that only retained nodes were searched.
+
+PostgreSQL 18.7 reports a parallel Bitmap Heap Scan's lossy blocks per worker
+under `Workers`. `plan-jump-lossy-bitmap` adds them to the node's own count and
+shows the sum as `Lossy Heap Blocks (workers)`. A server that reports no worker
+counts may leave a lossy parallel scan unreported, so an empty notice means only
+that the plan reports none.
 
 ## Server notice retention
 
@@ -955,6 +1319,20 @@ ASCII separators when colour or Unicode styling is unavailable.
 
 ## Result-grid quick-stats and query-ready copy
 
+- **Result-grid navigation and direct controls (`jump-to-column`, `jump-to-row`,
+  `sort-result-column`, `toggle-freeze-column`, `reset-result-view`,
+  `hide-result-column`, `show-all-result-columns`)**: Purely
+  client-side Result grid navigation and view controls operate over the current
+  retained rows without rerunning SQL. `hide-result-column` hides the selected
+  column cleanly while keeping at least one visible column, and
+  `show-all-result-columns` restores all hidden columns without resetting sort,
+  widths, or freeze state. `jump-to-column` lists up to
+  `MAX_COLUMN_JUMP_ENTRIES = 512` source columns with type names and sanitized
+  single-line cell previews from the selected row (bounded to
+  `MAX_COLUMN_JUMP_PREVIEW_WIDTH = 40`) and automatically unhides a jumped
+  column; `jump-to-row` accepts 1-based visible row numbers (with optional `#`
+  prefix and `,` separators such as `1,420`) over currently filtered and
+  sorted rows.
 - **Column quick-stats (`ColumnQuickStats`)**: When enabled (`toggle-column-stats`
   via the Command Palette, `[keys]`, or `Ctrl+K g`), the Results pane displays a
   1-line summary bar over currently visible retained rows with total rows,
@@ -970,29 +1348,245 @@ ASCII separators when colour or Unicode styling is unavailable.
   VALUES (...)` using a safely inferred single-table target or `"table_name"`
   placeholder) insert escaped SQL into the active editor as one undo step
   without executing SQL, quoting identifiers and refusing NUL bytes or payloads
-  over 1 MiB. `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
-  `copy-row-markdown`, and `copy-table-markdown` (capped at
-  `MAX_MARKDOWN_COPY_ROWS = 200` visible rows, bounded at 1 MiB) serialize
-  retained data cleanly and route strictly through the value-free opt-in
-  `[clipboard] osc52 = true` confirmation review.
+  over 1 MiB. `insert-row-sql`, `copy-table-insert-sql`, `copy-row-copy-stdin`,
+  `copy-table-copy-stdin` and the keyed `insert-row-update-sql`,
+  `insert-row-delete-sql` and `insert-row-upsert-sql` drafts name the source
+  table's columns, not result aliases, and refuse when a named column is not
+  one plain column of that table or would be named twice. A keyed `DELETE`
+  names only its key column. With no single source relation (such as a
+  join, set operation, CTE or no `FROM`) they keep the `"table_name"`
+  placeholder beside the result labels. Feature 172 adds
+  `copy-table-upsert-sql` (keyed by the cursor column, same source column rule),
+  `copy-table-typed-values-cte` and `copy-table-create-table-sql` (which falls
+  back to `"table_name"` and the result labels instead of refusing), all over at
+  most 200 displayed rows with hidden columns left out. Their limits: the upsert
+  key is assumed unique and PostgreSQL rejects the statement when no matching
+  unique index exists, or when a column is generated or `GENERATED ALWAYS`
+  identity. Types are bare `pg_type` names with no typmod, so `numeric(12,2)`
+  becomes `numeric`, and a domain column is described as its base type. A user
+  type must be on the reader's `search_path`, and a same-named type found
+  earlier on it would be used instead. `CREATE TABLE` carries no `NOT NULL`,
+  defaults, keys or indexes. Pseudo-types (such as `record` and `anyarray`) and
+  types that accept no input (such as `pg_node_tree`) are refused. Values are
+  the server's text under the session's output settings, so read them back with
+  compatible `DateStyle`, `IntervalStyle` and `lc_monetary` settings. Their
+  literals read the same whether `standard_conforming_strings` is on or off.
+  With `extra_float_digits` below 1, `float4`, `float8` and geometric values
+  are rounded text: the upsert is refused for a result received that way (reset
+  the setting and run the query again) and the other two reviews say so. The
+  `insert-row-update-sql` and `insert-row-upsert-sql` drafts are refused the
+  same way, as is `insert-row-delete-sql` with such a key, and the reviewed
+  cell `UPDATE` with such a primary key. Data Browser
+  `UPDATE` and `DELETE` drafts are refused the same way for a page read on the
+  session connection. Known limitation: the `INSERT` and `COPY` drafts and
+  exports, the cell and row `WHERE` predicate drafts and copies, and the other
+  row and table copy formats are not refused and carry the rounded text. Only
+  the app's own setting control is tracked, so a typed `SET extra_float_digits`,
+  or a role or database default below 1, loses the same precision without a
+  refusal or caveat, and so do floats inside composite or other user types.
+  `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
+  `copy-row-tsv` (sanitized two-line TSV across visible columns),
+  `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
+  visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
+  cells as `<em>NULL</em>`), `copy-row-toml` (single-row TOML 1.0 key-value
+  document commenting NULL fields as `# key = null`), `copy-row-xml` (XML
+  `<row>` element with entity-escaped values and `null="true"` attributes),
+  `copy-table-markdown`, `copy-table-csv`,
+  `copy-table-json`, `copy-table-tsv` (sanitizing embedded tabs, CR, and LF to
+  spaces for safe spreadsheet paste), `copy-table-ndjson`,
+  `copy-table-insert-sql`, `copy-table-values-cte` (PostgreSQL
+  `WITH sample (...) AS (VALUES ...)` CTE), `copy-table-yaml` (bounded YAML
+  1.2 sequence of mappings across visible rows and columns),
+  `copy-table-columnar-json` (bounded columnar JSON object mapping visible
+  column names to ordered cell arrays with JSON `null`), `copy-table-html`
+  (bounded HTML-escaped `<table>` markup marking NULL cells as
+  `<em>NULL</em>`), `copy-table-sql-values` (standalone bounded PostgreSQL
+  `VALUES (...), (...)` tuple stream), `copy-table-toml` (bounded TOML 1.0
+  `[[rows]]` array of tables commenting NULL fields as `# key = null`),
+  `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
+  `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
+  tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
+  `copy-row-psql-expanded` (single-row `psql \x` expanded record),
+  `copy-row-copy-stdin` (single-row PostgreSQL `COPY ... FROM STDIN;` text block),
+  `copy-table-ascii` (bounded plain ASCII `+---+` box table),
+  `copy-table-psql` (bounded classic `psql` aligned table with `(N rows)` footer),
+  `copy-table-psql-expanded` (bounded `psql \x` expanded `-[ RECORD i ]` records),
+  `copy-table-copy-stdin` (bounded PostgreSQL `COPY ... FROM STDIN;` text block),
+  `copy-column-values`, `copy-column-distinct-values` (encounter-order
+  deduplicated non-NULL column values), `copy-column-json-array` (row-ordered
+  JSON array preserving SQL `NULL` as JSON `null`),
+  `copy-column-sql-literals` (comma-separated distinct non-NULL SQL string
+  literals), `copy-column-markdown-list` (deduplicated non-NULL column values as
+  Markdown `- ...` bullets), and `copy-column-in-list`
+  (capped at `MAX_TABLE_COPY_ROWS = 200` / `DEFAULT_IN_LIST_MAX_VALUES = 200`
+  and 1 MiB) serialize retained data cleanly and route strictly through the
+  value-free opt-in `[clipboard] osc52 = true` confirmation review, while
+  `insert-cell-not-equal-clause` (negated cell `WHERE "col" <> ...` or `IS NOT
+  NULL`), `insert-cell-ilike-clause` / `insert-cell-not-ilike-clause`
+  (wildcard-escaped `WHERE "col" [NOT] ILIKE '%...%' ESCAPE '\'` for non-NULL,
+  non-empty cells), `insert-cell-like-clause` / `insert-cell-not-like-clause`
+  (case-sensitive wildcard-escaped `WHERE "col" [NOT] LIKE '%...%' ESCAPE '\'`
+  for non-NULL, non-empty cells), `insert-cell-prefix-clause` /
+  `insert-cell-suffix-clause` (case-sensitive wildcard-escaped prefix
+  `'escaped%'` and suffix `'%escaped'` `LIKE` predicates for non-NULL,
+  non-empty cells), `insert-cell-iprefix-clause` /
+  `insert-cell-isuffix-clause` (case-insensitive wildcard-escaped prefix
+  `'escaped%'` and suffix `'%escaped'` `ILIKE` predicates for non-NULL,
+  non-empty cells), `insert-cell-is-not-distinct-clause` /
+  `insert-cell-is-distinct-clause` (NULL-safe
+  `WHERE "col" IS [NOT] DISTINCT FROM ...` matching escaped literals or `NULL`),
+  `insert-cell-gte-clause` / `insert-cell-lte-clause` / `insert-cell-gt-clause`
+  / `insert-cell-lt-clause` (cell lower/upper bounds
+  `WHERE "col" >= ...` / `<= ...` / `> ...` / `< ...`, refusing NULL cells cleanly),
+  `insert-row-where-clause`, `insert-row-jsonb-literal`,
+  `insert-column-array-literal`, `insert-column-any-clause`,
+  `insert-column-not-any-clause`, `insert-column-unnest-cte` (deduplicated
+  `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE),
+  `insert-column-values-cte` (deduplicated `WITH vals("col") AS (VALUES ...)`
+  CTE), `insert-column-between-clause` / `insert-column-not-between-clause`
+  (numeric when finite `f64`, otherwise
+  lexicographical `WHERE "col" [NOT] BETWEEN '<min>' AND '<max>'`),
+  `insert-column-not-in-list`,
+  `insert-row-update-sql`, `insert-row-delete-sql`, and
+  `insert-row-upsert-sql` draft composite visible-column `WHERE` predicates,
+  `'{"col":...}'::jsonb` literals, deduplicated `ARRAY[...]` /
+  `= ANY(ARRAY[...])` / `<> ALL(ARRAY[...])` / `unnest(ARRAY[...])` /
+  `VALUES (...)` / `NOT IN (...)` column predicates or queries, negated or ILIKE cell
+  predicates, or keyed single-row `UPDATE` /
+  `DELETE` / `ON CONFLICT` upsert statements as a single undo step without
+  executing SQL, `insert-values-cte`
+  drafts a non-executing `WITH sample (...) AS (VALUES ...) SELECT * FROM
+  sample;` CTE over up to `200` visible retained rows, and
+  `insert-result-column-name` / `insert-visible-column-list` paste quoted
+  column names or visible projection lists (including 0-row results with
+  columns) into the active editor as a single undo step (`MAX_COPY_SQL_BYTES = 1
+  MiB`). `insert-filter-where-clause` compiles non-empty structured Results
+  filters (refusing >16 terms, >1024 bytes, >64 unqualified columns, unknown
+  columns, NUL bytes, or >1 MiB SQL) into PostgreSQL `WHERE` SQL,
+  `insert-result-order-by` drafts `ORDER BY "col" ASC|DESC NULLS LAST`,
+  `insert-cell-sql-literal` pastes an escaped scalar literal or `NULL` as one
+  undo step without executing SQL, and `copy-column-stats` copies a bounded
+  plain-text `ColumnQuickStats` summary through the opt-in OSC 52 review.
 
 ## Structured result filtering and object quick SQL
 
 - **Structured result filtering (`result_filter`)**: Typing `/` in Results supports
   up to `16` terms (`MAX_FILTER_TERMS`) within `1024` bytes (`MAX_FILTER_LEN`),
   combining bare terms, quoted phrases, `!negation`, and column predicates
-  (`col:sub`, `col:=exact`, `col:!=exact`, `col:null`, `col:!null`/`col:notnull`,
-  numeric `col:>N`/`>=`/`<`/`<=`). Unknown column names render an explicit warning
-  in Results via `Theme`/`Token` and return zero rows rather than falling back.
-  `filter-by-cell` applies a structured equality/null predicate matching the
-  selected cell; `Esc` clears an active filter in Results without running SQL.
+  (`col:sub`, `col:=exact`, `col:!=exact`, `col:^prefix`, `col:$suffix`,
+  `col:null`, `col:!null`/`col:notnull`, `col:empty`/`col:!empty`, numeric
+  `col:>N`/`>=`/`<`/`<=`/`min..max`). Unknown column names render an explicit
+  warning in Results via `Theme`/`Token` and return zero rows rather than
+  falling back. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
+  `filter-column-not-null` apply or compose structured terms within the `16`
+  term / `1024` byte cap; `clear-result-filter` and `Esc` clear an active filter
+  in Results without running SQL.
 - **Object-tree quick SQL builders (`object_sql`)**: When Objects has focus,
-  `object-select-preview`, `object-count-rows`, `object-insert-template`, and
-  `object-column-list` insert quoted SQL into the active editor as a single
-  undo step without executing SQL (`DEFAULT_PREVIEW_LIMIT = 100`, capped at
-  `200` columns `MAX_OBJECT_SQL_COLUMNS` and `1 MiB` `MAX_OBJECT_SQL_BYTES`,
-  rejecting empty identifiers and embedded NUL bytes).
+  `object-select-preview`, `object-count-rows`, `object-insert-template`,
+  `object-update-template`, `object-delete-template`, `object-column-list`,
+  `object-select-latest`, `object-column-distribution`,
+  `object-column-distinct`, `object-table-size`, `object-table-stats`,
+  `object-index-usage`, `object-column-null-check`, `object-analyze-template`,
+  `object-column-duplicates`, `object-table-locks`,
+  `object-table-constraints`, `object-table-triggers`, `object-table-policies`,
+  `object-table-grants`, `object-table-io-stats`, `object-table-partitions`,
+  `object-column-stats`, `object-table-foreign-keys`, `object-table-options`,
+  `object-table-toast`, `object-column-minmax`, `object-table-indexes`,
+  `object-table-vacuum-status`, `object-table-columns`,
+  `object-column-length-stats`, `object-table-rules`,
+  `object-table-sequences`, `object-table-dependencies`,
+  `object-column-percentiles`, `object-table-publications`,
+  `object-table-extended-stats`, `object-table-index-io`,
+  `object-column-whitespace-check`, `object-table-inheritance`,
+  `object-table-comments`, `object-table-referencing-views`,
+  `object-column-case-conflicts`, `object-table-replica-identity`,
+  `object-table-column-defaults`, `object-table-bloat-estimate`,
+  `object-column-cardinality`, `object-table-autovacuum-thresholds`,
+  `object-table-unused-indexes`, `object-table-column-grants`,
+  `object-column-pattern-profile`, `object-table-freeze-age`,
+  `object-table-duplicate-indexes`, `object-table-unindexed-fks`,
+  `object-column-empty-vs-null`, `object-table-invalid-indexes`,
+  `object-table-hot-updates`, `object-table-column-storage`,
+  `object-column-non-ascii`, `object-table-not-valid-constraints`,
+  `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
+  `object-column-rare-values`, `object-table-check-constraints`,
+  `object-table-dml-activity`, `object-table-column-collations`,
+  `object-column-top-lengths`, `object-table-exclusion-constraints`,
+  `object-table-generated-columns`, `object-table-partial-indexes`,
+  `object-select-sample`, `object-column-indexes`,
+  `object-table-visibility-map`, `object-column-time-buckets`,
+  `object-column-prefix-distribution`, `object-vacuum-template`,
+  `object-create-index-template`, and
+  `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
+  the active editor as a single undo step without executing SQL
+  (`DEFAULT_PREVIEW_LIMIT = 100`, capped at `200` columns `MAX_OBJECT_SQL_COLUMNS`
+  and `1 MiB` `MAX_OBJECT_SQL_BYTES`, rejecting empty identifiers and embedded
+  NUL bytes). `object-select-latest`, `object-column-distribution`,
+  `object-column-distinct`, `object-column-null-check`,
+  `object-column-duplicates`, `object-column-minmax`,
+  `object-column-length-stats`, `object-column-percentiles`,
+  `object-column-whitespace-check`, `object-column-case-conflicts`,
+  `object-column-cardinality`, `object-column-pattern-profile`,
+  `object-column-empty-vs-null`, `object-column-non-ascii`,
+  `object-column-rare-values`, `object-column-top-lengths`, and
+  `object-column-prefix-distribution`, `object-column-indexes`, and
+  `object-column-time-buckets` operate on a
+  selected column row (using its parent object), `object-table-size`,
+  `object-table-stats`,
+  `object-index-usage`, `object-analyze-template`, `object-table-locks`,
+  `object-table-io-stats`, `object-table-options`, `object-table-toast`,
+  `object-table-indexes`, `object-table-extended-stats`,
+  `object-table-index-io`, `object-table-bloat-estimate`,
+  `object-table-unused-indexes`, `object-table-freeze-age`,
+  `object-table-duplicate-indexes`, `object-table-invalid-indexes`,
+  `object-table-column-storage`, `object-select-sample`,
+  `object-column-stats` (column row),
+  `object-vacuum-template`, and `object-create-index-template` (63-byte
+  PostgreSQL index name cap, omitting `CONCURRENTLY` on partitioned parent
+  tables) operate on tables, partitioned tables, and materialized views (or
+  their column rows), `object-table-constraints`, `object-table-policies`,
+  `object-table-partitions`, `object-table-foreign-keys`,
+  `object-table-vacuum-status`, `object-table-sequences`,
+  `object-table-publications`, `object-table-inheritance`,
+  `object-table-replica-identity`,
+  `object-table-autovacuum-thresholds`,
+  `object-table-unindexed-fks`,
+  `object-table-hot-updates`,
+  `object-table-not-valid-constraints`,
+  `object-table-disabled-triggers`, `object-table-seq-vs-idx-scans`,
+  `object-table-check-constraints`, `object-table-dml-activity`,
+  `object-table-column-collations`, `object-table-exclusion-constraints`,
+  `object-table-generated-columns`, and
+  `object-table-partial-indexes` operate on tables
+  and partitioned tables, and `object-table-triggers`, `object-table-grants`,
+  `object-table-columns`, `object-table-rules`, `object-table-dependencies`,
+  `object-table-comments`, `object-table-referencing-views`,
+  `object-table-column-defaults`, and `object-table-column-grants` operate on
+  tables, partitioned tables, foreign tables, and views (plus materialized views
+  for `object-table-grants`, `object-table-columns`, `object-table-rules`,
+  `object-table-dependencies`, `object-table-comments`,
+  `object-table-referencing-views`, `object-table-column-defaults`, and
+  `object-table-column-grants`) with single-quote string/regclass escaping. `object-collapse-all` and
+  `clear-object-filter` manage Objects tree expansion and filtering offline
+  without contacting PostgreSQL. `object-update-template`
+  and `object-delete-template` always emit primary-key `WHERE` predicates or
+  `WHERE /* add condition */ false;` so unguarded writes are never drafted,
+  while `object-copy-name` copies `"schema"."object"` through the opt-in OSC 52
+  value-free confirmation review.
   Generated SQL preserves exact identifier bytes, including CR and CRLF.
+  Limits of the Feature 171 drafts: `object-select-sample` samples whole pages,
+  so rows are clustered and a small table often returns none.
+  `object-column-indexes` reports indexes, not their scan statistics, returns no
+  rows for a view or foreign table, and omits indexes created on one partition
+  when run on the partitioned parent; `key_position` and `is_key_column` are
+  NULL when the column appears only in an index expression or predicate.
+  `object-table-visibility-map` is offered for tables and materialized views
+  only (a partitioned table stores no pages), and its page figures are estimates
+  stored by the last `VACUUM`, `ANALYZE` or DDL. `object-column-time-buckets`
+  accepts built-in `date` and `timestamp` columns (not domains or arrays), reads
+  the whole table, returns the newest 100 days that have rows, leaves out
+  NULL, `infinity` and `-infinity`, buckets a `date` column on the date itself,
+  and cuts `timestamptz` days in the session `TimeZone`.
   Object, dependency and filtered History palette entries insert their SQL
   text exactly. Terminal paste converts CR and CRLF to LF.
   INSERT templates omit stored and virtual generated columns and

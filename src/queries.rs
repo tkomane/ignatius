@@ -826,7 +826,7 @@ fn parse_query_metadata_and_preview(text: &str) -> ParsedQueryMetadata {
     let mut in_header = true;
     let mut preview_source_lines: Vec<&str> = Vec::new();
 
-    for line in text.lines() {
+    for line in crate::query::statements::lines(text) {
         let trimmed = line.trim();
         if in_header {
             if trimmed.is_empty() {
@@ -945,8 +945,7 @@ fn normalize_tag(raw: &str) -> String {
 /// listed by what it does, not by who wrote it.
 fn summarise(text: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let line = text
-        .lines()
+    let line = crate::query::statements::lines(text)
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("--"))
         .unwrap_or("");

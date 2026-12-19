@@ -212,3 +212,176 @@ fn multibyte_text_keeps_offsets_on_character_boundaries() {
         assert_eq!(&sql[statement.start..statement.end], statement.text);
     }
 }
+
+#[test]
+fn next_and_prev_statement_start_navigate_multi_statement_sql() {
+    let sql = "SELECT 'a;b';\nSELECT $$x;y$$;\nSELECT 3;";
+    let splits = split(sql);
+    assert_eq!(splits.len(), 3);
+
+    assert_eq!(next_statement_start(sql, 0), Some(splits[1].start));
+    assert_eq!(
+        next_statement_start(sql, splits[1].start),
+        Some(splits[2].start)
+    );
+    assert_eq!(next_statement_start(sql, splits[2].start), None);
+
+    // Inside statement 2 jumps first to statement 2's start, then to statement 1's start.
+    assert_eq!(
+        prev_statement_start(sql, splits[1].start + 4),
+        Some(splits[1].start)
+    );
+    assert_eq!(
+        prev_statement_start(sql, splits[1].start),
+        Some(splits[0].start)
+    );
+    assert_eq!(prev_statement_start(sql, splits[0].start), None);
+    assert_eq!(next_statement_start("  -- comment only\n", 0), None);
+}
+
+#[test]
+fn a_quote_after_a_name_ending_in_e_is_not_an_escape_string() {
+    for head in [
+        "name", "date", "LIKE", "ée", "é_e", "a_e", "a1e", "a$e", "1.name",
+    ] {
+        let sql = format!("SELECT {head}'\\'; DELETE FROM t; -- '");
+        assert_eq!(
+            texts(&sql),
+            vec![format!("SELECT {head}'\\'"), "DELETE FROM t".to_owned()],
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn a_real_escape_string_still_protects_its_semicolons() {
+    for before in [
+        "SELECT ",
+        "SELECT (",
+        "SELECT 1,",
+        "SELECT a=",
+        "SELECT\n",
+        "",
+    ] {
+        for e in ["E", "e"] {
+            let sql = format!("{before}{e}'\\'; DELETE FROM t; --'");
+            assert_eq!(texts(&sql), vec![sql.trim().to_owned()], "{sql}");
+        }
+    }
+}
+
+#[test]
+fn a_continued_escape_string_stays_in_escape_mode() {
+    // PostgreSQL joins quoted segments separated by a newline, and the joined
+    // segment keeps the escape rules of the first one.
+    for gap in ["\n", "  \r\n  ", " -- note\n", "\n-- note\n\t"] {
+        let sql = format!("SELECT E'a'{gap}'\\''; DELETE FROM t; -- '");
+        assert_eq!(
+            texts(&sql),
+            vec![format!("SELECT E'a'{gap}'\\''"), "DELETE FROM t".to_owned()],
+            "{sql:?}"
+        );
+    }
+    // Without a newline there is no continuation, and a plain string never has
+    // escape rules however it is continued.
+    for sql in [
+        "SELECT E'a' '\\'; DELETE FROM t",
+        "SELECT 'a'\n'\\'; DELETE FROM t",
+    ] {
+        assert_eq!(texts(sql).len(), 2, "{sql:?}");
+    }
+}
+
+#[test]
+fn an_e_string_directly_after_a_literal_is_read_as_a_plain_string() {
+    // Known limit of the one-byte rule. PostgreSQL rejects both of these as
+    // syntax errors, and reading them as plain strings shows the guard more
+    // statements rather than hiding one.
+    for head in ["$$x$$", "1"] {
+        let sql = format!("SELECT {head}e'\\'; DELETE FROM t; -- '");
+        assert_eq!(texts(&sql).len(), 2, "{sql}");
+    }
+}
+
+#[test]
+fn a_line_comment_ends_at_a_carriage_return_or_a_line_feed() {
+    for eol in ["\r", "\n", "\r\n"] {
+        let sql = format!("SELECT 1 --c{eol}; DELETE FROM t");
+        assert_eq!(
+            texts(&sql),
+            vec!["SELECT 1 --c".to_owned(), "DELETE FROM t".to_owned()],
+            "{sql:?}"
+        );
+        assert_eq!(
+            strip_comments(&format!("--c{eol}DELETE")).trim(),
+            "DELETE",
+            "{eol:?}"
+        );
+        // The newline that continues an escape string may follow a comment.
+        let sql = format!("SELECT E'a' -- c{eol}'\\''; DELETE FROM t");
+        assert_eq!(texts(&sql).len(), 2, "{sql:?}");
+    }
+}
+
+/// Runs under `standard_conforming_strings = off` as two statements.
+const HIDDEN_DELETE: &str = r"SELECT '\''; DELETE FROM t; --'";
+
+fn legacy_texts(sql: &str) -> Option<Vec<String>> {
+    legacy_reading(sql).map(|statements| statements.into_iter().map(|s| s.text).collect())
+}
+
+#[test]
+fn the_legacy_reading_finds_statements_the_standard_one_hides_in_a_string() {
+    assert_eq!(split(HIDDEN_DELETE).len(), 1, "sending is unchanged");
+    assert_eq!(
+        legacy_texts(HIDDEN_DELETE),
+        Some(vec![r"SELECT '\''".to_owned(), "DELETE FROM t".to_owned()])
+    );
+    assert!(single_statement(HIDDEN_DELETE).is_none());
+    // Probe B: the standard reading already splits, in the wrong place.
+    let across = r"SELECT 'x\'; SELECT '; DELETE FROM t; --'";
+    assert_eq!(split(across).len(), 2);
+    assert_eq!(
+        legacy_texts(across),
+        Some(vec![
+            r"SELECT 'x\'; SELECT '".to_owned(),
+            "DELETE FROM t".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn ordinary_backslashes_have_no_legacy_reading() {
+    for sql in [
+        r"SELECT 'C:\temp\' AS p",
+        r"SELECT * FROM t WHERE a LIKE '50\%' ESCAPE '\'",
+        r"SELECT 'a1' ~ '\d+'",
+        r"SELECT replace(p, '\', '/') FROM t",
+        r"SELECT E'C:\\temp\\'",
+        "SELECT 'a'\n'b' AS x, 'c\\d'",
+        r"SELECT 'a\', '/*'",
+        r"SELECT $$\'$$; SELECT 1",
+        r#"SELECT 1 AS "a\"; DELETE FROM t; --""#,
+        "SELECT 1",
+    ] {
+        assert_eq!(legacy_texts(sql), None, "{sql}");
+    }
+    assert_eq!(
+        single_statement("SELECT 1;").map(|s| s.text),
+        Some("SELECT 1".to_owned())
+    );
+}
+
+/// PostgreSQL never reads a backslash as an escape in a bit or hex string, so
+/// these lex to the end with the setting off and hide nothing behind them.
+#[test]
+fn bit_and_hex_strings_keep_their_backslashes_in_the_legacy_reading() {
+    for tail in [r"SELECT X'\'", r"SELECT b'\'", "SELECT x'1'\n'\\'"] {
+        let sql = format!(r"SELECT '\''; DELETE FROM t; COMMIT; {tail}");
+        let found = legacy_texts(&sql).unwrap_or_default();
+        assert_eq!(found.len(), 4, "{sql}: {found:?}");
+        assert!(single_statement(&sql).is_none(), "{sql}");
+    }
+    // Only a `b` or `x` of its own opens one: `max'...'` is a typed literal.
+    assert_eq!(legacy_texts(r"SELECT max'\', 1"), None);
+}

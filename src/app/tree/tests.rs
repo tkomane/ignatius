@@ -389,3 +389,70 @@ fn columns_report_their_type_and_key_membership_in_words() {
     assert_eq!(node.detail().as_deref(), Some("bigint, primary key"));
     assert!(!node.is_expandable());
 }
+
+#[test]
+fn selected_column_with_parent_resolves_only_child_column_nodes() {
+    let mut tree = ObjectTree::default();
+    let mut table = Node::new(NodeKind::Object(object("public", "orders", true)));
+    table.expanded = true;
+    table.loaded = true;
+    table.children.push(Node::new(NodeKind::Column(ColumnInfo {
+        name: "created_at".into(),
+        data_type: "timestamptz".into(),
+        nullable: false,
+        primary_key: false,
+        default: None,
+        requires_default_on_insert: false,
+    })));
+    tree.roots = vec![table];
+
+    tree.selected = 0;
+    assert!(tree.selected_column_with_parent().is_none());
+
+    tree.selected = 1;
+    let (parent, col) = tree
+        .selected_column_with_parent()
+        .expect("column row resolves parent object and column");
+    assert_eq!(parent.name, "orders");
+    assert_eq!(col.name, "created_at");
+}
+
+#[test]
+fn collapse_all_and_clear_filter_preserve_root_or_selected_node() {
+    let mut tree = loaded_tree();
+    assert!(!tree.has_expanded_nodes());
+    assert_eq!(tree.collapse_all(), 0);
+    assert!(!tree.clear_filter());
+
+    tree.expand_schema(&[0]);
+    tree.selected = 1; // tables (2)
+    let (req, path, _) = tree.expand_selected().expect("load tables");
+    tree.apply(
+        req,
+        &path,
+        MetadataPayload::Objects(vec![
+            object("public", "orders", true),
+            object("public", "customers", true),
+        ]),
+    );
+    assert!(tree.has_expanded_nodes());
+
+    // Filter down to "orders", select "orders", then clear_filter keeps "orders" selected.
+    tree.filter = "orders".into();
+    tree.filtering = true;
+    let filtered_idx = tree
+        .rows()
+        .iter()
+        .position(|r| r.label == "orders")
+        .expect("orders visible in filtered view");
+    tree.selected = filtered_idx;
+    assert!(tree.clear_filter());
+    assert!(tree.filter.is_empty());
+    assert!(!tree.filtering);
+    assert_eq!(tree.selected_row().unwrap().label, "orders");
+
+    // Collapsing all branches collapses both schema + group nodes and focuses root "public".
+    assert_eq!(tree.collapse_all(), 2);
+    assert!(!tree.has_expanded_nodes());
+    assert_eq!(tree.selected_row().unwrap().label, "public");
+}

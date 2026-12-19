@@ -1,8 +1,2654 @@
 # Status
 
-**Updated: 2026-12-08.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-19.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## TLS key exchange group shown on the connection report - 19 December 2026
+
+The connection details, the plain connection summary and the `connect --check` report now name the key exchange group a session negotiated, for example `TLS TLSv1.3 verify-full X25519MLKEM768`, and call it post-quantum only when that group was read back and is one. Otherwise they say it was not read back.
+
+- **Route**: rustls hands the group the server chose to the configuration's session store once a TLS 1.3 handshake has verified the server's Finished message. `src/postgres/tls.rs` keeps it there (`KeyExchangeObserver`) and clears it at the start of each connection attempt (`ObservedConnector`). No new crate, no `unsafe`, no leaked allocations, connector unchanged. Why not the other routes is in ADR-0004, "Showing the negotiated group".
+- **Limits**: TLS 1.2 sessions show the group as not read back. The group is dropped unless `pg_stat_ssl` reports `TLSv1.3`. Behind a proxy that ends TLS it is the client-to-proxy leg. Resumption is off and no hint is returned, so every attempt offers the hybrid share. `plan_history` now binds on `TlsState::protection_label()`, which has no group, so existing series stay valid and a server changing `ssl_groups` does not break them.
+- **Verification**:
+  - Focused: `postgres::tls` unit tests (`22 passed`) and the rendered connection details test in `ui::layout`. `tests/tls_key_exchange_group.rs` (`4 passed`, none skipped here) runs real handshakes in memory against a rustls server using the fixture certificate: hybrid chosen, classical chosen, a hello retry request, and TLS 1.2. Each compares the observer with rustls's own answer for the same connection. It skips wherever `docker/tls/generated` has no certificate, and a skip proves nothing.
+  - Live PostgreSQL 18.7 (TLS fixture): `a_server_that_offers_the_hybrid_group_negotiates_it` passed five times, the last after the final edit. A session opened before `ssl_groups` is set reports `X25519` and matches the probe handshake. After the reload a new session reports `X25519MLKEM768`. With `ssl_max_protocol_version = 'TLSv1.2'` a new session reports TLSv1.2 and no group. The test resets both settings first and always restores them. The nine other TLS integration tests and the notice, retained result, plan history, fleet and bench session contracts passed against the same fixtures.
+  - Full suite (`cargo --locked xtask verify`): formatting, lints, API documentation and doctests pass. Workspace tests: `3,401` passed, `63` failed. All 63 are real-PTY tests that need `openpty`, which this sandbox refuses (`openpty: Operation not permitted`); they are not evidence either way. The database-backed and Unix socket gates were skipped by xtask (no Docker daemon from the sandbox), so the live results above were run by hand against the fixtures already listening on 55432 and 55433.
+  - Security (`cargo --locked xtask security`): `4` gates passed (policy and supply-chain contracts, `AGENTS.md` equals `CLAUDE.md`, sidecar unit tests, governed prose dashes). `actionlint` failed on shellcheck SC2337 in `.github/workflows/release.yml`, which this change does not touch. `zizmor`, `gitleaks` and `cargo-deny` were skipped (no Docker daemon, tools not on PATH).
+  - Toolchain: Homebrew `rustc` and `cargo` 1.100.1, because the `cargo` launcher's SSD check cannot run in the sandbox. `rust-toolchain.toml` pins 1.97.1, which was not used.
+  - Unverified: the 63 PTY tests, the pinned 1.97.1 toolchain, MSRV 1.90, the Windows and Linux builds, PostgreSQL 14-17 (hosted CI), a TLS-terminating proxy, and the connection details in a real terminal.
+
+## Post-quantum TLS key exchange - 19 December 2026
+
+The client now offers the hybrid `X25519MLKEM768` group first on TLS 1.3. The provider moved from `ring` to `aws-lc-rs` (ADR-0004, amended).
+
+- **What it gives**: protection of recorded sessions against later decryption, when the server offers the group. Certificates and signatures stay classical.
+- **PostgreSQL does not offer it by default**: the fixture's `ssl_groups` is `X25519:prime256v1`. It needs PostgreSQL 18 built against OpenSSL 3.5 or later and `ssl_groups` naming the group.
+- **Not done**: there is no switch to turn the group off; third-party notices for AWS-LC (OpenSSL-derived code) are an owner release decision. The negotiated group is shown by the entry above.
+- **Verification**:
+  - Focused: `postgres::tls` unit tests pin the first preference, keep classical groups available, and read the hybrid key share out of the ClientHello for every TLS mode.
+  - Live: one test sets `ssl_groups` on the PostgreSQL 18.7 TLS fixture (OpenSSL 3.5.9), completes a real handshake, reads the negotiated group back and restores the setting. It skips below PostgreSQL 18, where the group cannot be configured.
+  - Unverified: Windows and macOS builds of the release workflow, PostgreSQL 14-17 (hosted CI shows only that they still connect), and servers behind a middlebox that mishandles a 1.5 KB ClientHello.
+
+## Security: legacy string literals, write classification and identifier quoting - 17 December 2026
+
+Three defects found while reviewing the M117-M121 audit fixes. All predate M117.
+
+- **Injection through stored data with `standard_conforming_strings = off`.** Client-built literals holding a backslash are now written as `E'...'`, so a stored value cannot close its own literal. Confirmed live before the fix: a stored key emptied a temporary table through the data browser.
+- **Writes read as reads with the setting off.** SQL is now also read the legacy way, and the more dangerous reading wins.
+- **Unquoted names (any setting).** `NOTIFY`, `LISTEN`, `COPY`, maintenance, routine, mask, seed, sync and partition paths now quote identifiers through one helper.
+- **Limits**: a maintenance target such as `"my.schema".t` still splits at the first dot and fails; a typed `COPY` source containing a dot is passed through as typed; the data browser can refuse a backslash filter with a multi-column page cursor even with the setting on.
+- **Verification**:
+  - Live PostgreSQL 18.7: hostile values and names on temporary tables, with the setting on and off.
+  - Full suite (`cargo --locked xtask verify`): `3,443` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI).
+
+## Results Grid exports: upsert, typed VALUES CTE and CREATE TABLE, plus rounded-float guards (`172`, M126) - 17 December 2026
+
+Milestone M126 (`172`) adds three opt-in clipboard exports: `copy-table-upsert-sql`, `copy-table-typed-values-cte` and `copy-table-create-table-sql`. Exports that name a real table's columns go through the source-column mapper.
+
+- **Data-loss guards**: when `extra_float_digits` is set below 1, float cells are rounded text. The upsert export, keyed row drafts, data browser review drafts and the reviewed cell update now refuse rather than write rounded values or match a row by a rounded key. Only the upsert export is new in this milestone; the other paths predate it.
+- **Limits**: the refusal tracks the app's own session control, so a typed `SET extra_float_digits` gets past it. INSERT and COPY exports and copied `WHERE` predicates still carry rounded text. User-defined float ranges, composites and extension types are not recognised. Exported values are the session's text output, so `DateStyle` and `IntervalStyle` affect how they read back.
+- **Verification**:
+  - Live PostgreSQL 18.7: `results_table_upsert_typed_values_cte_and_create_table_exports_work_against_live_postgresql` passed.
+  - Full suite (`cargo --locked xtask verify`): `3,407` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and use in a real terminal.
+
+## Object Tree quick SQL: sample, column indexes, visibility map and day buckets (`171`, M125) - 17 December 2026
+
+Milestone M125 (`171`) adds four non-executing Object Tree builders: `object-select-sample`, `object-column-indexes`, `object-table-visibility-map` and `object-column-time-buckets`.
+
+- **Implementation**: builders in `src/query/object_sql.rs`, wired through actions, keymap, discovery and the reducer. Time buckets leave out `infinity` values and bucket `date` columns on the date itself. The visibility map query is refused for partitioned tables.
+- **Limits**: visibility map figures are stored estimates, only as fresh as the last vacuum or analyze. The time bucket query reads the whole table.
+- **Verification**:
+  - Live PostgreSQL 18.7: `object_select_sample_column_indexes_visibility_map_and_time_buckets_execute_against_live_postgresql` passed.
+  - Full suite (`cargo --locked xtask verify`): `3,384` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and use in a real terminal.
+
+## Query Plan diagnostic jumps: heap fetches, lossy bitmap, worker shortfall and never executed (`170`, M124) - 17 December 2026
+
+Milestone M124 (`170`) adds four local jumps over a retained query plan: `plan-jump-heap-fetches`, `plan-jump-lossy-bitmap`, `plan-jump-worker-shortfall` and `plan-jump-never-executed`.
+
+- **Implementation**: predicates and path lists in `src/query/plan.rs`, view jumps in `src/app/plan.rs`, wired through actions, keymap, discovery and the reducer. The lossy jump also counts blocks reported per parallel worker.
+- **Limits**: each jump reports only what the plan JSON carries, and the empty notices say so. These fields need `EXPLAIN ANALYZE`. A Gather run more than once reports only its last execution, and a truncated plan is searched only across its retained nodes.
+- **Verification**:
+  - Live PostgreSQL 18.7: `plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work_against_live_postgresql` passed.
+  - Full suite (`cargo --locked xtask verify`): `3,375` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and use in a real terminal.
+
+## Session settings refused inside transactions, plus DateStyle, maintenance worker, IO and vacuum delay controls (`169`, M123) - 17 December 2026
+
+Milestone M123 (`169`) closes a stale-value defect and adds four session controls: `set-datestyle-order`, `set-parallel-maintenance-workers`, `set-effective-io-concurrency` and `set-vacuum-cost-delay`.
+
+- **Behaviour change (owner decision)**: every session control is now refused while a transaction is open, failed or unknown. PostgreSQL reverts such a change on `ROLLBACK` or `ROLLBACK TO SAVEPOINT` while Connection details kept showing it. Use `SET LOCAL` in the editor for a transaction-scoped value.
+- **Also fixed**: a newly opened session is treated as autocommit, so the controls work immediately after connecting, switching or reconnecting. `vacuum_cost_delay` is sent unrounded.
+- **Limits**: `DateStyle` changes input order only and keeps ISO output. A value changed by typed `SET`, `RESET ALL` or `DISCARD ALL` is still not observed. A setting still in flight does not count as busy, so a `BEGIN` sent immediately after it could in principle overtake it. Other cost settings still round to four decimals. No further user-settable settings are left to add on PostgreSQL 14-18 without version gating.
+- **Verification**:
+  - Full suite (`cargo --locked xtask verify`): `3,369` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), `effective_io_concurrency` on a server without `posix_fadvise`, and use in a real terminal.
+
+## Statement CONCURRENTLY, NOT VALID, IF EXISTS & IF NOT EXISTS Toggles (`168`, M122) - 17 December 2026
+
+Milestone M122 (`168`) adds four single-statement DDL safety toggles: `toggle-statement-concurrently`, `toggle-statement-not-valid`, `toggle-statement-if-exists` and `toggle-statement-if-not-exists`. Each is one undoable editor edit and nothing is executed.
+
+- **Implementation**: Added the four builders in `src/query/statement_ops.rs` on the existing depth-zero scanner and wired `Action::{ToggleStatementConcurrently, ToggleStatementNotValid, ToggleStatementIfExists, ToggleStatementIfNotExists}` across `message.rs`, `ui/keymap.rs`, `discovery.rs` and `update.rs`. A statement shape that is not clearly supported is refused. Removing `CONCURRENTLY` says what the plain form blocks, and removing `NOT VALID` says existing rows are checked.
+- **Limits**: These are text edits. They do not know the session's transaction state, whether a table is partitioned, or whether a materialized view has the unique index that a concurrent refresh needs.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`38 passed`).
+  - Live PostgreSQL 18.7: `statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_against_live_postgresql` passed. The `CONCURRENTLY` step ran on a temporary table, so it shows the syntax is accepted and nothing about concurrent behaviour.
+  - Full suite (`cargo --locked xtask verify`): `3,353` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and palette use in a real terminal.
+
+## Post-M121 audit fixes: export column mapping, query wraps, and lexer agreement with PostgreSQL - 17 December 2026
+
+An independent review of M117-M121 and two pre-merge reviews of the fixes found defects that the milestones' own tests had passed. Fixed on `fix/m117-m121-audit-findings`:
+
+- **Wrong columns in generated SQL.** COPY, INSERT, and keyed UPDATE, DELETE and upsert drafts named a table's columns after result aliases. With one source relation they now map through the source projection and refuse when a column cannot be mapped; joins, CTEs and queries without `FROM` still draft with the `"table_name"` placeholder and result labels. A single-table query with a computed column, which used to draft with the placeholder, is now refused.
+- **Column NULL profile.** It now keeps duplicate column names and column order (`json_each(to_json(...)) WITH ORDINALITY`), and labels its count `null_or_json_null_count` because JSON `null` and SQL `NULL` are not distinguished. A query with no rows returns no profile rows.
+- **Read-only query wraps** refuse a data-modifying `WITH`. `PREPARE` and the `EXPLAIN` wraps still accept one.
+- **Lexer and write classification.** Plain strings ending in `e` + quote (for example `name'...'`) are no longer read as escape strings, `--` comments end at carriage return as well as line feed, and a column named `sub` no longer captures six query wraps. Several of these predate M117 and could make a statement that writes be classified as a read.
+
+Verification on the committed source tree:
+
+- Full suite (`cargo --locked xtask verify`): `3,345` tests passed, `0` failed, `0` ignored, across formatting, lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL 18.7; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+- Security (`cargo --locked xtask security`): `7/8` gates passed; `1` skipped (`cargo-deny` not on PATH).
+- Live behaviour was checked locally on PostgreSQL 18.7 only; PostgreSQL 14-17 rest on hosted CI.
+
+Known gaps left open:
+
+- The `standard_conforming_strings = off` disagreement noted here is addressed by the security entry above. Classification stays advisory; database privileges remain the control.
+- Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
+- An unquoted keyword alias such as `AS group` makes column mapping refuse.
+- A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.
+- Existing table exports report every builder refusal as "too large".
+- The editor line-comment toggle still treats only line feed as a line break.
+- The live COPY test replays the data rows but checks the column header as text.
+
+## Results Cell Case-Insensitive Prefix & Suffix ILIKE and COPY FROM STDIN Export (`167`, M121) - 17 December 2026
+
+Milestone M121 (`167`) adds case-insensitive prefix (`insert-cell-iprefix-clause`) and suffix (`insert-cell-isuffix-clause`) cell `ILIKE` predicate drafts, opt-in OSC 52 single-row `COPY ... FROM STDIN;` text-format export (`copy-row-copy-stdin`), and bounded multi-row `COPY ... FROM STDIN;` text-format export (`copy-table-copy-stdin`).
+
+- **Implementation**: Added `build_cell_iprefix_clause`, `build_cell_isuffix_clause`, `escape_copy_text_field`, `render_copy_stdin_rows`, `build_row_copy_stdin`, and `build_table_copy_stdin` in `src/query/copy_sql.rs` (`src/query/copy_sql/tests.rs`); wired `Action::{InsertCellIprefixClause, InsertCellIsuffixClause, CopyRowCopyStdin, CopyTableCopyStdin}`, `CopyKind::{RowCopyStdin, TableCopyStdin}`, `CellWherePredicate::{Iprefix, Isuffix}`, and shared target inference (`infer_copy_sql_source`) across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with hidden-column projection, PostgreSQL COPY text escaping (`\\`, `\t`, `\n`, `\r`, `\b`, `\f`, `\v`, `\N`, `\.`), and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`27 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_iprefix_isuffix_and_copy_stdin_draft_and_stage_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_iprefix_isuffix_and_copy_stdin_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live case-insensitive `ILIKE` prefix (`"za"`) and suffix (`"ar"`) queries against `"ZAR"` in `public.orders` plus `COPY "public"."orders" ... FROM STDIN;` formatting (`JobId(10163)..=JobId(10165)`).
+  - Full suite (`cargo --locked xtask verify`): `3,313` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Object Exclusion Constraints, Generated Columns, Partial Indexes & Column Prefix Distribution SQL (`166`, M120) - 17 December 2026
+
+Milestone M120 (`166`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 schema and data quality audits: `EXCLUDE` constraints (`object-table-exclusion-constraints`), generated and identity columns (`object-table-generated-columns`), partial and expression indexes (`object-table-partial-indexes`), and 3-char column prefix frequency distribution (`object-column-prefix-distribution`).
+
+- **Implementation**: Added `build_table_exclusion_constraints_sql`, `build_table_generated_columns_sql`, `build_table_partial_indexes_sql`, and `build_column_prefix_distribution_sql` in `src/query/object_sql.rs` (`src/query/object_sql/tests.rs`); wired `Action::{ObjectTableExclusionConstraints, ObjectTableGeneratedColumns, ObjectTablePartialIndexes, ObjectColumnPrefixDistribution}` and `ObjectQuickSqlKind::{TableExclusionConstraints, TableGeneratedColumns, TablePartialIndexes, ColumnPrefixDistribution}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with identifier/regclass escaping, 1 MiB bounds, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`33 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_draft_and_undo_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_exclusion_constraints_generated_columns_partial_indexes_and_column_prefix_distribution_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four audits against `public.orders` (`JobId(10159)..=JobId(10162)`) and verifying top prefix `"ZAR"` on `public.orders(currency)`.
+  - Full suite (`cargo --locked xtask verify`): `3,310` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Query Plan Anti Join, Semi Join & Outer Join Jumps + Tree Copy (`165`, M119) - 17 December 2026
+
+Milestone M119 (`165`) adds `Join Type` retention in `DISPLAY_FACTS`, local depth-first navigation across Anti Join (`plan-jump-anti-join`, matching `Anti` / `Right Anti`), Semi Join (`plan-jump-semi-join`, matching `Semi` / `Right Semi`), and Outer Join (`plan-jump-outer-join`, matching `Left` / `Right` / `Full`) nodes, and opt-in OSC 52 indented ASCII tree export (`copy-plan-tree`).
+
+- **Implementation**: Added `Join Type` to `DISPLAY_FACTS`, `PlanNode::{is_anti_join, is_semi_join, is_outer_join}`, `PlanDocument::{anti_join_paths, semi_join_paths, outer_join_paths, render_tree}`, `count_metrics` (`43`), and `node_flags` in `src/query/plan.rs`; added `PlanView::jump_to_next_{anti_join, semi_join, outer_join}` in `src/app/plan.rs`; wired `Action::{PlanJumpAntiJoin, PlanJumpSemiJoin, PlanJumpOuterJoin, CopyPlanTree}` and `CopyKind::PlanTree` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with strict 1 MiB bounds, control-character sanitization, and opt-in OSC 52 clipboard confirmation.
+- **Verification**:
+  - Focused: `query::plan::tests` (`23 passed`), `app::plan::tests` (`19 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_anti_semi_outer_join_jumps_and_tree_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_anti_semi_outer_join_jumps_and_tree_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live Anti Join (`NOT EXISTS` with `Join Type`), Semi Join (`EXISTS`), and Outer Join (`LEFT JOIN`) plans plus `render_tree` (`JobId(10156)..=JobId(10158)`).
+  - Full suite (`cargo --locked xtask verify`): `3,307` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Live Session Client Messages, Quote Identifiers, Check Function Bodies & Row Security Controls (`164`, M118) - 17 December 2026
+
+Milestone M118 (`164`) adds live PostgreSQL session `client_min_messages` (`set-client-min-messages`), `quote_all_identifiers` (`set-quote-all-identifiers`), `check_function_bodies` (`set-check-function-bodies`), and `row_security` (`set-row-security`) controls with enum/boolean validation, `RESET` semantics, palette prefill, conditional **Connection details** rows, and disconnect reset.
+
+- **Implementation**: Added `SessionPlannerGuc::{ClientMinMessages, QuoteAllIdentifiers, CheckFunctionBodies, RowSecurity}` and `parse_client_min_messages_input` in `src/connection/target.rs` (re-exported via `src/connection/mod.rs`); wired `Action::{SetClientMinMessages, SetQuoteAllIdentifiers, SetCheckFunctionBodies, SetRowSecurity}`, `NamePrompt::for_planner_guc`, disconnect cleanup, conditional **Connection details** rows (`Client msgs`, `Quote idents`, `Check fn bodies`, `Row security`), and `(96, 92)` modal height across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `connection::target::tests` (`50 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_client_min_messages_quote_idents_check_fn_bodies_and_row_security_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), round-tripping and resetting all four USERSET GUCs and rejecting invalid inputs via `DiagnosticKind::Usage`.
+  - Full suite (`cargo --locked xtask verify`): `3,303` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Statement EXPLAIN Buffers, Column NULL Profile, INTERSECT ALL & EXCEPT ALL (`163`, M117) - 17 December 2026
+
+Milestone M117 (`163`) adds single-statement offline `EXPLAIN (BUFFERS)` wrapping (`wrap-statement-in-explain-buffers`), per-column `NULL` profile wrapping (SQL since corrected, see the audit fixes above) (`wrap-statement-in-column-nulls`), top-level `INTERSECT` / `INTERSECT ALL` toggling (`toggle-statement-intersect-all`), and top-level `EXCEPT` / `EXCEPT ALL` toggling (`toggle-statement-except-all`).
+
+- **Implementation**: Added `StatementOpError::{NotWrappableInExplainBuffers, NotWrappableInColumnNulls, NotIntersectAllToggleable, ComplexIntersectClause, NotExceptAllToggleable, ComplexExceptClause}`, `WrapKind::{ExplainBuffers, ColumnNulls}`, `wrap_statement_in_explain_buffers_at`, `wrap_statement_in_column_nulls_at`, and generalized `toggle_set_op_all_at` powering `toggle_statement_union_all_at`, `toggle_statement_intersect_all_at`, and `toggle_statement_except_all_at` in `src/query/statement_ops.rs` (`src/query/statement_ops/tests.rs`); wired `Action::{WrapStatementInExplainBuffers, WrapStatementInColumnNulls, ToggleStatementIntersectAll, ToggleStatementExceptAll}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with atomic single-undo editor mutation and zero automatic execution.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`25 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_buffers_column_nulls_intersect_all_and_except_all_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_buffers_column_nulls_intersect_all_and_except_all_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying `EXPLAIN (BUFFERS)` on `public.orders`, per-column `NULL` profiling, and `INTERSECT` / `INTERSECT ALL` plus `EXCEPT` / `EXCEPT ALL` row-multiplicity changes across PG 18.7 (`JobId(10150)..=JobId(10155)`).
+  - Full suite (`cargo --locked xtask verify`): `3,300` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Results Cell Prefix & Suffix LIKE and psql Expanded Export (`162`, M116) - 16 December 2026
+
+Milestone M116 (`162`) adds case-sensitive prefix (`insert-cell-prefix-clause`) and suffix (`insert-cell-suffix-clause`) cell `LIKE` predicate drafts, opt-in OSC 52 single-row `psql \x` expanded export (`copy-row-psql-expanded`), and bounded multi-row `psql \x` expanded export (`copy-table-psql-expanded`).
+
+- **Implementation**: Generalized `build_cell_pattern_predicate` and added `build_cell_prefix_clause`, `build_cell_suffix_clause`, `render_psql_expanded_rows`, `build_row_psql_expanded`, and `build_table_psql_expanded` in `src/query/copy_sql.rs`; wired `Action::{InsertCellPrefixClause, InsertCellSuffixClause, CopyRowPsqlExpanded, CopyTablePsqlExpanded}`, `CopyKind::{RowPsqlExpanded, TablePsqlExpanded}`, and `CellWherePredicate::{Prefix, Suffix}` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with hidden-column projection, control-character sanitization, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`26 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_prefix_suffix_and_psql_expanded_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_prefix_suffix_and_psql_expanded_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live case-sensitive prefix/suffix `LIKE` queries on `public.orders(currency)` and aligned `psql \x` `-[ RECORD i ]` output.
+  - Full suite (`cargo --locked xtask verify`): `3,297` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Object Check Constraints, DML Activity, Column Collations & Column Top Lengths SQL (`161`, M115) - 16 December 2026
+
+Milestone M115 (`161`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 schema and data quality audits: table `CHECK` constraints (`object-table-check-constraints`), insert/update/delete DML write shares & maintenance counters (`object-table-dml-activity`), per-column collation provider & determinism metadata (`object-table-column-collations`), and longest non-null column values by character and octet length (`object-column-top-lengths`).
+
+- **Implementation**: Added `build_table_check_constraints_sql`, `build_table_dml_activity_sql`, `build_table_column_collations_sql`, and `build_column_top_lengths_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableCheckConstraints, ObjectTableDmlActivity, ObjectTableColumnCollations, ObjectColumnTopLengths}` and `ObjectQuickSqlKind::{TableCheckConstraints, TableDmlActivity, TableColumnCollations, ColumnTopLengths}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`32 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_check_constraints_dml_activity_column_collations_and_column_top_lengths_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_check_constraints_dml_activity_column_collations_and_column_top_lengths_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,294` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Query Plan Index-Only Scan, Gather & Merge Append Jumps + ASCII Copy (`160`, M114) - 16 December 2026
+
+Milestone M114 (`160`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Index Only Scan` (`plan-jump-index-only-scan`, retaining `Heap Fetches`), `Gather` / `Gather Merge` (`plan-jump-gather`, retaining `Single Copy`), and `Merge Append` (`plan-jump-merge-append`) nodes plus sanitized, single-line-escaped, bounded fixed-width ASCII box table export (`copy-plan-ascii`).
+
+- **Implementation**: Retained `Heap Fetches` and `Single Copy` in `DISPLAY_FACTS`, added `PlanNode::{is_index_only_scan, is_gather_node, is_merge_append_node}`, `PlanDocument::{index_only_scan_paths, gather_paths, merge_append_paths, render_ascii}`, `count_metrics` (`index_only_scans`, `gathers`, `merge_appends`), and `node_flags` (`index-only-scan`, `gather`, `merge-append`) in `src/query/plan.rs`; added `PlanView::jump_to_next_{index_only_scan, gather, merge_append}` in `src/app/plan.rs`; wired `Action::{PlanJumpIndexOnlyScan, PlanJumpGather, PlanJumpMergeAppend, CopyPlanAscii}` and `CopyKind::PlanAscii` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `query::plan::tests` (`22 passed`), `app::plan::tests` (`18 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans for `Index Only Scan` (`Heap Fetches`), `Gather` (`Workers Planned`), and `Merge Append`, node jumps, and fixed-width ASCII box export.
+  - Full suite (`cargo --locked xtask verify`): `3,291` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Live Session Synchronous Commit, Bytea Output, IntervalStyle & Extra Float Digits Controls (`159`, M113) - 16 December 2026
+
+Milestone M113 (`159`) extends live PostgreSQL session controls in `src/connection/target.rs` with `synchronous_commit` (`set-synchronous-commit`, `on`/`off`/`local`/`remote_write`/`remote_apply`), `bytea_output` (`set-bytea-output`, `hex`/`escape`), `IntervalStyle` (`set-intervalstyle`, `postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`), and `extra_float_digits` (`set-extra-float-digits`, `-15..=3`) across bounds/enum parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
+
+- **Implementation**: Added `MIN_EXTRA_FLOAT_DIGITS`, `MAX_EXTRA_FLOAT_DIGITS`, `SessionPlannerGuc::{SynchronousCommit, ByteaOutput, IntervalStyle, ExtraFloatDigits}`, `parse_pg_int_guc_input`, and `parse_{synchronous_commit, bytea_output, intervalstyle, extra_float_digits}_input` in `src/connection/target.rs` (re-exported via `src/connection/mod.rs`); wired `Action::{SetSynchronousCommit, SetByteaOutput, SetIntervalStyle, SetExtraFloatDigits}` and `Model` state/hints across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs` with conditional **Connection details** rows (`Sync commit`, `Bytea output`, `Interval style`, `Float digits`), overlay height adjustment `(96, 86)`, and disconnect reset.
+- **Verification**:
+  - Focused: `connection::target::tests` (`49 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_synchronous_commit_bytea_output_intervalstyle_and_extra_float_digits_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `set_planner_guc` round-trips, `RESET` cleanup, and `DiagnosticKind::Usage` refusal of out-of-range/invalid inputs.
+  - Full suite (`cargo --locked xtask verify`): `3,287` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Statement EXPLAIN Summary, Settings, Verbose & SKIP LOCKED (`158`, M112) - 16 December 2026
+
+Milestone M112 (`158`) adds four single-statement offline PostgreSQL 14-18 SQL transforms without automatic execution: `EXPLAIN (SUMMARY ON)` wrapping (`wrap-statement-in-explain-summary`), `EXPLAIN (SETTINGS ON)` wrapping (`wrap-statement-in-explain-settings`), `EXPLAIN (VERBOSE)` wrapping (`wrap-statement-in-explain-verbose`), and `SKIP LOCKED` row-lock modifier toggling (`toggle-statement-skip-locked`).
+
+- **Implementation**: Added `StatementOpError::{NotWrappableInExplainSummary, NotWrappableInExplainSettings, NotWrappableInExplainVerbose, NotSkipLockedToggleable}`, `WrapKind::{ExplainSummary, ExplainSettings, ExplainVerbose}`, `wrap_statement_in_explain_summary_at`, `wrap_statement_in_explain_settings_at`, `wrap_statement_in_explain_verbose_at`, and `toggle_statement_skip_locked_at` (sharing `toggle_row_lock_suffix_at` with `toggle_statement_nowait_at`) in `src/query/statement_ops.rs`; wired `Action::{WrapStatementInExplainSummary, WrapStatementInExplainSettings, WrapStatementInExplainVerbose, ToggleStatementSkipLocked}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with depth-0 lexer validation, refusal of `NOWAIT`, `OF table`, or comment-split `SKIP LOCKED`, `MAX_STATEMENT_OP_BYTES` bounds, and atomic single-undo editor edits.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`24 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_summary_settings_verbose_and_skip_locked_ops_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_summary_settings_verbose_and_skip_locked_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `EXPLAIN (SUMMARY ON)` (`Planning Time:`), `EXPLAIN (SETTINGS ON)`, `EXPLAIN (VERBOSE)` (`Output:`), and `FOR SHARE` / `FOR SHARE SKIP LOCKED` round-trip execution on `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,284` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Results Cell LIKE and NOT LIKE, Row ASCII Box & Table psql Export (`157`, M111) - 16 December 2026
+
+Milestone M111 (`157`) adds case-sensitive `LIKE` (`insert-cell-like-clause`) and `NOT LIKE` (`insert-cell-not-like-clause`) cell predicate drafts, opt-in OSC 52 single-row vertical 2-column ASCII box export (`copy-row-ascii`), and bounded classic PostgreSQL `psql` aligned table export (`copy-table-psql`).
+
+- **Implementation**: Generalized `build_cell_pattern_predicate` and added `build_cell_like_clause`, `build_cell_not_like_clause`, `build_row_ascii`, and `build_table_psql` in `src/query/copy_sql.rs`; wired `Action::{InsertCellLikeClause, InsertCellNotLikeClause, CopyRowAscii, CopyTablePsql}`, `CopyKind::{RowAscii, TablePsql}`, and `CellWherePredicate::{Like, NotLike}` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with hidden-column projection, control-character sanitization, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`25 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_like_not_like_row_ascii_and_table_psql_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_like_not_like_row_ascii_and_table_psql_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live case-sensitive `LIKE` / `NOT LIKE` queries on `public.orders(currency)`, vertical ASCII row formatting, and aligned `psql` `(3 rows)` output with `NULL` preserved.
+  - Full suite (`cargo --locked xtask verify`): `3,281` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Object Tree Not-Valid Constraints, Disabled Triggers, Seq vs Idx Scans & Column Rare Values SQL (`156`, M110) - 16 December 2026
+
+Milestone M110 (`156`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL 14-18 catalog and data quality audits: `NOT VALID` table constraints (`object-table-not-valid-constraints`), disabled/replica/always triggers (`object-table-disabled-triggers`), sequential vs index scan ratio (`object-table-seq-vs-idx-scans`), and least-frequent column values (`object-column-rare-values`).
+
+- **Implementation**: Added `build_table_not_valid_constraints_sql`, `build_table_disabled_triggers_sql`, `build_table_seq_vs_idx_scans_sql`, and `build_column_rare_values_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableNotValidConstraints, ObjectTableDisabledTriggers, ObjectTableSeqVsIdxScans, ObjectColumnRareValues}` and `ObjectQuickSqlKind::{TableNotValidConstraints, TableDisabledTriggers, TableSeqVsIdxScans, ColumnRareValues}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`31 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,278` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Query Plan Memoize, Incremental Sort & SubPlan Jumps + HTML Copy (`155`, M109) - 16 December 2026
+
+Milestone M109 (`155`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Memoize` (`plan-jump-memoize`, retaining `Cache Overflows`), `Incremental Sort` (`plan-jump-incremental-sort`, retaining `Presorted Key`), and correlated `SubPlan` / uncorrelated `InitPlan` (`plan-jump-subplan`, excluding `CTE` definitions) nodes plus sanitized, HTML-entity-escaped, bounded `<table>` document export (`copy-plan-html`).
+
+- **Implementation**: Retained `Cache Overflows` and `Presorted Key` in `DISPLAY_FACTS`, added `PlanNode::{is_memoize_node, is_incremental_sort_node, is_subplan_node}`, `PlanDocument::{memoize_paths, incremental_sort_paths, subplan_paths, count_metrics, render_html}`, Markdown/JSON summary counts (`memoize_nodes`, `incremental_sorts`, `subplans`), and `node_flags` (`memoize`, `incremental-sort`, `subplan`) in `src/query/plan.rs`; added `PlanView::jump_to_next_{memoize, incremental_sort, subplan}` in `src/app/plan.rs`; wired `Action::{PlanJumpMemoize, PlanJumpIncrementalSort, PlanJumpSubplan, CopyPlanHtml}` and `CopyKind::PlanHtml` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `query::plan::tests` (`21 passed`), `app::plan::tests` (`17 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_memoize_incremental_sort_subplan_jumps_and_html_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), executing live `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans for `Memoize` (`pg_class JOIN pg_namespace`), `Incremental Sort` (`pg_class ORDER BY oid, relname`, verifying `Presorted Key`), and `SubPlan`, verifying jumps and HTML `<table>` / `</table>` export.
+  - Full suite (`cargo --locked xtask verify`): `3,275` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Live Session JIT Expressions, Tuple Deforming, GEQO Selection Bias & Seed Controls (`154`, M108) - 16 December 2026
+
+Milestone M108 (`154`) extends live PostgreSQL session planner tuning with `jit_expressions` (`set-jit-expressions`, `on`/`off`), `jit_tuple_deforming` (`set-jit-tuple-deforming`, `on`/`off`), `geqo_selection_bias` (`set-geqo-selection-bias`, `1.5..=2.0`), and `geqo_seed` (`set-geqo-seed`, `0.0..=1.0`, normalizing `-0.0` to `"0"`) across bounds parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
+
+- **Implementation**: Added `SessionPlannerGuc::{JitExpressions, JitTupleDeforming, GeqoSelectionBias, GeqoSeed}`, bounds constants (`MIN_GEQO_SELECTION_BIAS`, `MAX_GEQO_SELECTION_BIAS`, `MIN_GEQO_SEED`, `MAX_GEQO_SEED`), `parse_geqo_selection_bias_input`, and `parse_geqo_seed_input` in `src/connection/target.rs` (re-exported via `src/connection/mod.rs`); wired `Action::{SetJitExpressions, SetJitTupleDeforming, SetGeqoSelectionBias, SetGeqoSeed}` and `Model` state/hints across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs` with conditional **Connection details** rows (`JIT exprs`, `JIT deform`, `GEQO bias`, `GEQO seed`) and disconnect cleanup.
+- **Verification**:
+  - Focused: `connection::target::tests` (`48 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_jit_expressions_tuple_deforming_geqo_selection_bias_and_seed_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `set_planner_guc` round-trips, `RESET` cleanup, and `DiagnosticKind::Usage` refusal of out-of-range inputs.
+  - Full suite (`cargo --locked xtask verify`): `3,271` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Statement EXPLAIN YAML, No Timing, EXPLAIN XML & NOWAIT (`153`, M107) - 16 December 2026
+
+Milestone M107 (`153`) adds four single-statement offline SQL transforms without automatic execution: `EXPLAIN (FORMAT YAML)` wrapping (`wrap-statement-in-explain-yaml`), `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` wrapping (`wrap-statement-in-explain-no-timing`), `EXPLAIN (FORMAT XML)` wrapping (`wrap-statement-in-explain-xml`), and `NOWAIT` row-lock modifier toggling (`toggle-statement-nowait`).
+
+- **Implementation**: Added `StatementOpError::{NotWrappableInExplainYaml, NotWrappableInExplainNoTiming, NotWrappableInExplainXml, NotNowaitToggleable}`, `WrapKind::{ExplainYaml, ExplainNoTiming, ExplainXml}`, `wrap_statement_in_explain_yaml_at`, `wrap_statement_in_explain_no_timing_at`, `wrap_statement_in_explain_xml_at`, and `toggle_statement_nowait_at` in `src/query/statement_ops.rs`; wired `Action::{WrapStatementInExplainYaml, WrapStatementInExplainNoTiming, WrapStatementInExplainXml, ToggleStatementNowait}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with depth-0 lexer scanning across `FOR UPDATE` / `FOR NO KEY UPDATE` / `FOR SHARE` / `FOR KEY SHARE`, refusal of `SKIP LOCKED`, `OF table`, or comment-split `NOWAIT`, `MAX_STATEMENT_OP_BYTES` bounds, and atomic single-undo editor edits.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`23 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_yaml_no_timing_explain_xml_and_nowait_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `EXPLAIN (FORMAT YAML)`, `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` omitting `actual time=`, `EXPLAIN (FORMAT XML)`, and `FOR SHARE` / `FOR SHARE NOWAIT` round-trip execution on `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,268` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Results Cell > and <, Row SQL VALUES & Table ASCII Box (`152`, M106) - 16 December 2026
+
+Milestone M106 (`152`) adds strict non-NULL cell `WHERE "col" > ...` (`insert-cell-gt-clause`) and `WHERE "col" < ...` (`insert-cell-lt-clause`) editor predicates, opt-in OSC 52 single-row escaped SQL `VALUES (...)` tuple export (`copy-row-sql-values`), and bounded plain ASCII `+---+` box table export (`copy-table-ascii`).
+
+- **Implementation**: Extended `CellComparisonOp` with `GreaterThan` / `LessThan` and exported `build_cell_gt_clause`, `build_cell_lt_clause`, `build_row_sql_values` (sharing `append_sql_values_tuple` with `build_table_sql_values`), and `build_table_ascii` (sanitizing control characters via `sanitize_ascii_cell`) in `src/query/copy_sql.rs`; wired `Action::{InsertCellGtClause, InsertCellLtClause, CopyRowSqlValues, CopyTableAscii}` and `CopyKind::{RowSqlValues, TableAscii}` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` (including `CellWherePredicate::{GreaterThan, LessThan}` and atomic single-undo editor insertion).
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`24 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_gt_lt_row_sql_values_and_table_ascii_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_gt_lt_row_sql_values_and_table_ascii_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `>` / `<` queries on `public.orders`, NULL rejection, SQL `VALUES (...)` round-tripping with `NULL`, and ASCII box formatting.
+  - Full suite (`cargo --locked xtask verify`): `3,265` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Object Tree Invalid Indexes, HOT Updates, Column Storage & Column Non-ASCII SQL (`151`, M105) - 16 December 2026
+
+Milestone M105 (`151`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL invalid/unready/dead index detection (`object-table-invalid-indexes`), HOT update ratio and `reloptions` inspection (`object-table-hot-updates`), per-column TOAST storage/compression/alignment audit (`object-table-column-storage`), and column non-ASCII / control-character audit (`object-column-non-ascii`).
+
+- **Implementation**: Added `build_table_invalid_indexes_sql`, `build_table_hot_updates_sql`, `build_table_column_storage_sql`, and `build_column_non_ascii_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableInvalidIndexes, ObjectTableHotUpdates, ObjectTableColumnStorage, ObjectColumnNonAscii}` and `ObjectQuickSqlKind::{TableInvalidIndexes, TableHotUpdates, TableColumnStorage, ColumnNonAscii}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`30 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_invalid_indexes_hot_updates_column_storage_and_column_non_ascii_sql_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,262` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Query Plan Sample Scan, Table Function Scan & Group Jumps + XML Copy (`150`, M104) - 16 December 2026
+
+Milestone M104 (`150`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `Sample Scan` (`plan-jump-sample-scan`), `Table Function Scan` (`plan-jump-table-function`), and `Group` (`plan-jump-group`) nodes plus sanitized, entity-escaped, bounded XML document export (`copy-plan-xml`).
+
+- **Implementation**: Retained `Sampling Method` and `Table Function Name` in `DISPLAY_FACTS`, added `PlanNode::{is_sample_scan_node, is_table_function_scan, is_group_node}`, `PlanDocument::{sample_scan_paths, table_function_scan_paths, group_node_paths, render_xml}`, Markdown/JSON summary counts (`sample_scans`, `table_functions`, `group_nodes`), and `node_flags` (`sample-scan`, `table-function`, `group`) in `src/query/plan.rs`; added `PlanView::jump_to_next_{sample_scan, table_function, group}` in `src/app/plan.rs`; wired `Action::{PlanJumpSampleScan, PlanJumpTableFunction, PlanJumpGroup, CopyPlanXml}` and `CopyKind::PlanXml` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs`.
+- **Verification**:
+  - Focused: `query::plan::tests` (`20 passed`), `app::plan::tests` (`16 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_sample_scan_table_function_group_jumps_and_xml_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_sample_scan_table_function_group_jumps_and_xml_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), executing live `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans for `Sample Scan` (`Sampling Method`), `Table Function Scan` (`xmltable`, `Table Function Name`), and `Group` (`enable_hashagg = off`), verifying jumps and `<plan>` / `</plan>` XML export.
+  - Full suite (`cargo --locked xtask verify`): `3,259` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Live Session Min Parallel Scan Sizes, Cursor Fraction & GEQO Effort Controls (`149`, M103) - 16 December 2026
+
+Milestone M103 (`149`) extends live PostgreSQL session planner tuning with `min_parallel_table_scan_size` (`set-min-parallel-table-scan-size`, `0` or `8kB..=64GB`), `min_parallel_index_scan_size` (`set-min-parallel-index-scan-size`, `0` or `8kB..=64GB`), `cursor_tuple_fraction` (`set-cursor-tuple-fraction`, `0.0..=1.0`), and `geqo_effort` (`set-geqo-effort`, `1..=10`) across bounds parsing, palette prefill, conditional **Connection details** rows, disconnect cleanup, and live PostgreSQL round-trip verification.
+
+- **Implementation**: Added `SessionPlannerGuc::{MinParallelTableScanSize, MinParallelIndexScanSize, CursorTupleFraction, GeqoEffort}`, bounds constants, shared `parse_pg_zero_or_memory_guc_input`, and parsers in `src/connection/target.rs` (re-exported from `src/connection/mod.rs`); wired `Action::{SetMinParallelTableScanSize, SetMinParallelIndexScanSize, SetCursorTupleFraction, SetGeqoEffort}` and `Model` state/hints across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs` with conditional **Connection details** rows (`Min par table`, `Min par index`, `Cursor fraction`, `GEQO effort`) and disconnect cleanup.
+- **Verification**:
+  - Focused: `connection::target::tests` (`47 passed`), `ui::layout::tests` (`150 passed`), `app::discovery::tests` (`passed`), `ui::keymap::tests` (`passed`), `session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `session_min_parallel_scan_sizes_cursor_fraction_and_geqo_effort_controls_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `SET`, `SHOW`, `RESET`, `-0.0` normalization, and `DiagnosticKind::Usage` refusal of invalid values.
+  - Full suite (`cargo --locked xtask verify`): `3,255` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Statement EXPLAIN COSTS OFF, EXPLAIN WAL, First Row & UNION ALL Ops (`148`, M102) - 16 December 2026
+
+Milestone M102 (`148`) adds four single-statement offline SQL transforms without automatic execution: `EXPLAIN (COSTS OFF)` (`wrap-statement-in-explain-costs-off`), `EXPLAIN (ANALYZE, BUFFERS, WAL)` (`wrap-statement-in-explain-wal`), first-row `SELECT * FROM (...) AS sub LIMIT 1` wrapping (`wrap-statement-in-first-row`), and top-level `UNION` / `UNION ALL` toggling (`toggle-statement-union-all`).
+
+- **Implementation**: Extended `WrapKind` (`ExplainCostsOff`, `ExplainWal`, `FirstRow`) and added `wrap_statement_in_explain_costs_off_at`, `wrap_statement_in_explain_wal_at`, `wrap_statement_in_first_row_at`, and `toggle_statement_union_all_at` in `src/query/statement_ops.rs`; wired `Action::{WrapStatementInExplainCostsOff, WrapStatementInExplainWal, WrapStatementInFirstRow, ToggleStatementUnionAll}` and `StatementTransformKind` variants across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with depth-0 lexer scanning, refusal of `UNION DISTINCT`, mixed `UNION`/`UNION ALL`, or comment-split `UNION ALL`, `MAX_STATEMENT_OP_BYTES` bounds, and atomic single-undo editor edits.
+- **Verification**:
+  - Focused: `query::statement_ops::tests` (`22 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `statement_explain_costs_off_explain_wal_first_row_and_union_all_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `statement_explain_costs_off_explain_wal_first_row_and_union_all_ops_execute_against_live_postgresql` passed (`1 passed; 0 failed`), verifying `EXPLAIN (COSTS OFF)` omits `cost=`, `EXPLAIN (ANALYZE, BUFFERS, WAL)` reports `Execution Time:`, first-row wrapping returns 1 ordered row, and `UNION` / `UNION ALL` round-trips between 4 and 2 rows.
+  - Full suite (`cargo --locked xtask verify`): `3,252` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Results Grid `>=` / `<=` Predicates, Row XML & Table XML (`147`, M101) - 16 December 2026
+
+Milestone M101 (`147`) adds non-NULL cell lower/upper range predicate builders (`insert-cell-gte-clause`, `insert-cell-lte-clause`), single-row XML element export (`copy-row-xml`), and bounded XML `<table>` document export (`copy-table-xml`) over retained PostgreSQL results.
+
+- **Implementation**: Extended `CellComparisonOp` with `build_cell_gte_clause` and `build_cell_lte_clause`, extracted shared `escape_markup` / `escape_xml` and `append_xml_row`, and added `build_row_xml` / `build_table_xml` in `src/query/copy_sql.rs`; wired `Action::{InsertCellGteClause, InsertCellLteClause, CopyRowXml, CopyTableXml}` and `CopyKind::{RowXml, TableXml}` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with NULL/NUL/1 MiB guards, hidden-column projection, and stale-job refusal.
+- **Verification**:
+  - Focused: `query::copy_sql::tests` (`23 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `results_cell_gte_lte_row_xml_and_table_xml_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `results_cell_gte_lte_row_xml_and_table_xml_work_against_live_postgresql` passed (`1 passed; 0 failed`), executing live `>=` / `<=` queries against `public.orders` and verifying `<row>` / `<table>` XML output with `null="true"/>`.
+  - Full suite (`cargo --locked xtask verify`): `3,249` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Object Tree Freeze Age, Duplicate Indexes, Unindexed FKs & Column Empty vs NULL SQL (`146`, M100) - 16 December 2026
+
+Milestone M100 (`146`) adds four non-executing Object Tree quick-SQL builders for PostgreSQL XID/multixact freeze age (`object-table-freeze-age`), exact and prefix-covered duplicate valid indexes (`object-table-duplicate-indexes`), unindexed outgoing foreign keys (`object-table-unindexed-fks`), and column NULL vs empty string vs whitespace breakdown (`object-column-empty-vs-null`).
+
+- **Implementation**: Added `build_table_freeze_age_sql`, `build_table_duplicate_indexes_sql`, `build_table_unindexed_fks_sql`, and `build_column_empty_vs_null_sql` in `src/query/object_sql.rs`; wired `Action::{ObjectTableFreezeAge, ObjectTableDuplicateIndexes, ObjectTableUnindexedFks, ObjectColumnEmptyVsNull}` and `ObjectQuickSqlKind::{TableFreezeAge, TableDuplicateIndexes, TableUnindexedFks, ColumnEmptyVsNull}` across `message.rs`, `ui/keymap.rs`, `discovery.rs`, and `update.rs` with relation-kind gating, identifier/NUL validation, and atomic single-undo editor insertion.
+- **Verification**:
+  - Focused: `query::object_sql::tests` (`29 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_work_cleanly` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `object_freeze_age_duplicate_indexes_unindexed_fks_and_column_empty_vs_null_sql_execute_against_live_postgresql` passed (`1 passed; 0 failed`), executing all four generated queries against `public.orders`.
+  - Full suite (`cargo --locked xtask verify`): `3,246` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Query Plan ProjectSet, Recursive Union & WorkTable Scan Jumps + TOML Copy (`145`, M99) - 16 December 2026
+
+Milestone M99 (`145`) extends structured PostgreSQL query plan navigation and export with depth-first jumps across `ProjectSet` (`plan-jump-project-set`), `Recursive Union` (`plan-jump-recursive-union`), and `WorkTable Scan` (`plan-jump-worktable-scan`) nodes plus opt-in OSC 52 TOML 1.0 document export (`copy-plan-toml`).
+
+- **Implementation**: Added `PlanNode::{is_project_set_node, is_recursive_union_node, is_worktable_scan_node}`, `PlanDocument::{project_set_node_paths, recursive_union_node_paths, worktable_scan_node_paths, render_toml}` (plus `project_sets`/`recursive_unions`/`worktable_scans` summary/JSON counts and node flags), and `PlanView::jump_to_next_{project_set,recursive_union,worktable_scan}` in `src/query/plan.rs` and `src/app/plan.rs`; wired `Action::{PlanJumpProjectSet, PlanJumpRecursiveUnion, PlanJumpWorkTableScan, CopyPlanToml}` and `CopyKind::PlanToml` across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with bounded ANSI/control sanitization and stale-generation refusal.
+- **Verification**:
+  - Focused: `query::plan::tests` (`19 passed`), `app::plan::tests` (`15 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::review::tests` (`12 passed`), `plan_project_set_recursive_union_worktable_jumps_and_toml_copy_work_end_to_end` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `plan_project_set_recursive_union_worktable_jumps_and_toml_copy_work_against_live_postgresql` passed (`1 passed; 0 failed`), verifying live `ProjectSet` (`generate_series`), `Recursive Union`, and `WorkTable Scan` (`WITH RECURSIVE`) plans plus `toml::from_str` round-trips.
+  - Full suite (`cargo --locked xtask verify`): `3,243` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Live Session CPU Index Tuple Cost, CPU Operator Cost, JIT Inline & JIT Optimize Cost Controls (`144`, M98) - 16 December 2026
+
+Milestone M98 (`144`) extends live PostgreSQL session planner tuning with `cpu_index_tuple_cost` (`set-cpu-index-tuple-cost`), `cpu_operator_cost` (`set-cpu-operator-cost`), `jit_inline_above_cost` (`set-jit-inline-above-cost`), and `jit_optimize_above_cost` (`set-jit-optimize-above-cost`) across the planner GUC parser/validator layer, keymap/discovery/palette UI (plus conditional **Connection details** rows), disconnect cleanup, and live PostgreSQL testing.
+
+- **Implementation**: Extended `SessionPlannerGuc` in `src/connection/target.rs` (re-exported in `src/connection/mod.rs`) with `CpuIndexTupleCost`, `CpuOperatorCost`, `JitInlineAboveCost`, and `JitOptimizeAboveCost`, finite bounds constants (`MIN_CPU_INDEX_TUPLE_COST..=MAX_CPU_INDEX_TUPLE_COST`, `MIN_CPU_OPERATOR_COST..=MAX_CPU_OPERATOR_COST`, `MIN_JIT_INLINE_ABOVE_COST..=MAX_JIT_INLINE_ABOVE_COST`, `MIN_JIT_OPTIMIZE_ABOVE_COST..=MAX_JIT_OPTIMIZE_ABOVE_COST`), and shared `parse_pg_jit_threshold_guc_input` helper; wired `Action::{SetCpuIndexTupleCost, SetCpuOperatorCost, SetJitInlineAboveCost, SetJitOptimizeAboveCost}`, `Model::session_*` state, prompt prefill, disconnect resets, keymap/discovery metadata, and conditional **Connection details** rows (`CPU idx cost`, `CPU op cost`, `JIT inline cost`, `JIT opt cost`) across `src/app/` and `src/ui/`.
+- **Verification**:
+  - Focused: `connection::target::tests` (`46 passed`), `app::discovery::tests` (`36 passed`), `ui::keymap::tests` (`38 passed`), `ui::layout::tests` (`150 passed`), `live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_and_clear_on_disconnect` (`1 passed`), `workflow_contract` (`24 passed`), `documentation_matches_the_build` (`26 passed`).
+  - Live PostgreSQL 18.7 (`IGNATIUS_TEST_PG_URI`): `live_session_cpu_index_operator_and_jit_inline_optimize_cost_controls_round_trip_against_live_postgresql` passed (`1 passed; 0 failed`), proving live `SET`/`RESET`/`SHOW` round-trips and `DiagnosticKind::Usage` boundary refusals.
+  - Full suite (`cargo --locked xtask verify`): `3,239` tests passed across `55` executed non-doc suites (`0` failed, `0` ignored) plus `0` doc-tests (`1` doc-test suite), covering formatting, clippy lints, API documentation, workspace tests, documentation tests, and database-backed plain and TLS PostgreSQL suites; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`); `1` skipped (`cargo-deny` not on PATH).
+
+## Statement EXPLAIN ANALYZE VERBOSE, Sample Rows, Distinct Rows & FOR KEY SHARE Ops (`143`, M97) - 16 December 2026
+
+Implemented `143-statement-explain-analyze-verbose-sample-rows-distinct-rows-and-for-key-share-ops` (`M97`) on
+`feat/m97-statement-explain-analyze-verbose-sample-rows-distinct-rows-and-for-key-share-ops`:
+
+- Extended `StatementOpError` and `WrapKind` in `src/query/statement_ops.rs` with `wrap_statement_in_explain_analyze_verbose_at`, `wrap_statement_in_sample_rows_at`, `wrap_statement_in_distinct_rows_at`, and `toggle_statement_for_key_share_at` (with sidecar unit tests in `src/query/statement_ops/tests.rs` covering comment/CRLF preservation, Neighbor isolation, invalid heads, NOWAIT/SKIP LOCKED stripping, and `ComplexLockClause` refusal).
+- Wired `Action::{WrapStatementInExplainAnalyzeVerbose, WrapStatementInSampleRows, WrapStatementInDistinctRows, ToggleStatementForKeyShare}` (`wrap-statement-in-explain-analyze-verbose`, `wrap-statement-in-sample-rows`, `wrap-statement-in-distinct-rows`, `toggle-statement-for-key-share`) and `StatementTransformKind` across `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with discovery, keymap, reducer, and live PostgreSQL 18.7 integration tests.
+- Full `cargo --locked xtask verify` passed (`3,236` tests across `54` non-empty executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7 over plain TCP and TLS; Unix socket skipped cleanly with `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
+## Results Cell IS DISTINCT FROM, Column NOT BETWEEN, Row TOML & Table TOML (`142`, M96) - 16 December 2026
+
+Implemented `142-results-cell-is-distinct-column-not-between-row-toml-and-table-toml` (`M96`) on
+`feat/m96-results-cell-is-distinct-column-not-between-row-toml-and-table-toml`:
+
+- Extended `CellComparisonOp` with `IsDistinctFrom` (`build_cell_is_distinct_clause`), shared range-clause helper `build_column_range_clause` across `build_column_between_clause` and `build_column_not_between_clause`, and added TOML 1.0 formatters (`format_toml_basic_string`, `format_toml_key`, `build_row_toml`, `build_table_toml`) in `src/query/copy_sql.rs`, verified with `toml::from_str` round-trips in `src/query/copy_sql/tests.rs`.
+- Wired `Action::{InsertCellIsDistinctClause, InsertColumnNotBetweenClause, CopyRowToml, CopyTableToml}` (`insert-cell-is-distinct-clause`, `insert-column-not-between-clause`, `copy-row-toml`, `copy-table-toml`) and `CopyKind::{RowToml, TableToml}` across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with discovery, keymap, review, reducer, and live PostgreSQL 18.7 integration tests.
+- Full `cargo --locked xtask verify` passed (`3,233` tests across `54` non-empty executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7 over plain TCP and TLS; Unix socket skipped cleanly with `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
+## Object Autovacuum Thresholds, Unused Indexes, Column Grants & Pattern Profile SQL (`141`, M95) - 16 December 2026
+
+Implemented `141-object-autovacuum-thresholds-unused-indexes-column-grants-and-column-pattern-profile-sql` (`M95`) on
+`feat/m95-object-autovacuum-thresholds-unused-indexes-column-grants-and-column-pattern-profile-sql`:
+
+- Implemented PG 14-18 compatible, `validate_table`/`validate_identifier` and
+  `MAX_OBJECT_SQL_BYTES` guarded builders
+  `build_table_autovacuum_thresholds_sql`, `build_table_unused_indexes_sql`,
+  `build_table_column_grants_sql`, and `build_column_pattern_profile_sql` in
+  `src/query/object_sql.rs` with sidecar unit tests in
+  `src/query/object_sql/tests.rs`.
+- Wired `Action::{ObjectTableAutovacuumThresholds, ObjectTableUnusedIndexes,
+  ObjectTableColumnGrants, ObjectColumnPatternProfile}`
+  (`object-table-autovacuum-thresholds`, `object-table-unused-indexes`,
+  `object-table-column-grants`, `object-column-pattern-profile`) and
+  `ObjectQuickSqlKind::{TableAutovacuumThresholds, TableUnusedIndexes,
+  TableColumnGrants, ColumnPatternProfile}` across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` with
+  relation-kind gating, single-undo editor drafts, discovery/keymap/reducer unit
+  tests, and live PostgreSQL 18.7 integration coverage in
+  `tests/postgres_integration.rs`.
+- Full `cargo --locked xtask verify` passed (`3,230` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
+## Query Plan Values Scan, Unique & Result Jumps + Graphviz DOT Copy (`140`, M94) - 16 December 2026
+
+Implemented `140-plan-values-scan-unique-result-jumps-and-dot-copy` (`M94`) on
+`feat/m94-plan-values-scan-unique-result-jumps-and-dot-copy`:
+
+- Retained `One-Time Filter` in `DISPLAY_FACTS`, implemented
+  `PlanNode::{is_values_scan, is_unique_node, is_result_node}`,
+  `PlanDocument::{values_scan_paths, unique_node_paths, result_node_paths,
+  render_dot}` (sharing `format_node_graph_label` with Mermaid export and
+  escaping quotes/backslashes/controls), markdown/JSON summary counts, and
+  `PlanView::jump_to_next_{values_scan,unique,result}` in `src/query/plan.rs`
+  and `src/app/plan.rs`.
+- Wired `Action::{PlanJumpValuesScan, PlanJumpUnique, PlanJumpResult,
+  CopyPlanDot}` (`plan-jump-values-scan`, `plan-jump-unique`,
+  `plan-jump-result`, `copy-plan-dot`) and `CopyKind::PlanDot` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` with
+  unit, discovery, keymap, review, offline reducer, and live PostgreSQL 18.7
+  integration coverage.
+- Full `cargo --locked xtask verify` passed (`3,227` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
+## Live Session CPU Tuple Cost, Parallel Setup/Tuple Costs & JIT Above Cost Controls (`139`, M93) - 16 December 2026
+
+Implemented `139-live-session-cpu-tuple-parallel-costs-and-jit-above-cost-controls`
+(`M93`) on
+`feat/m93-live-session-cpu-tuple-parallel-costs-and-jit-above-cost-controls`:
+
+- Extended `SessionPlannerGuc` with `CpuTupleCost`, `ParallelSetupCost`,
+  `ParallelTupleCost`, and `JitAboveCost` (`MIN_*`/`MAX_*` bounds and
+  `parse_*_input` validators in `src/connection/target.rs`, re-exported in
+  `src/connection/mod.rs`), normalizing `-0.0` to `"0"` and supporting `-1` or
+  `0..=10000000` for `jit_above_cost`.
+- Wired `Action::{SetCpuTupleCost, SetParallelSetupCost, SetParallelTupleCost,
+  SetJitAboveCost}` and `Model::session_{cpu_tuple_cost,parallel_setup_cost,
+  parallel_tuple_cost,jit_above_cost}` across `message.rs`, `model.rs`,
+  `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs` (conditional
+  **Connection details** rows with `overlay_box` height `72`), and `update.rs`
+  with unit, discovery, keymap, layout, reducer, and live PostgreSQL 18.7
+  round-trip coverage.
+- Full `cargo --locked xtask verify` passed (`3,223` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
+## Statement EXPLAIN VERBOSE SETTINGS, Duplicate Rows, Temp Table Drop & FOR NO KEY UPDATE Ops (`138`, M92) - 16 December 2026
+
+Implemented `138-statement-explain-verbose-settings-duplicate-rows-temp-drop-and-for-no-key-update-ops`
+(`M92`) on
+`feat/m92-statement-explain-verbose-settings-duplicate-rows-temp-drop-and-for-no-key-update-ops`:
+
+- Implemented `wrap_statement_in_explain_verbose_settings_at`,
+  `wrap_statement_in_duplicate_rows_at`, `wrap_statement_in_temp_table_drop_at`,
+  multi-word `toggle_statement_row_lock_at`, and
+  `toggle_statement_for_no_key_update_at` in `src/query/statement_ops.rs` with
+  statement isolation, leading comment preservation, and single-undo safety.
+- Wired `Action::{WrapStatementInExplainVerboseSettings,
+  WrapStatementInDuplicateRows, WrapStatementInTempTableDrop,
+  ToggleStatementForNoKeyUpdate}` across `message.rs`, `ui/keymap.rs`,
+  `discovery.rs`, and `update.rs` with unit, discovery, keymap, offline
+  reducer, and live PostgreSQL 18.7 integration coverage.
+- Rebased cleanly onto `main` (`b2c8f11`, PR #354 fixing multi-address DNS
+  `Tls`/`Authentication` error precedence); full `cargo --locked xtask verify`
+  passed (`3,220` tests across `54` non-empty executed suites of `55` + `0`
+  doc-tests against disposable PostgreSQL 18.7 over plain TCP and TLS; Unix
+  socket skipped cleanly with `IGNATIUS_TEST_PG_SOCKET_URI` unset) and
+  `cargo --locked xtask security` passed `7/8` gates (`cargo-deny` skipped as
+  not on `PATH`).
+
+## Results Cell IS NOT DISTINCT FROM, Column BETWEEN, Row HTML & Table SQL VALUES (`137`, M91) - 16 December 2026
+
+Implemented `137-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values`
+(`M91`) on
+`feat/m91-results-cell-is-not-distinct-column-between-row-html-and-table-sql-values`:
+
+- Implemented `build_cell_is_not_distinct_clause`, `build_column_between_clause`,
+  `build_row_html`, and `build_table_sql_values` in `src/query/copy_sql.rs`,
+  extending `CellComparisonOp` with `IsNotDistinctFrom`, supporting numeric vs
+  lexicographical `BETWEEN` bounds, vertical `Column`/`Value` HTML `<table>`
+  output with `<em>NULL</em>`, and standalone SQL `VALUES` tuples.
+- Wired `Action::{InsertCellIsNotDistinctClause, InsertColumnBetweenClause,
+  CopyRowHtml, CopyTableSqlValues}`, `CopyKind::{RowHtml, TableSqlValues}`,
+  `CellWherePredicate::IsNotDistinctFrom`, and
+  `ColumnCollectionSqlKind::BetweenClause` across `message.rs`, `model.rs`,
+  `ui/keymap.rs`, `discovery.rs`, `ui/review.rs`, and `update.rs` with unit,
+  discovery, review, offline reducer, and live PostgreSQL 18.7 integration
+  coverage.
+- Full `cargo --locked xtask verify` passed (`3,216` tests across `54` non-empty
+  executed suites of `55` + `0` doc-tests against disposable PostgreSQL 18.7
+  over plain TCP and TLS; Unix socket skipped cleanly with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset) and `cargo --locked xtask security` passed
+  `7/8` gates (`cargo-deny` skipped as not on `PATH`).
+
+## Object Replica Identity, Column Defaults, Bloat Estimate & Column Cardinality SQL (`136`, M90) - 16 December 2026
+
+Implemented `136-object-replica-identity-defaults-bloat-and-column-cardinality-sql`
+(`M90`) on
+`feat/m90-object-replica-identity-defaults-bloat-and-column-cardinality-sql`:
+
+- Implemented `build_table_replica_identity_sql`,
+  `build_table_column_defaults_sql`, `build_table_bloat_estimate_sql`, and
+  `build_column_cardinality_sql` in `src/query/object_sql.rs` with strict
+  identifier/NUL validation, regclass/identifier quoting, and 1 MiB byte-cap
+  enforcement.
+- Wired `Action::{ObjectTableReplicaIdentity, ObjectTableColumnDefaults,
+  ObjectTableBloatEstimate, ObjectColumnCardinality}`
+  (`object-table-replica-identity`, `object-table-column-defaults`,
+  `object-table-bloat-estimate`, `object-column-cardinality`) and
+  `ObjectQuickSqlKind` variants across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `query::object_sql::tests` (27 passed), `app::discovery::tests`
+  (36 passed), `ui::keymap::tests` (38 passed),
+  `object_replica_identity_defaults_bloat_and_column_cardinality_work_cleanly`
+  (1 passed), and live PostgreSQL 18.7 integration test
+  `object_replica_identity_defaults_bloat_and_column_cardinality_sql_execute_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,213` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed (`26/26`); `cargo --locked xtask
+  security` passed `7/8` gates (`cargo-deny` skipped because it is not on
+  `PATH`).
+
+## Query Plan Subquery Scan, SetOp & LockRows Jumps + Mermaid Copy (`135`, M89) - 16 December 2026
+
+Implemented `135-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy`
+(`M89`) on `feat/m89-plan-subquery-setop-lock-rows-jumps-and-mermaid-copy`:
+
+- Retained `Command` in `DISPLAY_FACTS` and implemented
+  `PlanNode::{is_subquery_scan, is_setop_node, is_lock_rows_node}`,
+  `PlanDocument::{subquery_scan_paths, setop_node_paths, lock_rows_paths, render_mermaid}`,
+  and `PlanView::jump_to_next_{subquery_scan,setop,lock_rows}` across
+  `src/query/plan.rs` and `src/app/plan.rs`.
+- Wired `Action::{PlanJumpSubqueryScan, PlanJumpSetOp, PlanJumpLockRows,
+  CopyPlanMermaid}` (`plan-jump-subquery-scan`, `plan-jump-setop`,
+  `plan-jump-lock-rows`, `copy-plan-mermaid`) and `CopyKind::PlanMermaid`
+  through `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `query::plan::tests` (17 passed), `app::plan::tests` (13
+  passed), `app::discovery::tests` (36 passed), `ui::keymap::tests` (38 passed),
+  `ui::review::tests` (12 passed),
+  `plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_end_to_end` (1
+  passed), and live PostgreSQL 18.7 integration test
+  `plan_subquery_setop_lock_rows_jumps_and_mermaid_copy_work_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,210` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed (`26/26`); `cargo --locked xtask
+  security` passed `7/8` gates (`cargo-deny` skipped because it is not on
+  `PATH`).
+
+## Live Session Plan Cache Mode, Constraint Exclusion, Parallel Leader & Hash Mem Controls (`134`, M88) - 16 December 2026
+
+Implemented `134-live-session-plan-cache-hash-mem-parallel-leader-and-constraint-exclusion-controls`
+(`M88`) on
+`feat/m88-live-session-plan-cache-hash-mem-parallel-leader-and-constraint-exclusion-controls`:
+
+- Extended `SessionPlannerGuc` in `src/connection/target.rs` and `src/connection/mod.rs`
+  with `PlanCacheMode`, `ConstraintExclusion`, `ParallelLeaderParticipation`, and
+  `HashMemMultiplier`, adding `MIN_HASH_MEM_MULTIPLIER` (`1.0`),
+  `MAX_HASH_MEM_MULTIPLIER` (`1000.0`), `parse_plan_cache_mode_input`,
+  `parse_constraint_exclusion_input`, and `parse_hash_mem_multiplier_input`.
+- Wired `Action::{SetPlanCacheMode, SetConstraintExclusion,
+  SetParallelLeaderParticipation, SetHashMemMultiplier}` (`set-plan-cache-mode`,
+  `set-constraint-exclusion`, `set-parallel-leader-participation`,
+  `set-hash-mem-multiplier`), `Model` fields, disconnect cleanup, **Connection
+  details** rows, and prompt/confirm flows across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/widgets/palette.rs`, and `src/app/update.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `connection::target::tests` (44 passed),
+  `app::discovery::tests` (36 passed), `ui::keymap::tests` (38 passed),
+  `ui::layout::tests` (150 passed),
+  `live_session_plan_cache_constraint_exclusion_parallel_leader_and_hash_mem_work`
+  (1 passed), and live PostgreSQL 18.7 integration test
+  `live_session_plan_cache_hash_mem_parallel_leader_and_constraint_exclusion_controls_round_trip_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,206` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed (`26/26`); `cargo --locked xtask
+  security` passed `7/8` gates (`cargo-deny` skipped because it is not on
+  `PATH`).
+
+## Statement EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON), Result Checksum, Cursor & FOR SHARE Ops (`133`, M87) - 15 December 2026
+
+Implemented `133-statement-explain-analyze-json-result-checksum-cursor-and-for-share-ops`
+(`M87`) on
+`feat/m87-statement-explain-analyze-json-result-checksum-cursor-and-for-share-ops`:
+
+- Added four configurable single-statement Editor transforms in
+  `src/query/statement_ops.rs` and wired them across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`:
+  `wrap-statement-in-explain-analyze-json`, `wrap-statement-in-result-checksum`,
+  `wrap-statement-in-declare-cursor`, and `toggle-statement-for-share`
+  (sharing `toggle_statement_row_lock_at` with `toggle-statement-for-update`).
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md`.
+- Focused tests: `query::statement_ops::tests` (19 passed),
+  `app::discovery::tests` (36 passed), `ui::keymap::tests` (38 passed),
+  `statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_offline`
+  (1 passed), and live PostgreSQL 18.7 integration test
+  `statement_explain_analyze_json_result_checksum_cursor_and_for_share_work_against_live_postgresql`
+  (1 passed).
+- Full gates: `cargo --locked xtask verify` passed (`3,203` tests across `54`
+  non-empty executed suites of `55` auto-discovered binaries plus doc-tests)
+  with disposable PG 18.7; `workflow_contract` passed (`24/24`);
+  `documentation_matches_the_build` passed; `cargo --locked xtask security`
+  passed `7/8` gates (`cargo-deny` skipped because it is not on `PATH`).
+
+## Results Cell NOT ILIKE, Column VALUES CTE, Table HTML & Column Markdown List (`132`, M86) - 15 December 2026
+
+Implemented `132-results-cell-not-ilike-column-values-cte-table-html-and-column-markdown-list`
+(`M86`) on
+`feat/m86-results-cell-not-ilike-column-values-cte-table-html-and-column-markdown-list`:
+
+- Shared `build_cell_ilike_predicate` across `build_cell_ilike_clause` and
+  `build_cell_not_ilike_clause`, and implemented `build_column_values_cte`,
+  `build_table_html`, and `build_column_markdown_list` in
+  `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), escaping LIKE
+  wildcards and HTML entities cleanly, preserving `<em>NULL</em>` cells,
+  flattening newlines before Markdown bullet sanitization, and enforcing
+  NUL/1 MiB bounds.
+- Wired `Action::{InsertCellNotIlikeClause, InsertColumnValuesCte,
+  CopyTableHtml, CopyColumnMarkdownList}` and `CopyKind::{TableHtml,
+  ColumnMarkdownList}` with `CellWherePredicate::NotIlike`,
+  `ColumnCollectionSqlKind::ValuesCte`, value-free OSC 52 confirmation review,
+  and stale selection/opt-in checks across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of escaped
+  `NOT ILIKE` and `WITH vals(...) AS (VALUES ...)` plus HTML table and Markdown
+  list formatting against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::copy_sql::tests` (20),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38), `ui::review::tests`
+  (12),
+  `results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `results_cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,200 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Object Inheritance, Comments, Referencing Views & Case Conflicts SQL (`131`, M85) - 15 December 2026
+
+Implemented `131-object-inheritance-comments-referencing-views-and-column-case-conflicts-sql`
+(`M85`) on
+`feat/m85-object-inheritance-comments-referencing-views-and-column-case-conflicts-sql`:
+
+- Implemented `build_table_inheritance_sql`, `build_table_comments_sql`,
+  `build_table_referencing_views_sql`, and `build_column_case_conflicts_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`) with
+  regclass/identifier quoting, single-quote escaping, and
+  `MAX_OBJECT_SQL_BYTES` bounds.
+- Wired `Action::{ObjectTableInheritance, ObjectTableComments,
+  ObjectTableReferencingViews, ObjectColumnCaseConflicts}`
+  (`object-table-inheritance`, `object-table-comments`,
+  `object-table-referencing-views`, `object-column-case-conflicts`) and
+  `ObjectQuickSqlKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`), enforcing
+  relation-kind gating and single-undo non-executing editor drafting.
+- Added live PostgreSQL integration test
+  `object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of all four
+  queries against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::object_sql::tests` (26),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `object_inheritance_comments_referencing_views_and_column_case_conflicts_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `object_inheritance_comments_referencing_views_and_column_case_conflicts_sql_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,197 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Query Plan TID Scan, Window & Multi-Loop Jumps + NDJSON Copy (`130`, M84) - 15 December 2026
+
+Implemented `130-plan-tid-scan-window-multi-loop-jumps-and-ndjson-copy`
+(`M84`) on
+`feat/m84-plan-tid-scan-window-multi-loop-jumps-and-ndjson-copy`:
+
+- Retained `"Run Condition"` and `"TID Cond"` in `DISPLAY_FACTS`, added
+  `PlanNode::{is_tid_scan, is_window_node, has_multi_loop}`,
+  `PlanDocument::{tid_scan_paths, window_node_paths, multi_loop_paths,
+  render_ndjson}`, `"multi_loop"` markers and `"tid-scan"`/`"window"`/
+  `"multi-loop"` flags, and `PlanView::jump_to_next_{tid_scan,window,multi_loop}`
+  in `src/query/plan.rs` and `src/app/plan.rs` (+ `src/query/plan/tests.rs` and
+  `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpTidScan, PlanJumpWindow, PlanJumpMultiLoop,
+  CopyPlanNdjson}` (`plan-jump-tid-scan`, `plan-jump-window`,
+  `plan-jump-multi-loop`, `copy-plan-ndjson`) and `CopyKind::PlanNdjson`
+  across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `Tid Scan`, `WindowAgg`,
+  multi-loop (`Actual Loops >= 3`) jumps, and line-by-line `render_ndjson()`
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::plan::tests` (16),
+  `app::plan::tests` (12), `app::discovery::tests` (36), `ui::keymap::tests`
+  (38), `ui::review::tests` (12),
+  `plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_end_to_end` (1),
+  live PostgreSQL 18.7
+  `plan_tid_scan_window_multi_loop_jumps_and_ndjson_copy_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,194 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Live Session TID Scan, Async Append, GEQO & Statistics Target Controls (`129`, M83) - 15 December 2026
+
+Implemented `129-live-session-tidscan-async-append-geqo-and-statistics-target-controls`
+(`M83`) on
+`feat/m83-live-session-tidscan-async-append-geqo-and-statistics-target-controls`:
+
+- Extended `SessionPlannerGuc` with `EnableTidscan`, `EnableAsyncAppend`, `Geqo`,
+  and `DefaultStatisticsTarget` and added
+  `MIN_DEFAULT_STATISTICS_TARGET` (`1`), `MAX_DEFAULT_STATISTICS_TARGET`
+  (`10_000`), and `parse_default_statistics_target_input` in
+  `src/connection/target.rs` and `src/connection/mod.rs` (+
+  `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableTidscan, SetEnableAsyncAppend, SetGeqo,
+  SetDefaultStatisticsTarget}` (`set-enable-tidscan`, `set-enable-async-append`,
+  `set-geqo`, `set-default-statistics-target`), `Model` fields,
+  `NamePrompt::for_planner_guc`, **Connection details** conditional rows (`TID
+  scan`, `Async append`, `GEQO`, `Stats target` with `Token::Warning` when
+  default-on booleans are `off` or `Stats target` != `100`), and disconnect/reconnect
+  cleanup across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying parameterized
+  `pg_catalog.set_config` and `RESET` with `SHOW` read-back against disposable
+  PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `connection::target::tests` (43),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `header_shows_elevated_isolation_badge_and_connection_details_surface_backend_and_isolation`
+  (1),
+  `session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_and_clear_on_disconnect`
+  (1), live PostgreSQL 18.7
+  `live_session_tidscan_async_append_geqo_and_statistics_target_controls_round_trip_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,190 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Statement EXPLAIN (ANALYZE, BUFFERS), Row JSON, Distinct Count & OFFSET Ops (`128`, M82) - 15 December 2026
+
+Implemented `128-statement-explain-analyze-buffers-row-json-distinct-count-and-offset-ops`
+(`M82`) on
+`feat/m82-statement-explain-analyze-buffers-row-json-distinct-count-and-offset-ops`:
+
+- Extended `StatementOpError` and `WrapKind` and implemented
+  `wrap_statement_in_explain_analyze_buffers_at`, `wrap_statement_in_row_json_at`,
+  `wrap_statement_in_distinct_count_at`, and `toggle_statement_offset_at` in
+  `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`),
+  isolating only the active statement under the cursor, composing cleanly with
+  preceding `LIMIT` clauses, stripping simple `OFFSET <n> [ROW|ROWS]`, and
+  refusing `FETCH`/`FOR UPDATE`/`OFFSET` non-trailing or duplicate shapes.
+- Wired `Action::{WrapStatementInExplainAnalyzeBuffers, WrapStatementInRowJson,
+  WrapStatementInDistinctCount, ToggleStatementOffset}` and
+  `StatementTransformKind` variants (`wrap-statement-in-explain-analyze-buffers`,
+  `wrap-statement-in-row-json`, `wrap-statement-in-distinct-count`,
+  `toggle-statement-offset`) across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of
+  `EXPLAIN (ANALYZE, BUFFERS)`, `to_jsonb(sub) AS row_json`,
+  `count(DISTINCT sub)` vs `count(*)`, and composable `OFFSET 100` toggling
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::statement_ops::tests` (18),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_offline`
+  (1), live PostgreSQL 18.7
+  `statement_explain_analyze_buffers_row_json_distinct_count_and_offset_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,187 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Results Cell ILIKE, Column unnest CTE, Columnar JSON & SQL Literals (`127`, M81) - 15 December 2026
+
+Implemented `127-results-cell-ilike-column-unnest-cte-columnar-json-and-sql-literals`
+(`M81`) on
+`feat/m81-results-cell-ilike-column-unnest-cte-columnar-json-and-sql-literals`:
+
+- Implemented `build_cell_ilike_clause`, `build_column_unnest_cte`,
+  `build_table_columnar_json`, and `build_column_sql_literals` in
+  `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), escaping `%`,
+  `_`, `\`, and `'` in `ILIKE ... ESCAPE '\'`, deduplicating `unnest(ARRAY[...])`
+  and SQL literals cleanly, preserving `null` slots in columnar JSON arrays,
+  and enforcing empty/NUL/1 MiB bounds.
+- Wired `Action::{InsertCellIlikeClause, InsertColumnUnnestCte,
+  CopyTableColumnarJson, CopyColumnSqlLiterals}` and
+  `CopyKind::{TableColumnarJson, ColumnSqlLiterals}` with `CellWherePredicate`,
+  `ColumnCollectionSqlKind::UnnestCte`, value-free OSC 52 confirmation review,
+  and selection/generation staleness guards across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (+ `src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` executing escaped `ILIKE ... ESCAPE '\'`,
+  `unnest(ARRAY[...])` CTE, `jsonb_each(<columnar_json>::jsonb)`, and
+  `WHERE note IN (<sql_literals>)` against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::copy_sql::tests` (19),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `results_cell_ilike_column_unnest_cte_columnar_json_and_sql_literals_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,184 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Object Tree Publications, Extended Stats, Index I/O & Column Whitespace SQL (`126`, M80) - 15 December 2026
+
+Implemented `126-object-publications-extended-stats-index-io-and-column-whitespace-sql`
+(`M80`) on
+`feat/m80-object-publications-extended-stats-index-io-and-column-whitespace-sql`:
+
+- Implemented `build_table_publications_sql`, `build_table_extended_stats_sql`,
+  `build_table_index_io_sql`, and `build_column_whitespace_check_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  identifier/NUL validation, single-quote and regclass escaping,
+  PostgreSQL 14-18 catalog compatibility, and `MAX_OBJECT_SQL_BYTES` caps.
+- Wired `Action::{ObjectTablePublications, ObjectTableExtendedStats,
+  ObjectTableIndexIo, ObjectColumnWhitespaceCheck}`
+  (`object-table-publications`, `object-table-extended-stats`,
+  `object-table-index-io`, `object-column-whitespace-check`) and
+  `ObjectQuickSqlKind::{TablePublications, TableExtendedStats, TableIndexIo,
+  ColumnWhitespaceCheck}` with `is_table_relation`, `is_sized_relation`, and
+  `is_queryable_relation` column gating across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `object_publications_extended_stats_index_io_and_column_whitespace_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of all four
+  queries (publications schema shape, `CREATE STATISTICS` catalog metadata,
+  `pg_statio_user_indexes` primary key I/O row, and exact whitespace / control /
+  non-ASCII / NULL counts) against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::object_sql::tests` (25),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `object_publications_extended_stats_index_io_and_column_whitespace_work_cleanly`
+  (1), live PostgreSQL 18.7
+  `object_publications_extended_stats_index_io_and_column_whitespace_sql_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,181 tests across 55
+  executed test suites plus 0-test doc-tests** (0 failed, 0 ignored) including
+  disposable PostgreSQL 18.7 plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix
+  socket suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`). Remaining unverified
+  offline/live surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver,
+  NVDA, and NFS locking.
+
+## Query Plan Limit, ModifyTable & Function Scan Jumps + YAML Copy (`125`, M79) - 15 December 2026
+
+Implemented `125-plan-limit-modify-table-function-scan-jumps-and-yaml-copy`
+(`M79`) on
+`feat/m79-plan-limit-modify-table-function-scan-jumps-and-yaml-copy`:
+
+- Extended `DISPLAY_FACTS` (`"Conflict Resolution"`, `"Operation"`),
+  `PlanNode::{is_limit_node, is_modify_table, is_function_scan}`,
+  `PlanDocument::{limit_node_paths, modify_table_paths, function_scan_paths,
+  render_yaml}`, `node_flags` (`limit`, `modify_table`, `function_scan`),
+  `render_markdown`, and `render_json` in `src/query/plan.rs` (+
+  `src/query/plan/tests.rs`), and added `PlanView::jump_to_next_limit`,
+  `jump_to_next_modify_table`, and `jump_to_next_function_scan` in
+  `src/app/plan.rs` (+ `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpLimit, PlanJumpModifyTable, PlanJumpFunctionScan,
+  CopyPlanYaml}` (`plan-jump-limit`, `plan-jump-modify-table`,
+  `plan-jump-function-scan`, `copy-plan-yaml`) and `CopyKind::PlanYaml` with
+  shared `begin_copy_plan_document` helper and OSC 52 confirmation review /
+  generation staleness handling across `src/app/message.rs`, `src/app/model.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, `src/ui/review.rs`, and
+  `src/app/update.rs` (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN (ANALYZE, BUFFERS,
+  FORMAT JSON)` on `generate_series(1, 20) LIMIT 5` plus non-executing
+  `EXPLAIN (FORMAT JSON) DELETE FROM orders WHERE false` (`Limit`,
+  `Function Scan`, `ModifyTable` jumps and YAML copy output) against
+  disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::plan::tests` (15),
+  `app::plan::tests` (11), `app::discovery::tests` (39), `ui::keymap::tests`
+  (40), `ui::review::tests` (122),
+  `plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_cleanly` (1),
+  live PostgreSQL 18.7
+  `plan_limit_modify_table_function_scan_jumps_and_yaml_copy_work_against_live_postgresql`
+  (1), `cli_contract` (96), `documentation_matches_the_build` (26), and
+  `workflow_contract` (24) passed; full `cargo --locked xtask verify` passed
+  **3,178 tests across 55 executed test suites plus 0-test doc-tests** (0
+  failed, 0 ignored) including disposable PostgreSQL 18.7 plain and TLS
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`). Remaining unverified offline/live
+  surfaces: installed Warp, Windows Terminal, Linux/WSL, VoiceOver, NVDA, and
+  NFS locking.
+
+## Live Session Parallel Append, Partitionwise & GEQO Threshold Controls (`124`, M78) - 14 December 2026
+
+Implemented `124-live-session-parallel-append-partitionwise-and-geqo-threshold-controls`
+(`M78`) on
+`feat/m78-live-session-parallel-append-partitionwise-and-geqo-threshold-controls`:
+
+- Extended `SessionPlannerGuc` in `src/connection/target.rs` and
+  `src/connection/mod.rs` (+ `src/connection/target/tests.rs`) with
+  `EnableParallelAppend`, `EnablePartitionwiseJoin`,
+  `EnablePartitionwiseAggregate`, and `GeqoThreshold` (`MIN_GEQO_THRESHOLD = 2`,
+  `MAX_GEQO_THRESHOLD = 1000`, `parse_geqo_threshold_input`), validating bool
+  aliases, bounded integers (`2..=1000`), and `RESET` aliases before executing
+  parameterized `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW`
+  read-back under `user_sql_gate`.
+- Wired `Action::{SetEnableParallelAppend, SetEnablePartitionwiseJoin,
+  SetEnablePartitionwiseAggregate, SetGeqoThreshold}`
+  (`set-enable-parallel-append`, `set-enable-partitionwise-join`,
+  `set-enable-partitionwise-aggregate`, `set-geqo-threshold`) plus `Model`
+  session fields, disconnect/reset cleanup, and conditional `Parallel append`,
+  `Partitionwise join`, `Partitionwise agg`, and `GEQO threshold` rows in
+  **Connection details** (`overlay_box` max height `62`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live round-trips and `RESET`
+  defaults (`on`/`off`/`off`/`12`) plus `DiagnosticKind::Usage` rejections
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `connection::target::tests` (42),
+  `app::discovery::tests` (39), `ui::keymap::tests` (40),
+  `header_shows_elevated_isolation_badge_and_connection_details_surface_backend_and_isolation`
+  (1),
+  `session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_and_clear_on_disconnect`
+  (1), live PostgreSQL 18.7
+  `live_session_parallel_append_partitionwise_and_geqo_threshold_controls_round_trip_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,174 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Statement NOT EXISTS, jsonb_pretty, EXPLAIN JSON & FETCH FIRST Ops (`123`, M77) - 14 December 2026
+
+Implemented `123-statement-not-exists-json-pretty-explain-json-and-fetch-first-ops`
+(`M77`) on
+`feat/m77-statement-not-exists-json-pretty-explain-json-and-fetch-first-ops`:
+
+- Extended `StatementOpError` and `WrapKind` and implemented
+  `wrap_statement_in_not_exists_at`, `wrap_statement_in_json_pretty_at`,
+  `wrap_statement_in_explain_json_at`, and `toggle_statement_fetch_first_at`
+  in `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`),
+  isolating only the statement under the cursor, preserving neighboring
+  statements, leading comments, and CRLF/LF endings, toggling simple trailing
+  `FETCH FIRST|NEXT [<n>] ROW|ROWS ONLY` clauses safely, and enforcing
+  `MAX_STATEMENT_OP_BYTES`.
+- Wired `Action::{WrapStatementInNotExists, WrapStatementInJsonPretty,
+  WrapStatementInExplainJson, ToggleStatementFetchFirst}`
+  (`wrap-statement-in-not-exists`, `wrap-statement-in-json-pretty`,
+  `wrap-statement-in-explain-json`, `toggle-statement-fetch-first`) and
+  `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs` and `src/app/update/tests.rs`) as single undoable
+  offline editor transforms with zero SQL execution.
+- Added live PostgreSQL integration test
+  `statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution against
+  disposable PostgreSQL 18.7 (`SELECT NOT EXISTS`, `jsonb_pretty`,
+  `EXPLAIN (FORMAT JSON)` parsed via `PlanDocument`, and `FETCH FIRST 100 ROWS
+  ONLY` 100-row bounding and 150-row removal restore).
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::statement_ops::tests` (17),
+  `app::discovery::tests` (39), `ui::keymap::tests` (40),
+  `statement_not_exists_json_pretty_explain_json_and_fetch_first_work_offline`
+  (1), live PostgreSQL 18.7
+  `statement_not_exists_json_pretty_explain_json_and_fetch_first_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,171 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Results Column <> ALL, Negated WHERE, Table YAML & Column JSON Array (`122`, M76) - 14 December 2026
+
+Implemented `122-results-column-not-any-cell-not-equal-table-yaml-and-column-json-array`
+(`M76`) on
+`feat/m76-results-column-not-any-cell-not-equal-table-yaml-and-column-json-array`:
+
+- Implemented `build_column_not_any_clause`, `build_not_where_clause`,
+  `build_table_yaml`, and `build_column_json_array` in
+  `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), sharing
+  `build_cell_where_clause` and `build_column_array_predicate` helpers and
+  enforcing identifier quoting, empty/NUL refusal, SQL literal escaping, YAML
+  1.2 quoting, JSON `null` preservation in row order, `DEFAULT_IN_LIST_MAX_VALUES`
+  / `MAX_TABLE_COPY_ROWS` caps, and `MAX_COPY_SQL_BYTES`.
+- Wired `Action::{InsertColumnNotAnyClause, InsertCellNotEqualClause,
+  CopyTableAsYaml, CopyColumnJsonArray}` (`insert-column-not-any-clause`,
+  `insert-cell-not-equal-clause`, `copy-table-yaml`, `copy-column-json-array`),
+  `CopyKind::{TableYaml, ColumnJsonArray}`,
+  `ColumnCollectionSqlKind::NotAnyClause`, and `insert_cell_where_predicate`
+  across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`, and
+  `src/app/update/tests.rs`), drafting SQL into the active editor as a single
+  undoable edit without executing and routing YAML/JSON exports through opt-in
+  OSC 52 confirmation review with stale-selection rejection.
+- Added live PostgreSQL integration test
+  `results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `<> ALL(ARRAY[...])`,
+  negated `WHERE` (`<>` and `IS NOT NULL`), and `jsonb_array_elements_text`
+  round-tripping plus table YAML generation against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::copy_sql::tests` (18),
+  `app::discovery::tests` (39), `ui::keymap::tests` (40), `ui::review::tests`
+  (122), `results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_end_to_end`
+  (1), live PostgreSQL 18.7
+  `results_column_not_any_cell_not_equal_table_yaml_and_column_json_array_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,168 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Object Rules, Sequences, Dependencies & Column Percentiles SQL (`121`, M75) - 14 December 2026
+
+Implemented `121-object-rules-sequences-dependencies-and-column-percentiles-sql`
+(`M75`) on
+`feat/m75-object-rules-sequences-dependencies-and-column-percentiles-sql`:
+
+- Implemented `build_table_rules_sql`, `build_table_sequences_sql`,
+  `build_table_dependencies_sql`, and `build_column_percentiles_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  empty-identifier/NUL refusal, identifier quoting, single-quote `regclass`
+  escaping, `pg_toast` filtering, and `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableRules, ObjectTableSequences,
+  ObjectTableDependencies, ObjectColumnPercentiles}` (`object-table-rules`,
+  `object-table-sequences`, `object-table-dependencies`,
+  `object-column-percentiles`) and `ObjectQuickSqlKind::{TableRules,
+  TableSequences, TableDependencies, ColumnPercentiles}` across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs` (+ `src/app/discovery/tests.rs` and
+  `src/app/update/tests.rs`), drafting SQL into the active editor as a single
+  undoable edit with relation-kind gating (`is_table_relation` for sequences,
+  `is_queryable_relation` for rules/dependencies/percentiles).
+- Added live PostgreSQL integration test
+  `object_rules_sequences_dependencies_and_column_percentiles_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution against
+  disposable PostgreSQL 18.7 (`pg_rewrite` `_RETURN` rule, owned identity
+  sequence, dependent view excluding `pg_toast`, and `percentile_disc`
+  `p05`..`p99`).
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::object_sql::tests` (24),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `object_rules_sequences_dependencies_and_percentiles` (1), live PostgreSQL
+  18.7
+  `object_rules_sequences_dependencies_and_column_percentiles_sql_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,165 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Query Plan Merge Join, Materialize & Append Jumps + TSV Copy (`120`, M74) - 14 December 2026
+
+Implemented `120-plan-merge-join-materialize-append-jumps-and-tsv-copy` (`M74`) on
+`feat/m74-plan-merge-join-materialize-append-jumps-and-tsv-copy`:
+
+- Retained `Cache Key`, `Cache Mode`, `Cache Hits`, `Cache Misses`,
+  `Cache Evictions`, and `Subplans Removed` in `DISPLAY_FACTS`, extracted shared
+  `node_flags` and `append_node_delimited` helpers across CSV and TSV exports,
+  implemented `PlanNode::{is_merge_join, is_materialize_node, is_append_node}`
+  and `PlanDocument::{merge_join_paths, materialize_node_paths,
+  append_node_paths, render_tsv}`, updated `render_markdown` and `render_json`
+  diagnostic counts, and exposed `PlanView::{jump_to_next_merge_join,
+  jump_to_next_materialize, jump_to_next_append}` in `src/query/plan.rs` and
+  `src/app/plan.rs` (+ sidecar `tests.rs`).
+- Wired `Action::{PlanJumpMergeJoin, PlanJumpMaterialize, PlanJumpAppend,
+  CopyPlanTsv}` (`plan-jump-merge-join`, `plan-jump-materialize`,
+  `plan-jump-append`, `copy-plan-tsv`) and `CopyKind::PlanTsv` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`, and
+  `src/app/update/tests.rs`) with opt-in OSC 52 confirmation review and
+  staleness re-derivation.
+- Added live PostgreSQL integration test
+  `plan_merge_join_materialize_append_jumps_and_tsv_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `Merge Join`, `Materialize`,
+  and `Append` plan detection/jumps plus TSV export against disposable
+  PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::plan::tests` (14),
+  `app::plan::tests` (10), `app::discovery::tests` (36), `ui::keymap::tests`
+  (38), `ui::review::tests` (12),
+  `plan_merge_join_materialize_append_jumps_and_tsv_copy` (1), live PostgreSQL
+  18.7
+  `plan_merge_join_materialize_append_jumps_and_tsv_copy_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,162 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Live Session Gather Merge, Parallel Hash, Partition Pruning & From Collapse Controls (`119`, M73) - 14 December 2026
+
+Implemented `119-live-session-gathermerge-parallel-hash-partition-pruning-and-from-collapse-controls`
+(`M73`) on
+`feat/m73-live-session-gathermerge-parallel-hash-partition-pruning-and-from-collapse-controls`:
+
+- Added `MIN_FROM_COLLAPSE_LIMIT` (`1`) / `MAX_FROM_COLLAPSE_LIMIT` (`1000`),
+  implemented `parse_from_collapse_limit_input`, and extended
+  `SessionPlannerGuc` with `EnableGathermerge`, `EnableParallelHash`,
+  `EnablePartitionPruning`, and `FromCollapseLimit` in
+  `src/connection/target.rs` and `src/connection/mod.rs` (+
+  `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableGathermerge, SetEnableParallelHash,
+  SetEnablePartitionPruning, SetFromCollapseLimit}`
+  (`set-enable-gathermerge`, `set-enable-parallel-hash`,
+  `set-enable-partition-pruning`, `set-from-collapse-limit`) plus `Model`
+  fields, prompt hints, disconnect/reconnect cleanup, and **Connection details**
+  conditional display rows (`Gather merge`, `Parallel hash`,
+  `Partition pruning`, `From collapse`, modal height `58`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `pg_catalog.set_config`,
+  `RESET`, `SHOW` read-back (`on`, `8`), and `DiagnosticKind::Usage` rejection
+  for invalid bounds/control characters against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `connection::target::tests` (41),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38), `ui::layout::tests`
+  (150),
+  `session_gathermerge_parallel_hash_partition_pruning_and_from_collapse` (1),
+  live PostgreSQL 18.7
+  `session_gathermerge_parallel_hash_partition_pruning_and_from_collapse_controls_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,158 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Statement NOT MATERIALIZED CTE, row_number, PREPARE & ON CONFLICT Toggle (`118`, M72) - 14 December 2026
+
+Implemented `118-statement-not-materialized-cte-row-number-prepare-and-on-conflict` (`M72`) on
+`feat/m72-statement-not-materialized-cte-row-number-prepare-and-on-conflict`:
+
+- Implemented `wrap_statement_in_not_materialized_cte_at`,
+  `wrap_statement_in_row_number_at`, `wrap_statement_in_prepare_at`, and
+  `toggle_statement_on_conflict_do_nothing_at` in `src/query/statement_ops.rs`
+  (+ `src/query/statement_ops/tests.rs`), isolating only the active statement
+  with leading comment, CRLF, sibling statement, `RETURNING`, `JOIN ... ON`,
+  `ComplexOnConflictClause`, and `MAX_STATEMENT_OP_BYTES` protections.
+- Wired `Action::{WrapStatementInNotMaterializedCte, WrapStatementInRowNumber,
+  WrapStatementInPrepare, ToggleStatementOnConflictDoNothing}`
+  (`wrap-statement-in-not-materialized-cte`, `wrap-statement-in-row-number`,
+  `wrap-statement-in-prepare`, `toggle-statement-on-conflict-do-nothing`) and
+  `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` (+
+  `src/app/discovery/tests.rs`, `src/app/update/tests.rs`) as single-undo
+  offline transforms.
+- Added live PostgreSQL integration test
+  `statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of
+  `NOT MATERIALIZED` CTEs, `row_number() OVER ()`, `PREPARE ignatius_stmt AS`
+  + `EXECUTE`, and `ON CONFLICT DO NOTHING RETURNING id` against disposable
+  PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification: `cargo fmt --all`, focused `query::statement_ops::tests` (16),
+  `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `statement_not_materialized_cte_row_number_prepare_and_on_conflict` (1), live
+  PostgreSQL 18.7
+  `statement_not_materialized_cte_row_number_prepare_and_on_conflict_work_against_live_postgresql`
+  (1), `documentation_matches_the_build` (26), and `workflow_contract` (24)
+  passed; full `cargo --locked xtask verify` passed **3,155 tests across 56
+  test suites** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Results Column = ANY, NOT IN, VALUES CTE & Row YAML Copy (`117`, M71) - 14 December 2026
+
+Implemented `117-results-column-any-not-in-values-cte-and-row-yaml-copy` (`M71`) on
+`feat/m71-results-column-any-not-in-values-cte-and-row-yaml-copy`:
+
+- Extracted shared `collect_distinct_sql_literals` helper and implemented
+  `build_column_any_clause`, `build_column_not_in_list`, and `build_row_yaml`
+  in `src/query/copy_sql.rs` (+ `src/query/copy_sql/tests.rs`), enforcing
+  NUL/empty refusal, identifier quoting, single-quote escaping, YAML 1.2
+  keyword/number/special-char quoting, deduplication, and `MAX_COPY_SQL_BYTES`.
+- Extracted `ColumnCollectionSqlKind` / `insert_column_collection_sql` helper in
+  `src/app/update.rs` and wired `Action::{InsertColumnAnyClause,
+  InsertColumnNotInList, CopyTableValuesCte, CopyRowAsYaml}`
+  (`insert-column-any-clause`, `insert-column-not-in-list`,
+  `copy-table-values-cte`, `copy-row-yaml`) and
+  `CopyKind::{TableValuesCte, RowYaml}` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/ui/review.rs` (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `= ANY`,
+  `NOT IN`, and `WITH sample (VALUES ...)` CTE plus live row YAML output against
+  disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (17), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_column_any_not_in_values_cte_and_row_yaml_work_cleanly` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `results_column_any_not_in_values_cte_and_row_yaml_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,151 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Object Indexes, Vacuum Status, Columns & Column Length Stats SQL (`116`, M70) - 14 December 2026
+
+Implemented `116-object-indexes-vacuum-status-columns-and-column-length-stats-sql` (`M70`) on
+`feat/m70-object-indexes-vacuum-status-columns-and-column-length-stats-sql`:
+
+- Implemented `build_table_indexes_sql`, `build_table_vacuum_status_sql`,
+  `build_table_columns_sql`, and `build_column_length_stats_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  table/column identifier validation, quoting, single-quote regclass escaping,
+  partitioned-index `LEFT JOIN pg_am`, and `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableIndexes, ObjectTableVacuumStatus,
+  ObjectTableColumns, ObjectColumnLengthStats}` (`object-table-indexes`,
+  `object-table-vacuum-status`, `object-table-columns`,
+  `object-column-length-stats`) and `ObjectQuickSqlKind::{TableIndexes,
+  TableVacuumStatus, TableColumns, ColumnLengthStats}` across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs` (+ `src/app/discovery/tests.rs` and
+  `src/app/update/tests.rs`), drafting quoted non-executing SQL as one
+  undoable edit.
+- Added live PostgreSQL integration test
+  `object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of index
+  definitions, `pg_stat_user_tables` vacuum/XID age status, `pg_attribute`
+  metadata/comments, and column text length/empty-string distributions against
+  disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::object_sql::tests`
+  (23), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `object_indexes_vacuum_columns_and_length_stats_draft_sql_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `object_indexes_vacuum_columns_and_length_stats_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,148 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Query Plan CTE, Bitmap & Aggregate Jumps + CSV Copy (`115`, M69) - 14 December 2026
+
+Implemented `115-plan-cte-bitmap-aggregate-jumps-and-csv-copy` (`M69`) on
+`feat/m69-plan-cte-bitmap-aggregate-jumps-and-csv-copy`:
+
+- Retained `"Exact Heap Blocks"` and `"Lossy Heap Blocks"` in `DISPLAY_FACTS`,
+  added `PlanNode::{is_cte_node, is_bitmap_scan, is_aggregate_node}` and
+  `PlanDocument::{cte_node_paths, bitmap_scan_paths, aggregate_node_paths,
+  render_csv}`, updated `render_markdown` and `render_json` counts, and added
+  `PlanView::jump_to_next_{cte,bitmap_scan,aggregate}` in `src/query/plan.rs`
+  and `src/app/plan.rs` (+ `src/query/plan/tests.rs` and
+  `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpCte, PlanJumpBitmapScan, PlanJumpAggregate,
+  CopyPlanCsv}` (`plan-jump-cte`, `plan-jump-bitmap-scan`,
+  `plan-jump-aggregate`, `copy-plan-csv`) and `CopyKind::PlanCsv` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`, and
+  `src/app/update/tests.rs`) with opt-in OSC 52 confirmation review and stale
+  generation/node-count checks.
+- Added live PostgreSQL integration test
+  `plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `CTE Scan`,
+  `Bitmap Heap Scan` / `Bitmap Index Scan`, and `Aggregate` detection, jumps,
+  and CSV output against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (13), `app::plan::tests` (9), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_cleanly` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `plan_cte_bitmap_aggregate_jumps_and_csv_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,145 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Live Session Materialize, Memoize, Incremental Sort & Join Collapse Controls (`114`, M68) - 14 December 2026
+
+Implemented `114-live-session-material-memoize-incremental-sort-and-join-collapse-controls` (`M68`) on
+`feat/m68-live-session-material-memoize-incremental-sort-and-join-collapse-controls`:
+
+- Added `MIN_JOIN_COLLAPSE_LIMIT` (`1`) / `MAX_JOIN_COLLAPSE_LIMIT` (`1000`),
+  extracted shared `parse_pg_uint_guc_input`, refactored
+  `parse_parallel_workers_input`, implemented `parse_join_collapse_limit_input`,
+  and extended `SessionPlannerGuc` with `EnableMaterial`, `EnableMemoize`,
+  `EnableIncrementalSort`, and `JoinCollapseLimit` in `src/connection/target.rs`
+  and `src/connection/mod.rs` (+ `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableMaterial, SetEnableMemoize, SetEnableIncrementalSort,
+  SetJoinCollapseLimit}` (`set-enable-material`, `set-enable-memoize`,
+  `set-enable-incremental-sort`, `set-join-collapse-limit`), `Model` fields
+  (`session_enable_material`, `session_enable_memoize`,
+  `session_enable_incremental_sort`, `session_join_collapse_limit`), prompt
+  hints, and **Connection details** rows (`overlay_box` height `54`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `pg_catalog.set_config` /
+  `RESET` + `SHOW` read-back and `DiagnosticKind::Usage` bounds rejection
+  against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (40), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `session_material_memoize_incremental_sort_and_join_collapse_controls_work_cleanly`
+  (1), `documentation_matches_the_build` (26), `workflow_contract` (24), and
+  live PostgreSQL 18.7
+  `session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,141 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Statement EXISTS, Temp View, Materialized CTE & FOR UPDATE Toggle (`113`, M67) - 14 December 2026
+
+Implemented `113-statement-exists-temp-view-materialized-cte-and-for-update` (`M67`) on
+`feat/m67-statement-exists-temp-view-materialized-cte-and-for-update`:
+
+- Extended `StatementOpError` (`NotWrappableInExists`, `NotWrappableInTempView`,
+  `NotWrappableInMaterializedCte`, `NotForUpdateToggleable`, `ComplexLockClause`)
+  and `WrapKind` (`Exists`, `TempView`, `MaterializedCte`), and implemented
+  `wrap_statement_in_exists_at`, `wrap_statement_in_temp_view_at`,
+  `wrap_statement_in_materialized_cte_at`, and `toggle_statement_for_update_at`
+  in `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`)
+  preserving comments, CRLF line endings, and sibling statements, stripping
+  simple `FOR UPDATE` / `NOWAIT` / `SKIP LOCKED` clauses, and refusing
+  non-query statements or targeted / shared lock clauses (`FOR SHARE`,
+  `FOR UPDATE OF ...`).
+- Wired `Action::{WrapStatementInExists, WrapStatementInTempView,
+  WrapStatementInMaterializedCte, ToggleStatementForUpdate}`
+  (`wrap-statement-in-exists`, `wrap-statement-in-temp-view`,
+  `wrap-statement-in-materialized-cte`, `toggle-statement-for-update`) and
+  matching `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`
+  (+ `src/app/discovery/tests.rs` and `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `EXISTS`,
+  `CREATE OR REPLACE TEMP VIEW tmp_view`, `WITH base AS MATERIALIZED`, and
+  `FOR UPDATE SKIP LOCKED` against disposable PostgreSQL 18.7.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::statement_ops::tests`
+  (14), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `statement_exists_temp_view_materialized_cte_and_for_update_work_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,138 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Results Row DELETE/UPSERT, Distinct Column & Row TSV Copy (`112`, M66) - 14 December 2026
+
+Implemented `112-results-row-delete-upsert-tsv-and-distinct-column-copy` (`M66`) on
+`feat/m66-results-row-delete-upsert-tsv-and-distinct-column-copy`:
+
+- Added `build_row_delete_sql`, `build_row_upsert_sql`,
+  `build_column_distinct_values`, and `build_row_tsv` in `src/query/copy_sql.rs`
+  (+ `src/query/copy_sql/tests.rs`), enforcing NUL refusal, identifier quoting,
+  single-quote escaping, TSV tab/CR/LF sanitization, encounter-order
+  deduplication, and `MAX_COPY_SQL_BYTES`.
+- Extracted shared `insert_row_keyed_sql` helper in `src/app/update.rs` and
+  wired `Action::{InsertRowDeleteSql, InsertRowUpsertSql,
+  CopyColumnDistinctValues, CopyRowAsTsv}` (`insert-row-delete-sql`,
+  `insert-row-upsert-sql`, `copy-column-distinct-values`, `copy-row-tsv`) and
+  `CopyKind::{RowTsv, ColumnDistinctValues}` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/ui/review.rs` (+ `src/app/discovery/tests.rs`, `src/ui/review/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `ON CONFLICT`
+  upsert, keyed `DELETE`, deduplicated column copy, and sanitized row TSV.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (16), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_row_delete_upsert_tsv_and_distinct_column_copy_work_cleanly` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,134 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Object Tree Foreign Keys, Table Options, TOAST & Column Min/Max SQL (`111`, M65) - 14 December 2026
+
+Implemented `111-object-foreign-keys-table-options-toast-and-column-minmax-sql`
+(`M65`) on
+`feat/m65-object-foreign-keys-table-options-toast-and-column-minmax-sql`:
+
+- Added `build_table_foreign_keys_sql`, `build_table_options_sql`,
+  `build_table_toast_sql`, and `build_column_minmax_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  identifier validation/quoting, single-quote `regclass` escaping, and
+  `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableForeignKeys, ObjectTableOptions,
+  ObjectTableToast, ObjectColumnMinMax}` (`object-table-foreign-keys`,
+  `object-table-options`, `object-table-toast`, `object-column-minmax`) and
+  `ObjectQuickSqlKind::{TableForeignKeys, TableOptions, TableToast,
+  ColumnMinMax}` across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, drafting non-executing SQL
+  as one atomic undo step without executing queries (+
+  `src/app/discovery/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of incoming/outgoing
+  FKs, `reloptions`/`fillfactor`, `pg_toast_*` size/pages lookup, and column
+  `min`/`max`/`count(DISTINCT ...)` metrics.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::object_sql::tests`
+  (22), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `object_foreign_keys_options_toast_and_column_minmax_draft_sql_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `object_foreign_keys_table_options_toast_and_column_minmax_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,132 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Query Plan Sort, Hash & Buffer Read Jumps + JSON Copy (`110`, M64) - 14 December 2026
+
+Implemented `110-plan-sort-hash-buffer-read-jumps-and-json-copy` (`M64`) on
+`feat/m64-plan-sort-hash-buffer-read-jumps-and-json-copy`:
+
+- Added `"Local Read Blocks"`, `"Shared Read Blocks"`, `"HashAgg Batches"`, and
+  `"Strategy"` to `DISPLAY_FACTS`, implemented `PlanNode::{is_sort_node,
+  is_hash_node, has_buffer_reads}` (recognizing real PostgreSQL JSON `EXPLAIN`
+  `"Aggregate"` + `"Strategy": "Hashed"` / `"HashAgg Batches"` as well as `Hash`
+  / `Hash Join` / `HashAggregate`), added `PlanDocument::{sort_node_paths,
+  hash_node_paths, buffer_read_paths, render_json}`, and included positive
+  `sorts`/`hashes`/`buffer_reads` counts in `PlanDocument::render_markdown` in
+  `src/query/plan.rs` (+ `src/query/plan/tests.rs`).
+- Added `PlanView::{jump_to_next_sort, jump_to_next_hash,
+  jump_to_next_buffer_read}` in `src/app/plan.rs` (+ `src/app/plan/tests.rs`),
+  and wired `Action::{PlanJumpSort, PlanJumpHash, PlanJumpBufferRead,
+  CopyPlanJson}` (`plan-jump-sort`, `plan-jump-hash`, `plan-jump-buffer-read`,
+  `copy-plan-json`) and `CopyKind::PlanJson` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (+ `src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN (ANALYZE, BUFFERS,
+  FORMAT JSON)` external sort spill/buffer-read and hashed aggregate jumps plus
+  structured `render_json` output.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (12), `app::plan::tests` (8), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `plan_sort_hash_buffer_read_jumps_and_json_copy_work_offline` (1),
+  `documentation_matches_the_build` (26), `workflow_contract` (24), and live
+  PostgreSQL 18.7
+  `plan_sort_hash_buffer_read_jumps_and_json_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,129 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Live session index-only scan, sort, hash agg, and seq cost controls (`109`, M63) - 14 December 2026
+
+Implemented `109-live-session-indexonlyscan-sort-hashagg-and-seq-cost-controls`
+(`M63`) on
+`feat/m63-live-session-indexonlyscan-sort-hashagg-and-seq-cost-controls`:
+
+- Added `MIN_SEQ_PAGE_COST`, `MAX_SEQ_PAGE_COST`, shared helper
+  `parse_pg_cost_guc_input`, `parse_seq_page_cost_input`, and
+  `SessionPlannerGuc::{EnableIndexonlyscan, EnableSort, EnableHashagg,
+  SeqPageCost}` in `src/connection/target.rs` (+ `src/connection/mod.rs` and
+  `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableIndexonlyscan, SetEnableSort, SetEnableHashagg,
+  SetSeqPageCost}` (`set-enable-indexonlyscan`, `set-enable-sort`,
+  `set-enable-hashagg`, `set-seq-page-cost`), `NamePrompt::for_planner_guc`,
+  `Model` session fields (`session_enable_indexonlyscan`, `session_enable_sort`,
+  `session_enable_hashagg`, `session_seq_page_cost`), **Connection details**
+  overlay rows (overlay height raised to `(96, 48)`), discovery/keymap entries,
+  and reducer dispatch/reset/tests across `src/app/` and `src/ui/` (+
+  `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying `pg_catalog.set_config`/`RESET` +
+  `SHOW` read-back and `DiagnosticKind::Usage` refusal of invalid inputs.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `session_indexonlyscan_sort_hashagg_and_seq_cost_prompts_emit_effects_and_clear_on_disconnect`
+  (1), `documentation_matches_the_build` (26), `workflow_contract` (24), and
+  live PostgreSQL 18.7
+  `session_indexonlyscan_sort_hashagg_and_seq_cost_controls_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,125 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Statement DISTINCT/RETURNING toggles, jsonb_agg wrap, and DO block wrap (`108`, M62) - 14 December 2026
+
+Implemented `108-statement-distinct-returning-json-agg-and-do-block` (`M62`) on
+`feat/m62-statement-distinct-returning-json-agg-and-do-block`:
+
+- Extended `StatementOpError` and `WrapKind` and implemented
+  `toggle_statement_distinct_at`, `toggle_statement_returning_at`,
+  `wrap_statement_in_json_agg_at`, and `wrap_statement_in_do_block_at` in
+  `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`), handling
+  `SELECT ALL` replacement, `DISTINCT ON` refusal, custom `RETURNING` refusal,
+  collision-safe dollar-quote tags (`$$`, `$do$`, `$do_1$`, ...), and trailing
+  `--` comments before inner `;`.
+- Wired `Action::{ToggleStatementDistinct, ToggleStatementReturning,
+  WrapStatementInJsonAgg, WrapStatementInDoBlock}`
+  (`toggle-statement-distinct`, `toggle-statement-returning`,
+  `wrap-statement-in-json-agg`, `wrap-statement-in-do-block`) and
+  `StatementTransformKind` variants across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with
+  discovery and reducer tests (`src/app/discovery/tests.rs`,
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `statement_distinct_returning_json_agg_and_do_block_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of `SELECT
+  DISTINCT`, `INSERT ... RETURNING *`, `COALESCE(jsonb_agg(to_jsonb(sub)),
+  '[]'::jsonb)`, and `DO $$ BEGIN ... END $$`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (12), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `statement_distinct_returning_json_agg_and_do_block_work_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `statement_distinct_returning_json_agg_and_do_block_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,123 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Results NDJSON, multi-row INSERT, ARRAY literal, and row UPDATE SQL (`107`, M61) - 14 December 2026
+
+Implemented
+`107-results-ndjson-table-insert-array-literal-and-row-update-sql` (`M61`) on
+`feat/m61-results-ndjson-table-insert-array-literal-and-row-update-sql`:
+
+- Extracted shared `format_sql_target` and implemented `build_table_ndjson`,
+  `build_table_insert_sql`, `build_column_array_literal`, and
+  `build_row_update_sql` in `src/query/copy_sql.rs` (+
+  `src/query/copy_sql/tests.rs`), enforcing NUL-byte refusal, escaping,
+  deduplication, and `MAX_COPY_SQL_BYTES`.
+- Wired `Action::{CopyTableAsNdjson, CopyTableAsInsertSql,
+  InsertColumnArrayLiteral, InsertRowUpdateSql}` (`copy-table-ndjson`,
+  `copy-table-insert-sql`, `insert-column-array-literal`,
+  `insert-row-update-sql`) and `CopyKind::{TableNdjson, TableInsertSql}` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests (`src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution of multi-row
+  `INSERT`, `= ANY (ARRAY[...])`, single-row `UPDATE`, and valid NDJSON rows.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (16), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_ndjson_table_insert_array_literal_and_row_update_work_cleanly` (1),
+  `guided_commands_contract` (51), and live PostgreSQL 18.7
+  `results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,120 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Object Tree grants, I/O stats, partitions, and column stats SQL (`106`, M60) - 14 December 2026
+
+Implemented `106-object-grants-io-partitions-and-column-stats-sql` (`M60`) on
+`feat/m60-object-grants-io-partitions-and-column-stats-sql`:
+
+- Added `build_table_grants_sql`, `build_table_io_stats_sql`,
+  `build_table_partitions_sql`, and `build_column_stats_sql` in
+  `src/query/object_sql.rs` (+ `src/query/object_sql/tests.rs`), enforcing
+  identifier validation, string/regclass escaping, and `MAX_OBJECT_SQL_BYTES`.
+- Wired `Action::{ObjectTableGrants, ObjectTableIoStats, ObjectTablePartitions,
+  ObjectColumnStats}` (`object-table-grants`, `object-table-io-stats`,
+  `object-table-partitions`, `object-column-stats`) and `ObjectQuickSqlKind`
+  variants across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, with discovery and reducer
+  tests (`src/app/discovery/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `object_grants_io_partitions_and_column_stats_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live execution against a
+  partitioned table, child partitions, explicit `PUBLIC` grant, and `ANALYZE`d
+  `pg_stats` rows.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::object_sql::tests` (21), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `object_grants_io_partitions_and_column_stats_draft_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `object_grants_io_partitions_and_column_stats_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,117 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Query plan Nested Loop, index scan, parallel jumps, and Markdown copy (`105`, M59) - 14 December 2026
+
+Implemented `105-plan-nested-loop-index-parallel-jumps-and-markdown-copy`
+(`M59`) on
+`feat/m59-plan-nested-loop-index-parallel-jumps-and-markdown-copy`:
+
+- Added `PlanNode::{is_nested_loop, is_index_scan, is_parallel_node}` and
+  `PlanDocument::{nested_loop_paths, index_scan_paths, parallel_node_paths,
+  render_markdown}` in `src/query/plan.rs` (+ `src/query/plan/tests.rs`),
+  sanitizing cells (`sanitize_for_display`, `\|`, folded CR/LF) and enforcing
+  `MAX_PLAN_JSON_BYTES`.
+- Added `PlanView::{jump_to_next_nested_loop, jump_to_next_index_scan,
+  jump_to_next_parallel}` in `src/app/plan.rs` (+ `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpNestedLoop, PlanJumpIndexScan, PlanJumpParallel,
+  CopyPlanMarkdown}` (`plan-jump-nested-loop`, `plan-jump-index-scan`,
+  `plan-jump-parallel`, `copy-plan-markdown`) and `CopyKind::PlanMarkdown`
+  across `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests (`src/app/discovery/tests.rs`,
+  `src/ui/review/tests.rs`, `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN ANALYZE` Nested
+  Loop + index scan plans, live parallel `Gather` plans, local jumps, and
+  Markdown table output.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (11), `app::plan::tests` (7), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_offline` (1),
+  and live PostgreSQL 18.7
+  `interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,114 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Live session bitmap scan, merge join, and memory controls (`104`, M58) - 14 December 2026
+
+Implemented `104-live-session-bitmapscan-mergejoin-and-memory-controls` (`M58`)
+on `feat/m58-live-session-bitmapscan-mergejoin-and-memory-controls`:
+
+- Added `MIN_MAINTENANCE_WORK_MEM_KB`, `MAX_MAINTENANCE_WORK_MEM_KB`,
+  `MIN_EFFECTIVE_CACHE_SIZE_KB`, `MAX_EFFECTIVE_CACHE_SIZE_KB`, shared
+  `parse_pg_memory_guc_input`, `parse_maintenance_work_mem_input`,
+  `parse_effective_cache_size_input`, and
+  `SessionPlannerGuc::{EnableBitmapscan, EnableMergejoin, MaintenanceWorkMem,
+  EffectiveCacheSize}` in `src/connection/target.rs` (re-exported in
+  `src/connection/mod.rs`, unit tests in `src/connection/target/tests.rs`).
+- Wired `Action::{SetEnableBitmapscan, SetEnableMergejoin,
+  SetMaintenanceWorkMem, SetEffectiveCacheSize}` (`set-enable-bitmapscan`,
+  `set-enable-mergejoin`, `set-maintenance-work-mem`,
+  `set-effective-cache-size`), `Model` fields
+  (`session_enable_bitmapscan`, `session_enable_mergejoin`,
+  `session_maintenance_work_mem`, `session_effective_cache_size`),
+  `NamePrompt::for_planner_guc`, keymap/discovery registration, reducer
+  dispatch/pool-swap/disconnect reset, and conditional `Maint work_mem`,
+  `Effective cache`, `Bitmap scan`, and `Merge join` rows in **Connection
+  details** (`src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/widgets/palette.rs`, `src/app/update.rs`, plus
+  tests in `src/app/discovery/tests.rs`, `src/ui/layout/tests.rs`, and
+  `src/app/update/tests.rs`).
+- Added live PostgreSQL integration test
+  `interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live parameterized
+  `pg_catalog.set_config`/`RESET` and `SHOW` read-back plus invalid-input
+  refusals.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `session_bitmapscan_mergejoin_and_memory_prompts_emit_effects_and_reset_cleanly`
+  (1), and live PostgreSQL 18.7
+  `interactive_session_bitmapscan_mergejoin_and_memory_controls_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,110 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Statement EXPLAIN toggle, subquery/temp-table wrap, and delete (`103`, M57) - 14 December 2026
+
+Implemented `103-statement-explain-subquery-temp-table-and-delete` (`M57`) on
+`feat/m57-statement-explain-subquery-temp-table-and-delete`:
+
+- Extended `StatementOpError` (`NotExplainable`, `NotWrappableInSubquery`,
+  `NotWrappableInTempTable`) and `WrapKind` (`Subquery`, `TempTable`), and
+  implemented `toggle_statement_explain_at`, `wrap_statement_in_subquery_at`,
+  `wrap_statement_in_temp_table_at`, and `delete_statement_at` in
+  `src/query/statement_ops.rs` (+ `src/query/statement_ops/tests.rs`).
+- Wired `Action::{ToggleStatementExplain, WrapStatementInSubquery,
+  WrapStatementInTempTable, DeleteStatement}` (`toggle-statement-explain`,
+  `wrap-statement-in-subquery`, `wrap-statement-in-temp-table`,
+  `delete-statement`) and `StatementTransformKind` variants across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, with discovery and reducer tests.
+- Added live PostgreSQL integration test
+  `statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `EXPLAIN (ANALYZE, BUFFERS)`
+  execution and stripping, subquery wrapping, and `CREATE TEMP TABLE tmp_result
+  AS ...` round-trip verification.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (11), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `statement_explain_subquery_temp_table_and_delete_work_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `statement_explain_subquery_temp_table_and_delete_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,108 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Results TSV, row WHERE, JSONB literal, and IN-list copy (`102`, M56) - 14 December 2026
+
+Implemented `102-results-tsv-row-where-jsonb-literal-and-in-list-copy` (`M56`)
+on `feat/m56-results-tsv-row-where-jsonb-literal-and-in-list-copy`:
+
+- Added `format_tsv_field`, `build_table_tsv`, `build_row_where_clause`, and
+  `build_row_jsonb_literal` in `src/query/copy_sql.rs` (+
+  `src/query/copy_sql/tests.rs`).
+- Wired `Action::{CopyTableAsTsv, InsertRowWhereClause, InsertRowJsonbLiteral,
+  CopyColumnInList}` (`copy-table-tsv`, `insert-row-where-clause`,
+  `insert-row-jsonb-literal`, `copy-column-in-list`) and
+  `CopyKind::{TableTsv, ColumnInList}` across `src/app/message.rs`,
+  `src/app/model.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`,
+  `src/ui/review.rs`, and `src/app/update.rs` (sharing
+  `insert_visible_row_sql`), with discovery, review, and reducer tests.
+- Added live PostgreSQL integration test
+  `results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying TSV tab/newline sanitization,
+  live composite `WHERE` (`= ... AND ... IS NULL`), `::jsonb` round-trip
+  extraction, and deduplicated `IN (...)` predicate execution.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::copy_sql::tests`
+  (15), `app::discovery::tests` (36), `ui::keymap::tests` (38),
+  `ui::review::tests` (12),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1),
+  `results_tsv_row_where_jsonb_literal_and_in_list_copy_work_cleanly` (1), and
+  live PostgreSQL 18.7
+  `results_tsv_row_where_jsonb_literal_and_in_list_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,105 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Object constraints, triggers, policies, and vacuum SQL (`101`, M55) - 14 December 2026
+
+Implemented `101-object-constraints-triggers-policies-and-vacuum-sql` (`M55`) on
+`feat/m55-object-constraints-triggers-policies-and-vacuum-sql`:
+
+- Added `is_table_relation`, `is_trigger_relation`,
+  `build_table_constraints_sql`, `build_table_triggers_sql`,
+  `build_table_policies_sql`, and `build_vacuum_template_sql` (sharing
+  `regclass_literal`) in `src/query/object_sql.rs` (+
+  `src/query/object_sql/tests.rs`).
+- Wired `Action::{ObjectTableConstraints, ObjectTableTriggers,
+  ObjectTablePolicies, ObjectVacuumTemplate}` (`object-table-constraints`,
+  `object-table-triggers`, `object-table-policies`, `object-vacuum-template`)
+  and `ObjectQuickSqlKind::{TableConstraints, TableTriggers, TablePolicies,
+  VacuumTemplate}` across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, with discovery and reducer
+  tests.
+- Added live PostgreSQL integration test
+  `object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `PRIMARY KEY`/`CHECK`
+  constraints, `pg_trigger` trigger discovery, `pg_policies` RLS policy
+  discovery, and `VACUUM (VERBOSE, ANALYZE)`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::object_sql::tests` (20), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `object_constraints_triggers_policies_and_vacuum_draft_offline_as_single_undo`
+  (1), and live PostgreSQL 18.7
+  `object_constraints_triggers_policies_and_vacuum_sql_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,102 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Query Plan scan, spill, and filter jumps plus node copy (`100`, M54) - 14 December 2026
+
+Implemented `100-plan-scan-spill-filter-jumps-and-node-copy` (`M54`) on
+`feat/m54-plan-scan-spill-filter-jumps-and-node-copy`:
+
+- Retained `"Hash Batches"`, `"Sort Method"`, `"Sort Space Type"`, and `"Sort
+  Space Used"` in `DISPLAY_FACTS`, added `PlanNode::{is_seq_scan,
+  has_disk_spill, filter_removed_rows, has_filter_discards}`, and added
+  `PlanDocument::{seq_scan_paths, disk_spill_paths, filter_discard_paths,
+  render_node_detail}` in `src/query/plan.rs` (+ `src/query/plan/tests.rs`).
+- Added `PlanView::{jump_to_next_seq_scan, jump_to_next_disk_spill,
+  jump_to_next_filter_discard, selected_preorder_index}` sharing
+  `jump_to_next_in` in `src/app/plan.rs` (+ `src/app/plan/tests.rs`).
+- Wired `Action::{PlanJumpSeqScan, PlanJumpDiskSpill, PlanJumpFilterDiscard,
+  CopyPlanNode}` (`plan-jump-seq-scan`, `plan-jump-disk-spill`,
+  `plan-jump-filter-discard`, `copy-plan-node`) and `CopyKind::PlanNode` across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests.
+- Added live PostgreSQL integration test
+  `interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying live `Seq Scan`, `Rows Removed by
+  Filter`, and `work_mem = '64kB'` disk sort (`Sort Space Type: Disk`) plan
+  detection and node detail rendering.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (10), `app::plan::tests` (6), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::review::tests`,
+  `plan_scan_spill_filter_jumps_and_node_copy_work_locally` (1), and live
+  PostgreSQL 18.7
+  `interactive_plan_scan_spill_filter_jumps_and_node_copy_work_against_live_postgresql`
+  (1) passed; full `cargo --locked xtask verify` passed **3,099 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped);
+  `cargo --locked xtask security` passed **7 of 8 gates** (`cargo-deny`
+  skipped locally because not on `PATH`).
+
+## Live session index scan, join, and random page cost controls (`099`, M53) - 14 December 2026
+
+Implemented `099-live-session-indexscan-join-and-cost-controls` (`M53`) on
+`feat/m53-live-session-indexscan-join-and-cost-controls`:
+
+- Added `MIN_RANDOM_PAGE_COST = 0.1`, `MAX_RANDOM_PAGE_COST = 100.0`,
+  `parse_random_page_cost_input`, and `SessionPlannerGuc::{EnableIndexscan,
+  EnableHashjoin, EnableNestloop, RandomPageCost}` in `src/connection/target.rs`
+  (+ re-exports in `src/connection/mod.rs` and sidecar
+  `src/connection/target/tests.rs`).
+- Added live PostgreSQL integration test
+  `interactive_session_indexscan_join_and_cost_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying `pg_catalog.set_config`/`RESET`
+  and `SHOW` read-back under `user_sql_gate` plus out-of-range refusals.
+- Wired `Action::{SetEnableIndexscan, SetEnableHashjoin, SetEnableNestloop,
+  SetRandomPageCost}` (`set-enable-indexscan`, `set-enable-hashjoin`,
+  `set-enable-nestloop`, `set-random-page-cost`), `Model` fields, and
+  warning-highlighted `Index scan`, `Hash join`, `Nested loop`, and
+  `Random page cost` rows inside **Connection details** (`render_connection_details`
+  with preferred overlay height `40` in `src/ui/widgets/palette.rs`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, with discovery, layout, and
+  reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38), `ui::layout::tests` (150),
+  `session_indexscan_join_and_cost_prompts_emit_effects_and_reset_cleanly`
+  (1), and `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`
+  (1) passed; full `cargo --locked xtask verify` passed **3,095 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS
+  `interactive_session_indexscan_join_and_cost_controls_work_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
+## Object Tree controls, duplicate values, active locks, and CREATE INDEX SQL (`098`, M52) - 14 December 2026
+
+Implemented `098-object-tree-controls-duplicates-locks-and-index-sql` (`M52`) on
+`feat/m52-object-tree-controls-duplicates-locks-and-index-sql`:
+
+- Added `ObjectTree::{has_expanded_nodes, collapse_all, clear_filter}` in
+  `src/app/tree.rs` (+ sidecar `src/app/tree/tests.rs`), collapsing expanded
+  branches cleanly with root focus preservation and clearing `/` filters while
+  keeping the selected node or its closest visible ancestor focused.
+- Added `build_column_duplicates_sql`, `build_table_locks_sql`, and
+  `build_create_index_template_sql` in `src/query/object_sql.rs` (+ sidecar
+  `src/query/object_sql/tests.rs`), enforcing 63-byte PostgreSQL index name
+  bounds, omitting `CONCURRENTLY` for partitioned parent tables, and
+  escaping identifiers/regclass literals cleanly within 1 MiB.
+- Added live PostgreSQL integration test
+  `object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying duplicate queries, `pg_locks`
+  joins, `CREATE INDEX CONCURRENTLY`, and partitioned `CREATE INDEX` end to end.
+- Wired `Action::{ObjectCollapseAll, ClearObjectFilter, ObjectColumnDuplicates,
+  ObjectTableLocks, ObjectCreateIndexTemplate}` (`object-collapse-all`,
+  `clear-object-filter`, `object-column-duplicates`, `object-table-locks`,
+  `object-create-index-template`) across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with
+  discovery and single-undo reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `app::tree::tests` (18),
+  `query::object_sql::tests` (19), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `object_collapse_clear_filter_duplicates_locks_and_create_index_work_offline`
+  (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,093 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS
+  `object_duplicates_locks_and_create_index_sql_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
+## Statement LIMIT toggle, transaction wrap, comment strip, and minify (`097`, M51) - 14 December 2026
+
+Implemented `097-statement-limit-tx-wrap-strip-comments-and-minify` (`M51`) on
+`feat/m51-statement-limit-tx-wrap-strip-comments-and-minify`:
+
+- Added `DEFAULT_STATEMENT_LIMIT = 100`, five `StatementOpError` refusal
+  variants, `toggle_statement_limit_at`, `wrap_statement_in_transaction_at`,
+  `strip_statement_comments_at`, and `minify_statement_at` in
+  `src/query/statement_ops.rs` (+ sidecar `src/query/statement_ops/tests.rs`),
+  reusing `src/query/statements.rs` quoting/comment lexers to isolate only the
+  active statement under the cursor while preserving `'...'`, `E'...'`,
+  `"..."`, and `$tag$...$tag$` literals and LF/CRLF line endings.
+- Added live PostgreSQL integration test
+  `statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_live_postgresql`
+  in `tests/postgres_integration.rs` verifying `LIMIT 100` toggling, zero-row
+  `BEGIN; INSERT ...; ROLLBACK;`, comment stripping, and one-line minification.
+- Wired `Action::{ToggleStatementLimit, WrapStatementInTransaction,
+  StripStatementComments, MinifyStatement}` (`toggle-statement-limit`,
+  `wrap-statement-in-transaction`, `strip-statement-comments`,
+  `minify-statement`) and `StatementTransformKind` across `src/app/message.rs`,
+  `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs`, with
+  discovery and single-undo reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (10), `app::discovery::tests` (36),
+  `ui::keymap::tests` (38),
+  `statement_limit_tx_wrap_strip_comments_and_minify_execute_safely` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,089 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS
+  `statement_limit_tx_wrap_strip_comments_and_minify_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
+## Results filter SQL, ORDER BY, cell literal, and column stats copy (`096`, M50) - 14 December 2026
+
+Implemented `096-results-filter-sql-order-by-literal-and-stats-copy` (`M50`) on
+`feat/m50-results-filter-sql-order-by-literal-and-stats-copy`:
+
+- Added `MAX_SQL_FILTER_ANY_COLUMNS = 64` and `build_filter_where_clause` in
+  `src/app/result_filter.rs` (+ sidecar `src/app/result_filter/tests.rs`),
+  compiling active structured Results filters into quoted PostgreSQL `WHERE` SQL
+  (`=`, `IS DISTINCT FROM`, `ILIKE ... ESCAPE '\'`, `IS NULL`/`IS NOT NULL`,
+  `BETWEEN`, numeric comparisons, and disjoint multi-column terms) while
+  refusing unknown explicit columns, truncated filters (`>16` terms / `>1024`
+  bytes), `>64` unqualified columns, NUL bytes, and `>1 MiB` SQL.
+- Added `build_cell_sql_literal` and `build_order_by_clause` in
+  `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`) and
+  promoted `format_quick_stat_number` alongside
+  `ColumnQuickStats::render_summary` in `src/app/grid.rs` (+ sidecar
+  `src/app/grid/tests.rs`, reused by `src/ui/widgets/results.rs`).
+- Added live PostgreSQL integration test
+  `results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_postgresql`
+  in `tests/postgres_integration.rs`.
+- Wired `CopyKind::ColumnStats` and `Action::{InsertFilterWhereClause,
+  InsertResultOrderBy, InsertCellSqlLiteral, CopyColumnStats}`
+  (`insert-filter-where-clause`, `insert-result-order-by`,
+  `insert-cell-sql-literal`, `copy-column-stats`) across
+  `src/app/message.rs`, `src/app/model.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  single-undo, stale-filter invalidation, discovery, review, and reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `app::result_filter::tests` (10), `query::copy_sql::tests` (14),
+  `app::grid::tests` (26), `app::discovery::tests` (36), `ui::review::tests`
+  (12), `ui::keymap::tests` (38),
+  `results_filter_sql_order_by_literal_and_stats_copy_execute_safely` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,084 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS `results_filter_order_by_and_cell_literal_sql_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
+## Object Tree health stats, index usage, NULL check, and ANALYZE SQL (`095`, M49) - 13 December 2026
+
+Implemented `095-object-stats-index-usage-null-check-and-analyze` (`M49`) on
+`feat/m49-object-stats-index-usage-null-check-and-analyze`:
+
+- Added `escape_sql_string`, `build_table_stats_sql`,
+  `build_index_usage_sql`, `build_column_null_check_sql`, and
+  `build_analyze_template_sql` in `src/query/object_sql.rs` (+ sidecar
+  `src/query/object_sql/tests.rs`), enforcing `MAX_OBJECT_SQL_BYTES = 1 MiB`
+  and safe single-quote / double-quote escaping.
+- Added live PostgreSQL integration test
+  `object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql` in
+  `tests/postgres_integration.rs` verifying `ANALYZE VERBOSE`, `pg_size_pretty`,
+  `pg_stat_user_tables`, `pg_stat_user_indexes`, and column `null_pct` SQL
+  execute cleanly end to end.
+- Wired `Action::{ObjectTableStats, ObjectIndexUsage, ObjectColumnNullCheck,
+  ObjectAnalyzeTemplate}` (`object-table-stats`, `object-index-usage`,
+  `object-column-null-check`, `object-analyze-template`) across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, with discovery and single-undo reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::object_sql::tests`
+  (18), `app::discovery::tests` (35),
+  `object_stats_index_usage_null_check_and_analyze_draft_sql_offline` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,077 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS `object_diagnostic_sql_builders_execute_cleanly_against_live_postgresql`
+  (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket suite skipped); `cargo --locked
+  xtask security` passed **7 of 8 gates** (`cargo-deny` skipped locally because
+  not on `PATH`).
+
+## Query Plan Explorer navigation and summary copy (`094`, M48) - 13 December 2026
+
+Implemented `094-query-plan-navigation-and-summary-copy` (`M48`) on
+`feat/m48-query-plan-navigation-and-summary-copy`:
+
+- Added `PlanDocument::{estimate_mismatch_paths, render_summary}` in
+  `src/query/plan.rs` (+ sidecar `src/query/plan/tests.rs`), sanitizing server
+  strings, marking `[hotspot]` and `[estimate mismatch]`, and enforcing
+  `MAX_PLAN_JSON_BYTES = 1 MiB`.
+- Added `PlanView::{jump_to_hotspot, jump_to_next_mismatch, expand_all,
+  collapse_all}` in `src/app/plan.rs` (+ sidecar `src/app/plan/tests.rs`),
+  expanding collapsed ancestors when jumping to bottleneck/mismatch nodes and
+  keeping selection visible when collapsing nested branches.
+- Wired `CopyKind::PlanSummary` and `Action::{PlanJumpHotspot,
+  PlanJumpEstimateMismatch, PlanExpandAll, PlanCollapseAll, CopyPlanSummary}`
+  across `src/app/model.rs`, `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `src/ui/review.rs`, and `src/app/update.rs`, with
+  discovery, review, and reducer tests.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `query::plan::tests`
+  (9), `app::plan::tests` (5), `app::discovery::tests` (35), `ui::review::tests`
+  (12), `query_plan_navigation_and_summary_copy_work_locally` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,074 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
+## Live session JIT and planner diagnostic controls (`093`, M47) - 13 December 2026
+
+Implemented `093-live-session-jit-and-planner-controls` (`M47`) on
+`feat/m47-live-session-jit-and-planner-controls`:
+
+- Added `MAX_PARALLEL_WORKERS_PER_GATHER = 64`, `SessionPlannerGuc::{Jit,
+  EnableSeqscan, ParallelWorkers}`, `parse_pg_bool_guc_input`, and
+  `parse_parallel_workers_input` in `src/connection/target.rs` (+ re-exports in
+  `src/connection/mod.rs` and sidecar `src/connection/target/tests.rs`).
+- Added `Session::set_planner_guc` in `src/postgres/session.rs` using
+  parameterized `pg_catalog.set_config($1, $2, false)` / `RESET` and `SHOW`
+  read-back under `user_sql_gate`, plus live integration test
+  `interactive_session_jit_and_planner_controls_work_against_live_postgresql`
+  in `tests/postgres_integration.rs`.
+- Wired `Action::{SetSessionJit, SetEnableSeqscan, SetParallelWorkers}`
+  (`set-session-jit`, `set-enable-seqscan`, `set-parallel-workers`),
+  `NamePurpose::SetPlannerGuc`, `Effect::SetPlannerGuc`,
+  `Message::PlannerGucUpdated`, warning-highlighted `JIT` / `Seq scan` /
+  `Parallel workers` rows in Connection details (`src/ui/widgets/palette.rs`),
+  discovery/layout/reducer tests, and async execution in
+  `src/cli/interactive.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `connection::target::tests` (39), `app::discovery::tests` (35),
+  `session_jit_seqscan_and_parallel_workers_prompts_emit_effects_and_guard_generation`
+  (1), `ui::layout::tests` (150),
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1), and
+  live PG 18.7 `interactive_session_jit_and_planner_controls_work_against_live_postgresql`
+  passed; full `cargo --locked xtask verify` passed **3,071 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
+## Result column visibility controls and quoted projection SQL (`092`, M46) - 13 December 2026
+
+Implemented `092-result-column-visibility-and-projection-sql` (`M46`) on
+`feat/m46-result-column-visibility-and-projection-sql`:
+
+- Added `GridCommand::{HideSelected, ShowAllColumns}` and
+  `ResultGridState::show_all_columns` in `src/app/grid.rs` (+ sidecar
+  `src/app/grid/tests.rs`), hiding the selected visible column while keeping at
+  least one column shown and restoring all hidden columns without resetting
+  sort order, column widths, or frozen-column settings.
+- Added `build_quoted_column_name` and `build_quoted_column_list` in
+  `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`) enforcing
+  `MAX_COPY_SQL_BYTES = 1 MiB` and rejecting empty/NUL identifiers.
+- Wired `Action::{HideResultColumn, ShowAllResultColumns,
+  InsertResultColumnName, InsertVisibleColumnList}` (`hide-result-column`,
+  `show-all-result-columns`, `insert-result-column-name`,
+  `insert-visible-column-list`) across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, `grid_control_entries`, and `src/app/update.rs`, plus
+  discovery/reducer tests in `src/app/discovery/tests.rs` and
+  `src/app/update/tests.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `app::grid::tests`
+  (25), `query::copy_sql::tests` (13), `app::discovery::tests` (35),
+  `result_column_visibility_and_projection_sql_work_offline` (1),
+  `grid_controls` (4), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,068 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
+## Offline statement count wrap, keyword casing, and duplicate (`091`, M45) - 13 December 2026
+
+Implemented `091-statement-count-wrap-case-and-duplicate` (`M45`) on
+`feat/m45-statement-count-wrap-case-and-duplicate`:
+
+- Added `StatementOpError::NotWrappableInCount`,
+  `wrap_statement_in_count_at`, `uppercase_statement_keywords_at`,
+  `lowercase_statement_keywords_at`, and `duplicate_statement_at` in
+  `src/query/statement_ops.rs` (+ sidecar `src/query/statement_ops/tests.rs`),
+  bounded to `MAX_STATEMENT_OP_BYTES = 1 MiB` and preserving leading comments,
+  neighbor statements, LF/CRLF endings, string literals, quoted identifiers,
+  comments, dot-qualified members, and `::` casts.
+- Wired `Action::{WrapStatementInCount, UppercaseStatementKeywords,
+  LowercaseStatementKeywords, DuplicateStatement}` (`wrap-statement-in-count`,
+  `uppercase-statement-keywords`, `lowercase-statement-keywords`,
+  `duplicate-statement`) across `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, plus discovery/reducer
+  tests in `src/app/discovery/tests.rs` and `src/app/update/tests.rs`.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused
+  `query::statement_ops::tests` (7), `app::discovery::tests` (34),
+  `statement_count_wrap_case_and_duplicate_work_offline_as_single_undo` (1),
+  and `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,064 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
+## Object Tree latest-rows, column distribution/distinct, and relation-size SQL builders (`090`, M44) - 13 December 2026
+
+Implemented `090-object-column-analytics-and-size-sql` (`M44`) on
+`feat/m44-object-column-analytics-and-size-sql`:
+
+- Added `ObjectTree::selected_column_with_parent` in `src/app/tree.rs` (+
+  sidecar `src/app/tree/tests.rs`) so Objects selection on a child column row
+  resolves both the parent `ObjectSummary` and the selected `ColumnInfo`.
+- Added `is_sized_relation`, `build_select_latest_sql`,
+  `build_column_distribution_sql`, `build_column_distinct_sql`, and
+  `build_relation_size_sql` in `src/query/object_sql.rs` (+ sidecar
+  `src/query/object_sql/tests.rs`), enforcing `MAX_OBJECT_SQL_COLUMNS = 200`,
+  `MAX_OBJECT_SQL_BYTES = 1 MiB`, identifier/NUL validation, `ORDER BY`
+  selected-column -> primary-key -> first-column preference for
+  `object-select-latest`, and `'{}'::regclass` single-quote escaping for
+  tables, partitioned tables, and materialized views.
+- Wired `Action::{ObjectSelectLatest, ObjectColumnDistribution,
+  ObjectColumnDistinct, ObjectTableSize}` (`object-select-latest`,
+  `object-column-distribution`, `object-column-distinct`,
+  `object-table-size`) through `src/app/message.rs`, `src/ui/keymap.rs`,
+  `src/app/discovery.rs`, and `src/app/update.rs`, plus discovery/reducer tests
+  in `src/app/discovery/tests.rs` and `src/app/update/tests.rs`, without touching
+  PostgreSQL or breaking `"Insert INSERT INTO"` Command Palette uniqueness.
+- Synced `CHANGELOG.md`, `README.md`, `docs/design/keymap.md`,
+  `docs/support/compatibility.md`, `docs/product/roadmap.md`, and
+  `docs/product/agent-delivery-plan.md` with zero em/en dashes.
+- Verification after edits: `cargo fmt --all`, focused `app::tree::tests`
+  (17), `query::object_sql::tests` (17), `app::discovery::tests` (34),
+  `object_column_analytics_and_size_actions_insert_quoted_sql_offline` (1), and
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal` (1)
+  passed; full `cargo --locked xtask verify` passed **3,060 tests across 56
+  test blocks** (0 failed, 0 ignored) including disposable PostgreSQL 18.7
+  plain and TLS integration suites (`IGNATIUS_TEST_PG_SOCKET_URI` Unix socket
+  suite skipped); `cargo --locked xtask security` passed **7 of 8 gates**
+  (`cargo-deny` skipped locally because not on `PATH`).
+
+## Composable result filters, cell exclude, and column NULL filters (`089`, M43) - 13 December 2026
+
+- Extended `ColumnFilterOp` (`StartsWith`, `EndsWith`, `IsEmpty`,
+  `IsNotEmpty`, `NumericRange`) and added `build_cell_exclude_expression`,
+  `build_column_null_expression`, and `append_filter_term` in
+  `src/app/result_filter.rs` (+ sidecar `src/app/result_filter/tests.rs`),
+  distinguishing empty strings from SQL `NULL`, reporting unknown columns with
+  explicit operators, and stacking filter terms idempotently within
+  `MAX_FILTER_TERMS = 16` and `MAX_FILTER_LEN = 1024`.
+- Wired `Action::{ExcludeBySelectedCell, FilterColumnNull,
+  FilterColumnNotNull, ClearResultFilter}` (`exclude-by-cell`,
+  `filter-column-null`, `filter-column-not-null`, `clear-result-filter`) across
+  `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and
+  `src/app/update.rs`, preserving selected source row on clear without database
+  or editor mutations.
+- Focused checks: 8 `app::result_filter::tests`, 33 `app::discovery::tests`,
+  `composable_cell_exclude_column_null_and_clear_filter_preserve_source_row`,
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`,
+  26 `documentation_matches_the_build` tests, and 24 `workflow_contract` tests
+  passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,056` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
+## Live session ROLE and work_mem controls (`088`, M42) - 13 December 2026
+
+- Added `MAX_ROLE_NAME_BYTES = 63`, `MIN_WORK_MEM_KB = 64`,
+  `MAX_WORK_MEM_KB = 16 * 1024 * 1024`, `parse_role_name_input`, and
+  `parse_work_mem_input` in `src/connection/target.rs` (+ sidecar
+  `src/connection/target/tests.rs` and re-exports in `src/connection/mod.rs`),
+  plus `Session::set_session_role` (`SET ROLE` / `RESET ROLE` + `SELECT
+  current_user::text`) and `Session::set_work_mem`
+  (`apply_session_guc_setting("work_mem", ...)`) under `user_sql_gate` in
+  `src/postgres/session.rs`.
+- Wired `Action::{SetSessionRole, SetWorkMem}` (`set-session-role`,
+  `set-work-mem`), `Message::{SessionRoleUpdated, WorkMemUpdated}`,
+  `Effect::{SetSessionRole, SetWorkMem}`, `NamePurpose::{SetSessionRole,
+  SetWorkMem}`, prompt labels in `src/ui/widgets/overlays.rs`, conditional
+  `Effective role` and `work_mem` rows in **Connection details**
+  (`src/ui/widgets/palette.rs`), `"Session"` discovery, `src/app/update.rs`,
+  and `src/cli/interactive.rs`.
+- Focused checks: `role_and_work_mem` unit test (1/1),
+  `live_session_timeout_and_readonly` (2/2),
+  `session_role_and_work_mem_prompts_emit_effects_reset_and_reject_stale_generations`
+  (1/1), `connection_details` UI tests (7/7), `documentation_matches_the_build`
+  (26/26), `workflow_contract` (24/24), and live PostgreSQL 18.7
+  `interactive_session_role_and_work_mem_controls_work_against_live_postgresql`
+  (1/1 in 0.06s) passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,052` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
+## Editor buffer switcher, statement navigation, and delete-line (`087`, M41) - 13 December 2026
+
+- Added `BufferManager::{switch_to_id, duplicate_active, close_others}` in
+  `src/buffer/mod.rs` (+ sidecar `src/buffer/tests.rs`), `next_statement_start`
+  and `prev_statement_start` in `src/query/statements.rs` (+ sidecar
+  `src/query/statements/tests.rs`), and `Editor::delete_line` in
+  `src/app/editor.rs` (+ sidecar `src/app/editor/tests.rs`).
+- Wired `Action::{SwitchEditorBuffer, DuplicateEditorBuffer,
+  CloseOtherEditorBuffers, NextStatement, PrevStatement, DeleteLine}`
+  (`switch-buffer`, `duplicate-buffer`, `close-other-buffers`, `next-statement`,
+  `prev-statement`, `delete-line`), `Purpose::EditorBuffers`,
+  `PaletteCommand::SwitchEditorBuffer(u64)`, `"Editor"` discovery entries, and
+  offline reducer handlers in `src/app/update.rs` with `[active]`, `[split]`,
+  `[pinned]`, and `[unsaved]` status badges plus 1-line SQL previews and
+  single-undo LF/CRLF line deletion.
+- Focused checks: 12 `buffer::tests`, 19 `query::statements::tests`, 49
+  `app::editor::tests`, 32 `app::discovery::tests`,
+  `buffer_switcher_duplicate_close_others_statement_nav_and_delete_line_work_offline`,
+  26 `documentation_matches_the_build` tests, and 24 `workflow_contract` tests
+  passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,049` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
+## Result-grid navigation and quick controls (`086`, M40) - 13 December 2026
+
+- Added `MAX_COLUMN_JUMP_ENTRIES = 512`, `MAX_COLUMN_JUMP_PREVIEW_WIDTH = 40`,
+  `GridCommand::{JumpToColumn, JumpToRow}`, `parse_row_jump`, and
+  `column_jump_preview` in `src/app/grid.rs` (+ sidecar
+  `src/app/grid/tests.rs`).
+- Wired `Action::{JumpToResultColumn, JumpToResultRow, SortResultColumn,
+  ToggleFreezeFirstColumn, ResetResultView}` (`jump-to-column`, `jump-to-row`,
+  `sort-result-column`, `toggle-freeze-column`, `reset-result-view`),
+  `Purpose::ResultColumnJump`, `PaletteCommand::JumpToResultColumn(usize)`,
+  `NamePurpose::JumpToResultRow`, `src/ui/widgets/overlays.rs`,
+  `src/ui/widgets/palette.rs`, `"Results"` discovery, and zero-effect
+  `OpenResultControls` / reducer transitions in `src/app/update.rs` without
+  rerunning SQL or touching editor buffers.
+- Focused checks: 24 `app::grid::tests` unit tests (including 2 new parser/preview
+  tests), 31 `app::discovery::tests` (including M40 discovery coverage), 4
+  `grid_controls` tests, `result_grid_column_and_row_jump_and_direct_controls_work_without_sql`,
+  26 `documentation_matches_the_build` tests, and 24 `workflow_contract` tests
+  passed.
+- Full local suite: `cargo --locked xtask verify` passed (`3,044` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
+## Live session TimeZone and application_name controls (`085`, M39) - 13 December 2026
+
+- Added `MAX_TIMEZONE_BYTES = 128`, `MAX_APPLICATION_NAME_BYTES = 63`,
+  `parse_timezone_input`, and `validate_application_name_input` in
+  `src/connection/target.rs` (+ sidecar `src/connection/target/tests.rs` and
+  re-exports in `src/connection/mod.rs`), plus `Session::set_session_timezone`
+  and `Session::set_application_name` in `src/postgres/session.rs` serialized
+  under `user_sql_gate` using parameterized `pg_catalog.set_config(...)` or
+  `RESET` with `SHOW` read-back (`row.get(0)`).
+- Wired `Action::{SetSessionTimezone, SetApplicationName}`
+  (`set-session-timezone`, `set-application-name`),
+  `NamePurpose::{SetSessionTimezone, SetApplicationName}` (allowing empty,
+  `default`, or `reset` inputs to reset), prompt labels in
+  `src/ui/widgets/overlays.rs`, conditional `Time zone` and `App name` rows in
+  `Connection details` (`src/ui/widgets/palette.rs`), `"Session"` discovery,
+  `src/app/update.rs`, and `src/cli/interactive.rs`.
+- Focused checks: 1 `connection::target` unit test, 2 `live_session_timeout_and_readonly`
+  unit/discovery tests, 1 `app::update` reducer test, 7 `connection_details` UI
+  tests, 26 `documentation_matches_the_build` tests, and live PostgreSQL 18.7
+  `interactive_session_timezone_and_application_name_controls_work_against_live_postgresql`
+  passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed (`3,040` tests across
+  56 blocks: 0 failed, 0 ignored; plain TCP and verified TLS against disposable
+  PostgreSQL 18.7; `Unix socket integration` skipped locally with
+  `IGNATIUS_TEST_PG_SOCKET_URI` unset); `cargo --locked xtask security` passed
+  7/8 gates (`policy & supply-chain contracts`, `AGENTS.md == CLAUDE.md`,
+  `sidecar unit tests`, `governed prose dashes`, `actionlint`, `zizmor`,
+  `gitleaks`; `cargo-deny` skipped locally as not on `PATH`). Hosted CI covers
+  PostgreSQL 14-18 (plain, TLS, Unix socket), MSRV 1.90, Clippy,
+  Windows/macOS/Linux, `cargo-deny`, and CodeQL.
+
+## Result table CSV/JSON copy, column values copy, and VALUES CTE (`084`, M38) - 13 December 2026
+
+- Extended `src/query/copy_sql.rs` (+ sidecar `src/query/copy_sql/tests.rs`)
+  with `MAX_TABLE_COPY_ROWS = 200`, `build_table_csv`, `build_table_json`,
+  `build_column_values`, and `build_values_cte` (`WITH sample (...) AS (VALUES
+  ...) SELECT * FROM sample;`).
+- Wired `CopyKind::{TableCsv, TableJson, ColumnValues}` (`src/app/model.rs`,
+  strictly value-free `Kind::Copy` review in `src/ui/review.rs`) and
+  `Action::{CopyTableAsCsv, CopyTableAsJson, CopyColumnValues, InsertValuesCte}`
+  (`copy-table-csv`, `copy-table-json`, `copy-column-values`,
+  `insert-values-cte`) across `message.rs`, `ui/keymap.rs`, `"Results"`
+  discovery, and `src/app/update.rs` with shared `project_visible_table` and
+  column/job/byte staleness checks.
+- Focused checks: 12 `query::copy_sql` unit tests, 3 `values_cte`
+  unit/discovery/reducer tests,
+  `ui::review::tests::copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8`,
+  `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`, and 26
+  `documentation_matches_the_build` tests passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed for offline/workspace
+  gates (`3,037` tests across 56 blocks: 0 failed, 0 ignored; formatting,
+  clippy, rustdoc, workspace, and documentation tests passed; `database-backed
+  tests` and `Unix socket integration` skipped locally with no running dev
+  database); `cargo --locked xtask security` passed 7/8 gates (`policy &
+  supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`,
+  `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`; `cargo-deny`
+  skipped locally as not on `PATH`). Hosted CI covers PostgreSQL 14-18 (plain,
+  TLS, Unix socket), MSRV 1.90, Clippy, Windows/macOS/Linux, `cargo-deny`, and
+  CodeQL.
+
+## Object Tree quick UPDATE, DELETE, and qualified name copy (`083`, M37) - 13 December 2026
+
+- Extended `src/query/object_sql.rs` (+ sidecar `src/query/object_sql/tests.rs`)
+  with `ObjectSqlError::NoUpdatableColumns`, `build_qualified_name_sql`,
+  `build_update_template_sql` (excluding primary-key and server-defaulted
+  columns from `SET`, guarding with primary-key `WHERE` predicates or
+  `WHERE /* add condition */ false;`, deduplicating placeholders across `SET`
+  and `WHERE`, and enforcing `MAX_DISTINCT_PARAMETERS = 64`), and
+  `build_delete_template_sql`.
+- Wired `CopyKind::ObjectQualifiedName` (`src/app/model.rs`, value-free
+  `Kind::Copy` review in `src/ui/review.rs`) and
+  `Action::{ObjectUpdateTemplate, ObjectDeleteTemplate, ObjectInsertQualifiedName, ObjectCopyQualifiedName}`
+  (`object-update-template`, `object-delete-template`, `object-insert-name`,
+  `object-copy-name`) across `message.rs`, `ui/keymap.rs`, `"Objects"` discovery,
+  and `src/app/update.rs` (including selection/generation/size staleness
+  checks for opt-in OSC 52 copy).
+- Focused checks: 16 `query::object_sql` unit tests, 4 `object_quick`
+  discovery/reducer tests, `wide_insert_template_keeps_the_draft_on_palette_and_direct_refusal`,
+  `ui::review::tests::copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8`,
+  and 26 `documentation_matches_the_build` tests passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed for offline/workspace
+  gates (`3,033` tests across 56 blocks: 0 failed, 0 ignored; formatting,
+  clippy, rustdoc, workspace, and documentation tests passed; `database-backed
+  tests` and `Unix socket integration` skipped locally with no running dev
+  database); `cargo --locked xtask security` passed 7/8 gates (`policy &
+  supply-chain contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`,
+  `governed prose dashes`, `actionlint`, `zizmor`, `gitleaks`; `cargo-deny`
+  skipped locally as not on `PATH`). Hosted CI covers PostgreSQL 14-18 (plain,
+  TLS, Unix socket), MSRV 1.90, Clippy, Windows/macOS/Linux, `cargo-deny`, and
+  CodeQL.
+
+## Live transaction isolation controls and enriched session details (`082`, M36) - 8 December 2026
+
+- Extended `src/query/tx.rs` (+ sidecar `src/query/tx/tests.rs`) with
+  `IsolationLevel::{ReadCommitted, RepeatableRead, Serializable}`,
+  `TxOperation::BeginWithIsolation`, and `format_set_session_isolation_sql`, and
+  extended `src/postgres/session.rs` (`TxControlOutcome::isolation` via `SHOW
+  transaction_isolation` on `Begin`/`BeginWithIsolation` plus
+  `Session::set_session_isolation` with `SHOW default_transaction_isolation`
+  read-back under `user_sql_gate`).
+- Wired `Action::SetSessionIsolation` (`set-session-isolation`) and
+  `Action::BeginTransactionWithIsolation` (`begin-transaction-isolation`) across
+  `message.rs`, `model.rs`, `palette.rs` (`Purpose::SetSessionIsolation` and
+  `Purpose::BeginWithIsolation`), `ui/keymap.rs`, `discovery.rs`, `update.rs`,
+  and `cli/interactive.rs` without touching the editor draft or history.
+- Surfaced `[iso: RR]` / `[iso: SER]` header badges for elevated active/failed
+  transactions in `src/ui/widgets/header.rs` and added compact `Backend`,
+  conditional `Transaction`, and conditional `Isolation` rows to read-only
+  `Connection details` (`src/ui/widgets/palette.rs`), preserving `140x34` fit.
+- Focused checks: 4 `query::tx` unit tests, 4 `isolation` tests (unit,
+  discovery, reducer, UI layout), 7 `connection_details` UI tests, 26
+  `documentation_matches_the_build` tests, and 1 live PostgreSQL 18.7
+  `interactive_transaction_isolation_controls_work_against_live_postgresql` test
+  passed after final code edits.
+- Full local suite: `cargo --locked xtask verify` passed (`3,028` tests across
+  56 blocks: 0 failed, 0 ignored; 108/108 `postgres_integration` live against
+  disposable PostgreSQL 18.7 plain TCP and verified TLS; `Unix socket
+  integration` skipped locally with `IGNATIUS_TEST_PG_SOCKET_URI` unset);
+  `cargo --locked xtask security` passed 7/8 gates (`policy & supply-chain
+  contracts`, `AGENTS.md == CLAUDE.md`, `sidecar unit tests`, `governed prose
+  dashes`, `actionlint`, `zizmor`, `gitleaks`; `cargo-deny` skipped locally as
+  not on `PATH`).
 
 ## Statement-level editor transforms (`081`, M35) - 8 December 2026
 
@@ -1634,7 +4280,7 @@ before trusting anything else.
   the editor, and the Complete popup reached through `Ctrl+K` then `Space` with
   automatic completion off. The Atelier tree shows schema braces and the
   numbered-list glyph beside the sequence group and entry.
-  [Workbench tour](../README.md#workbench-tour)
+  [Workbench tour](reference/workbench-tour.md)
 - Regenerated 16 stills, six animations and their reduced-motion posters
   from synthetic Ratatui buffers. Reviewed the stills and sample animation
   frames at README scale and checked that all 28 referenced assets decode.

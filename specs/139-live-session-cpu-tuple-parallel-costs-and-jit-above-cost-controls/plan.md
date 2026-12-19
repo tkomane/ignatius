@@ -1,0 +1,6 @@
+# Implementation Plan: Live Session CPU Tuple, Parallel Setup/Tuple & JIT Above Cost Controls (`139`)
+
+1. Extend `src/connection/target.rs` and `src/connection/mod.rs` (`SessionPlannerGuc::{CpuTupleCost, ParallelSetupCost, ParallelTupleCost, JitAboveCost}`, bounds constants, `-0.0` normalization, and `parse_*_input` validators + unit tests in `src/connection/target/tests.rs`).
+2. Wire `Model`, `NamePrompt`, `Action::{SetCpuTupleCost, SetParallelSetupCost, SetParallelTupleCost, SetJitAboveCost}`, keymap, discovery, conditional **Connection details** rows, and disconnect/target-switch cleanup across `message.rs`, `model.rs`, `ui/keymap.rs`, `discovery.rs`, `ui/widgets/palette.rs`, and `update.rs`, adding discovery, layout, and reducer tests.
+3. Add `live_session_cpu_tuple_parallel_costs_and_jit_above_cost_controls_round_trip_against_live_postgresql` in `tests/postgres_integration.rs` and verify against disposable PostgreSQL 18.7.
+4. Sync governed docs (`CHANGELOG.md`, `README.md`, `docs/design/keymap.md`, `docs/support/compatibility.md`, `docs/product/roadmap.md`, `docs/product/agent-delivery-plan.md`, `docs/status.md`) with zero em/en dashes and pass all verify, security, CI, and CodeQL gates.

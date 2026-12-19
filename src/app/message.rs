@@ -25,6 +25,136 @@ pub enum Action {
     ExplainPlan,
     /// Execute the statement under the cursor while collecting plan metrics.
     AnalyzePlan,
+    /// Jump directly to the highest-cost or slowest hotspot node in the active query plan.
+    PlanJumpHotspot,
+    /// Cycle to the next node with a row-estimate mismatch (`>= 10x`) in the active query plan.
+    PlanJumpEstimateMismatch,
+    /// Cycle depth-first to the next `Seq Scan` node in the active query plan.
+    PlanJumpSeqScan,
+    /// Cycle depth-first to the next `Nested Loop` join node in the active query plan.
+    PlanJumpNestedLoop,
+    /// Cycle depth-first to the next index scan node in the active query plan.
+    PlanJumpIndexScan,
+    /// Cycle depth-first to the next parallel execution node in the active query plan.
+    PlanJumpParallel,
+    /// Cycle depth-first to the next `Sort` or `Incremental Sort` node in the active query plan.
+    PlanJumpSort,
+    /// Cycle depth-first to the next hash operation node in the active query plan.
+    PlanJumpHash,
+    /// Cycle depth-first to the next node reporting physical, local, or temp buffer reads.
+    PlanJumpBufferRead,
+    /// Cycle depth-first to the next CTE, worktable, or subquery scan node in the active query plan.
+    PlanJumpCte,
+    /// Cycle depth-first to the next bitmap scan node in the active query plan.
+    PlanJumpBitmapScan,
+    /// Cycle depth-first to the next aggregate, group, window, or set-op node in the active query plan.
+    PlanJumpAggregate,
+    /// Cycle depth-first to the next `Merge Join` node in the active query plan.
+    PlanJumpMergeJoin,
+    /// Cycle depth-first to the next `Materialize` or `Memoize` node in the active query plan.
+    PlanJumpMaterialize,
+    /// Cycle depth-first to the next `Append`, `Merge Append`, or `Recursive Union` node in the active query plan.
+    PlanJumpAppend,
+    /// Cycle depth-first to the next `Limit` node in the active query plan.
+    PlanJumpLimit,
+    /// Cycle depth-first to the next `ModifyTable` or `LockRows` node in the active query plan.
+    PlanJumpModifyTable,
+    /// Cycle depth-first to the next `Function Scan`, `Values Scan`, `Table Function Scan`, or `ProjectSet` node.
+    PlanJumpFunctionScan,
+    /// Cycle depth-first to the next `Tid Scan` or `Tid Range Scan` node in the active query plan.
+    PlanJumpTidScan,
+    /// Cycle depth-first to the next `WindowAgg` node in the active query plan.
+    PlanJumpWindow,
+    /// Cycle depth-first to the next multi-loop node (`Actual Loops > 1`) in the active query plan.
+    PlanJumpMultiLoop,
+    /// Cycle depth-first to the next `Subquery Scan` node in the active query plan.
+    PlanJumpSubqueryScan,
+    /// Cycle depth-first to the next `SetOp` node in the active query plan.
+    PlanJumpSetOp,
+    /// Cycle depth-first to the next `LockRows` node in the active query plan.
+    PlanJumpLockRows,
+    /// Cycle depth-first to the next `Values Scan` node in the active query plan.
+    PlanJumpValuesScan,
+    /// Cycle depth-first to the next `Unique` node in the active query plan.
+    PlanJumpUnique,
+    /// Cycle depth-first to the next `Result` node in the active query plan.
+    PlanJumpResult,
+    /// Cycle depth-first to the next `ProjectSet` node in the active query plan.
+    PlanJumpProjectSet,
+    /// Cycle depth-first to the next `Recursive Union` node in the active query plan.
+    PlanJumpRecursiveUnion,
+    /// Cycle depth-first to the next `WorkTable Scan` node in the active query plan.
+    PlanJumpWorkTableScan,
+    /// Cycle depth-first to the next `Sample Scan` node in the active query plan.
+    PlanJumpSampleScan,
+    /// Cycle depth-first to the next `Table Function Scan` node in the active query plan.
+    PlanJumpTableFunction,
+    /// Cycle depth-first to the next `Group` node in the active query plan.
+    PlanJumpGroup,
+    /// Cycle depth-first to the next `Memoize` node in the active query plan.
+    PlanJumpMemoize,
+    /// Cycle depth-first to the next `Incremental Sort` node in the active query plan.
+    PlanJumpIncrementalSort,
+    /// Cycle depth-first to the next correlated `SubPlan` or `InitPlan` node in the active query plan.
+    PlanJumpSubplan,
+    /// Cycle depth-first to the next `Index Only Scan` node in the active query plan.
+    PlanJumpIndexOnlyScan,
+    /// Cycle depth-first to the next `Gather` or `Gather Merge` node in the active query plan.
+    PlanJumpGather,
+    /// Cycle depth-first to the next `Merge Append` node in the active query plan.
+    PlanJumpMergeAppend,
+    /// Cycle depth-first to the next Anti Join (`Anti` / `Right Anti`) node in the active query plan.
+    PlanJumpAntiJoin,
+    /// Cycle depth-first to the next Semi Join (`Semi` / `Right Semi`) node in the active query plan.
+    PlanJumpSemiJoin,
+    /// Cycle depth-first to the next Outer Join (`Left` / `Right` / `Full`) node in the active query plan.
+    PlanJumpOuterJoin,
+    /// Jump to the next Index Only Scan node with heap fetches in the active query plan.
+    PlanJumpHeapFetches,
+    /// Jump to the next Bitmap Heap Scan node with lossy heap blocks in the active query plan.
+    PlanJumpLossyBitmap,
+    /// Jump to the next Gather node that launched fewer workers than planned in the active query plan.
+    PlanJumpWorkerShortfall,
+    /// Jump to the next never-executed node (Actual Loops 0) in the active query plan.
+    PlanJumpNeverExecuted,
+    /// Cycle depth-first to the next disk-spilling node in the active query plan.
+    PlanJumpDiskSpill,
+    /// Cycle depth-first to the next node discarding rows via Filter or Index Recheck.
+    PlanJumpFilterDiscard,
+    /// Expand all collapsed branches in the active query plan.
+    PlanExpandAll,
+    /// Collapse nested branches in the active query plan.
+    PlanCollapseAll,
+    /// Copy the sanitized active query plan summary via opt-in value-free OSC 52 review.
+    CopyPlanSummary,
+    /// Copy the sanitized selected query plan node detail block via opt-in OSC 52 review.
+    CopyPlanNode,
+    /// Copy the sanitized active query plan as a Markdown table via opt-in OSC 52 review.
+    CopyPlanMarkdown,
+    /// Copy the active query plan as a structured JSON report through the terminal.
+    CopyPlanJson,
+    /// Copy the sanitized active query plan as RFC 4180 CSV via opt-in OSC 52 review.
+    CopyPlanCsv,
+    /// Copy the sanitized active query plan as TSV via opt-in OSC 52 review.
+    CopyPlanTsv,
+    /// Copy the sanitized active query plan as a YAML 1.2 document via opt-in OSC 52 review.
+    CopyPlanYaml,
+    /// Copy the sanitized active query plan as NDJSON via opt-in OSC 52 review.
+    CopyPlanNdjson,
+    /// Copy the sanitized active query plan as a Mermaid flowchart via opt-in OSC 52 review.
+    CopyPlanMermaid,
+    /// Copy the sanitized active query plan as Graphviz DOT via opt-in OSC 52 review.
+    CopyPlanDot,
+    /// Copy the sanitized active query plan as TOML 1.0 via opt-in OSC 52 review.
+    CopyPlanToml,
+    /// Copy the sanitized active query plan as an XML document via opt-in OSC 52 review.
+    CopyPlanXml,
+    /// Copy the sanitized active query plan as an HTML table via opt-in OSC 52 review.
+    CopyPlanHtml,
+    /// Copy the sanitized active query plan as a fixed-width ASCII box table via opt-in OSC 52 review.
+    CopyPlanAscii,
+    /// Copy the sanitized active query plan as an indented ASCII tree via opt-in OSC 52 review.
+    CopyPlanTree,
     /// Copy the selected retained result value through the configured terminal transport.
     CopyValue,
     /// Generate a reviewed one-row UPDATE from the selected retained result cell.
@@ -161,6 +291,12 @@ pub enum Action {
     NewEditorBuffer,
     /// Close the currently active SQL editor buffer.
     CloseEditorBuffer,
+    /// Open the searchable editor buffer switcher without losing unsaved edits.
+    SwitchEditorBuffer,
+    /// Duplicate the active SQL editor buffer into a new unpinned scratch tab.
+    DuplicateEditorBuffer,
+    /// Close all non-active unpinned editor buffers while preserving pinned tabs.
+    CloseOtherEditorBuffers,
     /// Switch to the next SQL editor buffer.
     NextEditorBuffer,
     /// Switch to the previous SQL editor buffer.
@@ -225,6 +361,12 @@ pub enum Action {
     MoveLineDown,
     /// Open a prompt to jump the editor caret to a 1-based line number.
     JumpToLine,
+    /// Jump the editor caret to the start of the next SQL statement without running SQL.
+    NextStatement,
+    /// Jump the editor caret to the start of the previous SQL statement without running SQL.
+    PrevStatement,
+    /// Delete the current SQL editor line as one atomic undo step.
+    DeleteLine,
     /// Open the offline SQL statement outline and quick-jump palette.
     StatementOutline,
     /// Format only the SQL statement under the cursor offline as one undo step.
@@ -233,24 +375,304 @@ pub enum Action {
     ToggleStatementComment,
     /// Wrap the active `SELECT` or `VALUES` statement in a `WITH base AS (...)` CTE.
     WrapStatementInCte,
+    /// Wrap the active `SELECT`, `VALUES`, or `WITH` statement in `SELECT count(*)`.
+    WrapStatementInCount,
+    /// Append `LIMIT 100` to or remove a trailing simple `LIMIT` from the active query.
+    ToggleStatementLimit,
+    /// Toggle `EXPLAIN (ANALYZE, BUFFERS)` on or strip `EXPLAIN` prefixes from the active statement.
+    ToggleStatementExplain,
+    /// Toggle `DISTINCT` on the active `SELECT` statement.
+    ToggleStatementDistinct,
+    /// Toggle trailing `RETURNING *` on the active `INSERT`/`UPDATE`/`DELETE`/`MERGE` statement.
+    ToggleStatementReturning,
+    /// Wrap the active query in `SELECT * FROM (...) AS sub`.
+    WrapStatementInSubquery,
+    /// Wrap the active query in `CREATE TEMP TABLE tmp_result AS ...`.
+    WrapStatementInTempTable,
+    /// Wrap the active query in `COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb)`.
+    WrapStatementInJsonAgg,
+    /// Wrap the active statement in a PL/pgSQL `DO` block.
+    WrapStatementInDoBlock,
+    /// Wrap the active query in `SELECT EXISTS (...) AS has_rows`.
+    WrapStatementInExists,
+    /// Wrap the active query in `CREATE OR REPLACE TEMP VIEW tmp_view AS ...`.
+    WrapStatementInTempView,
+    /// Wrap the active query in `WITH base AS MATERIALIZED (...) SELECT * FROM base`.
+    WrapStatementInMaterializedCte,
+    /// Toggle a trailing `FOR UPDATE SKIP LOCKED` clause on the active query.
+    ToggleStatementForUpdate,
+    /// Wrap the active query in `WITH base AS NOT MATERIALIZED (...) SELECT * FROM base`.
+    WrapStatementInNotMaterializedCte,
+    /// Wrap the active query with `SELECT row_number() OVER () AS row_num, sub.* FROM (...) AS sub`.
+    WrapStatementInRowNumber,
+    /// Wrap the active query or DML statement in `PREPARE ignatius_stmt AS ...`.
+    WrapStatementInPrepare,
+    /// Toggle `ON CONFLICT DO NOTHING` on the active `INSERT` statement.
+    ToggleStatementOnConflictDoNothing,
+    /// Wrap the active query in `SELECT NOT EXISTS (...) AS is_empty`.
+    WrapStatementInNotExists,
+    /// Wrap the active query in `SELECT jsonb_pretty(COALESCE(jsonb_agg(to_jsonb(sub.*)), '[]'::jsonb))`.
+    WrapStatementInJsonPretty,
+    /// Wrap the active SQL statement in `EXPLAIN (FORMAT JSON)`.
+    WrapStatementInExplainJson,
+    /// Toggle `FETCH FIRST 100 ROWS ONLY` on the active SQL query.
+    ToggleStatementFetchFirst,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS)`.
+    WrapStatementInExplainAnalyzeBuffers,
+    /// Wrap the active SQL query in `SELECT to_jsonb(sub.*) AS row_json`.
+    WrapStatementInRowJson,
+    /// Wrap the active SQL query in `SELECT count(DISTINCT sub.*) AS distinct_rows, count(*) AS total_rows`.
+    WrapStatementInDistinctCount,
+    /// Toggle `OFFSET 100` on the active SQL query.
+    ToggleStatementOffset,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`.
+    WrapStatementInExplainAnalyzeJson,
+    /// Wrap the active SQL query in an order-independent MD5 result checksum query.
+    WrapStatementInResultChecksum,
+    /// Wrap the active SQL query in `DECLARE ignatius_cur CURSOR FOR ...`.
+    WrapStatementInDeclareCursor,
+    /// Toggle `FOR SHARE` on the active SQL query.
+    ToggleStatementForShare,
+    /// Wrap the active SQL statement in `EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)`.
+    WrapStatementInExplainVerboseSettings,
+    /// Wrap the active SQL query to surface duplicate rows and counts.
+    WrapStatementInDuplicateRows,
+    /// Wrap the active SQL query in `CREATE TEMP TABLE tmp_result ON COMMIT DROP AS`.
+    WrapStatementInTempTableDrop,
+    /// Toggle `FOR NO KEY UPDATE` on the active SQL query.
+    ToggleStatementForNoKeyUpdate,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)`.
+    WrapStatementInExplainAnalyzeVerbose,
+    /// Wrap the active SQL query in an `ORDER BY random() LIMIT 20` sample query.
+    WrapStatementInSampleRows,
+    /// Wrap the active SQL query in `SELECT DISTINCT * FROM (...) AS sub`.
+    WrapStatementInDistinctRows,
+    /// Toggle `FOR KEY SHARE` on the active SQL query.
+    ToggleStatementForKeyShare,
+    /// Wrap the active SQL statement in `EXPLAIN (COSTS OFF)`.
+    WrapStatementInExplainCostsOff,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, WAL)`.
+    WrapStatementInExplainWal,
+    /// Wrap the active SQL query in `SELECT * FROM (...) AS sub LIMIT 1`.
+    WrapStatementInFirstRow,
+    /// Toggle top-level `UNION` and `UNION ALL` in the active SQL query.
+    ToggleStatementUnionAll,
+    /// Wrap the active SQL statement in `EXPLAIN (FORMAT YAML)`.
+    WrapStatementInExplainYaml,
+    /// Wrap the active SQL statement in `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)`.
+    WrapStatementInExplainNoTiming,
+    /// Wrap the active SQL statement in `EXPLAIN (FORMAT XML)`.
+    WrapStatementInExplainXml,
+    /// Toggle `NOWAIT` on a trailing row-locking `FOR` clause in the active SQL query.
+    ToggleStatementNowait,
+    /// Wrap the active SQL statement in `EXPLAIN (SUMMARY ON)`.
+    WrapStatementInExplainSummary,
+    /// Wrap the active SQL statement in `EXPLAIN (SETTINGS ON)`.
+    WrapStatementInExplainSettings,
+    /// Wrap the active SQL statement in `EXPLAIN (VERBOSE)`.
+    WrapStatementInExplainVerbose,
+    /// Toggle `SKIP LOCKED` on a trailing row-locking `FOR` clause in the active SQL query.
+    ToggleStatementSkipLocked,
+    /// Wrap the active SQL statement in `EXPLAIN (BUFFERS)`.
+    WrapStatementInExplainBuffers,
+    /// Wrap the active SQL query in a per-column NULL profile.
+    WrapStatementInColumnNulls,
+    /// Toggle top-level `INTERSECT` and `INTERSECT ALL` in the active SQL query.
+    ToggleStatementIntersectAll,
+    /// Toggle top-level `EXCEPT` and `EXCEPT ALL` in the active SQL query.
+    ToggleStatementExceptAll,
+    /// Toggle `CONCURRENTLY` in the active index or materialized view statement.
+    ToggleStatementConcurrently,
+    /// Toggle `NOT VALID` on the active `ALTER TABLE` constraint statement.
+    ToggleStatementNotValid,
+    /// Toggle `IF EXISTS` on the active `DROP` statement.
+    ToggleStatementIfExists,
+    /// Toggle `IF NOT EXISTS` on the active `CREATE` statement.
+    ToggleStatementIfNotExists,
+    /// Wrap the active statement in `BEGIN; ... ROLLBACK;`.
+    WrapStatementInTransaction,
+    /// Delete only the active SQL statement under the cursor cleanly.
+    DeleteStatement,
+    /// Remove `--` line comments and nested `/* ... */` block comments from the active statement.
+    StripStatementComments,
+    /// Collapse the active statement onto a single clean line.
+    MinifyStatement,
+    /// Uppercase lexer-recognized SQL keywords in the active statement.
+    UppercaseStatementKeywords,
+    /// Lowercase lexer-recognized SQL keywords in the active statement.
+    LowercaseStatementKeywords,
+    /// Duplicate the active SQL statement immediately below itself.
+    DuplicateStatement,
     /// Copy the active editor SQL statement via opt-in value-free OSC 52 review.
     CopyStatementSql,
     /// Show or hide the live column quick-stats summary bar in Results.
     ToggleColumnStats,
+    /// Open the searchable result column jump palette without rerunning SQL.
+    JumpToResultColumn,
+    /// Open a 1-based visible result row jump prompt without rerunning SQL.
+    JumpToResultRow,
+    /// Sort the currently selected result column in the retained Results view.
+    SortResultColumn,
+    /// Freeze or unfreeze the first visible column in the retained Results view.
+    ToggleFreezeFirstColumn,
+    /// Restore default result grid widths, hidden columns, and server row order.
+    ResetResultView,
+    /// Hide the currently selected visible column in Results.
+    HideResultColumn,
+    /// Restore all hidden columns in Results without resetting sort, widths, or freeze.
+    ShowAllResultColumns,
+    /// Paste the PostgreSQL-quoted name of the selected Results column into the editor.
+    InsertResultColumnName,
+    /// Paste the comma-separated PostgreSQL-quoted list of visible Results columns into the editor.
+    InsertVisibleColumnList,
     /// Insert a query-ready `WHERE` clause for the selected result cell into the active editor.
     InsertCellWhereClause,
+    /// Draft a negated `WHERE` clause (`<>` or `IS NOT NULL`) for the selected result cell.
+    InsertCellNotEqualClause,
+    /// Draft a case-insensitive `WHERE ... ILIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellIlikeClause,
+    /// Draft a negated case-insensitive `WHERE ... NOT ILIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellNotIlikeClause,
+    /// Draft a NULL-safe `WHERE "col" IS NOT DISTINCT FROM ...` predicate for the selected result cell.
+    InsertCellIsNotDistinctClause,
+    /// Draft a NULL-safe `WHERE "col" IS DISTINCT FROM ...` predicate for the selected result cell.
+    InsertCellIsDistinctClause,
+    /// Draft a lower-bound `WHERE "col" >= 'escaped'` predicate for the selected non-NULL result cell.
+    InsertCellGteClause,
+    /// Draft an upper-bound `WHERE "col" <= 'escaped'` predicate for the selected non-NULL result cell.
+    InsertCellLteClause,
+    /// Draft a strict lower-bound `WHERE "col" > 'escaped'` predicate for the selected non-NULL result cell.
+    InsertCellGtClause,
+    /// Draft a strict upper-bound `WHERE "col" < 'escaped'` predicate for the selected non-NULL result cell.
+    InsertCellLtClause,
+    /// Draft a case-sensitive `WHERE "col" LIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellLikeClause,
+    /// Draft a case-sensitive negated `WHERE "col" NOT LIKE '%...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellNotLikeClause,
+    /// Draft a case-sensitive prefix `WHERE "col" LIKE '...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellPrefixClause,
+    /// Draft a case-sensitive suffix `WHERE "col" LIKE '%...' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellSuffixClause,
+    /// Draft a case-insensitive prefix `WHERE "col" ILIKE '...%' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellIprefixClause,
+    /// Draft a case-insensitive suffix `WHERE "col" ILIKE '%...' ESCAPE '\'` predicate for the selected result cell.
+    InsertCellIsuffixClause,
+    /// Draft a composite `WHERE` clause over visible columns for the selected result row.
+    InsertRowWhereClause,
+    /// Draft the selected result row over visible columns as a PostgreSQL `jsonb` literal.
+    InsertRowJsonbLiteral,
+    /// Copy visible retained result rows as NDJSON lines via OSC 52 confirmation review.
+    CopyTableAsNdjson,
+    /// Copy visible retained result rows as multi-row SQL VALUES via OSC 52 confirmation review.
+    CopyTableAsInsertSql,
+    /// Draft a PostgreSQL `ARRAY[...]` literal from distinct visible column values.
+    InsertColumnArrayLiteral,
+    /// Draft a PostgreSQL `"col" = ANY(ARRAY[...])` predicate from distinct column values.
+    InsertColumnAnyClause,
+    /// Draft a PostgreSQL `"col" <> ALL(ARRAY[...])` predicate from distinct column values.
+    InsertColumnNotAnyClause,
+    /// Draft a PostgreSQL `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE from distinct column values.
+    InsertColumnUnnestCte,
+    /// Draft a PostgreSQL `WITH vals("col") AS (VALUES ...)` CTE from distinct column values.
+    InsertColumnValuesCte,
+    /// Draft a `WHERE "col" BETWEEN ... AND ...` predicate across distinct non-NULL column values.
+    InsertColumnBetweenClause,
+    /// Draft a negated `WHERE "col" NOT BETWEEN ... AND ...` predicate across distinct non-NULL column values.
+    InsertColumnNotBetweenClause,
+    /// Draft a SQL `"col" NOT IN (...)` predicate from distinct column values.
+    InsertColumnNotInList,
+    /// Draft a PostgreSQL `UPDATE` statement for the selected result row.
+    InsertRowUpdateSql,
+    /// Draft a keyed single-row `DELETE` statement for the selected result row.
+    InsertRowDeleteSql,
+    /// Draft a keyed PostgreSQL `ON CONFLICT` upsert statement for the selected result row.
+    InsertRowUpsertSql,
+    /// Draft a query-ready `WHERE` clause from the active Results filter in the editor.
+    InsertFilterWhereClause,
+    /// Draft a query-ready `ORDER BY` clause from the active Results sort in the editor.
+    InsertResultOrderBy,
+    /// Paste the selected Results cell as an escaped SQL literal or `NULL`.
+    InsertCellSqlLiteral,
     /// Insert a query-ready `IN (...)` predicate over visible distinct non-NULL values of the selected column.
     InsertColumnInList,
+    /// Copy visible distinct non-NULL `IN (...)` predicate for the selected column via OSC 52 review.
+    CopyColumnInList,
     /// Copy the selected result row as compact JSON via the opt-in OSC 52 confirmation review.
     CopyRowAsJson,
     /// Insert a query-ready `INSERT INTO ... VALUES (...)` statement for the selected row.
     InsertRowSql,
     /// Copy the selected result row as RFC 4180 CSV via the opt-in OSC 52 confirmation review.
     CopyRowAsCsv,
+    /// Copy the selected result row as sanitized TSV via the opt-in OSC 52 confirmation review.
+    CopyRowAsTsv,
     /// Copy the selected result row as a Markdown table via the opt-in OSC 52 confirmation review.
     CopyRowAsMarkdown,
     /// Copy visible retained result rows as a bounded Markdown table via the opt-in OSC 52 confirmation review.
     CopyTableAsMarkdown,
+    /// Copy visible retained result rows as bounded RFC 4180 CSV via the opt-in OSC 52 confirmation review.
+    CopyTableAsCsv,
+    /// Copy visible retained result rows as a bounded JSON array via the opt-in OSC 52 confirmation review.
+    CopyTableAsJson,
+    /// Copy visible retained result rows as bounded TSV via the opt-in OSC 52 confirmation review.
+    CopyTableAsTsv,
+    /// Copy newline-separated visible non-NULL values from the selected column via the opt-in OSC 52 review.
+    CopyColumnValues,
+    /// Copy deduplicated visible non-NULL values from the selected column via the opt-in OSC 52 review.
+    CopyColumnDistinctValues,
+    /// Copy the selected Results column quick-stats summary via opt-in OSC 52 review.
+    CopyColumnStats,
+    /// Copy visible retained result rows as a PostgreSQL `WITH sample (VALUES ...)` CTE via OSC 52 review.
+    CopyTableValuesCte,
+    /// Copy the selected result row as YAML mapping via the opt-in OSC 52 confirmation review.
+    CopyRowAsYaml,
+    /// Copy the selected result row as a vertical HTML table via the opt-in OSC 52 confirmation review.
+    CopyRowHtml,
+    /// Copy the selected result row as a TOML 1.0 key-value document via the opt-in OSC 52 confirmation review.
+    CopyRowToml,
+    /// Copy the selected result row as an XML `<row>` element via the opt-in OSC 52 confirmation review.
+    CopyRowXml,
+    /// Copy the selected result row as an escaped SQL `VALUES (...)` tuple via the opt-in OSC 52 confirmation review.
+    CopyRowSqlValues,
+    /// Copy the selected result row as a vertical 2-column ASCII box table via the opt-in OSC 52 confirmation review.
+    CopyRowAscii,
+    /// Copy the selected result row as PostgreSQL `psql \x` expanded output via the opt-in OSC 52 review.
+    CopyRowPsqlExpanded,
+    /// Copy the selected result row as a PostgreSQL `COPY ... FROM STDIN;` block via the opt-in OSC 52 review.
+    CopyRowCopyStdin,
+    /// Copy visible retained result rows as a bounded YAML 1.2 sequence via OSC 52 confirmation review.
+    CopyTableAsYaml,
+    /// Copy visible retained result rows as a compact columnar JSON object via OSC 52 confirmation review.
+    CopyTableColumnarJson,
+    /// Copy visible retained result rows as an HTML-escaped table via OSC 52 confirmation review.
+    CopyTableHtml,
+    /// Copy visible retained result rows as standalone PostgreSQL `VALUES (...), (...)` tuples via OSC 52 review.
+    CopyTableSqlValues,
+    /// Copy visible retained result rows as a TOML 1.0 `[[rows]]` array of tables via OSC 52 review.
+    CopyTableToml,
+    /// Copy visible retained result rows as a bounded XML `<table>` document via OSC 52 review.
+    CopyTableXml,
+    /// Copy visible retained result rows as a bounded plain ASCII box table via OSC 52 review.
+    CopyTableAscii,
+    /// Copy visible retained result rows as a classic aligned `psql` table via OSC 52 review.
+    CopyTablePsql,
+    /// Copy visible retained result rows as PostgreSQL `psql \x` expanded records via OSC 52 review.
+    CopyTablePsqlExpanded,
+    /// Copy visible retained result rows as a PostgreSQL `COPY ... FROM STDIN;` block via OSC 52 review.
+    CopyTableCopyStdin,
+    /// Copy visible retained result rows as a keyed `INSERT ... ON CONFLICT` upsert via OSC 52 review.
+    CopyTableUpsertSql,
+    /// Copy visible retained result rows as a `VALUES` CTE typed by server column types via OSC 52 review.
+    CopyTableTypedValuesCte,
+    /// Copy the visible result shape as a `CREATE TABLE` statement via OSC 52 review.
+    CopyTableCreateTableSql,
+    /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
+    CopyColumnJsonArray,
+    /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
+    CopyColumnSqlLiterals,
+    /// Copy distinct non-NULL values of the selected column as a Markdown list via OSC 52 review.
+    CopyColumnMarkdownList,
+    /// Insert a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE from visible retained rows.
+    InsertValuesCte,
     /// Open a prompt to update the active PostgreSQL session `search_path`.
     SetSearchPath,
     /// Open a prompt to update PostgreSQL session `statement_timeout` live.
@@ -259,10 +681,148 @@ pub enum Action {
     SetLockTimeout,
     /// Open a prompt to update PostgreSQL session `idle_in_transaction_session_timeout` live.
     SetIdleInTxTimeout,
+    /// Open a prompt to update PostgreSQL session `TimeZone` live.
+    SetSessionTimezone,
+    /// Open a prompt to update PostgreSQL session `application_name` live.
+    SetApplicationName,
+    /// Open a prompt to update or reset PostgreSQL session `ROLE` live.
+    SetSessionRole,
+    /// Open a prompt to update or reset PostgreSQL session `work_mem` live.
+    SetWorkMem,
+    /// Open a prompt to update or reset PostgreSQL session `jit` (`on`/`off`) live.
+    SetSessionJit,
+    /// Open a prompt to update or reset PostgreSQL session `enable_seqscan` (`on`/`off`) live.
+    SetEnableSeqscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_indexscan` (`on`/`off`) live.
+    SetEnableIndexscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_indexonlyscan` (`on`/`off`) live.
+    SetEnableIndexonlyscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_bitmapscan` (`on`/`off`) live.
+    SetEnableBitmapscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_sort` (`on`/`off`) live.
+    SetEnableSort,
+    /// Open a prompt to update or reset PostgreSQL session `enable_hashagg` (`on`/`off`) live.
+    SetEnableHashagg,
+    /// Open a prompt to update or reset PostgreSQL session `enable_hashjoin` (`on`/`off`) live.
+    SetEnableHashjoin,
+    /// Open a prompt to update or reset PostgreSQL session `enable_nestloop` (`on`/`off`) live.
+    SetEnableNestloop,
+    /// Open a prompt to update or reset PostgreSQL session `enable_mergejoin` (`on`/`off`) live.
+    SetEnableMergejoin,
+    /// Open a prompt to update or reset PostgreSQL session `enable_material` (`on`/`off`) live.
+    SetEnableMaterial,
+    /// Open a prompt to update or reset PostgreSQL session `enable_memoize` (`on`/`off`) live.
+    SetEnableMemoize,
+    /// Open a prompt to update or reset PostgreSQL session `enable_incremental_sort` (`on`/`off`) live.
+    SetEnableIncrementalSort,
+    /// Open a prompt to update or reset PostgreSQL session `enable_gathermerge` (`on`/`off`) live.
+    SetEnableGathermerge,
+    /// Open a prompt to update or reset PostgreSQL session `enable_parallel_hash` (`on`/`off`) live.
+    SetEnableParallelHash,
+    /// Open a prompt to update or reset PostgreSQL session `enable_partition_pruning` (`on`/`off`) live.
+    SetEnablePartitionPruning,
+    /// Open a prompt to update or reset PostgreSQL session `max_parallel_workers_per_gather` live.
+    SetParallelWorkers,
+    /// Open a prompt to update or reset PostgreSQL session `join_collapse_limit` (`1..=1000`) live.
+    SetJoinCollapseLimit,
+    /// Open a prompt to update or reset PostgreSQL session `from_collapse_limit` (`1..=1000`) live.
+    SetFromCollapseLimit,
+    /// Open a prompt to update or reset PostgreSQL session `enable_parallel_append` (`on`/`off`) live.
+    SetEnableParallelAppend,
+    /// Open a prompt to update or reset PostgreSQL session `enable_partitionwise_join` (`on`/`off`) live.
+    SetEnablePartitionwiseJoin,
+    /// Open a prompt to update or reset PostgreSQL session `enable_partitionwise_aggregate` (`on`/`off`) live.
+    SetEnablePartitionwiseAggregate,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_threshold` (`2..=1000`) live.
+    SetGeqoThreshold,
+    /// Open a prompt to update or reset PostgreSQL session `enable_tidscan` (`on`/`off`) live.
+    SetEnableTidscan,
+    /// Open a prompt to update or reset PostgreSQL session `enable_async_append` (`on`/`off`) live.
+    SetEnableAsyncAppend,
+    /// Open a prompt to update or reset PostgreSQL session `geqo` (`on`/`off`) live.
+    SetGeqo,
+    /// Open a prompt to update or reset PostgreSQL session `default_statistics_target` (`1..=10000`) live.
+    SetDefaultStatisticsTarget,
+    /// Open a prompt to update or reset PostgreSQL session `seq_page_cost` live.
+    SetSeqPageCost,
+    /// Open a prompt to update or reset PostgreSQL session `random_page_cost` live.
+    SetRandomPageCost,
+    /// Open a prompt to update or reset PostgreSQL session `maintenance_work_mem` live.
+    SetMaintenanceWorkMem,
+    /// Open a prompt to update or reset PostgreSQL session `effective_cache_size` live.
+    SetEffectiveCacheSize,
+    /// Open a prompt to update or reset PostgreSQL session `plan_cache_mode` live.
+    SetPlanCacheMode,
+    /// Open a prompt to update or reset PostgreSQL session `constraint_exclusion` live.
+    SetConstraintExclusion,
+    /// Open a prompt to update or reset PostgreSQL session `parallel_leader_participation` (`on`/`off`) live.
+    SetParallelLeaderParticipation,
+    /// Open a prompt to update or reset PostgreSQL session `hash_mem_multiplier` (`1.0..=1000.0`) live.
+    SetHashMemMultiplier,
+    /// Open a prompt to update or reset PostgreSQL session `cpu_tuple_cost` (`0.0..=100.0`) live.
+    SetCpuTupleCost,
+    /// Open a prompt to update or reset PostgreSQL session `parallel_setup_cost` (`0.0..=1000000.0`) live.
+    SetParallelSetupCost,
+    /// Open a prompt to update or reset PostgreSQL session `parallel_tuple_cost` (`0.0..=100.0`) live.
+    SetParallelTupleCost,
+    /// Open a prompt to update or reset PostgreSQL session `jit_above_cost` (`-1` or `0.0..=10000000.0`) live.
+    SetJitAboveCost,
+    /// Open a prompt to update or reset PostgreSQL session `cpu_index_tuple_cost` (`0.0..=100.0`) live.
+    SetCpuIndexTupleCost,
+    /// Open a prompt to update or reset PostgreSQL session `cpu_operator_cost` (`0.0..=100.0`) live.
+    SetCpuOperatorCost,
+    /// Open a prompt to update or reset PostgreSQL session `jit_inline_above_cost` (`-1` or `0.0..=10000000.0`) live.
+    SetJitInlineAboveCost,
+    /// Open a prompt to update or reset PostgreSQL session `jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`) live.
+    SetJitOptimizeAboveCost,
+    /// Open a prompt to update or reset PostgreSQL session `min_parallel_table_scan_size` (`0` or `8kB..=64GB`) live.
+    SetMinParallelTableScanSize,
+    /// Open a prompt to update or reset PostgreSQL session `min_parallel_index_scan_size` (`0` or `8kB..=64GB`) live.
+    SetMinParallelIndexScanSize,
+    /// Open a prompt to update or reset PostgreSQL session `cursor_tuple_fraction` (`0.0..=1.0`) live.
+    SetCursorTupleFraction,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_effort` (`1..=10`) live.
+    SetGeqoEffort,
+    /// Open a prompt to toggle or reset PostgreSQL session `jit_expressions` (`on`/`off`) live.
+    SetJitExpressions,
+    /// Open a prompt to toggle or reset PostgreSQL session `jit_tuple_deforming` (`on`/`off`) live.
+    SetJitTupleDeforming,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_selection_bias` (`1.5..=2.0`) live.
+    SetGeqoSelectionBias,
+    /// Open a prompt to update or reset PostgreSQL session `geqo_seed` (`0.0..=1.0`) live.
+    SetGeqoSeed,
+    /// Open a prompt to update or reset PostgreSQL session `synchronous_commit` (`on`/`off`/`local`/`remote_write`/`remote_apply`) live.
+    SetSynchronousCommit,
+    /// Open a prompt to update or reset PostgreSQL session `bytea_output` (`hex`/`escape`) live.
+    SetByteaOutput,
+    /// Open a prompt to update or reset PostgreSQL session `intervalstyle` (`postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`) live.
+    SetIntervalStyle,
+    /// Open a prompt to update or reset PostgreSQL session `extra_float_digits` (`-15..=3`) live.
+    SetExtraFloatDigits,
+    /// Open a prompt to update or reset PostgreSQL session `client_min_messages` (`debug5`..`debug1`/`log`/`notice`/`warning`/`error`) live.
+    SetClientMinMessages,
+    /// Open a prompt to toggle or reset PostgreSQL session `quote_all_identifiers` (`on`/`off`) live.
+    SetQuoteAllIdentifiers,
+    /// Open a prompt to toggle or reset PostgreSQL session `check_function_bodies` (`on`/`off`) live.
+    SetCheckFunctionBodies,
+    /// Open a prompt to toggle or reset PostgreSQL session `row_security` (`on`/`off`) live.
+    SetRowSecurity,
+    /// Open a prompt to set or reset PostgreSQL session `DateStyle` live.
+    SetDatestyleOrder,
+    /// Open a prompt to set or reset PostgreSQL session `max_parallel_maintenance_workers` live.
+    SetParallelMaintenanceWorkers,
+    /// Open a prompt to set or reset PostgreSQL session `effective_io_concurrency` live.
+    SetEffectiveIoConcurrency,
+    /// Open a prompt to set or reset PostgreSQL session `vacuum_cost_delay` live.
+    SetVacuumCostDelay,
     /// Toggle PostgreSQL session read-only mode (`READ ONLY` / `READ WRITE`) in autocommit.
     ToggleReadOnly,
+    /// Open picker to update PostgreSQL session default transaction isolation level.
+    SetSessionIsolation,
     /// Start an explicit PostgreSQL transaction (`BEGIN`).
     BeginTransaction,
+    /// Open picker to start an explicit PostgreSQL transaction with a chosen isolation level.
+    BeginTransactionWithIsolation,
     /// Commit the active PostgreSQL transaction (`COMMIT`).
     CommitTransaction,
     /// Roll back the active or failed PostgreSQL transaction (`ROLLBACK`).
@@ -275,14 +835,176 @@ pub enum Action {
     ReleaseSavepoint,
     /// Apply a structured equality/null filter in Results matching the selected cell.
     FilterBySelectedCell,
+    /// Exclude the selected cell value from Results without rerunning SQL.
+    ExcludeBySelectedCell,
+    /// Filter Results to rows where the selected column is NULL.
+    FilterColumnNull,
+    /// Filter Results to rows where the selected column is NOT NULL.
+    FilterColumnNotNull,
+    /// Clear the active Results filter while preserving the selected source row.
+    ClearResultFilter,
     /// Insert a `SELECT ... LIMIT 100` preview query for the selected Object Tree relation.
     ObjectSelectPreview,
+    /// Insert a `SELECT ... ORDER BY ... DESC LIMIT 100` latest-rows query for the selected relation.
+    ObjectSelectLatest,
+    /// Insert a `GROUP BY` value-distribution query for the selected Object Tree column.
+    ObjectColumnDistribution,
+    /// Insert a `SELECT DISTINCT` query for the selected Object Tree column.
+    ObjectColumnDistinct,
+    /// Insert a `pg_size_pretty(...)` relation storage-size query for the selected table or materialized view.
+    ObjectTableSize,
+    /// Draft a `pg_stat_user_tables` health query for the selected table or materialized view.
+    ObjectTableStats,
+    /// Draft a `pg_stat_user_indexes` scan/size query for the selected table or materialized view.
+    ObjectIndexUsage,
+    /// Draft a NULL coverage query for the selected Object Tree column.
+    ObjectColumnNullCheck,
+    /// Draft an `ANALYZE VERBOSE` statement for the selected table or materialized view.
+    ObjectAnalyzeTemplate,
+    /// Collapse all expanded branches in the Objects tree.
+    ObjectCollapseAll,
+    /// Clear the active Objects tree filter while keeping selection centered.
+    ClearObjectFilter,
+    /// Draft a duplicate-values `GROUP BY ... HAVING count(*) > 1` query for the selected column.
+    ObjectColumnDuplicates,
+    /// Draft a `pg_locks` active locks query for the selected table or materialized view.
+    ObjectTableLocks,
+    /// Draft a `pg_catalog.pg_constraint` definitions query for the selected table.
+    ObjectTableConstraints,
+    /// Draft a non-internal `pg_catalog.pg_trigger` definitions query for the selected table or view.
+    ObjectTableTriggers,
+    /// Draft a `pg_catalog.pg_policies` RLS policy inspection query for the selected table.
+    ObjectTablePolicies,
+    /// Draft a `pg_class` effective ACL grants query for the selected relation.
+    ObjectTableGrants,
+    /// Draft a `pg_statio_user_tables` I/O buffer hit ratio query for the selected relation.
+    ObjectTableIoStats,
+    /// Draft a `pg_inherits` child partitions and bounds query for the selected table.
+    ObjectTablePartitions,
+    /// Draft a `pg_stats` planner statistics query for the selected column.
+    ObjectColumnStats,
+    /// Draft an outgoing and incoming foreign keys query for the selected table.
+    ObjectTableForeignKeys,
+    /// Draft a `pg_class` options, persistence, replica identity, and tablespace query.
+    ObjectTableOptions,
+    /// Draft a TOAST table size and page/tuple breakdown query.
+    ObjectTableToast,
+    /// Draft a `min` / `max` / `count(DISTINCT ...)` summary query for the selected column.
+    ObjectColumnMinMax,
+    /// Draft a `pg_index` index definitions and validity query for the selected relation.
+    ObjectTableIndexes,
+    /// Draft a `pg_stat_user_tables` vacuum, dead-tuple, and XID age query for the selected table.
+    ObjectTableVacuumStatus,
+    /// Draft a `pg_attribute` ordered column metadata query for the selected relation.
+    ObjectTableColumns,
+    /// Draft a text length, byte size, and empty-string query for the selected column.
+    ObjectColumnLengthStats,
+    /// Draft a `pg_rewrite` query listing rewrite rules on the selected relation.
+    ObjectTableRules,
+    /// Draft a `pg_depend` + `pg_sequence` query listing owned/identity sequences for the selected table.
+    ObjectTableSequences,
+    /// Draft a `pg_depend` query listing dependent views and relations referencing the selected relation.
+    ObjectTableDependencies,
+    /// Draft a discrete percentile distribution query for the selected column.
+    ObjectColumnPercentiles,
+    /// Draft a `pg_publication_tables` query listing logical replication publications for the selected table.
+    ObjectTablePublications,
+    /// Draft a `pg_statistic_ext` query listing extended planner statistics for the selected relation.
+    ObjectTableExtendedStats,
+    /// Draft a `pg_statio_user_indexes` query listing per-index buffer I/O hit ratios for the selected relation.
+    ObjectTableIndexIo,
+    /// Draft a leading/trailing whitespace, control character, and non-ASCII check query for the selected column.
+    ObjectColumnWhitespaceCheck,
+    /// Draft a `pg_inherits` hierarchy query listing parent and child tables for the selected table.
+    ObjectTableInheritance,
+    /// Draft a `pg_description` query listing relation and column comments for the selected relation.
+    ObjectTableComments,
+    /// Draft a `pg_depend` / `pg_rewrite` query listing views and materialized views referencing the selected relation.
+    ObjectTableReferencingViews,
+    /// Draft a case-only string collision audit query (`lower(col::text)`) for the selected column.
+    ObjectColumnCaseConflicts,
+    /// Draft a `pg_class` / `pg_index` replica identity, persistence, and RLS query for the selected table.
+    ObjectTableReplicaIdentity,
+    /// Draft a `pg_attribute` / `pg_attrdef` column defaults and identity query for the selected relation.
+    ObjectTableColumnDefaults,
+    /// Draft a `pg_class` / `pg_stat_all_tables` heap bloat and dead-tuple estimate query for the selected relation.
+    ObjectTableBloatEstimate,
+    /// Draft a column cardinality, selectivity, uniqueness, and duplicate-row audit query for the selected column.
+    ObjectColumnCardinality,
+    /// Draft a per-table effective autovacuum and autoanalyze tuple threshold query for the selected table.
+    ObjectTableAutovacuumThresholds,
+    /// Draft a `pg_index` unused non-primary, non-unique index audit query for the selected relation.
+    ObjectTableUnusedIndexes,
+    /// Draft a `pg_attribute` / `aclexplode(attacl)` explicit column-level grants query for the selected relation.
+    ObjectTableColumnGrants,
+    /// Draft a `regexp_replace` value-shape pattern frequency profile query for the selected column.
+    ObjectColumnPatternProfile,
+    /// Draft an XID and multixact freeze age audit query for the selected relation.
+    ObjectTableFreezeAge,
+    /// Draft a duplicate and prefix-redundant index audit query for the selected relation.
+    ObjectTableDuplicateIndexes,
+    /// Draft an unindexed foreign key constraint audit query for the selected table.
+    ObjectTableUnindexedFks,
+    /// Draft a NULL vs empty string vs whitespace breakdown query for the selected column.
+    ObjectColumnEmptyVsNull,
+    /// Draft an invalid/unready/dead index audit query for the selected relation.
+    ObjectTableInvalidIndexes,
+    /// Draft a HOT update ratio and fillfactor inspection query for the selected table.
+    ObjectTableHotUpdates,
+    /// Draft a TOAST storage, compression, and type alignment query for the selected relation.
+    ObjectTableColumnStorage,
+    /// Draft a non-ASCII and control-character audit query for the selected column.
+    ObjectColumnNonAscii,
+    /// Draft a `NOT VALID` constraints audit query for the selected table.
+    ObjectTableNotValidConstraints,
+    /// Draft a disabled/replica/always trigger audit query for the selected table.
+    ObjectTableDisabledTriggers,
+    /// Draft a sequential vs index scan ratio query for the selected table.
+    ObjectTableSeqVsIdxScans,
+    /// Draft a least-frequent column values audit query for the selected column.
+    ObjectColumnRareValues,
+    /// Draft a `CHECK` constraints audit query for the selected table.
+    ObjectTableCheckConstraints,
+    /// Draft an insert/update/delete DML activity query for the selected table.
+    ObjectTableDmlActivity,
+    /// Draft a per-column collation provider and determinism audit query for the selected table.
+    ObjectTableColumnCollations,
+    /// Draft a longest column values audit query by character/octet length for the selected column.
+    ObjectColumnTopLengths,
+    /// Draft an `EXCLUDE` constraints audit query for the selected table.
+    ObjectTableExclusionConstraints,
+    /// Draft a generated and identity columns audit query for the selected table.
+    ObjectTableGeneratedColumns,
+    /// Draft a partial and expression indexes audit query for the selected table.
+    ObjectTablePartialIndexes,
+    /// Draft a 3-char prefix distribution audit query for the selected column.
+    ObjectColumnPrefixDistribution,
+    /// Draft a block-sampled `SELECT` for the selected table or materialized view.
+    ObjectSelectSample,
+    /// Draft an audit of the indexes that use the selected column.
+    ObjectColumnIndexes,
+    /// Draft a visibility map estimate query for the selected table.
+    ObjectTableVisibilityMap,
+    /// Draft a rows-per-day query for the selected date or timestamp column.
+    ObjectColumnTimeBuckets,
+    /// Draft a `VACUUM (VERBOSE, ANALYZE)` statement for the selected table or materialized view.
+    ObjectVacuumTemplate,
+    /// Draft a PostgreSQL `CREATE INDEX [CONCURRENTLY]` template for the selected column.
+    ObjectCreateIndexTemplate,
     /// Insert a `SELECT count(*)` query for the selected Object Tree relation.
     ObjectCountRows,
     /// Insert an `INSERT INTO ... VALUES (:...)` template for the selected Object Tree table.
     ObjectInsertTemplate,
+    /// Insert a parameterized `UPDATE ... SET ... WHERE ...` template for the selected Object Tree table.
+    ObjectUpdateTemplate,
+    /// Insert a parameterized `DELETE FROM ... WHERE ...` template for the selected Object Tree table.
+    ObjectDeleteTemplate,
     /// Insert a quoted comma-separated column list for the selected Object Tree relation.
     ObjectColumnList,
+    /// Insert a double-quoted `"schema"."object"` name at the active editor caret.
+    ObjectInsertQualifiedName,
+    /// Copy a double-quoted `"schema"."object"` name via opt-in OSC 52 review.
+    ObjectCopyQualifiedName,
 }
 
 /// Slot targeted by an extended EXPLAIN load for A/B plan comparison.
@@ -346,6 +1068,71 @@ impl Action {
             Self::RunStatement,
             Self::ExplainPlan,
             Self::AnalyzePlan,
+            Self::PlanJumpHotspot,
+            Self::PlanJumpEstimateMismatch,
+            Self::PlanJumpSeqScan,
+            Self::PlanJumpNestedLoop,
+            Self::PlanJumpIndexScan,
+            Self::PlanJumpParallel,
+            Self::PlanJumpSort,
+            Self::PlanJumpHash,
+            Self::PlanJumpBufferRead,
+            Self::PlanJumpCte,
+            Self::PlanJumpBitmapScan,
+            Self::PlanJumpAggregate,
+            Self::PlanJumpMergeJoin,
+            Self::PlanJumpMaterialize,
+            Self::PlanJumpAppend,
+            Self::PlanJumpLimit,
+            Self::PlanJumpModifyTable,
+            Self::PlanJumpFunctionScan,
+            Self::PlanJumpTidScan,
+            Self::PlanJumpWindow,
+            Self::PlanJumpMultiLoop,
+            Self::PlanJumpSubqueryScan,
+            Self::PlanJumpSetOp,
+            Self::PlanJumpLockRows,
+            Self::PlanJumpValuesScan,
+            Self::PlanJumpUnique,
+            Self::PlanJumpResult,
+            Self::PlanJumpProjectSet,
+            Self::PlanJumpRecursiveUnion,
+            Self::PlanJumpWorkTableScan,
+            Self::PlanJumpSampleScan,
+            Self::PlanJumpTableFunction,
+            Self::PlanJumpGroup,
+            Self::PlanJumpMemoize,
+            Self::PlanJumpIncrementalSort,
+            Self::PlanJumpSubplan,
+            Self::PlanJumpIndexOnlyScan,
+            Self::PlanJumpGather,
+            Self::PlanJumpMergeAppend,
+            Self::PlanJumpAntiJoin,
+            Self::PlanJumpSemiJoin,
+            Self::PlanJumpOuterJoin,
+            Self::PlanJumpHeapFetches,
+            Self::PlanJumpLossyBitmap,
+            Self::PlanJumpWorkerShortfall,
+            Self::PlanJumpNeverExecuted,
+            Self::PlanJumpDiskSpill,
+            Self::PlanJumpFilterDiscard,
+            Self::PlanExpandAll,
+            Self::PlanCollapseAll,
+            Self::CopyPlanSummary,
+            Self::CopyPlanNode,
+            Self::CopyPlanMarkdown,
+            Self::CopyPlanJson,
+            Self::CopyPlanCsv,
+            Self::CopyPlanTsv,
+            Self::CopyPlanYaml,
+            Self::CopyPlanNdjson,
+            Self::CopyPlanMermaid,
+            Self::CopyPlanDot,
+            Self::CopyPlanToml,
+            Self::CopyPlanXml,
+            Self::CopyPlanHtml,
+            Self::CopyPlanAscii,
+            Self::CopyPlanTree,
             Self::CopyValue,
             Self::GenerateCellUpdate,
             Self::RefreshResult,
@@ -419,6 +1206,9 @@ impl Action {
             Self::SyntheticSeed,
             Self::NewEditorBuffer,
             Self::CloseEditorBuffer,
+            Self::SwitchEditorBuffer,
+            Self::DuplicateEditorBuffer,
+            Self::CloseOtherEditorBuffers,
             Self::NextEditorBuffer,
             Self::PrevEditorBuffer,
             Self::ToggleEditorSplit,
@@ -451,35 +1241,328 @@ impl Action {
             Self::MoveLineUp,
             Self::MoveLineDown,
             Self::JumpToLine,
+            Self::NextStatement,
+            Self::PrevStatement,
+            Self::DeleteLine,
             Self::StatementOutline,
             Self::FormatStatement,
             Self::ToggleStatementComment,
             Self::WrapStatementInCte,
+            Self::WrapStatementInCount,
+            Self::ToggleStatementLimit,
+            Self::ToggleStatementExplain,
+            Self::ToggleStatementDistinct,
+            Self::ToggleStatementReturning,
+            Self::WrapStatementInSubquery,
+            Self::WrapStatementInTempTable,
+            Self::WrapStatementInJsonAgg,
+            Self::WrapStatementInDoBlock,
+            Self::WrapStatementInExists,
+            Self::WrapStatementInTempView,
+            Self::WrapStatementInMaterializedCte,
+            Self::ToggleStatementForUpdate,
+            Self::WrapStatementInNotMaterializedCte,
+            Self::WrapStatementInRowNumber,
+            Self::WrapStatementInPrepare,
+            Self::ToggleStatementOnConflictDoNothing,
+            Self::WrapStatementInNotExists,
+            Self::WrapStatementInJsonPretty,
+            Self::WrapStatementInExplainJson,
+            Self::ToggleStatementFetchFirst,
+            Self::WrapStatementInExplainAnalyzeBuffers,
+            Self::WrapStatementInRowJson,
+            Self::WrapStatementInDistinctCount,
+            Self::ToggleStatementOffset,
+            Self::WrapStatementInExplainAnalyzeJson,
+            Self::WrapStatementInResultChecksum,
+            Self::WrapStatementInDeclareCursor,
+            Self::ToggleStatementForShare,
+            Self::WrapStatementInExplainVerboseSettings,
+            Self::WrapStatementInDuplicateRows,
+            Self::WrapStatementInTempTableDrop,
+            Self::ToggleStatementForNoKeyUpdate,
+            Self::WrapStatementInExplainAnalyzeVerbose,
+            Self::WrapStatementInSampleRows,
+            Self::WrapStatementInDistinctRows,
+            Self::ToggleStatementForKeyShare,
+            Self::WrapStatementInExplainCostsOff,
+            Self::WrapStatementInExplainWal,
+            Self::WrapStatementInFirstRow,
+            Self::ToggleStatementUnionAll,
+            Self::WrapStatementInExplainYaml,
+            Self::WrapStatementInExplainNoTiming,
+            Self::WrapStatementInExplainXml,
+            Self::ToggleStatementNowait,
+            Self::WrapStatementInExplainSummary,
+            Self::WrapStatementInExplainSettings,
+            Self::WrapStatementInExplainVerbose,
+            Self::ToggleStatementSkipLocked,
+            Self::WrapStatementInExplainBuffers,
+            Self::WrapStatementInColumnNulls,
+            Self::ToggleStatementIntersectAll,
+            Self::ToggleStatementExceptAll,
+            Self::ToggleStatementConcurrently,
+            Self::ToggleStatementNotValid,
+            Self::ToggleStatementIfExists,
+            Self::ToggleStatementIfNotExists,
+            Self::WrapStatementInTransaction,
+            Self::DeleteStatement,
+            Self::StripStatementComments,
+            Self::MinifyStatement,
+            Self::UppercaseStatementKeywords,
+            Self::LowercaseStatementKeywords,
+            Self::DuplicateStatement,
             Self::CopyStatementSql,
             Self::ToggleColumnStats,
+            Self::JumpToResultColumn,
+            Self::JumpToResultRow,
+            Self::SortResultColumn,
+            Self::ToggleFreezeFirstColumn,
+            Self::ResetResultView,
+            Self::HideResultColumn,
+            Self::ShowAllResultColumns,
+            Self::InsertResultColumnName,
+            Self::InsertVisibleColumnList,
             Self::InsertCellWhereClause,
+            Self::InsertCellNotEqualClause,
+            Self::InsertCellIlikeClause,
+            Self::InsertCellNotIlikeClause,
+            Self::InsertCellIsNotDistinctClause,
+            Self::InsertCellIsDistinctClause,
+            Self::InsertCellGteClause,
+            Self::InsertCellLteClause,
+            Self::InsertCellGtClause,
+            Self::InsertCellLtClause,
+            Self::InsertCellLikeClause,
+            Self::InsertCellNotLikeClause,
+            Self::InsertCellPrefixClause,
+            Self::InsertCellSuffixClause,
+            Self::InsertCellIprefixClause,
+            Self::InsertCellIsuffixClause,
+            Self::InsertRowWhereClause,
+            Self::InsertRowJsonbLiteral,
+            Self::CopyTableAsNdjson,
+            Self::CopyTableAsInsertSql,
+            Self::InsertColumnArrayLiteral,
+            Self::InsertColumnAnyClause,
+            Self::InsertColumnNotAnyClause,
+            Self::InsertColumnUnnestCte,
+            Self::InsertColumnValuesCte,
+            Self::InsertColumnBetweenClause,
+            Self::InsertColumnNotBetweenClause,
+            Self::InsertColumnNotInList,
+            Self::InsertRowUpdateSql,
+            Self::InsertRowDeleteSql,
+            Self::InsertRowUpsertSql,
+            Self::InsertFilterWhereClause,
+            Self::InsertResultOrderBy,
+            Self::InsertCellSqlLiteral,
             Self::InsertColumnInList,
+            Self::CopyColumnInList,
             Self::CopyRowAsJson,
             Self::InsertRowSql,
             Self::CopyRowAsCsv,
+            Self::CopyRowAsTsv,
             Self::CopyRowAsMarkdown,
             Self::CopyTableAsMarkdown,
+            Self::CopyTableAsCsv,
+            Self::CopyTableAsJson,
+            Self::CopyTableAsTsv,
+            Self::CopyColumnValues,
+            Self::CopyColumnDistinctValues,
+            Self::CopyColumnStats,
+            Self::CopyTableValuesCte,
+            Self::CopyRowAsYaml,
+            Self::CopyRowHtml,
+            Self::CopyRowToml,
+            Self::CopyRowXml,
+            Self::CopyRowSqlValues,
+            Self::CopyRowAscii,
+            Self::CopyRowPsqlExpanded,
+            Self::CopyRowCopyStdin,
+            Self::CopyTableAsYaml,
+            Self::CopyTableColumnarJson,
+            Self::CopyTableHtml,
+            Self::CopyTableSqlValues,
+            Self::CopyTableToml,
+            Self::CopyTableXml,
+            Self::CopyTableAscii,
+            Self::CopyTablePsql,
+            Self::CopyTablePsqlExpanded,
+            Self::CopyTableCopyStdin,
+            Self::CopyTableUpsertSql,
+            Self::CopyTableTypedValuesCte,
+            Self::CopyTableCreateTableSql,
+            Self::CopyColumnJsonArray,
+            Self::CopyColumnSqlLiterals,
+            Self::CopyColumnMarkdownList,
+            Self::InsertValuesCte,
             Self::SetSearchPath,
             Self::SetStatementTimeout,
             Self::SetLockTimeout,
             Self::SetIdleInTxTimeout,
+            Self::SetSessionTimezone,
+            Self::SetApplicationName,
+            Self::SetSessionRole,
+            Self::SetWorkMem,
+            Self::SetSessionJit,
+            Self::SetEnableSeqscan,
+            Self::SetEnableIndexscan,
+            Self::SetEnableIndexonlyscan,
+            Self::SetEnableBitmapscan,
+            Self::SetEnableSort,
+            Self::SetEnableHashagg,
+            Self::SetEnableHashjoin,
+            Self::SetEnableNestloop,
+            Self::SetEnableMergejoin,
+            Self::SetEnableMaterial,
+            Self::SetEnableMemoize,
+            Self::SetEnableIncrementalSort,
+            Self::SetEnableGathermerge,
+            Self::SetEnableParallelHash,
+            Self::SetEnablePartitionPruning,
+            Self::SetParallelWorkers,
+            Self::SetJoinCollapseLimit,
+            Self::SetFromCollapseLimit,
+            Self::SetEnableParallelAppend,
+            Self::SetEnablePartitionwiseJoin,
+            Self::SetEnablePartitionwiseAggregate,
+            Self::SetGeqoThreshold,
+            Self::SetEnableTidscan,
+            Self::SetEnableAsyncAppend,
+            Self::SetGeqo,
+            Self::SetDefaultStatisticsTarget,
+            Self::SetSeqPageCost,
+            Self::SetRandomPageCost,
+            Self::SetMaintenanceWorkMem,
+            Self::SetEffectiveCacheSize,
+            Self::SetPlanCacheMode,
+            Self::SetConstraintExclusion,
+            Self::SetParallelLeaderParticipation,
+            Self::SetHashMemMultiplier,
+            Self::SetCpuTupleCost,
+            Self::SetParallelSetupCost,
+            Self::SetParallelTupleCost,
+            Self::SetJitAboveCost,
+            Self::SetCpuIndexTupleCost,
+            Self::SetCpuOperatorCost,
+            Self::SetJitInlineAboveCost,
+            Self::SetJitOptimizeAboveCost,
+            Self::SetMinParallelTableScanSize,
+            Self::SetMinParallelIndexScanSize,
+            Self::SetCursorTupleFraction,
+            Self::SetGeqoEffort,
+            Self::SetJitExpressions,
+            Self::SetJitTupleDeforming,
+            Self::SetGeqoSelectionBias,
+            Self::SetGeqoSeed,
+            Self::SetSynchronousCommit,
+            Self::SetByteaOutput,
+            Self::SetIntervalStyle,
+            Self::SetExtraFloatDigits,
+            Self::SetClientMinMessages,
+            Self::SetQuoteAllIdentifiers,
+            Self::SetCheckFunctionBodies,
+            Self::SetRowSecurity,
+            Self::SetDatestyleOrder,
+            Self::SetParallelMaintenanceWorkers,
+            Self::SetEffectiveIoConcurrency,
+            Self::SetVacuumCostDelay,
             Self::ToggleReadOnly,
+            Self::SetSessionIsolation,
             Self::BeginTransaction,
+            Self::BeginTransactionWithIsolation,
             Self::CommitTransaction,
             Self::RollbackTransaction,
             Self::CreateSavepoint,
             Self::RollbackToSavepoint,
             Self::ReleaseSavepoint,
             Self::FilterBySelectedCell,
+            Self::ExcludeBySelectedCell,
+            Self::FilterColumnNull,
+            Self::FilterColumnNotNull,
+            Self::ClearResultFilter,
             Self::ObjectSelectPreview,
+            Self::ObjectSelectLatest,
+            Self::ObjectColumnDistribution,
+            Self::ObjectColumnDistinct,
+            Self::ObjectTableSize,
+            Self::ObjectTableStats,
+            Self::ObjectIndexUsage,
+            Self::ObjectColumnNullCheck,
+            Self::ObjectAnalyzeTemplate,
+            Self::ObjectCollapseAll,
+            Self::ClearObjectFilter,
+            Self::ObjectColumnDuplicates,
+            Self::ObjectTableLocks,
+            Self::ObjectTableConstraints,
+            Self::ObjectTableTriggers,
+            Self::ObjectTablePolicies,
+            Self::ObjectTableGrants,
+            Self::ObjectTableIoStats,
+            Self::ObjectTablePartitions,
+            Self::ObjectColumnStats,
+            Self::ObjectTableForeignKeys,
+            Self::ObjectTableOptions,
+            Self::ObjectTableToast,
+            Self::ObjectColumnMinMax,
+            Self::ObjectTableIndexes,
+            Self::ObjectTableVacuumStatus,
+            Self::ObjectTableColumns,
+            Self::ObjectColumnLengthStats,
+            Self::ObjectTableRules,
+            Self::ObjectTableSequences,
+            Self::ObjectTableDependencies,
+            Self::ObjectColumnPercentiles,
+            Self::ObjectTablePublications,
+            Self::ObjectTableExtendedStats,
+            Self::ObjectTableIndexIo,
+            Self::ObjectColumnWhitespaceCheck,
+            Self::ObjectTableInheritance,
+            Self::ObjectTableComments,
+            Self::ObjectTableReferencingViews,
+            Self::ObjectColumnCaseConflicts,
+            Self::ObjectTableReplicaIdentity,
+            Self::ObjectTableColumnDefaults,
+            Self::ObjectTableBloatEstimate,
+            Self::ObjectColumnCardinality,
+            Self::ObjectTableAutovacuumThresholds,
+            Self::ObjectTableUnusedIndexes,
+            Self::ObjectTableColumnGrants,
+            Self::ObjectColumnPatternProfile,
+            Self::ObjectTableFreezeAge,
+            Self::ObjectTableDuplicateIndexes,
+            Self::ObjectTableUnindexedFks,
+            Self::ObjectColumnEmptyVsNull,
+            Self::ObjectTableInvalidIndexes,
+            Self::ObjectTableHotUpdates,
+            Self::ObjectTableColumnStorage,
+            Self::ObjectColumnNonAscii,
+            Self::ObjectTableNotValidConstraints,
+            Self::ObjectTableDisabledTriggers,
+            Self::ObjectTableSeqVsIdxScans,
+            Self::ObjectColumnRareValues,
+            Self::ObjectTableCheckConstraints,
+            Self::ObjectTableDmlActivity,
+            Self::ObjectTableColumnCollations,
+            Self::ObjectColumnTopLengths,
+            Self::ObjectTableExclusionConstraints,
+            Self::ObjectTableGeneratedColumns,
+            Self::ObjectTablePartialIndexes,
+            Self::ObjectColumnPrefixDistribution,
+            Self::ObjectSelectSample,
+            Self::ObjectColumnIndexes,
+            Self::ObjectTableVisibilityMap,
+            Self::ObjectColumnTimeBuckets,
+            Self::ObjectVacuumTemplate,
+            Self::ObjectCreateIndexTemplate,
             Self::ObjectCountRows,
             Self::ObjectInsertTemplate,
+            Self::ObjectUpdateTemplate,
+            Self::ObjectDeleteTemplate,
             Self::ObjectColumnList,
+            Self::ObjectInsertQualifiedName,
+            Self::ObjectCopyQualifiedName,
         ]
     }
 }
@@ -1111,6 +2194,29 @@ pub enum Message {
         /// Authoritative server `current_setting('search_path')`, or diagnostic.
         result: Box<Result<String, Diagnostic>>,
     },
+    /// Session `ROLE` update finished on PostgreSQL.
+    SessionRoleUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Authoritative server `current_user`, or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Session `work_mem` update finished on PostgreSQL.
+    WorkMemUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Authoritative server `SHOW work_mem`, or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Session planner diagnostic GUC update finished on PostgreSQL.
+    PlannerGucUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Which planner GUC was updated.
+        kind: crate::connection::SessionPlannerGuc,
+        /// Authoritative server `SHOW <guc>`, or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
     /// Updating `statement_timeout`, `lock_timeout`, or `idle_in_transaction_session_timeout` finished.
     SessionTimeoutUpdated {
         /// Connection generation that issued the request.
@@ -1131,6 +2237,29 @@ pub enum Message {
         /// Effective server-reported read-only state (including replicas in recovery), or diagnostic.
         result: Box<Result<bool, Diagnostic>>,
     },
+    /// Updating session `default_transaction_isolation` finished.
+    SessionIsolationUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Requested PostgreSQL isolation level.
+        level: crate::query::tx::IsolationLevel,
+        /// Server-reported `SHOW default_transaction_isolation` string or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Updating session `TimeZone` finished on PostgreSQL.
+    SessionTimezoneUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Server-confirmed `SHOW TimeZone` string or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
+    /// Updating session `application_name` finished on PostgreSQL.
+    ApplicationNameUpdated {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Server-confirmed `SHOW application_name` string or diagnostic.
+        result: Box<Result<String, Diagnostic>>,
+    },
     /// An explicit transaction or savepoint control statement finished on PostgreSQL.
     TransactionControlFinished {
         /// Connection generation that issued the request.
@@ -1139,6 +2268,8 @@ pub enum Message {
         operation: crate::query::tx::TxOperation,
         /// Truthful server-reported transaction state after the attempt.
         transaction: crate::query::result::TransactionState,
+        /// Server-confirmed isolation level when a transaction opened cleanly.
+        isolation: Option<crate::query::tx::IsolationLevel>,
         /// Diagnostic when the control statement failed or was refused.
         error: Option<Box<Diagnostic>>,
     },
@@ -1584,6 +2715,50 @@ pub enum Effect {
         generation: u64,
         /// Whether subsequent transactions should default to READ ONLY.
         read_only: bool,
+    },
+    /// Update `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`.
+    SetSessionIsolation {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Requested isolation level for subsequent transactions.
+        level: crate::query::tx::IsolationLevel,
+    },
+    /// Update or reset `TimeZone` on the active PostgreSQL session.
+    SetSessionTimezone {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Validated time zone name, or `None` to run `RESET TimeZone`.
+        timezone: Option<String>,
+    },
+    /// Update or reset `application_name` on the active PostgreSQL session.
+    SetApplicationName {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Validated printable ASCII name, or `None` to run `RESET application_name`.
+        name: Option<String>,
+    },
+    /// Switch or reset effective session `ROLE` on the active PostgreSQL session.
+    SetSessionRole {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Validated role identifier, or `None` to run `RESET ROLE`.
+        role: Option<String>,
+    },
+    /// Update or reset session `work_mem` on the active PostgreSQL session.
+    SetWorkMem {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Normalized memory string (e.g. `"64MB"`), or `None` to run `RESET work_mem`.
+        work_mem: Option<String>,
+    },
+    /// Update or reset one session planner diagnostic GUC on PostgreSQL.
+    SetPlannerGuc {
+        /// Connection generation that issued the request.
+        generation: u64,
+        /// Which planner GUC to update or reset.
+        kind: crate::connection::SessionPlannerGuc,
+        /// Normalized GUC value, or `None` to run `RESET <guc>`.
+        value: Option<String>,
     },
     /// Execute an explicit transaction or savepoint control statement on PostgreSQL.
     ExecuteTransactionControl {

@@ -6,6 +6,7 @@
 //! is populated from catalog extractors in [`crate::postgres::metadata`], bounded and
 //! rendered deterministically into an aligned tabular overview, structured JSON, or plain text.
 
+use crate::query::identifiers::quote_identifier;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -62,8 +63,9 @@ impl RedundantIndex {
     #[must_use]
     pub fn suggested_drop_sql(&self) -> String {
         format!(
-            "DROP INDEX CONCURRENTLY IF EXISTS \"{}\".\"{}\";",
-            self.schema, self.index_name
+            "DROP INDEX CONCURRENTLY IF EXISTS {}.{};",
+            quote_identifier(&self.schema),
+            quote_identifier(&self.index_name)
         )
     }
 }
@@ -90,8 +92,9 @@ impl IndexBloatMetric {
     #[must_use]
     pub fn suggested_reindex_sql(&self) -> String {
         format!(
-            "REINDEX INDEX CONCURRENTLY \"{}\".\"{}\";",
-            self.schema, self.index_name
+            "REINDEX INDEX CONCURRENTLY {}.{};",
+            quote_identifier(&self.schema),
+            quote_identifier(&self.index_name)
         )
     }
 }
@@ -124,14 +127,14 @@ impl UnindexedForeignKey {
         let cols = self
             .columns
             .iter()
-            .map(|c| format!("\"{}\"", c))
+            .map(|c| quote_identifier(c))
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"{}\" ON \"{}\".\"{}\" ({});",
-            self.suggested_index_name(),
-            self.schema,
-            self.child_table,
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS {} ON {}.{} ({});",
+            quote_identifier(&self.suggested_index_name()),
+            quote_identifier(&self.schema),
+            quote_identifier(&self.child_table),
             cols
         )
     }

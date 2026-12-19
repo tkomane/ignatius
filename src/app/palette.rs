@@ -54,6 +54,8 @@ pub enum PaletteCommand {
     Insert(String),
     /// Move the active editor caret to a byte offset without changing text.
     JumpToOffset(usize),
+    /// Switch the active editor buffer tab by stable buffer id.
+    SwitchEditorBuffer(u64),
     /// Open a saved query by name.
     Open(String),
     /// Review a selected saved query's removal.
@@ -97,6 +99,12 @@ pub enum PaletteCommand {
     Grid(GridCommand),
     /// Toggle one result source column by position.
     ResultColumn(usize),
+    /// Jump to one result source column by position without rerunning SQL.
+    JumpToResultColumn(usize),
+    /// Update `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ...`.
+    SetSessionIsolation(crate::query::tx::IsolationLevel),
+    /// Start an explicit transaction via `BEGIN ISOLATION LEVEL ...`.
+    BeginTransactionWithIsolation(crate::query::tx::IsolationLevel),
 }
 
 impl PaletteCommand {
@@ -290,12 +298,20 @@ pub enum Purpose {
     ResultControls,
     /// Source columns in the focused result grid.
     ResultColumns,
+    /// Searchable column jump picker for the focused result grid.
+    ResultColumnJump,
     /// Named profiles and the default connection route.
     Connections,
     /// File shapes for the retained interactive result.
     ExportFormats,
     /// Offline SQL statements extracted from the active editor draft.
     StatementOutline,
+    /// Searchable switcher over open SQL editor buffer tabs.
+    EditorBuffers,
+    /// Select a PostgreSQL session default transaction isolation level.
+    SetSessionIsolation,
+    /// Select an isolation level to start an explicit PostgreSQL transaction.
+    BeginWithIsolation,
 }
 
 impl Purpose {
@@ -317,10 +333,18 @@ impl Purpose {
             Self::RemovePsql => " Remove psql command ",
             Self::ResultControls => " Result grid  Enter applies, Esc to cancel ",
             Self::ResultColumns => " Result columns  Enter toggles, Esc to cancel ",
+            Self::ResultColumnJump => " Jump to column  Enter jumps, Esc to cancel ",
             Self::Connections => " Connection picker  Enter to connect, Esc to cancel ",
             Self::ExportFormats => " Export format  Enter to choose, Esc to cancel ",
             Self::StatementOutline => {
                 " Statement outline  Enter jumps to statement, Esc to cancel "
+            }
+            Self::EditorBuffers => " Editor buffers  Enter switches, Esc to cancel ",
+            Self::SetSessionIsolation => {
+                " Session isolation  Enter applies default, Esc to cancel "
+            }
+            Self::BeginWithIsolation => {
+                " Begin transaction  Enter starts isolation level, Esc to cancel "
             }
         }
     }
@@ -341,11 +365,16 @@ impl Purpose {
             Self::RemovePsql => " No edit matches that. ",
             Self::ResultControls => " No result-grid controls are available here.",
             Self::ResultColumns => " This result has no source columns.",
+            Self::ResultColumnJump => " No result column matches that.",
             Self::Connections => {
                 " No named connections are configured. The default route remains available."
             }
             Self::ExportFormats => " No export formats are available.",
             Self::StatementOutline => " No statement matches that.",
+            Self::EditorBuffers => " No editor buffer matches that.",
+            Self::SetSessionIsolation | Self::BeginWithIsolation => {
+                " No isolation level matches that."
+            }
         }
     }
 
@@ -378,6 +407,9 @@ impl Purpose {
             Self::ResultColumns => {
                 Some("Enter toggles one source column. At least one column must remain shown.")
             }
+            Self::ResultColumnJump => Some(
+                "Jumps to any source column in the current result without rerunning SQL. Hidden columns are shown automatically.",
+            ),
             Self::Connections => Some(
                 "Profiles show safe hints only; passwords and provider tokens are never stored here. Choose the default row to use ordinary resolution.",
             ),
@@ -387,6 +419,15 @@ impl Purpose {
             Self::StatementOutline => Some(
                 "Advisory keyword impact only. Selecting a statement moves the caret without running or editing SQL.",
             ),
+            Self::EditorBuffers => {
+                Some("Switches between open SQL tabs without losing unsaved edits or running SQL.")
+            }
+            Self::SetSessionIsolation => Some(
+                "Runs SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL without editing the draft or history.",
+            ),
+            Self::BeginWithIsolation => {
+                Some("Runs BEGIN ISOLATION LEVEL immediately without editing the draft or history.")
+            }
         }
     }
 
@@ -665,6 +706,33 @@ impl Palette {
         }
     }
 
+    /// Opens the searchable editor buffer tab switcher.
+    #[must_use]
+    pub fn over_editor_buffers(entries: Vec<PaletteEntry>, selected: usize) -> Self {
+        let initial = selected.min(entries.len().saturating_sub(1));
+        Self {
+            purpose: Purpose::EditorBuffers,
+            selected: initial,
+            ..Self::new(entries)
+        }
+    }
+
+    /// Opens the searchable result-column jump picker.
+    #[must_use]
+    pub fn over_result_column_jump(
+        entries: Vec<PaletteEntry>,
+        selected: usize,
+        context_note: Option<String>,
+    ) -> Self {
+        let initial = selected.min(entries.len().saturating_sub(1));
+        Self {
+            purpose: Purpose::ResultColumnJump,
+            selected: initial,
+            context_note,
+            ..Self::new(entries)
+        }
+    }
+
     /// Opens the searchable connection picker.
     #[must_use]
     pub fn over_connections(entries: Vec<PaletteEntry>) -> Self {
@@ -689,6 +757,80 @@ impl Palette {
             context_note: Some(context_note.into()),
             ..Self::new(entries)
         }
+    }
+
+    /// Opens the session default transaction isolation picker.
+    #[must_use]
+    pub fn for_session_isolation(current: Option<crate::query::tx::IsolationLevel>) -> Self {
+        let entries = crate::query::tx::IsolationLevel::ALL
+            .into_iter()
+            .map(|level| {
+                let active = if current == Some(level) {
+                    " [current default]"
+                } else {
+                    ""
+                };
+                PaletteEntry {
+                    label: format!("{}{active}", level.label()),
+                    detail: format!("{}  ({})", level.description(), level.sql_clause()),
+                    group: "Session",
+                    command: PaletteCommand::SetSessionIsolation(level),
+                }
+            })
+            .collect();
+        let selected = current
+            .and_then(|level| {
+                crate::query::tx::IsolationLevel::ALL
+                    .iter()
+                    .position(|candidate| *candidate == level)
+            })
+            .unwrap_or(0);
+        let mut palette = Self {
+            purpose: Purpose::SetSessionIsolation,
+            ..Self::new(entries)
+        };
+        palette.selected = selected;
+        palette
+    }
+
+    /// Opens the explicit `BEGIN ISOLATION LEVEL ...` picker.
+    #[must_use]
+    pub fn for_begin_with_isolation(
+        default_level: Option<crate::query::tx::IsolationLevel>,
+    ) -> Self {
+        let entries = crate::query::tx::IsolationLevel::ALL
+            .into_iter()
+            .map(|level| {
+                let default_suffix = if default_level == Some(level) {
+                    " [session default]"
+                } else {
+                    ""
+                };
+                PaletteEntry {
+                    label: format!("{}{default_suffix}", level.label()),
+                    detail: format!(
+                        "{}  (BEGIN ISOLATION LEVEL {})",
+                        level.description(),
+                        level.sql_clause()
+                    ),
+                    group: "Transaction",
+                    command: PaletteCommand::BeginTransactionWithIsolation(level),
+                }
+            })
+            .collect();
+        let selected = default_level
+            .and_then(|level| {
+                crate::query::tx::IsolationLevel::ALL
+                    .iter()
+                    .position(|candidate| *candidate == level)
+            })
+            .unwrap_or(0);
+        let mut palette = Self {
+            purpose: Purpose::BeginWithIsolation,
+            ..Self::new(entries)
+        };
+        palette.selected = selected;
+        palette
     }
 
     /// Opens the dependency palette before the answer has arrived.

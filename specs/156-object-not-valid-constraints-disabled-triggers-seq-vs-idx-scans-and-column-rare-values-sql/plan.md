@@ -1,0 +1,6 @@
+# Implementation Plan: M110 Object Tree Not-Valid Constraints, Disabled Triggers, Seq vs Idx Scans & Column Rare Values SQL (`156`)
+
+1. Add `build_table_not_valid_constraints_sql`, `build_table_disabled_triggers_sql`, `build_table_seq_vs_idx_scans_sql`, and `build_column_rare_values_sql` in `src/query/object_sql.rs` plus sidecar unit tests in `src/query/object_sql/tests.rs`.
+2. Wire `Action::{ObjectTableNotValidConstraints, ObjectTableDisabledTriggers, ObjectTableSeqVsIdxScans, ObjectColumnRareValues}` and `ObjectQuickSqlKind::{TableNotValidConstraints, TableDisabledTriggers, TableSeqVsIdxScans, ColumnRareValues}` across `src/app/message.rs`, `src/ui/keymap.rs`, `src/app/discovery.rs`, and `src/app/update.rs` with discovery, keymap, and reducer tests.
+3. Add `object_not_valid_constraints_disabled_triggers_seq_vs_idx_scans_and_column_rare_values_execute_against_live_postgresql` in `tests/postgres_integration.rs` (`JobId(10127)..=JobId(10130)`).
+4. Sync docs (`README.md`, `CHANGELOG.md`, `docs/design/keymap.md`, `docs/support/compatibility.md`, `docs/product/roadmap.md`, `docs/product/agent-delivery-plan.md`, `docs/status.md`) with zero em/en dashes, run full verification + security gates, and open/merge the PR.

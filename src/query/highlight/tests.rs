@@ -224,3 +224,15 @@ fn matching_delimiter_skips_strings_comments_and_quoted_identifiers() {
     assert_eq!(matching_delimiter("SELECT (a", 7), None);
     assert_eq!(matching_delimiter("SELECT a)", 8), None);
 }
+
+#[test]
+fn a_line_comment_token_stops_before_either_line_ending() {
+    for eol in ["\r", "\n", "\r\n"] {
+        let sql = format!("-- c{eol}SELECT 1");
+        let comment = tokens(&sql)
+            .into_iter()
+            .find(|token| token.kind == TokenKind::Comment)
+            .expect("comment token");
+        assert_eq!(&sql[comment.start..comment.end], "-- c", "{eol:?}");
+    }
+}

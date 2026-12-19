@@ -464,9 +464,24 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
             "CSV through the terminal?",
         ),
         (
+            crate::app::model::CopyKind::RowTsv,
+            "Confirm copy row TSV",
+            "TSV through the terminal?",
+        ),
+        (
             crate::app::model::CopyKind::RowMarkdown,
             "Confirm copy row Markdown",
             "Markdown through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::RowYaml,
+            "Confirm copy row YAML",
+            "YAML through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableValuesCte,
+            "Confirm copy table as VALUES CTE",
+            "WITH sample (VALUES ...)",
         ),
         (
             crate::app::model::CopyKind::TableMarkdown,
@@ -512,4 +527,363 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
         .join("\n");
     assert!(stmt_text.contains("Statement: lines 1-3"), "{stmt_text}");
     assert!(!stmt_text.contains("hidden_secret_sql"), "{stmt_text}");
+
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: JobId(1),
+        source_row: 0,
+        column: 0,
+        bytes: 17,
+        characters: 17,
+    });
+    model.pending_copy_kind = crate::app::model::CopyKind::ObjectQualifiedName;
+    let obj_review = view(&model, Kind::Copy, 80, 24);
+    assert!(obj_review.ready);
+    assert_eq!(obj_review.title, "Confirm copy qualified object name");
+    let obj_text: String = obj_review
+        .rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(obj_text.contains("Objects tree"), "{obj_text}");
+    let compact_obj = view(&model, Kind::Copy, 40, 8);
+    assert!(compact_obj.outer.width <= 40);
+    assert!(compact_obj.outer.height <= 8);
+
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: job,
+        source_row: 0,
+        column: 0,
+        bytes: 42,
+        characters: 42,
+    });
+    for (kind, expected_title, expected_snippet) in [
+        (
+            crate::app::model::CopyKind::TableCsv,
+            "Confirm copy table CSV",
+            "CSV through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableJson,
+            "Confirm copy table JSON",
+            "JSON through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableTsv,
+            "Confirm copy table TSV",
+            "TSV through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableNdjson,
+            "Confirm copy result table as NDJSON",
+            "NDJSON lines through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableInsertSql,
+            "Confirm copy result table as INSERT SQL",
+            "multi-row INSERT statement",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnValues,
+            "Confirm copy column values",
+            "non-NULL values from one column",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnDistinctValues,
+            "Confirm copy distinct column values",
+            "unique visible non-NULL values",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnInList,
+            "Confirm copy column IN list",
+            "IN (...) list through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnStats,
+            "Confirm copy column quick-stats",
+            "column quick-stats summary",
+        ),
+        (
+            crate::app::model::CopyKind::PlanSummary,
+            "Confirm copy query plan summary",
+            "active query plan summary",
+        ),
+        (
+            crate::app::model::CopyKind::PlanNode,
+            "Confirm copy query plan node",
+            "selected query plan node details",
+        ),
+        (
+            crate::app::model::CopyKind::PlanMarkdown,
+            "Confirm copy query plan as Markdown",
+            "active query plan Markdown table",
+        ),
+        (
+            crate::app::model::CopyKind::PlanJson,
+            "Confirm copy query plan as JSON",
+            "active query plan JSON report",
+        ),
+        (
+            crate::app::model::CopyKind::PlanCsv,
+            "Confirm copy query plan as CSV",
+            "active query plan CSV table",
+        ),
+        (
+            crate::app::model::CopyKind::PlanTsv,
+            "Confirm copy query plan as TSV",
+            "active query plan TSV table",
+        ),
+        (
+            crate::app::model::CopyKind::PlanYaml,
+            "Confirm copy query plan as YAML",
+            "active query plan YAML document",
+        ),
+        (
+            crate::app::model::CopyKind::PlanNdjson,
+            "Confirm copy query plan as NDJSON",
+            "active query plan as NDJSON",
+        ),
+        (
+            crate::app::model::CopyKind::PlanMermaid,
+            "Confirm copy query plan as Mermaid",
+            "Mermaid flowchart through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableYaml,
+            "Confirm copy table as YAML",
+            "YAML sequence through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnJsonArray,
+            "Confirm copy column as JSON array",
+            "preserving NULL",
+        ),
+        (
+            crate::app::model::CopyKind::TableColumnarJson,
+            "Confirm copy table as columnar JSON",
+            "columnar JSON object through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableHtml,
+            "Confirm copy table as HTML",
+            "HTML table through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::RowHtml,
+            "Confirm copy row as HTML",
+            "vertical HTML table",
+        ),
+        (
+            crate::app::model::CopyKind::RowToml,
+            "Confirm copy row as TOML",
+            "TOML document",
+        ),
+        (
+            crate::app::model::CopyKind::RowXml,
+            "Confirm copy row as XML",
+            "XML element through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::RowSqlValues,
+            "Confirm copy row SQL VALUES",
+            "escaped SQL VALUES tuple",
+        ),
+        (
+            crate::app::model::CopyKind::RowAscii,
+            "Confirm copy row ASCII box",
+            "vertical ASCII box table",
+        ),
+        (
+            crate::app::model::CopyKind::RowPsqlExpanded,
+            "Confirm copy row psql \\x",
+            "psql \\x expanded record",
+        ),
+        (
+            crate::app::model::CopyKind::RowCopyStdin,
+            "Confirm copy row COPY SQL",
+            "PostgreSQL COPY FROM STDIN block",
+        ),
+        (
+            crate::app::model::CopyKind::TableSqlValues,
+            "Confirm copy table as SQL VALUES",
+            "standalone SQL VALUES tuples",
+        ),
+        (
+            crate::app::model::CopyKind::TableToml,
+            "Confirm copy table as TOML",
+            "TOML array of tables",
+        ),
+        (
+            crate::app::model::CopyKind::TableXml,
+            "Confirm copy table as XML",
+            "XML table through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::TableAscii,
+            "Confirm copy table ASCII box",
+            "plain ASCII box table",
+        ),
+        (
+            crate::app::model::CopyKind::TablePsql,
+            "Confirm copy table psql",
+            "classic psql aligned table",
+        ),
+        (
+            crate::app::model::CopyKind::TablePsqlExpanded,
+            "Confirm copy table psql \\x",
+            "psql \\x expanded records",
+        ),
+        (
+            crate::app::model::CopyKind::TableCopyStdin,
+            "Confirm copy table COPY SQL",
+            "PostgreSQL COPY FROM STDIN block",
+        ),
+        (
+            crate::app::model::CopyKind::TableUpsertSql,
+            "Confirm copy table UPSERT SQL",
+            "Send visible retained rows as a PostgreSQL INSERT ... ON CONFLICT",
+        ),
+        (
+            crate::app::model::CopyKind::TableUpsertSql,
+            "Confirm copy table UPSERT SQL",
+            "Key is the cursor column; its uniqueness is not checked.",
+        ),
+        (
+            crate::app::model::CopyKind::TableTypedValuesCte,
+            "Confirm copy typed VALUES CTE",
+            "Send visible retained rows as a typed PostgreSQL VALUES CTE",
+        ),
+        (
+            crate::app::model::CopyKind::TableTypedValuesCte,
+            "Confirm copy typed VALUES CTE",
+            "Types are bare pg_type names from the server; no typmod.",
+        ),
+        (
+            crate::app::model::CopyKind::TableCreateTableSql,
+            "Confirm copy CREATE TABLE SQL",
+            "Send the visible result shape as a PostgreSQL CREATE TABLE",
+        ),
+        (
+            crate::app::model::CopyKind::TableCreateTableSql,
+            "Confirm copy CREATE TABLE SQL",
+            "Shape only: no typmod, NOT NULL, defaults, keys or indexes.",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnSqlLiterals,
+            "Confirm copy column SQL literals",
+            "distinct non-NULL literal(s)",
+        ),
+        (
+            crate::app::model::CopyKind::ColumnMarkdownList,
+            "Confirm copy column as Markdown list",
+            "distinct non-NULL item(s)",
+        ),
+        (
+            crate::app::model::CopyKind::PlanDot,
+            "Confirm copy plan DOT",
+            "Graphviz DOT graph through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::PlanToml,
+            "Confirm copy plan TOML",
+            "TOML document through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::PlanXml,
+            "Confirm copy plan XML",
+            "XML document through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::PlanHtml,
+            "Confirm copy plan HTML",
+            "HTML table through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::PlanAscii,
+            "Confirm copy plan ASCII",
+            "ASCII box table through the terminal?",
+        ),
+        (
+            crate::app::model::CopyKind::PlanTree,
+            "Confirm copy plan tree",
+            "indented ASCII tree through the terminal?",
+        ),
+    ] {
+        model.pending_copy_kind = kind;
+        let wide = view(&model, Kind::Copy, 80, 24);
+        assert!(wide.ready);
+        assert_eq!(wide.title, expected_title);
+        let text: String = wide
+            .rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains(expected_snippet), "{text}");
+        assert!(!text.contains("top_secret_val"), "{text}");
+
+        let compact = view(&model, Kind::Copy, 40, 8);
+        assert!(compact.outer.width <= 40);
+        assert!(compact.outer.height <= 8);
+    }
+}
+
+#[test]
+fn table_export_reviews_name_session_text_and_rounded_floats() {
+    use crate::app::model::CopyKind;
+    use crate::query::result::{
+        Execution, ExecutionStatus, JobId, NoticeReport, ResultSet, StatementResult,
+        TransactionState,
+    };
+    use crate::query::value::Cell;
+    use std::time::Duration;
+
+    let mut model = Model::new(80);
+    let mut set = ResultSet::new(vec!["v".to_owned()], 10);
+    assert!(set.set_column_types(vec![Some("float8".to_owned())]));
+    set.push(vec![Cell::Text("3".to_owned())]);
+    model.last_execution = Some(Execution {
+        notice_report: NoticeReport::default(),
+        job: JobId(1),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: None,
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: TransactionState::Autocommit,
+    });
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: JobId(1),
+        source_row: 0,
+        column: 0,
+        bytes: 10,
+        characters: 10,
+    });
+    let review = |model: &mut Model, kind| {
+        model.pending_copy_kind = kind;
+        view(model, Kind::Copy, 200, 30)
+            .rows
+            .iter()
+            .map(|row| row.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let session_text = "Values are the session's text output";
+    let rounded = "extra_float_digits is or was below 1";
+    for kind in [CopyKind::TableUpsertSql, CopyKind::TableTypedValuesCte] {
+        let text = review(&mut model, kind);
+        assert!(text.contains(session_text), "{text}");
+        assert!(text.contains("DateStyle and IntervalStyle"), "{text}");
+        assert!(!text.contains(rounded), "{text}");
+    }
+    assert!(!review(&mut model, CopyKind::TableCreateTableSql).contains(rounded));
+    model.session_extra_float_digits = Some("0".to_owned());
+    for kind in [CopyKind::TableTypedValuesCte, CopyKind::TableCreateTableSql] {
+        let text = review(&mut model, kind);
+        assert!(text.contains(rounded), "{text}");
+    }
 }

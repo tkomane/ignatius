@@ -682,6 +682,1463 @@ pub const fn format_set_read_only_sql(read_only: bool) -> &'static str {
     }
 }
 
+/// Maximum byte length allowed for interactive PostgreSQL `TimeZone` inputs.
+pub const MAX_TIMEZONE_BYTES: usize = 128;
+
+/// Maximum byte length allowed for PostgreSQL `application_name` (`NAMEDATALEN - 1`).
+pub const MAX_APPLICATION_NAME_BYTES: usize = 63;
+
+/// Parses and validates an interactive PostgreSQL `TimeZone` input.
+///
+/// Empty input or ASCII case-insensitive `"default"` / `"reset"` returns
+/// `Ok(None)` so the runtime runs `RESET TimeZone`. Valid IANA/POSIX names allow
+/// `[A-Za-z0-9/_+:\-. ]` within [`MAX_TIMEZONE_BYTES`].
+pub fn parse_timezone_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("time zone cannot contain NUL or control characters");
+    }
+    if trimmed.len() > MAX_TIMEZONE_BYTES {
+        return Err("time zone exceeds 128-byte limit");
+    }
+    if !trimmed.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-' | b':' | b'.' | b' ')
+    }) {
+        return Err("invalid characters in time zone name (expected e.g. UTC or America/New_York)");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Validates an interactive PostgreSQL `application_name` input.
+///
+/// Empty input or ASCII case-insensitive `"default"` / `"reset"` returns
+/// `Ok(None)` so the runtime runs `RESET application_name`. Non-reset values must
+/// be printable ASCII within [`MAX_APPLICATION_NAME_BYTES`] (63 bytes).
+pub fn validate_application_name_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("application_name cannot contain NUL or control characters");
+    }
+    if trimmed.len() > MAX_APPLICATION_NAME_BYTES {
+        return Err("application_name exceeds PostgreSQL's 63-byte printable ASCII limit");
+    }
+    if !trimmed.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return Err("application_name must contain only printable ASCII characters");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Maximum byte length allowed for PostgreSQL role identifiers (`NAMEDATALEN - 1`).
+pub const MAX_ROLE_NAME_BYTES: usize = 63;
+
+/// Minimum allowed interactive PostgreSQL `work_mem` in kibibytes (`64kB`).
+pub const MIN_WORK_MEM_KB: u64 = 64;
+
+/// Maximum allowed interactive PostgreSQL `work_mem` in kibibytes (`16GB`).
+pub const MAX_WORK_MEM_KB: u64 = 16 * 1024 * 1024;
+
+/// Parses and validates an interactive PostgreSQL `SET ROLE` input.
+///
+/// Empty input or ASCII case-insensitive `"none"` / `"default"` / `"reset"`
+/// returns `Ok(None)` so the runtime runs `RESET ROLE`.
+pub fn parse_role_name_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("role name cannot contain NUL or control characters");
+    }
+    if trimmed.len() > MAX_ROLE_NAME_BYTES {
+        return Err("role name exceeds PostgreSQL's 63-byte identifier limit");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Parses and validates an interactive PostgreSQL `work_mem` memory budget.
+///
+/// Empty input or ASCII case-insensitive `"default"` / `"reset"` returns
+/// `Ok(None)` so the runtime runs `RESET work_mem`. Bare integers default to
+/// `kB`; explicit `kB`, `MB`, and `GB` suffixes are normalized within
+/// [`MIN_WORK_MEM_KB`]..=[`MAX_WORK_MEM_KB`] (`64kB`..=`16GB`).
+pub fn parse_work_mem_input(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("work_mem cannot contain NUL or control characters");
+    }
+    let digit_end = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    let digits = &trimmed[..digit_end];
+    if digits.is_empty() {
+        return Err("work_mem must start with a positive integer (e.g. 64MB, 256MB, 1GB)");
+    }
+    let unit = trimmed[digit_end..].trim();
+    let multiplier = if unit.is_empty() || unit.eq_ignore_ascii_case("kb") {
+        1u64
+    } else if unit.eq_ignore_ascii_case("mb") {
+        1024u64
+    } else if unit.eq_ignore_ascii_case("gb") {
+        1024u64 * 1024u64
+    } else {
+        return Err("work_mem must use kB, MB, or GB units (e.g. 64MB, 256MB, 1GB)");
+    };
+    let value = digits
+        .parse::<u64>()
+        .map_err(|_| "work_mem exceeds interactive 16GB cap")?;
+    let kb = value
+        .checked_mul(multiplier)
+        .ok_or("work_mem exceeds interactive 16GB cap")?;
+    if kb < MIN_WORK_MEM_KB {
+        return Err("work_mem must be at least 64kB");
+    }
+    if kb > MAX_WORK_MEM_KB {
+        return Err("work_mem exceeds interactive 16GB cap");
+    }
+    let normalized = if kb.is_multiple_of(1024 * 1024) {
+        format!("{}GB", kb / (1024 * 1024))
+    } else if kb.is_multiple_of(1024) {
+        format!("{}MB", kb / 1024)
+    } else {
+        format!("{kb}kB")
+    };
+    Ok(Some(normalized))
+}
+
+/// Interactive cap for PostgreSQL `max_parallel_workers_per_gather`.
+pub const MAX_PARALLEL_WORKERS_PER_GATHER: u32 = 64;
+
+/// Minimum allowed PostgreSQL `random_page_cost` for interactive tuning.
+pub const MIN_RANDOM_PAGE_COST: f64 = 0.1;
+
+/// Maximum allowed PostgreSQL `random_page_cost` for interactive tuning.
+pub const MAX_RANDOM_PAGE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `seq_page_cost` for interactive tuning.
+pub const MIN_SEQ_PAGE_COST: f64 = 0.1;
+
+/// Maximum allowed PostgreSQL `seq_page_cost` for interactive tuning.
+pub const MAX_SEQ_PAGE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `maintenance_work_mem` in kibibytes (`1MB`).
+pub const MIN_MAINTENANCE_WORK_MEM_KB: u64 = 1024;
+
+/// Maximum allowed PostgreSQL `maintenance_work_mem` in kibibytes (`64GB`).
+pub const MAX_MAINTENANCE_WORK_MEM_KB: u64 = 64 * 1024 * 1024;
+
+/// Minimum allowed PostgreSQL `effective_cache_size` in kibibytes (`1MB`).
+pub const MIN_EFFECTIVE_CACHE_SIZE_KB: u64 = 1024;
+
+/// Maximum allowed PostgreSQL `effective_cache_size` in kibibytes (`1024GB`).
+pub const MAX_EFFECTIVE_CACHE_SIZE_KB: u64 = 1024 * 1024 * 1024;
+
+/// Minimum allowed PostgreSQL `join_collapse_limit` for interactive tuning.
+pub const MIN_JOIN_COLLAPSE_LIMIT: u32 = 1;
+
+/// Maximum allowed PostgreSQL `join_collapse_limit` for interactive tuning.
+pub const MAX_JOIN_COLLAPSE_LIMIT: u32 = 1000;
+
+/// Minimum allowed PostgreSQL `from_collapse_limit` for interactive tuning.
+pub const MIN_FROM_COLLAPSE_LIMIT: u32 = 1;
+
+/// Maximum allowed PostgreSQL `from_collapse_limit` for interactive tuning.
+pub const MAX_FROM_COLLAPSE_LIMIT: u32 = 1000;
+
+/// Minimum allowed PostgreSQL `geqo_threshold` for interactive tuning.
+pub const MIN_GEQO_THRESHOLD: u32 = 2;
+
+/// Maximum allowed PostgreSQL `geqo_threshold` for interactive tuning.
+pub const MAX_GEQO_THRESHOLD: u32 = 1000;
+
+/// Minimum allowed PostgreSQL `default_statistics_target` for interactive tuning.
+pub const MIN_DEFAULT_STATISTICS_TARGET: u32 = 1;
+
+/// Maximum allowed PostgreSQL `default_statistics_target` for interactive tuning.
+pub const MAX_DEFAULT_STATISTICS_TARGET: u32 = 10_000;
+
+/// Maximum allowed PostgreSQL `max_parallel_maintenance_workers` for interactive tuning.
+pub const MAX_PARALLEL_MAINTENANCE_WORKERS: u32 = 1024;
+
+/// Maximum allowed PostgreSQL `effective_io_concurrency` for interactive tuning.
+pub const MAX_EFFECTIVE_IO_CONCURRENCY: u32 = 1000;
+
+/// Minimum allowed PostgreSQL `vacuum_cost_delay` in milliseconds.
+pub const MIN_VACUUM_COST_DELAY_MS: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `vacuum_cost_delay` in milliseconds.
+pub const MAX_VACUUM_COST_DELAY_MS: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `hash_mem_multiplier` for interactive tuning.
+pub const MIN_HASH_MEM_MULTIPLIER: f64 = 1.0;
+
+/// Maximum allowed PostgreSQL `hash_mem_multiplier` for interactive tuning.
+pub const MAX_HASH_MEM_MULTIPLIER: f64 = 1000.0;
+
+/// Minimum allowed PostgreSQL `cpu_tuple_cost` for interactive tuning.
+pub const MIN_CPU_TUPLE_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cpu_tuple_cost` for interactive tuning.
+pub const MAX_CPU_TUPLE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `parallel_setup_cost` for interactive tuning.
+pub const MIN_PARALLEL_SETUP_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `parallel_setup_cost` for interactive tuning.
+pub const MAX_PARALLEL_SETUP_COST: f64 = 1_000_000.0;
+
+/// Minimum allowed PostgreSQL `parallel_tuple_cost` for interactive tuning.
+pub const MIN_PARALLEL_TUPLE_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `parallel_tuple_cost` for interactive tuning.
+pub const MAX_PARALLEL_TUPLE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `jit_above_cost` (`-1` disables JIT).
+pub const MIN_JIT_ABOVE_COST: f64 = -1.0;
+
+/// Maximum allowed PostgreSQL `jit_above_cost` for interactive tuning.
+pub const MAX_JIT_ABOVE_COST: f64 = 10_000_000.0;
+
+/// Minimum allowed PostgreSQL `cpu_index_tuple_cost` for interactive tuning.
+pub const MIN_CPU_INDEX_TUPLE_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cpu_index_tuple_cost` for interactive tuning.
+pub const MAX_CPU_INDEX_TUPLE_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `cpu_operator_cost` for interactive tuning.
+pub const MIN_CPU_OPERATOR_COST: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cpu_operator_cost` for interactive tuning.
+pub const MAX_CPU_OPERATOR_COST: f64 = 100.0;
+
+/// Minimum allowed PostgreSQL `jit_inline_above_cost` (`-1` disables JIT inlining).
+pub const MIN_JIT_INLINE_ABOVE_COST: f64 = -1.0;
+
+/// Maximum allowed PostgreSQL `jit_inline_above_cost` for interactive tuning.
+pub const MAX_JIT_INLINE_ABOVE_COST: f64 = 10_000_000.0;
+
+/// Minimum allowed PostgreSQL `jit_optimize_above_cost` (`-1` disables JIT optimization).
+pub const MIN_JIT_OPTIMIZE_ABOVE_COST: f64 = -1.0;
+
+/// Maximum allowed PostgreSQL `jit_optimize_above_cost` for interactive tuning.
+pub const MAX_JIT_OPTIMIZE_ABOVE_COST: f64 = 10_000_000.0;
+
+/// Minimum non-zero PostgreSQL `min_parallel_table_scan_size` in kibibytes (`8kB`).
+pub const MIN_PARALLEL_TABLE_SCAN_SIZE_KB: u64 = 8;
+
+/// Maximum allowed PostgreSQL `min_parallel_table_scan_size` in kibibytes (`64GB`).
+pub const MAX_PARALLEL_TABLE_SCAN_SIZE_KB: u64 = 64 * 1024 * 1024;
+
+/// Minimum non-zero PostgreSQL `min_parallel_index_scan_size` in kibibytes (`8kB`).
+pub const MIN_PARALLEL_INDEX_SCAN_SIZE_KB: u64 = 8;
+
+/// Maximum allowed PostgreSQL `min_parallel_index_scan_size` in kibibytes (`64GB`).
+pub const MAX_PARALLEL_INDEX_SCAN_SIZE_KB: u64 = 64 * 1024 * 1024;
+
+/// Minimum allowed PostgreSQL `cursor_tuple_fraction` for interactive tuning.
+pub const MIN_CURSOR_TUPLE_FRACTION: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `cursor_tuple_fraction` for interactive tuning.
+pub const MAX_CURSOR_TUPLE_FRACTION: f64 = 1.0;
+
+/// Minimum allowed PostgreSQL `geqo_effort` for interactive tuning.
+pub const MIN_GEQO_EFFORT: u32 = 1;
+
+/// Maximum allowed PostgreSQL `geqo_effort` for interactive tuning.
+pub const MAX_GEQO_EFFORT: u32 = 10;
+
+/// Minimum allowed PostgreSQL `geqo_selection_bias` for interactive tuning.
+pub const MIN_GEQO_SELECTION_BIAS: f64 = 1.5;
+
+/// Maximum allowed PostgreSQL `geqo_selection_bias` for interactive tuning.
+pub const MAX_GEQO_SELECTION_BIAS: f64 = 2.0;
+
+/// Minimum allowed PostgreSQL `geqo_seed` for interactive tuning.
+pub const MIN_GEQO_SEED: f64 = 0.0;
+
+/// Maximum allowed PostgreSQL `geqo_seed` for interactive tuning.
+pub const MAX_GEQO_SEED: f64 = 1.0;
+
+/// Minimum allowed PostgreSQL `extra_float_digits` for interactive tuning.
+pub const MIN_EXTRA_FLOAT_DIGITS: i32 = -15;
+
+/// Maximum allowed PostgreSQL `extra_float_digits` for interactive tuning.
+pub const MAX_EXTRA_FLOAT_DIGITS: i32 = 3;
+
+/// PostgreSQL session planner diagnostic GUC configurable at runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPlannerGuc {
+    /// Session `jit` (`on`/`off`).
+    Jit,
+    /// Session `enable_seqscan` (`on`/`off`).
+    EnableSeqscan,
+    /// Session `enable_indexscan` (`on`/`off`).
+    EnableIndexscan,
+    /// Session `enable_indexonlyscan` (`on`/`off`).
+    EnableIndexonlyscan,
+    /// Session `enable_bitmapscan` (`on`/`off`).
+    EnableBitmapscan,
+    /// Session `enable_sort` (`on`/`off`).
+    EnableSort,
+    /// Session `enable_hashagg` (`on`/`off`).
+    EnableHashagg,
+    /// Session `enable_hashjoin` (`on`/`off`).
+    EnableHashjoin,
+    /// Session `enable_nestloop` (`on`/`off`).
+    EnableNestloop,
+    /// Session `enable_mergejoin` (`on`/`off`).
+    EnableMergejoin,
+    /// Session `enable_material` (`on`/`off`).
+    EnableMaterial,
+    /// Session `enable_memoize` (`on`/`off`).
+    EnableMemoize,
+    /// Session `enable_incremental_sort` (`on`/`off`).
+    EnableIncrementalSort,
+    /// Session `enable_gathermerge` (`on`/`off`).
+    EnableGathermerge,
+    /// Session `enable_parallel_hash` (`on`/`off`).
+    EnableParallelHash,
+    /// Session `enable_partition_pruning` (`on`/`off`).
+    EnablePartitionPruning,
+    /// Session `enable_parallel_append` (`on`/`off`).
+    EnableParallelAppend,
+    /// Session `enable_partitionwise_join` (`on`/`off`).
+    EnablePartitionwiseJoin,
+    /// Session `enable_partitionwise_aggregate` (`on`/`off`).
+    EnablePartitionwiseAggregate,
+    /// Session `max_parallel_workers_per_gather` (`0..=64`).
+    ParallelWorkers,
+    /// Session `join_collapse_limit` (`1..=1000`).
+    JoinCollapseLimit,
+    /// Session `from_collapse_limit` (`1..=1000`).
+    FromCollapseLimit,
+    /// Session `geqo_threshold` (`2..=1000`).
+    GeqoThreshold,
+    /// Session `enable_tidscan` (`on`/`off`).
+    EnableTidscan,
+    /// Session `enable_async_append` (`on`/`off`).
+    EnableAsyncAppend,
+    /// Session `geqo` (`on`/`off`).
+    Geqo,
+    /// Session `default_statistics_target` (`1..=10000`).
+    DefaultStatisticsTarget,
+    /// Session `seq_page_cost` (`0.1..=100.0`).
+    SeqPageCost,
+    /// Session `random_page_cost` (`0.1..=100.0`).
+    RandomPageCost,
+    /// Session `maintenance_work_mem` (`1MB..=64GB`).
+    MaintenanceWorkMem,
+    /// Session `effective_cache_size` (`1MB..=1024GB`).
+    EffectiveCacheSize,
+    /// Session `plan_cache_mode` (`auto`/`force_generic_plan`/`force_custom_plan`).
+    PlanCacheMode,
+    /// Session `constraint_exclusion` (`partition`/`on`/`off`).
+    ConstraintExclusion,
+    /// Session `parallel_leader_participation` (`on`/`off`).
+    ParallelLeaderParticipation,
+    /// Session `hash_mem_multiplier` (`1.0..=1000.0`).
+    HashMemMultiplier,
+    /// Session `cpu_tuple_cost` (`0.0..=100.0`).
+    CpuTupleCost,
+    /// Session `parallel_setup_cost` (`0.0..=1000000.0`).
+    ParallelSetupCost,
+    /// Session `parallel_tuple_cost` (`0.0..=100.0`).
+    ParallelTupleCost,
+    /// Session `jit_above_cost` (`-1` or `0.0..=10000000.0`).
+    JitAboveCost,
+    /// Session `cpu_index_tuple_cost` (`0.0..=100.0`).
+    CpuIndexTupleCost,
+    /// Session `cpu_operator_cost` (`0.0..=100.0`).
+    CpuOperatorCost,
+    /// Session `jit_inline_above_cost` (`-1` or `0.0..=10000000.0`).
+    JitInlineAboveCost,
+    /// Session `jit_optimize_above_cost` (`-1` or `0.0..=10000000.0`).
+    JitOptimizeAboveCost,
+    /// Session `min_parallel_table_scan_size` (`0` or `8kB..=64GB`).
+    MinParallelTableScanSize,
+    /// Session `min_parallel_index_scan_size` (`0` or `8kB..=64GB`).
+    MinParallelIndexScanSize,
+    /// Session `cursor_tuple_fraction` (`0.0..=1.0`).
+    CursorTupleFraction,
+    /// Session `geqo_effort` (`1..=10`).
+    GeqoEffort,
+    /// Session `jit_expressions` (`on`/`off`).
+    JitExpressions,
+    /// Session `jit_tuple_deforming` (`on`/`off`).
+    JitTupleDeforming,
+    /// Session `geqo_selection_bias` (`1.5..=2.0`).
+    GeqoSelectionBias,
+    /// Session `geqo_seed` (`0.0..=1.0`).
+    GeqoSeed,
+    /// Session `synchronous_commit` (`on`/`off`/`local`/`remote_write`/`remote_apply`).
+    SynchronousCommit,
+    /// Session `bytea_output` (`hex`/`escape`).
+    ByteaOutput,
+    /// Session `intervalstyle` (`postgres`/`postgres_verbose`/`sql_standard`/`iso_8601`).
+    IntervalStyle,
+    /// Session `extra_float_digits` (`-15..=3`).
+    ExtraFloatDigits,
+    /// Session `client_min_messages` (`debug5`..`debug1`/`log`/`notice`/`warning`/`error`).
+    ClientMinMessages,
+    /// Session `quote_all_identifiers` (`on`/`off`).
+    QuoteAllIdentifiers,
+    /// Session `check_function_bodies` (`on`/`off`).
+    CheckFunctionBodies,
+    /// Session `row_security` (`on`/`off`).
+    RowSecurity,
+    /// Session `DateStyle` input order; output stays ISO.
+    DateStyle,
+    /// Session `max_parallel_maintenance_workers` (`0..=1024`).
+    ParallelMaintenanceWorkers,
+    /// Session `effective_io_concurrency` (`0..=1000`).
+    EffectiveIoConcurrency,
+    /// Session `vacuum_cost_delay` (`0..=100` milliseconds).
+    VacuumCostDelay,
+}
+
+impl SessionPlannerGuc {
+    /// Canonical PostgreSQL GUC identifier.
+    #[must_use]
+    pub const fn guc_name(self) -> &'static str {
+        match self {
+            Self::Jit => "jit",
+            Self::EnableSeqscan => "enable_seqscan",
+            Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableIndexonlyscan => "enable_indexonlyscan",
+            Self::EnableBitmapscan => "enable_bitmapscan",
+            Self::EnableSort => "enable_sort",
+            Self::EnableHashagg => "enable_hashagg",
+            Self::EnableHashjoin => "enable_hashjoin",
+            Self::EnableNestloop => "enable_nestloop",
+            Self::EnableMergejoin => "enable_mergejoin",
+            Self::EnableMaterial => "enable_material",
+            Self::EnableMemoize => "enable_memoize",
+            Self::EnableIncrementalSort => "enable_incremental_sort",
+            Self::EnableGathermerge => "enable_gathermerge",
+            Self::EnableParallelHash => "enable_parallel_hash",
+            Self::EnablePartitionPruning => "enable_partition_pruning",
+            Self::EnableParallelAppend => "enable_parallel_append",
+            Self::EnablePartitionwiseJoin => "enable_partitionwise_join",
+            Self::EnablePartitionwiseAggregate => "enable_partitionwise_aggregate",
+            Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::JoinCollapseLimit => "join_collapse_limit",
+            Self::FromCollapseLimit => "from_collapse_limit",
+            Self::GeqoThreshold => "geqo_threshold",
+            Self::EnableTidscan => "enable_tidscan",
+            Self::EnableAsyncAppend => "enable_async_append",
+            Self::Geqo => "geqo",
+            Self::DefaultStatisticsTarget => "default_statistics_target",
+            Self::SeqPageCost => "seq_page_cost",
+            Self::RandomPageCost => "random_page_cost",
+            Self::MaintenanceWorkMem => "maintenance_work_mem",
+            Self::EffectiveCacheSize => "effective_cache_size",
+            Self::PlanCacheMode => "plan_cache_mode",
+            Self::ConstraintExclusion => "constraint_exclusion",
+            Self::ParallelLeaderParticipation => "parallel_leader_participation",
+            Self::HashMemMultiplier => "hash_mem_multiplier",
+            Self::CpuTupleCost => "cpu_tuple_cost",
+            Self::ParallelSetupCost => "parallel_setup_cost",
+            Self::ParallelTupleCost => "parallel_tuple_cost",
+            Self::JitAboveCost => "jit_above_cost",
+            Self::CpuIndexTupleCost => "cpu_index_tuple_cost",
+            Self::CpuOperatorCost => "cpu_operator_cost",
+            Self::JitInlineAboveCost => "jit_inline_above_cost",
+            Self::JitOptimizeAboveCost => "jit_optimize_above_cost",
+            Self::MinParallelTableScanSize => "min_parallel_table_scan_size",
+            Self::MinParallelIndexScanSize => "min_parallel_index_scan_size",
+            Self::CursorTupleFraction => "cursor_tuple_fraction",
+            Self::GeqoEffort => "geqo_effort",
+            Self::JitExpressions => "jit_expressions",
+            Self::JitTupleDeforming => "jit_tuple_deforming",
+            Self::GeqoSelectionBias => "geqo_selection_bias",
+            Self::GeqoSeed => "geqo_seed",
+            Self::SynchronousCommit => "synchronous_commit",
+            Self::ByteaOutput => "bytea_output",
+            Self::IntervalStyle => "intervalstyle",
+            Self::ExtraFloatDigits => "extra_float_digits",
+            Self::ClientMinMessages => "client_min_messages",
+            Self::QuoteAllIdentifiers => "quote_all_identifiers",
+            Self::CheckFunctionBodies => "check_function_bodies",
+            Self::RowSecurity => "row_security",
+            Self::DateStyle => "DateStyle",
+            Self::ParallelMaintenanceWorkers => "max_parallel_maintenance_workers",
+            Self::EffectiveIoConcurrency => "effective_io_concurrency",
+            Self::VacuumCostDelay => "vacuum_cost_delay",
+        }
+    }
+
+    /// Display label in Connection details and notices.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Jit => "JIT",
+            Self::EnableSeqscan => "enable_seqscan",
+            Self::EnableIndexscan => "enable_indexscan",
+            Self::EnableIndexonlyscan => "enable_indexonlyscan",
+            Self::EnableBitmapscan => "enable_bitmapscan",
+            Self::EnableSort => "enable_sort",
+            Self::EnableHashagg => "enable_hashagg",
+            Self::EnableHashjoin => "enable_hashjoin",
+            Self::EnableNestloop => "enable_nestloop",
+            Self::EnableMergejoin => "enable_mergejoin",
+            Self::EnableMaterial => "enable_material",
+            Self::EnableMemoize => "enable_memoize",
+            Self::EnableIncrementalSort => "enable_incremental_sort",
+            Self::EnableGathermerge => "enable_gathermerge",
+            Self::EnableParallelHash => "enable_parallel_hash",
+            Self::EnablePartitionPruning => "enable_partition_pruning",
+            Self::EnableParallelAppend => "enable_parallel_append",
+            Self::EnablePartitionwiseJoin => "enable_partitionwise_join",
+            Self::EnablePartitionwiseAggregate => "enable_partitionwise_aggregate",
+            Self::ParallelWorkers => "max_parallel_workers_per_gather",
+            Self::JoinCollapseLimit => "join_collapse_limit",
+            Self::FromCollapseLimit => "from_collapse_limit",
+            Self::GeqoThreshold => "geqo_threshold",
+            Self::EnableTidscan => "enable_tidscan",
+            Self::EnableAsyncAppend => "enable_async_append",
+            Self::Geqo => "geqo",
+            Self::DefaultStatisticsTarget => "default_statistics_target",
+            Self::SeqPageCost => "seq_page_cost",
+            Self::RandomPageCost => "random_page_cost",
+            Self::MaintenanceWorkMem => "maintenance_work_mem",
+            Self::EffectiveCacheSize => "effective_cache_size",
+            Self::PlanCacheMode => "plan_cache_mode",
+            Self::ConstraintExclusion => "constraint_exclusion",
+            Self::ParallelLeaderParticipation => "parallel_leader_participation",
+            Self::HashMemMultiplier => "hash_mem_multiplier",
+            Self::CpuTupleCost => "cpu_tuple_cost",
+            Self::ParallelSetupCost => "parallel_setup_cost",
+            Self::ParallelTupleCost => "parallel_tuple_cost",
+            Self::JitAboveCost => "jit_above_cost",
+            Self::CpuIndexTupleCost => "cpu_index_tuple_cost",
+            Self::CpuOperatorCost => "cpu_operator_cost",
+            Self::JitInlineAboveCost => "jit_inline_above_cost",
+            Self::JitOptimizeAboveCost => "jit_optimize_above_cost",
+            Self::MinParallelTableScanSize => "min_parallel_table_scan_size",
+            Self::MinParallelIndexScanSize => "min_parallel_index_scan_size",
+            Self::CursorTupleFraction => "cursor_tuple_fraction",
+            Self::GeqoEffort => "geqo_effort",
+            Self::JitExpressions => "jit_expressions",
+            Self::JitTupleDeforming => "jit_tuple_deforming",
+            Self::GeqoSelectionBias => "geqo_selection_bias",
+            Self::GeqoSeed => "geqo_seed",
+            Self::SynchronousCommit => "synchronous_commit",
+            Self::ByteaOutput => "bytea_output",
+            Self::IntervalStyle => "intervalstyle",
+            Self::ExtraFloatDigits => "extra_float_digits",
+            Self::ClientMinMessages => "client_min_messages",
+            Self::QuoteAllIdentifiers => "quote_all_identifiers",
+            Self::CheckFunctionBodies => "check_function_bodies",
+            Self::RowSecurity => "row_security",
+            Self::DateStyle => "DateStyle",
+            Self::ParallelMaintenanceWorkers => "max_parallel_maintenance_workers",
+            Self::EffectiveIoConcurrency => "effective_io_concurrency",
+            Self::VacuumCostDelay => "vacuum_cost_delay",
+        }
+    }
+
+    /// Prompt field prefix shown inside `NamePrompt`.
+    #[must_use]
+    pub const fn prompt_label(self) -> &'static str {
+        match self {
+            Self::Jit => "JIT: ",
+            Self::EnableSeqscan => "Seq scan: ",
+            Self::EnableIndexscan => "Index scan: ",
+            Self::EnableIndexonlyscan => "Index-only scan: ",
+            Self::EnableBitmapscan => "Bitmap scan: ",
+            Self::EnableSort => "Sort: ",
+            Self::EnableHashagg => "Hash agg: ",
+            Self::EnableHashjoin => "Hash join: ",
+            Self::EnableNestloop => "Nested loop: ",
+            Self::EnableMergejoin => "Merge join: ",
+            Self::EnableMaterial => "Materialize: ",
+            Self::EnableMemoize => "Memoize: ",
+            Self::EnableIncrementalSort => "Incremental sort: ",
+            Self::EnableGathermerge => "Gather merge: ",
+            Self::EnableParallelHash => "Parallel hash: ",
+            Self::EnablePartitionPruning => "Partition pruning: ",
+            Self::EnableParallelAppend => "Parallel append: ",
+            Self::EnablePartitionwiseJoin => "Partitionwise join: ",
+            Self::EnablePartitionwiseAggregate => "Partitionwise agg: ",
+            Self::ParallelWorkers => "Parallel workers: ",
+            Self::JoinCollapseLimit => "Join collapse: ",
+            Self::FromCollapseLimit => "From collapse: ",
+            Self::GeqoThreshold => "GEQO threshold: ",
+            Self::EnableTidscan => "TID scan: ",
+            Self::EnableAsyncAppend => "Async append: ",
+            Self::Geqo => "GEQO: ",
+            Self::DefaultStatisticsTarget => "Stats target: ",
+            Self::SeqPageCost => "Seq page cost: ",
+            Self::RandomPageCost => "Random page cost: ",
+            Self::MaintenanceWorkMem => "Maint work_mem: ",
+            Self::EffectiveCacheSize => "Effective cache: ",
+            Self::PlanCacheMode => "Plan cache mode: ",
+            Self::ConstraintExclusion => "Constraint exclusion: ",
+            Self::ParallelLeaderParticipation => "Parallel leader: ",
+            Self::HashMemMultiplier => "Hash mem mult: ",
+            Self::CpuTupleCost => "CPU tuple cost: ",
+            Self::ParallelSetupCost => "Parallel setup cost: ",
+            Self::ParallelTupleCost => "Parallel tuple cost: ",
+            Self::JitAboveCost => "JIT above cost: ",
+            Self::CpuIndexTupleCost => "CPU index tuple cost: ",
+            Self::CpuOperatorCost => "CPU operator cost: ",
+            Self::JitInlineAboveCost => "JIT inline above cost: ",
+            Self::JitOptimizeAboveCost => "JIT optimize above cost: ",
+            Self::MinParallelTableScanSize => "Min par table scan: ",
+            Self::MinParallelIndexScanSize => "Min par index scan: ",
+            Self::CursorTupleFraction => "Cursor tuple fraction: ",
+            Self::GeqoEffort => "GEQO effort: ",
+            Self::JitExpressions => "JIT expressions: ",
+            Self::JitTupleDeforming => "JIT tuple deform: ",
+            Self::GeqoSelectionBias => "GEQO selection bias: ",
+            Self::GeqoSeed => "GEQO seed: ",
+            Self::SynchronousCommit => "Sync commit: ",
+            Self::ByteaOutput => "Bytea output: ",
+            Self::IntervalStyle => "Interval style: ",
+            Self::ExtraFloatDigits => "Float digits: ",
+            Self::ClientMinMessages => "Client msgs: ",
+            Self::QuoteAllIdentifiers => "Quote idents: ",
+            Self::CheckFunctionBodies => "Check fn bodies: ",
+            Self::RowSecurity => "Row security: ",
+            Self::DateStyle => "Date style: ",
+            Self::ParallelMaintenanceWorkers => "Par maint workers: ",
+            Self::EffectiveIoConcurrency => "IO concurrency: ",
+            Self::VacuumCostDelay => "Vacuum delay (ms): ",
+        }
+    }
+
+    /// Modal title shown inside `NamePrompt`.
+    #[must_use]
+    pub const fn prompt_title(self) -> &'static str {
+        match self {
+            Self::Jit => "Set session jit",
+            Self::EnableSeqscan => "Set enable_seqscan",
+            Self::EnableIndexscan => "Set enable_indexscan",
+            Self::EnableIndexonlyscan => "Set enable_indexonlyscan",
+            Self::EnableBitmapscan => "Set enable_bitmapscan",
+            Self::EnableSort => "Set enable_sort",
+            Self::EnableHashagg => "Set enable_hashagg",
+            Self::EnableHashjoin => "Set enable_hashjoin",
+            Self::EnableNestloop => "Set enable_nestloop",
+            Self::EnableMergejoin => "Set enable_mergejoin",
+            Self::EnableMaterial => "Set enable_material",
+            Self::EnableMemoize => "Set enable_memoize",
+            Self::EnableIncrementalSort => "Set enable_incremental_sort",
+            Self::EnableGathermerge => "Set enable_gathermerge",
+            Self::EnableParallelHash => "Set enable_parallel_hash",
+            Self::EnablePartitionPruning => "Set enable_partition_pruning",
+            Self::EnableParallelAppend => "Set enable_parallel_append",
+            Self::EnablePartitionwiseJoin => "Set enable_partitionwise_join",
+            Self::EnablePartitionwiseAggregate => "Set enable_partitionwise_aggregate",
+            Self::ParallelWorkers => "Set max_parallel_workers_per_gather",
+            Self::JoinCollapseLimit => "Set join_collapse_limit",
+            Self::FromCollapseLimit => "Set from_collapse_limit",
+            Self::GeqoThreshold => "Set geqo_threshold",
+            Self::EnableTidscan => "Set enable_tidscan",
+            Self::EnableAsyncAppend => "Set enable_async_append",
+            Self::Geqo => "Set geqo",
+            Self::DefaultStatisticsTarget => "Set default_statistics_target",
+            Self::SeqPageCost => "Set seq_page_cost",
+            Self::RandomPageCost => "Set random_page_cost",
+            Self::MaintenanceWorkMem => "Set maintenance_work_mem",
+            Self::EffectiveCacheSize => "Set effective_cache_size",
+            Self::PlanCacheMode => "Set plan_cache_mode",
+            Self::ConstraintExclusion => "Set constraint_exclusion",
+            Self::ParallelLeaderParticipation => "Set parallel_leader_participation",
+            Self::HashMemMultiplier => "Set hash_mem_multiplier",
+            Self::CpuTupleCost => "Set cpu_tuple_cost",
+            Self::ParallelSetupCost => "Set parallel_setup_cost",
+            Self::ParallelTupleCost => "Set parallel_tuple_cost",
+            Self::JitAboveCost => "Set jit_above_cost",
+            Self::CpuIndexTupleCost => "Set cpu_index_tuple_cost",
+            Self::CpuOperatorCost => "Set cpu_operator_cost",
+            Self::JitInlineAboveCost => "Set jit_inline_above_cost",
+            Self::JitOptimizeAboveCost => "Set jit_optimize_above_cost",
+            Self::MinParallelTableScanSize => "Set min_parallel_table_scan_size",
+            Self::MinParallelIndexScanSize => "Set min_parallel_index_scan_size",
+            Self::CursorTupleFraction => "Set cursor_tuple_fraction",
+            Self::GeqoEffort => "Set geqo_effort",
+            Self::JitExpressions => "Set jit_expressions",
+            Self::JitTupleDeforming => "Set jit_tuple_deforming",
+            Self::GeqoSelectionBias => "Set geqo_selection_bias",
+            Self::GeqoSeed => "Set geqo_seed",
+            Self::SynchronousCommit => "Set synchronous_commit",
+            Self::ByteaOutput => "Set bytea_output",
+            Self::IntervalStyle => "Set intervalstyle",
+            Self::ExtraFloatDigits => "Set extra_float_digits",
+            Self::ClientMinMessages => "Set client_min_messages",
+            Self::QuoteAllIdentifiers => "Set quote_all_identifiers",
+            Self::CheckFunctionBodies => "Set check_function_bodies",
+            Self::RowSecurity => "Set row_security",
+            Self::DateStyle => "Set DateStyle input order",
+            Self::ParallelMaintenanceWorkers => "Set max_parallel_maintenance_workers",
+            Self::EffectiveIoConcurrency => "Set effective_io_concurrency",
+            Self::VacuumCostDelay => "Set vacuum_cost_delay",
+        }
+    }
+
+    /// Parses and validates an interactive user input for this GUC (`Ok(None)` means `RESET`).
+    pub fn parse_input(self, raw: &str) -> Result<Option<String>, String> {
+        match self {
+            Self::Jit
+            | Self::EnableSeqscan
+            | Self::EnableIndexscan
+            | Self::EnableIndexonlyscan
+            | Self::EnableBitmapscan
+            | Self::EnableSort
+            | Self::EnableHashagg
+            | Self::EnableHashjoin
+            | Self::EnableNestloop
+            | Self::EnableMergejoin
+            | Self::EnableMaterial
+            | Self::EnableMemoize
+            | Self::EnableIncrementalSort
+            | Self::EnableGathermerge
+            | Self::EnableParallelHash
+            | Self::EnablePartitionPruning
+            | Self::EnableParallelAppend
+            | Self::EnablePartitionwiseJoin
+            | Self::EnablePartitionwiseAggregate
+            | Self::EnableTidscan
+            | Self::EnableAsyncAppend
+            | Self::Geqo
+            | Self::ParallelLeaderParticipation
+            | Self::JitExpressions
+            | Self::JitTupleDeforming
+            | Self::QuoteAllIdentifiers
+            | Self::CheckFunctionBodies
+            | Self::RowSecurity => parse_pg_bool_guc_input(raw, self.guc_name()),
+            Self::DateStyle => parse_datestyle_order_input(raw),
+            Self::ParallelMaintenanceWorkers => parse_parallel_maintenance_workers_input(raw),
+            Self::EffectiveIoConcurrency => parse_effective_io_concurrency_input(raw),
+            Self::VacuumCostDelay => parse_vacuum_cost_delay_input(raw),
+            Self::ParallelWorkers => parse_parallel_workers_input(raw),
+            Self::JoinCollapseLimit => parse_join_collapse_limit_input(raw),
+            Self::FromCollapseLimit => parse_from_collapse_limit_input(raw),
+            Self::GeqoThreshold => parse_geqo_threshold_input(raw),
+            Self::DefaultStatisticsTarget => parse_default_statistics_target_input(raw),
+            Self::SeqPageCost => parse_seq_page_cost_input(raw),
+            Self::RandomPageCost => parse_random_page_cost_input(raw),
+            Self::MaintenanceWorkMem => parse_maintenance_work_mem_input(raw),
+            Self::EffectiveCacheSize => parse_effective_cache_size_input(raw),
+            Self::PlanCacheMode => parse_plan_cache_mode_input(raw),
+            Self::ConstraintExclusion => parse_constraint_exclusion_input(raw),
+            Self::HashMemMultiplier => parse_hash_mem_multiplier_input(raw),
+            Self::CpuTupleCost => parse_cpu_tuple_cost_input(raw),
+            Self::ParallelSetupCost => parse_parallel_setup_cost_input(raw),
+            Self::ParallelTupleCost => parse_parallel_tuple_cost_input(raw),
+            Self::JitAboveCost => parse_jit_above_cost_input(raw),
+            Self::CpuIndexTupleCost => parse_cpu_index_tuple_cost_input(raw),
+            Self::CpuOperatorCost => parse_cpu_operator_cost_input(raw),
+            Self::JitInlineAboveCost => parse_jit_inline_above_cost_input(raw),
+            Self::JitOptimizeAboveCost => parse_jit_optimize_above_cost_input(raw),
+            Self::MinParallelTableScanSize => parse_min_parallel_table_scan_size_input(raw),
+            Self::MinParallelIndexScanSize => parse_min_parallel_index_scan_size_input(raw),
+            Self::CursorTupleFraction => parse_cursor_tuple_fraction_input(raw),
+            Self::GeqoEffort => parse_geqo_effort_input(raw),
+            Self::GeqoSelectionBias => parse_geqo_selection_bias_input(raw),
+            Self::GeqoSeed => parse_geqo_seed_input(raw),
+            Self::SynchronousCommit => parse_synchronous_commit_input(raw),
+            Self::ByteaOutput => parse_bytea_output_input(raw),
+            Self::IntervalStyle => parse_intervalstyle_input(raw),
+            Self::ExtraFloatDigits => parse_extra_float_digits_input(raw),
+            Self::ClientMinMessages => parse_client_min_messages_input(raw),
+        }
+    }
+}
+
+fn parse_pg_memory_guc_input(
+    raw: &str,
+    guc_name: &str,
+    allow_zero: bool,
+    min_kb: u64,
+    max_kb: u64,
+    min_label: &str,
+    max_label: &str,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!(
+            "{guc_name} cannot contain NUL or control characters"
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let digit_end = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    let digits = &trimmed[..digit_end];
+    if digits.is_empty() {
+        let example = if allow_zero {
+            "0, 512kB, 8MB, 1GB"
+        } else {
+            "64MB, 256MB, 4GB"
+        };
+        return Err(format!(
+            "{guc_name} must start with a non-negative integer (e.g. {example})"
+        ));
+    }
+    let unit = trimmed[digit_end..].trim();
+    let multiplier = if unit.is_empty() || unit.eq_ignore_ascii_case("kb") {
+        1u64
+    } else if unit.eq_ignore_ascii_case("mb") {
+        1024u64
+    } else if unit.eq_ignore_ascii_case("gb") {
+        1024u64 * 1024u64
+    } else {
+        return Err(format!(
+            "{guc_name} must use kB, MB, or GB units (e.g. 64MB, 256MB, 4GB)"
+        ));
+    };
+    let value = digits
+        .parse::<u64>()
+        .map_err(|_| format!("{guc_name} exceeds interactive {max_label} cap"))?;
+    let kb = value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("{guc_name} exceeds interactive {max_label} cap"))?;
+    if allow_zero && kb == 0 {
+        return Ok(Some("0".to_owned()));
+    }
+    if kb < min_kb {
+        return if allow_zero {
+            Err(format!("{guc_name} must be 0 or at least {min_label}"))
+        } else {
+            Err(format!("{guc_name} must be at least {min_label}"))
+        };
+    }
+    if kb > max_kb {
+        return Err(format!("{guc_name} exceeds interactive {max_label} cap"));
+    }
+    let normalized = if kb.is_multiple_of(1024 * 1024) {
+        format!("{}GB", kb / (1024 * 1024))
+    } else if kb.is_multiple_of(1024) {
+        format!("{}MB", kb / 1024)
+    } else {
+        format!("{kb}kB")
+    };
+    Ok(Some(normalized))
+}
+
+fn parse_pg_zero_or_memory_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min_nonzero_kb: u64,
+    max_kb: u64,
+    min_label: &str,
+    max_label: &str,
+) -> Result<Option<String>, String> {
+    parse_pg_memory_guc_input(
+        raw,
+        guc_name,
+        true,
+        min_nonzero_kb,
+        max_kb,
+        min_label,
+        max_label,
+    )
+}
+
+/// Parses and validates `maintenance_work_mem` (`1MB..=64GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_maintenance_work_mem_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_memory_guc_input(
+        raw,
+        "maintenance_work_mem",
+        false,
+        MIN_MAINTENANCE_WORK_MEM_KB,
+        MAX_MAINTENANCE_WORK_MEM_KB,
+        "1MB",
+        "64GB",
+    )
+}
+
+/// Parses and validates `effective_cache_size` (`1MB..=1024GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_effective_cache_size_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_memory_guc_input(
+        raw,
+        "effective_cache_size",
+        false,
+        MIN_EFFECTIVE_CACHE_SIZE_KB,
+        MAX_EFFECTIVE_CACHE_SIZE_KB,
+        "1MB",
+        "1024GB",
+    )
+}
+
+/// Parses a boolean PostgreSQL GUC input (`on`/`off` aliases, or empty/`default`/`reset` for `RESET`).
+pub fn parse_pg_bool_guc_input(raw: &str, guc_name: &str) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if trimmed.eq_ignore_ascii_case("on")
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("yes")
+        || trimmed == "1"
+    {
+        return Ok(Some("on".to_owned()));
+    }
+    if trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed == "0"
+    {
+        return Ok(Some("off".to_owned()));
+    }
+    Err(format!(
+        "Invalid {guc_name} value: use on, off, or empty/default to RESET"
+    ))
+}
+
+fn parse_pg_uint_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
+        ));
+    }
+    let value: u32 = trimmed
+        .parse()
+        .map_err(|_| format!("Invalid {guc_name}: use {min}..={max} or empty/default to RESET"))?;
+    if value < min || value > max {
+        return Err(format!(
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
+        ));
+    }
+    Ok(Some(value.to_string()))
+}
+
+/// Parses `max_parallel_workers_per_gather` (`0..=64`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_workers_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "max_parallel_workers_per_gather",
+        0,
+        MAX_PARALLEL_WORKERS_PER_GATHER,
+    )
+}
+
+/// Parses `join_collapse_limit` (`1..=1000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_join_collapse_limit_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "join_collapse_limit",
+        MIN_JOIN_COLLAPSE_LIMIT,
+        MAX_JOIN_COLLAPSE_LIMIT,
+    )
+}
+
+/// Parses `from_collapse_limit` (`1..=1000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_from_collapse_limit_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "from_collapse_limit",
+        MIN_FROM_COLLAPSE_LIMIT,
+        MAX_FROM_COLLAPSE_LIMIT,
+    )
+}
+
+/// Parses `geqo_threshold` (`2..=1000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_threshold_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "geqo_threshold",
+        MIN_GEQO_THRESHOLD,
+        MAX_GEQO_THRESHOLD,
+    )
+}
+
+/// Parses `default_statistics_target` (`1..=10000`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_default_statistics_target_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "default_statistics_target",
+        MIN_DEFAULT_STATISTICS_TARGET,
+        MAX_DEFAULT_STATISTICS_TARGET,
+    )
+}
+
+fn parse_pg_cost_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min: f64,
+    max: f64,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let parsed: f64 = trimmed
+        .parse()
+        .map_err(|_| format!("Invalid {guc_name}: use {min}..={max} or empty/default to RESET"))?;
+    if !parsed.is_finite() || !(min..=max).contains(&parsed) {
+        return Err(format!(
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
+        ));
+    }
+    let parsed = if parsed == 0.0 { 0.0 } else { parsed };
+    let formatted = format!("{parsed:.4}");
+    let normalized = formatted
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned();
+    Ok(Some(normalized))
+}
+
+/// Parses `seq_page_cost` (`0.1..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_seq_page_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(raw, "seq_page_cost", MIN_SEQ_PAGE_COST, MAX_SEQ_PAGE_COST)
+}
+
+/// Parses `random_page_cost` (`0.1..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_random_page_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "random_page_cost",
+        MIN_RANDOM_PAGE_COST,
+        MAX_RANDOM_PAGE_COST,
+    )
+}
+
+fn parse_pg_enum_guc_input(
+    raw: &str,
+    guc_name: &str,
+    allowed: &[&str],
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    if let Some(&canonical) = allowed
+        .iter()
+        .find(|&&option| trimmed.eq_ignore_ascii_case(option))
+    {
+        return Ok(Some(canonical.to_owned()));
+    }
+    Err(format!(
+        "Invalid {guc_name}: use {} or empty/default to RESET",
+        allowed.join(", ")
+    ))
+}
+
+/// Parses `plan_cache_mode` (`auto`, `force_generic_plan`, `force_custom_plan`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_plan_cache_mode_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "plan_cache_mode",
+        &["auto", "force_generic_plan", "force_custom_plan"],
+    )
+}
+
+/// Parses `constraint_exclusion` (`partition`, `on`, `off`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_constraint_exclusion_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(raw, "constraint_exclusion", &["partition", "on", "off"])
+}
+
+/// Parses `hash_mem_multiplier` (`1.0..=1000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_hash_mem_multiplier_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "hash_mem_multiplier",
+        MIN_HASH_MEM_MULTIPLIER,
+        MAX_HASH_MEM_MULTIPLIER,
+    )
+}
+
+/// Parses `cpu_tuple_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cpu_tuple_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cpu_tuple_cost",
+        MIN_CPU_TUPLE_COST,
+        MAX_CPU_TUPLE_COST,
+    )
+}
+
+/// Parses `parallel_setup_cost` (`0.0..=1000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_setup_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "parallel_setup_cost",
+        MIN_PARALLEL_SETUP_COST,
+        MAX_PARALLEL_SETUP_COST,
+    )
+}
+
+/// Parses `parallel_tuple_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_parallel_tuple_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "parallel_tuple_cost",
+        MIN_PARALLEL_TUPLE_COST,
+        MAX_PARALLEL_TUPLE_COST,
+    )
+}
+
+fn parse_pg_jit_threshold_guc_input(
+    raw: &str,
+    guc_name: &str,
+    max: f64,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let parsed: f64 = trimmed.parse().map_err(|_| {
+        format!("Invalid {guc_name}: use -1 or 0..={max} or empty/default to RESET")
+    })?;
+    if !parsed.is_finite() {
+        return Err(format!(
+            "Invalid {guc_name}: use -1 or 0..={max} or empty/default to RESET"
+        ));
+    }
+    if parsed == -1.0 {
+        return Ok(Some("-1".to_owned()));
+    }
+    if !(0.0..=max).contains(&parsed) {
+        return Err(format!(
+            "Invalid {guc_name}: use -1 or 0..={max} or empty/default to RESET"
+        ));
+    }
+    let parsed = if parsed == 0.0 { 0.0 } else { parsed };
+    let formatted = format!("{parsed:.4}");
+    let normalized = formatted
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned();
+    Ok(Some(normalized))
+}
+
+/// Parses `jit_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_jit_threshold_guc_input(raw, "jit_above_cost", MAX_JIT_ABOVE_COST)
+}
+
+/// Parses `cpu_index_tuple_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cpu_index_tuple_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cpu_index_tuple_cost",
+        MIN_CPU_INDEX_TUPLE_COST,
+        MAX_CPU_INDEX_TUPLE_COST,
+    )
+}
+
+/// Parses `cpu_operator_cost` (`0.0..=100.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cpu_operator_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cpu_operator_cost",
+        MIN_CPU_OPERATOR_COST,
+        MAX_CPU_OPERATOR_COST,
+    )
+}
+
+/// Parses `jit_inline_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_inline_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_jit_threshold_guc_input(raw, "jit_inline_above_cost", MAX_JIT_INLINE_ABOVE_COST)
+}
+
+/// Parses `jit_optimize_above_cost` (`-1` to disable or `0.0..=10000000.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_jit_optimize_above_cost_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_jit_threshold_guc_input(raw, "jit_optimize_above_cost", MAX_JIT_OPTIMIZE_ABOVE_COST)
+}
+
+/// Parses `min_parallel_table_scan_size` (`0` or `8kB..=64GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_min_parallel_table_scan_size_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_zero_or_memory_guc_input(
+        raw,
+        "min_parallel_table_scan_size",
+        MIN_PARALLEL_TABLE_SCAN_SIZE_KB,
+        MAX_PARALLEL_TABLE_SCAN_SIZE_KB,
+        "8kB",
+        "64GB",
+    )
+}
+
+/// Parses `min_parallel_index_scan_size` (`0` or `8kB..=64GB`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_min_parallel_index_scan_size_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_zero_or_memory_guc_input(
+        raw,
+        "min_parallel_index_scan_size",
+        MIN_PARALLEL_INDEX_SCAN_SIZE_KB,
+        MAX_PARALLEL_INDEX_SCAN_SIZE_KB,
+        "8kB",
+        "64GB",
+    )
+}
+
+/// Parses `cursor_tuple_fraction` (`0.0..=1.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_cursor_tuple_fraction_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "cursor_tuple_fraction",
+        MIN_CURSOR_TUPLE_FRACTION,
+        MAX_CURSOR_TUPLE_FRACTION,
+    )
+}
+
+/// Parses `geqo_effort` (`1..=10`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_effort_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(raw, "geqo_effort", MIN_GEQO_EFFORT, MAX_GEQO_EFFORT)
+}
+
+/// Parses `geqo_selection_bias` (`1.5..=2.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_selection_bias_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(
+        raw,
+        "geqo_selection_bias",
+        MIN_GEQO_SELECTION_BIAS,
+        MAX_GEQO_SELECTION_BIAS,
+    )
+}
+
+/// Parses `geqo_seed` (`0.0..=1.0`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_geqo_seed_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_cost_guc_input(raw, "geqo_seed", MIN_GEQO_SEED, MAX_GEQO_SEED)
+}
+
+fn parse_pg_int_guc_input(
+    raw: &str,
+    guc_name: &str,
+    min: i32,
+    max: i32,
+) -> Result<Option<String>, String> {
+    if raw.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(format!("{guc_name} must not contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let value: i32 = trimmed
+        .parse()
+        .map_err(|_| format!("Invalid {guc_name}: use {min}..={max} or empty/default to RESET"))?;
+    if value < min || value > max {
+        return Err(format!(
+            "Invalid {guc_name}: use {min}..={max} or empty/default to RESET"
+        ));
+    }
+    Ok(Some(value.to_string()))
+}
+
+/// Parses `synchronous_commit` (`on`, `off`, `local`, `remote_write`, `remote_apply`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_synchronous_commit_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "synchronous_commit",
+        &["on", "off", "local", "remote_write", "remote_apply"],
+    )
+}
+
+/// Parses `bytea_output` (`hex`, `escape`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_bytea_output_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(raw, "bytea_output", &["hex", "escape"])
+}
+
+/// Parses `intervalstyle` (`postgres`, `postgres_verbose`, `sql_standard`, `iso_8601`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_intervalstyle_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "intervalstyle",
+        &["postgres", "postgres_verbose", "sql_standard", "iso_8601"],
+    )
+}
+
+/// Parses `extra_float_digits` (`-15..=3`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_extra_float_digits_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_int_guc_input(
+        raw,
+        "extra_float_digits",
+        MIN_EXTRA_FLOAT_DIGITS,
+        MAX_EXTRA_FLOAT_DIGITS,
+    )
+}
+
+/// Parses `client_min_messages` (`debug5`..`debug1`, `log`, `notice`, `warning`, `error`, or empty/`default`/`reset` for `RESET`).
+pub fn parse_client_min_messages_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_enum_guc_input(
+        raw,
+        "client_min_messages",
+        &[
+            "debug5", "debug4", "debug3", "debug2", "debug1", "log", "notice", "warning", "error",
+        ],
+    )
+}
+
+/// Parses the `DateStyle` input order: `MDY`, `DMY` or `YMD`, optionally with `ISO`.
+///
+/// Output style is always pinned to ISO, because partition bound parsing and
+/// generated SQL literals read server text in ISO form. `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message for any other style or token.
+pub fn parse_datestyle_order_input(raw: &str) -> Result<Option<String>, String> {
+    const INVALID: &str =
+        "Invalid DateStyle: use MDY, DMY, or YMD (ISO output is kept) or empty/default to RESET";
+    if raw.chars().any(char::is_control) {
+        return Err("DateStyle must not contain control characters".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let mut iso = false;
+    let mut order = None;
+    for token in trimmed
+        .split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
+        .filter(|token| !token.is_empty())
+    {
+        if !iso && token.eq_ignore_ascii_case("ISO") {
+            iso = true;
+            continue;
+        }
+        let known = ["MDY", "DMY", "YMD"]
+            .into_iter()
+            .find(|known| token.eq_ignore_ascii_case(known));
+        if known.is_none() || order.is_some() {
+            return Err(INVALID.to_owned());
+        }
+        order = known;
+    }
+    order
+        .map(|order| Some(format!("ISO, {order}")))
+        .ok_or_else(|| INVALID.to_owned())
+}
+
+/// Parses `max_parallel_maintenance_workers` (`0..=1024`); `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message when the value is not an integer in range.
+pub fn parse_parallel_maintenance_workers_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "max_parallel_maintenance_workers",
+        0,
+        MAX_PARALLEL_MAINTENANCE_WORKERS,
+    )
+}
+
+/// Parses `effective_io_concurrency` (`0..=1000`); `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message when the value is not an integer in range.
+pub fn parse_effective_io_concurrency_input(raw: &str) -> Result<Option<String>, String> {
+    parse_pg_uint_guc_input(
+        raw,
+        "effective_io_concurrency",
+        0,
+        MAX_EFFECTIVE_IO_CONCURRENCY,
+    )
+}
+
+/// Parses `vacuum_cost_delay` in milliseconds (`0..=100`), with an optional
+/// lower-case `ms` or `us` suffix as `SHOW` prints it. `Ok(None)` means `RESET`.
+///
+/// # Errors
+///
+/// Returns a message for another unit or a value out of range.
+pub fn parse_vacuum_cost_delay_input(raw: &str) -> Result<Option<String>, String> {
+    const INVALID: &str =
+        "Invalid vacuum_cost_delay: use 0..=100 (milliseconds) or empty/default to RESET";
+    if raw.chars().any(char::is_control) {
+        return Err("vacuum_cost_delay must not contain control characters".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.eq_ignore_ascii_case("reset")
+    {
+        return Ok(None);
+    }
+    let (number, per_ms) = if let Some(number) = trimmed.strip_suffix("us") {
+        (number, 1000.0)
+    } else {
+        (trimmed.strip_suffix("ms").unwrap_or(trimmed), 1.0)
+    };
+    // Parsed here so that a bare unit, or `default ms`, is an error and not a RESET.
+    let value: f64 = number
+        .trim_end_matches(' ')
+        .parse()
+        .map_err(|_| INVALID.to_owned())?;
+    let value = value / per_ms;
+    if !value.is_finite() || !(MIN_VACUUM_COST_DELAY_MS..=MAX_VACUUM_COST_DELAY_MS).contains(&value)
+    {
+        return Err(INVALID.to_owned());
+    }
+    // Not rounded, unlike the cost settings: PostgreSQL keeps this one as a
+    // double, and four decimals of a millisecond would send `0.04us` as `0`.
+    let value = if value == 0.0 { 0.0 } else { value };
+    Ok(Some(value.to_string()))
+}
+
 impl ConnectionTarget {
     /// The same target with a password the user has just supplied.
     #[must_use]

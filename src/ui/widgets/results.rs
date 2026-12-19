@@ -1827,16 +1827,7 @@ fn render_grid(
 }
 
 fn format_quick_stat_number(value: f64) -> String {
-    let value = if value == 0.0 { 0.0 } else { value };
-    if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0 {
-        format!("{value:.0}")
-    } else if value.abs() >= 1e12 || (value.abs() > 0.0 && value.abs() < 1e-4) {
-        format!("{value:.4e}")
-    } else {
-        let formatted = format!("{value:.4}");
-        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
-        trimmed.to_owned()
-    }
+    grid::format_quick_stat_number(value)
 }
 
 fn format_grouped_count(value: usize) -> String {

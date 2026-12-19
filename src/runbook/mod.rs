@@ -2,7 +2,7 @@
 //! plain-ASCII report renderer for Feature `058-interactive-sql-notebook-runner`.
 //!
 //! This module contains zero filesystem, network, process, database, or
-//! terminal I/O. Advisory write classification uses [`crate::query::classify_all`];
+//! terminal I/O. Advisory write classification uses [`crate::query::classify_sql`];
 //! consistent with Constitution IV, heuristic SQL classification is an advisory
 //! safety guardrail and never a security boundary.
 
@@ -20,7 +20,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::highlight::{TokenKind, tokens};
 use crate::query::statements;
 use crate::query::value::sanitize_for_display;
-use crate::query::{Impact, classify_all};
+use crate::query::{Impact, classify_sql};
 
 /// Maximum number of SQL cells retained from a single Markdown or buffer runbook.
 pub const MAX_RUNBOOK_CELLS: usize = 200;
@@ -433,7 +433,7 @@ impl RunbookReport {
 /// extracts fenced ```` ```sql ````, ```` ```postgresql ````, and ```` ~~~sql ````
 /// blocks while ignoring prose code spans and unclosed non-SQL fences safely,
 /// parses optional `-- @name: <slug>`, `-- @readonly`, and `-- @expect-rows: <N>`
-/// directives, and classifies every cell via [`classify_all`].
+/// directives, and classifies every cell via [`classify_sql`].
 pub fn parse_markdown_runbook(markdown: &str, title: &str) -> Result<SqlRunbook, Diagnostic> {
     if markdown.len() > MAX_RUNBOOK_BYTES {
         return Err(Diagnostic::new(
@@ -571,7 +571,7 @@ pub fn parse_buffer_runbook(buffer_sql: &str, title: &str) -> SqlRunbook {
             }
             let start_line = line_number_at(bounded_sql, stmt.start);
             let sql = if stmt.terminated {
-                format!("{};", stmt.text)
+                statements::terminated(&stmt.text, "\n")
             } else {
                 stmt.text.clone()
             };
@@ -794,7 +794,7 @@ fn build_cell(
         .unwrap_or_else(|| next_default_name(index, used_names));
     used_names.insert(name.clone());
 
-    let impact = classify_all(&stmts);
+    let impact = classify_sql(sql);
     let is_write = impact.needs_confirmation();
     let is_destructive = matches!(impact, Impact::Destructive) || impact.needs_typed_confirmation();
 
@@ -896,8 +896,13 @@ fn find_cell_markers(sql: &str) -> Vec<BufferCellMarker> {
             continue;
         };
 
-        let marker_line_start = sql[..tok.start].rfind('\n').map_or(0, |pos| pos + 1);
-        let body_start = match bytes[tok.end..].iter().position(|&b| b == b'\n') {
+        let marker_line_start = sql[..tok.start]
+            .rfind(['\n', '\r'])
+            .map_or(0, |pos| pos + 1);
+        let body_start = match bytes[tok.end..]
+            .iter()
+            .position(|&b| matches!(b, b'\n' | b'\r'))
+        {
             Some(rel) => tok.end + rel + 1,
             None => sql.len(),
         };
@@ -915,7 +920,7 @@ fn find_cell_markers(sql: &str) -> Vec<BufferCellMarker> {
 }
 
 fn is_line_start_before(sql: &str, offset: usize) -> bool {
-    let line_start = sql[..offset].rfind('\n').map_or(0, |pos| pos + 1);
+    let line_start = sql[..offset].rfind(['\n', '\r']).map_or(0, |pos| pos + 1);
     sql[line_start..offset]
         .bytes()
         .all(|b| matches!(b, b' ' | b'\t'))

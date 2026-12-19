@@ -3288,6 +3288,69 @@ fn connection_details_explain_identity_transport_and_posture_without_secrets() {
 }
 
 #[test]
+fn connection_details_name_the_key_exchange_group_only_when_it_was_read() {
+    use crate::postgres::KeyExchange;
+    use rustls::NamedGroup;
+
+    let render = |key_exchange: KeyExchange| {
+        let mut model = Model::new(100);
+        model.connection = ConnectionState::Connected(session(
+            Environment::Production,
+            TlsState::Active {
+                version: "TLSv1.3".into(),
+                cipher: "TLS_AES_256_GCM_SHA384".into(),
+                mode: crate::connection::SslMode::VerifyFull,
+                key_exchange,
+            },
+        ));
+        model.connection_details = true;
+        // Long rows wrap between words inside the panel border, so compare the
+        // words and not the line breaks or the border.
+        render_to_string(&model, &Keymap::new(), &rich(), 140, 34)
+            .replace(
+                ['\u{2503}', '\u{250f}', '\u{2513}', '\u{2517}', '\u{251b}'],
+                " ",
+            )
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    let hybrid = render(KeyExchange::Negotiated(NamedGroup::X25519MLKEM768));
+    assert!(
+        hybrid.contains("TLS TLSv1.3 verify-full X25519MLKEM768"),
+        "{hybrid}"
+    );
+    assert!(
+        hybrid.contains("X25519MLKEM768 is post-quantum"),
+        "{hybrid}"
+    );
+
+    let classical = render(KeyExchange::Negotiated(NamedGroup::X25519));
+    assert!(
+        classical.contains("TLS TLSv1.3 verify-full X25519"),
+        "{classical}"
+    );
+    assert!(
+        classical.contains("X25519 is classical, not post-quantum"),
+        "{classical}"
+    );
+    assert!(!classical.contains("MLKEM768"), "{classical}");
+
+    let unread = render(KeyExchange::Unknown);
+    assert!(
+        unread.contains("not read back for this session"),
+        "{unread}"
+    );
+    assert!(
+        unread.contains("not claimed to be post-quantum"),
+        "{unread}"
+    );
+    assert!(!unread.contains("MLKEM768"), "{unread}");
+    assert!(!unread.contains("is post-quantum"), "{unread}");
+}
+
+#[test]
 fn connection_details_never_guess_a_cloud_identity_for_password_sessions() {
     let mut model = connected_model(Environment::Local);
     model.connection_details = true;
@@ -5582,4 +5645,235 @@ fn floating_modals_paint_architectural_shadow_clamped_inside_body_and_never_on_r
             assert_eq!(plain_buf[(right_x, help_box.y + 1)].bg, pane_bg);
         }
     }
+}
+
+#[test]
+fn header_shows_elevated_isolation_badge_and_connection_details_surface_backend_and_isolation() {
+    use crate::query::result::TransactionState;
+    use crate::query::tx::IsolationLevel;
+
+    let mut model = connected_model(Environment::Local);
+    if let ConnectionState::Connected(info) = &mut model.connection {
+        info.backend_pid = "4242".to_owned();
+        info.server_version = "PostgreSQL 18.7".to_owned();
+    }
+    model.session_isolation = Some(IsolationLevel::RepeatableRead);
+    model.transaction = TransactionState::Open;
+    model.savepoints = vec!["sp1".to_owned()];
+
+    // Default ReadCommitted stays quiet in header; elevated Serializable surfaces [iso: SER].
+    model.active_tx_isolation = Some(IsolationLevel::ReadCommitted);
+    let quiet_header = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
+    assert!(!quiet_header.contains("[iso:"), "{quiet_header}");
+
+    model.active_tx_isolation = Some(IsolationLevel::Serializable);
+    let elevated_header = render_to_string(&model, &Keymap::new(), &rich(), 140, 34);
+    assert!(elevated_header.contains("[iso: SER]"), "{elevated_header}");
+    assert!(elevated_header.contains("[sp: 1]"), "{elevated_header}");
+
+    model.session_timezone = Some("America/New_York".to_owned());
+    model.session_application_name = Some("ignatius-ops".to_owned());
+    model.session_role = Some("readonly_analyst".to_owned());
+    model.session_work_mem = Some("64MB".to_owned());
+    model.session_maintenance_work_mem = Some("256MB".to_owned());
+    model.session_effective_cache_size = Some("4GB".to_owned());
+    model.session_jit = Some("off".to_owned());
+    model.session_enable_seqscan = Some("off".to_owned());
+    model.session_enable_indexscan = Some("off".to_owned());
+    model.session_enable_indexonlyscan = Some("off".to_owned());
+    model.session_enable_bitmapscan = Some("off".to_owned());
+    model.session_enable_sort = Some("off".to_owned());
+    model.session_enable_hashagg = Some("off".to_owned());
+    model.session_enable_hashjoin = Some("off".to_owned());
+    model.session_enable_nestloop = Some("off".to_owned());
+    model.session_enable_mergejoin = Some("off".to_owned());
+    model.session_parallel_workers = Some("0".to_owned());
+    model.session_random_page_cost = Some("1.1".to_owned());
+    model.session_seq_page_cost = Some("0.5".to_owned());
+    model.session_enable_material = Some("off".to_owned());
+    model.session_enable_memoize = Some("off".to_owned());
+    model.session_enable_incremental_sort = Some("off".to_owned());
+    model.session_join_collapse_limit = Some("1".to_owned());
+    model.session_enable_gathermerge = Some("off".to_owned());
+    model.session_enable_parallel_hash = Some("off".to_owned());
+    model.session_enable_partition_pruning = Some("off".to_owned());
+    model.session_from_collapse_limit = Some("2".to_owned());
+    model.session_enable_parallel_append = Some("off".to_owned());
+    model.session_enable_partitionwise_join = Some("on".to_owned());
+    model.session_enable_partitionwise_aggregate = Some("on".to_owned());
+    model.session_geqo_threshold = Some("6".to_owned());
+    model.session_enable_tidscan = Some("off".to_owned());
+    model.session_enable_async_append = Some("off".to_owned());
+    model.session_geqo = Some("off".to_owned());
+    model.session_default_statistics_target = Some("250".to_owned());
+    model.session_plan_cache_mode = Some("force_custom_plan".to_owned());
+    model.session_constraint_exclusion = Some("on".to_owned());
+    model.session_parallel_leader_participation = Some("off".to_owned());
+    model.session_hash_mem_multiplier = Some("4.5".to_owned());
+    model.session_cpu_tuple_cost = Some("0.05".to_owned());
+    model.session_parallel_setup_cost = Some("250".to_owned());
+    model.session_parallel_tuple_cost = Some("0.25".to_owned());
+    model.session_jit_above_cost = Some("-1".to_owned());
+    model.session_cpu_index_tuple_cost = Some("0.02".to_owned());
+    model.session_cpu_operator_cost = Some("0.01".to_owned());
+    model.session_jit_inline_above_cost = Some("250000".to_owned());
+    model.session_jit_optimize_above_cost = Some("750000".to_owned());
+    model.session_min_parallel_table_scan_size = Some("1MB".to_owned());
+    model.session_min_parallel_index_scan_size = Some("64kB".to_owned());
+    model.session_cursor_tuple_fraction = Some("0.5".to_owned());
+    model.session_geqo_effort = Some("8".to_owned());
+    model.session_jit_expressions = Some("off".to_owned());
+    model.session_jit_tuple_deforming = Some("off".to_owned());
+    model.session_geqo_selection_bias = Some("1.75".to_owned());
+    model.session_geqo_seed = Some("0.25".to_owned());
+    model.session_synchronous_commit = Some("local".to_owned());
+    model.session_bytea_output = Some("escape".to_owned());
+    model.session_intervalstyle = Some("iso_8601".to_owned());
+    model.session_extra_float_digits = Some("-2".to_owned());
+    model.session_client_min_messages = Some("warning".to_owned());
+    model.session_quote_all_identifiers = Some("on".to_owned());
+    model.session_check_function_bodies = Some("off".to_owned());
+    model.session_row_security = Some("off".to_owned());
+    model.session_datestyle = Some("ISO, DMY".to_owned());
+    model.session_parallel_maintenance_workers = Some("713".to_owned());
+    model.session_effective_io_concurrency = Some("977".to_owned());
+    model.session_vacuum_cost_delay = Some("37ms".to_owned());
+    model.connection_details = true;
+    let details = render_to_string(&model, &Keymap::new(), &rich(), 140, 100);
+    for expected in [
+        "Backend",
+        "PID 4242 (PostgreSQL 18.7)",
+        "Time zone",
+        "America/New_York",
+        "App name",
+        "ignatius-ops",
+        "Effective role",
+        "readonly_analyst",
+        "work_mem",
+        "64MB",
+        "Maint work_mem",
+        "256MB",
+        "Effective cache",
+        "4GB",
+        "JIT",
+        "Seq scan",
+        "Index scan",
+        "Index-only scan",
+        "Bitmap scan",
+        "Sort",
+        "Hash agg",
+        "Hash join",
+        "Nested loop",
+        "Merge join",
+        "Parallel workers",
+        "Random page cost",
+        "1.1",
+        "Seq page cost",
+        "0.5",
+        "Materialize",
+        "Memoize",
+        "Incremental sort",
+        "Gather merge",
+        "Parallel hash",
+        "Partition pruning",
+        "Parallel append",
+        "TID scan",
+        "Async append",
+        "GEQO",
+        "Partitionwise join",
+        "Partitionwise agg",
+        "Join collapse",
+        "1",
+        "From collapse",
+        "2",
+        "GEQO threshold",
+        "6",
+        "Stats target",
+        "250",
+        "Plan cache mode",
+        "force_custom_plan",
+        "Constraint excl",
+        "Parallel leader",
+        "Hash mem mult",
+        "4.5",
+        "CPU tuple cost",
+        "0.05",
+        "Par setup cost",
+        "Par tuple cost",
+        "0.25",
+        "JIT above cost",
+        "-1",
+        "CPU idx cost",
+        "0.02",
+        "CPU op cost",
+        "0.01",
+        "JIT inline cost",
+        "250000",
+        "JIT opt cost",
+        "750000",
+        "Min par table",
+        "1MB",
+        "Min par index",
+        "64kB",
+        "Cursor fraction",
+        "0.5",
+        "GEQO effort",
+        "8",
+        "JIT exprs",
+        "JIT deform",
+        "GEQO bias",
+        "1.75",
+        "GEQO seed",
+        "0.25",
+        "Sync commit",
+        "local",
+        "Bytea output",
+        "escape",
+        "Interval style",
+        "iso_8601",
+        "Float digits",
+        "-2",
+        "Client msgs",
+        "warning",
+        "Quote idents",
+        "Check fn bodies",
+        "Row security",
+        "Date style",
+        "ISO, DMY",
+        "Par maint workers",
+        "713",
+        "IO concurrency",
+        "977",
+        "Vacuum delay",
+        "37ms",
+        "off",
+        "on",
+        "0",
+        "Transaction",
+        "In transaction (1 savepoint)",
+        "Isolation",
+        "Serializable (active transaction)",
+        "Esc closes",
+    ] {
+        assert!(
+            details.contains(expected),
+            "{expected:?} missing:\n{details}"
+        );
+    }
+}
+
+#[test]
+fn the_production_review_says_when_only_the_string_setting_makes_it_destructive() {
+    let mut model = connected_model(Environment::Production);
+    model.pending_run = Some(crate::app::model::PendingRun {
+        sql: r"SELECT '\''; DELETE FROM t; --'".into(),
+        impact: crate::query::Impact::Destructive,
+        typed: String::new(),
+        required: "orders".into(),
+        source: None,
+    });
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+    let shown = render_to_string(&model, &Keymap::new(), &p, 120, 30);
+    assert!(shown.contains("This statement destroys data."), "{shown}");
+    assert!(shown.contains("standard_conforming_strings"), "{shown}");
 }

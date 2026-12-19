@@ -71,6 +71,76 @@ fn connection_lost_cleanup(model: &mut Model) {
     model.running_for = None;
     model.transaction = crate::query::result::TransactionState::Unknown;
     model.savepoints.clear();
+    model.active_tx_isolation = None;
+    model.session_isolation = None;
+    model.session_timezone = None;
+    model.session_application_name = None;
+    model.session_role = None;
+    model.session_work_mem = None;
+    model.session_jit = None;
+    model.session_enable_seqscan = None;
+    model.session_enable_indexscan = None;
+    model.session_enable_hashjoin = None;
+    model.session_enable_nestloop = None;
+    model.session_parallel_workers = None;
+    model.session_random_page_cost = None;
+    model.session_enable_bitmapscan = None;
+    model.session_enable_mergejoin = None;
+    model.session_maintenance_work_mem = None;
+    model.session_effective_cache_size = None;
+    model.session_enable_indexonlyscan = None;
+    model.session_enable_sort = None;
+    model.session_enable_hashagg = None;
+    model.session_seq_page_cost = None;
+    model.session_enable_material = None;
+    model.session_enable_memoize = None;
+    model.session_enable_incremental_sort = None;
+    model.session_join_collapse_limit = None;
+    model.session_enable_gathermerge = None;
+    model.session_enable_parallel_hash = None;
+    model.session_enable_partition_pruning = None;
+    model.session_from_collapse_limit = None;
+    model.session_enable_parallel_append = None;
+    model.session_enable_partitionwise_join = None;
+    model.session_enable_partitionwise_aggregate = None;
+    model.session_geqo_threshold = None;
+    model.session_enable_tidscan = None;
+    model.session_enable_async_append = None;
+    model.session_geqo = None;
+    model.session_default_statistics_target = None;
+    model.session_plan_cache_mode = None;
+    model.session_constraint_exclusion = None;
+    model.session_parallel_leader_participation = None;
+    model.session_hash_mem_multiplier = None;
+    model.session_cpu_tuple_cost = None;
+    model.session_parallel_setup_cost = None;
+    model.session_parallel_tuple_cost = None;
+    model.session_jit_above_cost = None;
+    model.session_cpu_index_tuple_cost = None;
+    model.session_cpu_operator_cost = None;
+    model.session_jit_inline_above_cost = None;
+    model.session_jit_optimize_above_cost = None;
+    model.session_min_parallel_table_scan_size = None;
+    model.session_min_parallel_index_scan_size = None;
+    model.session_cursor_tuple_fraction = None;
+    model.session_geqo_effort = None;
+    model.session_jit_expressions = None;
+    model.session_jit_tuple_deforming = None;
+    model.session_geqo_selection_bias = None;
+    model.session_geqo_seed = None;
+    model.session_synchronous_commit = None;
+    model.session_bytea_output = None;
+    model.session_intervalstyle = None;
+    model.session_extra_float_digits = None;
+    model.session_client_min_messages = None;
+    model.session_quote_all_identifiers = None;
+    model.session_check_function_bodies = None;
+    model.session_row_security = None;
+    model.session_datestyle = None;
+    model.session_parallel_maintenance_workers = None;
+    model.session_effective_io_concurrency = None;
+    model.session_vacuum_cost_delay = None;
+    model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
     model.pending_read_only_disable = false;
@@ -261,6 +331,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.result_diff_notice = None;
             }
             model.connection = ConnectionState::Connected(info);
+            // This message is only sent for a newly opened session, and it
+            // carries no transaction status. Setup runs `SET` statements and a
+            // read outside any transaction block, so the backend is idle.
+            // Leaving `Unknown` here would refuse every control that needs
+            // autocommit until a statement had run.
+            model.transaction = crate::query::result::TransactionState::Autocommit;
             model.error = None;
             model.connecting_step = None;
             // The first connected frame after a real attempt is productive:
@@ -331,6 +407,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 .flatten();
             let retained_sql = running_cell_update.then(|| model.last_sql.take()).flatten();
             let connection_lost = execution.status == ExecutionStatus::ConnectionLost;
+            // Read before a lost connection forgets the tracked setting.
+            let floats_rounded = model.extra_float_digits_rounds();
             // A lost refresh has no confirmed replacement for the retained snapshot.
             let replace_result = !(running_cell_update || running_refresh && connection_lost);
             if connection_lost {
@@ -355,6 +433,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     | crate::query::result::TransactionState::Unknown
             ) {
                 model.savepoints.clear();
+                model.active_tx_isolation = None;
             }
             model.last_elapsed = Some(execution.elapsed);
             model.error = execution.error.clone();
@@ -439,6 +518,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::query::result::RetentionLossSummary::from_execution(&execution);
                 model.last_execution = Some(*execution);
                 model.last_sql = completed_sql.clone();
+                model.result_floats_rounded = floats_rounded;
                 if !connection_lost {
                     model.cell_update_notice = None;
                 }
@@ -1476,6 +1556,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(res) => {
                         browser.request.columns = res.page.columns.clone();
                         browser.request.pk_columns = res.page.pk_columns.clone();
+                        browser.page_column_types = res.result_set.column_types.clone();
+                        browser.page_rounded = browser.requested_rounded;
                         browser.page = Some(res.page);
                         browser.selected_row = 0;
                         browser.selected_col = 0;
@@ -1771,12 +1853,309 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::SessionIsolationUpdated {
+            generation,
+            level,
+            result,
+        } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            model.session_isolation_in_flight = false;
+            match *result {
+                Ok(confirmed) => {
+                    let resolved = crate::query::tx::IsolationLevel::from_pg_setting(&confirmed)
+                        .unwrap_or(level);
+                    model.session_isolation = Some(resolved);
+                    let display = if confirmed.trim().is_empty() {
+                        resolved.label().to_owned()
+                    } else {
+                        crate::query::value::sanitize_for_display(confirmed.trim())
+                    };
+                    model.buffer_notice =
+                        Some(format!("Session default isolation set to {display}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::SessionTimezoneUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    model.session_timezone = Some(confirmed);
+                    model.buffer_notice = Some(format!("Session TimeZone set to {clean}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::ApplicationNameUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let display = if confirmed.is_empty() {
+                        "<empty>".to_owned()
+                    } else {
+                        crate::query::value::sanitize_for_display(&confirmed)
+                    };
+                    model.session_application_name = Some(confirmed);
+                    model.buffer_notice =
+                        Some(format!("Session application_name set to {display}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::SessionRoleUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    model.session_role = Some(confirmed);
+                    model.buffer_notice = Some(format!("Session ROLE set to {clean}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::WorkMemUpdated { generation, result } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    model.session_work_mem = Some(confirmed);
+                    model.buffer_notice = Some(format!("Session work_mem set to {clean}."));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
+        Message::PlannerGucUpdated {
+            generation,
+            kind,
+            result,
+        } => {
+            if model.connection_generation != generation {
+                return Vec::new();
+            }
+            match *result {
+                Ok(confirmed) => {
+                    let clean = crate::query::value::sanitize_for_display(&confirmed);
+                    match kind {
+                        crate::connection::SessionPlannerGuc::Jit => {
+                            model.session_jit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableSeqscan => {
+                            model.session_enable_seqscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableIndexscan => {
+                            model.session_enable_indexscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableIndexonlyscan => {
+                            model.session_enable_indexonlyscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableBitmapscan => {
+                            model.session_enable_bitmapscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableSort => {
+                            model.session_enable_sort = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableHashagg => {
+                            model.session_enable_hashagg = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableHashjoin => {
+                            model.session_enable_hashjoin = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableNestloop => {
+                            model.session_enable_nestloop = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableMergejoin => {
+                            model.session_enable_mergejoin = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableMaterial => {
+                            model.session_enable_material = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableMemoize => {
+                            model.session_enable_memoize = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableIncrementalSort => {
+                            model.session_enable_incremental_sort = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableGathermerge => {
+                            model.session_enable_gathermerge = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableParallelHash => {
+                            model.session_enable_parallel_hash = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnablePartitionPruning => {
+                            model.session_enable_partition_pruning = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelWorkers => {
+                            model.session_parallel_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JoinCollapseLimit => {
+                            model.session_join_collapse_limit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::FromCollapseLimit => {
+                            model.session_from_collapse_limit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableParallelAppend => {
+                            model.session_enable_parallel_append = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnablePartitionwiseJoin => {
+                            model.session_enable_partitionwise_join = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate => {
+                            model.session_enable_partitionwise_aggregate = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoThreshold => {
+                            model.session_geqo_threshold = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableTidscan => {
+                            model.session_enable_tidscan = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EnableAsyncAppend => {
+                            model.session_enable_async_append = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::Geqo => {
+                            model.session_geqo = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::DefaultStatisticsTarget => {
+                            model.session_default_statistics_target = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::SeqPageCost => {
+                            model.session_seq_page_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::RandomPageCost => {
+                            model.session_random_page_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::MaintenanceWorkMem => {
+                            model.session_maintenance_work_mem = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EffectiveCacheSize => {
+                            model.session_effective_cache_size = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::PlanCacheMode => {
+                            model.session_plan_cache_mode = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ConstraintExclusion => {
+                            model.session_constraint_exclusion = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelLeaderParticipation => {
+                            model.session_parallel_leader_participation = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::HashMemMultiplier => {
+                            model.session_hash_mem_multiplier = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CpuTupleCost => {
+                            model.session_cpu_tuple_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelSetupCost => {
+                            model.session_parallel_setup_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelTupleCost => {
+                            model.session_parallel_tuple_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitAboveCost => {
+                            model.session_jit_above_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CpuIndexTupleCost => {
+                            model.session_cpu_index_tuple_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CpuOperatorCost => {
+                            model.session_cpu_operator_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitInlineAboveCost => {
+                            model.session_jit_inline_above_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => {
+                            model.session_jit_optimize_above_cost = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::MinParallelTableScanSize => {
+                            model.session_min_parallel_table_scan_size = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::MinParallelIndexScanSize => {
+                            model.session_min_parallel_index_scan_size = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CursorTupleFraction => {
+                            model.session_cursor_tuple_fraction = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoEffort => {
+                            model.session_geqo_effort = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitExpressions => {
+                            model.session_jit_expressions = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::JitTupleDeforming => {
+                            model.session_jit_tuple_deforming = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoSelectionBias => {
+                            model.session_geqo_selection_bias = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::GeqoSeed => {
+                            model.session_geqo_seed = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::SynchronousCommit => {
+                            model.session_synchronous_commit = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ByteaOutput => {
+                            model.session_bytea_output = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::IntervalStyle => {
+                            model.session_intervalstyle = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ExtraFloatDigits => {
+                            model.session_extra_float_digits = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ClientMinMessages => {
+                            model.session_client_min_messages = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::QuoteAllIdentifiers => {
+                            model.session_quote_all_identifiers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::CheckFunctionBodies => {
+                            model.session_check_function_bodies = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::RowSecurity => {
+                            model.session_row_security = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::DateStyle => {
+                            model.session_datestyle = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+                            model.session_parallel_maintenance_workers = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+                            model.session_effective_io_concurrency = Some(confirmed);
+                        }
+                        crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+                            model.session_vacuum_cost_delay = Some(confirmed);
+                        }
+                    }
+                    model.buffer_notice =
+                        Some(format!("Session {} set to {clean}.", kind.guc_name()));
+                }
+                Err(diagnostic) => apply_session_setting_error(model, diagnostic),
+            }
+            Vec::new()
+        }
         Message::TransactionControlFinished {
             generation,
             operation,
             transaction,
+            isolation,
             error,
-        } => finish_tx_control(model, generation, operation, transaction, error),
+        } => finish_tx_control(model, generation, operation, transaction, isolation, error),
         Message::WatchTick => watch_tick(model),
         Message::FontInstallFinished(result) => {
             use crate::app::setup::FontInstallStatus;
@@ -2065,6 +2444,96 @@ enum StatementTransformKind {
     Format,
     ToggleComment,
     WrapInCte,
+    WrapInCount,
+    ToggleLimit,
+    ToggleExplain,
+    ToggleDistinct,
+    ToggleReturning,
+    WrapInSubquery,
+    WrapInTempTable,
+    WrapInJsonAgg,
+    WrapInDoBlock,
+    WrapInExists,
+    WrapInTempView,
+    WrapInMaterializedCte,
+    ToggleForUpdate,
+    WrapInNotMaterializedCte,
+    WrapInRowNumber,
+    WrapInPrepare,
+    ToggleOnConflictDoNothing,
+    WrapInNotExists,
+    WrapInJsonPretty,
+    WrapInExplainJson,
+    ToggleFetchFirst,
+    WrapInExplainAnalyzeBuffers,
+    WrapInRowJson,
+    WrapInDistinctCount,
+    ToggleOffset,
+    WrapInExplainAnalyzeJson,
+    WrapInResultChecksum,
+    WrapInDeclareCursor,
+    ToggleForShare,
+    WrapInExplainVerboseSettings,
+    WrapInDuplicateRows,
+    WrapInTempTableDrop,
+    ToggleForNoKeyUpdate,
+    WrapInExplainAnalyzeVerbose,
+    WrapInSampleRows,
+    WrapInDistinctRows,
+    ToggleForKeyShare,
+    WrapInExplainCostsOff,
+    WrapInExplainWal,
+    WrapInFirstRow,
+    ToggleUnionAll,
+    WrapInExplainYaml,
+    WrapInExplainNoTiming,
+    WrapInExplainXml,
+    ToggleNowait,
+    WrapInExplainSummary,
+    WrapInExplainSettings,
+    WrapInExplainVerbose,
+    ToggleSkipLocked,
+    WrapInExplainBuffers,
+    WrapInColumnNulls,
+    ToggleIntersectAll,
+    ToggleExceptAll,
+    ToggleConcurrently,
+    ToggleNotValid,
+    ToggleIfExists,
+    ToggleIfNotExists,
+    WrapInTransaction,
+    DeleteStatement,
+    StripComments,
+    Minify,
+    UppercaseKeywords,
+    LowercaseKeywords,
+    Duplicate,
+}
+
+/// What the toggled `CONCURRENTLY` statement now does to other sessions.
+fn concurrently_notice(statement: &str, added: bool) -> String {
+    use crate::query::statement_ops::{ConcurrentlyTarget, concurrently_target};
+
+    let target = concurrently_target(statement);
+    if added {
+        // A concurrent refresh is allowed inside a transaction block.
+        return if target == Some(ConcurrentlyTarget::RefreshMaterializedView) {
+            "Added CONCURRENTLY to active statement (not executed).".to_owned()
+        } else {
+            "Added CONCURRENTLY to active statement (not executed); it cannot run inside a transaction block."
+                .to_owned()
+        };
+    }
+    let plain = match target {
+        Some(ConcurrentlyTarget::CreateIndex) => "CREATE INDEX blocks writes to the table",
+        Some(ConcurrentlyTarget::DropIndex) => "DROP INDEX blocks reads and writes on the table",
+        Some(ConcurrentlyTarget::Reindex) => "REINDEX blocks writes to the table and most reads",
+        Some(ConcurrentlyTarget::RefreshMaterializedView) => {
+            "refresh blocks reads of the materialized view"
+        }
+        None => return "Removed CONCURRENTLY from active statement (not executed).".to_owned(),
+    };
+    format!("Removed CONCURRENTLY from active statement (not executed); a plain {plain}.")
 }
 
 fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) -> Vec<Effect> {
@@ -2080,6 +2549,204 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         StatementTransformKind::WrapInCte => {
             crate::query::statement_ops::wrap_statement_in_cte_at(source, cursor)
         }
+        StatementTransformKind::WrapInCount => {
+            crate::query::statement_ops::wrap_statement_in_count_at(source, cursor)
+        }
+        StatementTransformKind::ToggleLimit => {
+            crate::query::statement_ops::toggle_statement_limit_at(source, cursor)
+        }
+        StatementTransformKind::ToggleExplain => {
+            crate::query::statement_ops::toggle_statement_explain_at(source, cursor)
+        }
+        StatementTransformKind::ToggleDistinct => {
+            crate::query::statement_ops::toggle_statement_distinct_at(source, cursor)
+        }
+        StatementTransformKind::ToggleReturning => {
+            crate::query::statement_ops::toggle_statement_returning_at(source, cursor)
+        }
+        StatementTransformKind::WrapInSubquery => {
+            crate::query::statement_ops::wrap_statement_in_subquery_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTempTable => {
+            crate::query::statement_ops::wrap_statement_in_temp_table_at(source, cursor)
+        }
+        StatementTransformKind::WrapInJsonAgg => {
+            crate::query::statement_ops::wrap_statement_in_json_agg_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDoBlock => {
+            crate::query::statement_ops::wrap_statement_in_do_block_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExists => {
+            crate::query::statement_ops::wrap_statement_in_exists_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTempView => {
+            crate::query::statement_ops::wrap_statement_in_temp_view_at(source, cursor)
+        }
+        StatementTransformKind::WrapInMaterializedCte => {
+            crate::query::statement_ops::wrap_statement_in_materialized_cte_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForUpdate => {
+            crate::query::statement_ops::toggle_statement_for_update_at(source, cursor)
+        }
+        StatementTransformKind::WrapInNotMaterializedCte => {
+            crate::query::statement_ops::wrap_statement_in_not_materialized_cte_at(source, cursor)
+        }
+        StatementTransformKind::WrapInRowNumber => {
+            crate::query::statement_ops::wrap_statement_in_row_number_at(source, cursor)
+        }
+        StatementTransformKind::WrapInPrepare => {
+            crate::query::statement_ops::wrap_statement_in_prepare_at(source, cursor)
+        }
+        StatementTransformKind::ToggleOnConflictDoNothing => {
+            crate::query::statement_ops::toggle_statement_on_conflict_do_nothing_at(source, cursor)
+        }
+        StatementTransformKind::WrapInNotExists => {
+            crate::query::statement_ops::wrap_statement_in_not_exists_at(source, cursor)
+        }
+        StatementTransformKind::WrapInJsonPretty => {
+            crate::query::statement_ops::wrap_statement_in_json_pretty_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainJson => {
+            crate::query::statement_ops::wrap_statement_in_explain_json_at(source, cursor)
+        }
+        StatementTransformKind::ToggleFetchFirst => {
+            crate::query::statement_ops::toggle_statement_fetch_first_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainAnalyzeBuffers => {
+            crate::query::statement_ops::wrap_statement_in_explain_analyze_buffers_at(
+                source, cursor,
+            )
+        }
+        StatementTransformKind::WrapInRowJson => {
+            crate::query::statement_ops::wrap_statement_in_row_json_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDistinctCount => {
+            crate::query::statement_ops::wrap_statement_in_distinct_count_at(source, cursor)
+        }
+        StatementTransformKind::ToggleOffset => {
+            crate::query::statement_ops::toggle_statement_offset_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainAnalyzeJson => {
+            crate::query::statement_ops::wrap_statement_in_explain_analyze_json_at(source, cursor)
+        }
+        StatementTransformKind::WrapInResultChecksum => {
+            crate::query::statement_ops::wrap_statement_in_result_checksum_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDeclareCursor => {
+            crate::query::statement_ops::wrap_statement_in_declare_cursor_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForShare => {
+            crate::query::statement_ops::toggle_statement_for_share_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainVerboseSettings => {
+            crate::query::statement_ops::wrap_statement_in_explain_verbose_settings_at(
+                source, cursor,
+            )
+        }
+        StatementTransformKind::WrapInDuplicateRows => {
+            crate::query::statement_ops::wrap_statement_in_duplicate_rows_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTempTableDrop => {
+            crate::query::statement_ops::wrap_statement_in_temp_table_drop_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForNoKeyUpdate => {
+            crate::query::statement_ops::toggle_statement_for_no_key_update_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainAnalyzeVerbose => {
+            crate::query::statement_ops::wrap_statement_in_explain_analyze_verbose_at(
+                source, cursor,
+            )
+        }
+        StatementTransformKind::WrapInSampleRows => {
+            crate::query::statement_ops::wrap_statement_in_sample_rows_at(source, cursor)
+        }
+        StatementTransformKind::WrapInDistinctRows => {
+            crate::query::statement_ops::wrap_statement_in_distinct_rows_at(source, cursor)
+        }
+        StatementTransformKind::ToggleForKeyShare => {
+            crate::query::statement_ops::toggle_statement_for_key_share_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainCostsOff => {
+            crate::query::statement_ops::wrap_statement_in_explain_costs_off_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainWal => {
+            crate::query::statement_ops::wrap_statement_in_explain_wal_at(source, cursor)
+        }
+        StatementTransformKind::WrapInFirstRow => {
+            crate::query::statement_ops::wrap_statement_in_first_row_at(source, cursor)
+        }
+        StatementTransformKind::ToggleUnionAll => {
+            crate::query::statement_ops::toggle_statement_union_all_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainYaml => {
+            crate::query::statement_ops::wrap_statement_in_explain_yaml_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainNoTiming => {
+            crate::query::statement_ops::wrap_statement_in_explain_no_timing_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainXml => {
+            crate::query::statement_ops::wrap_statement_in_explain_xml_at(source, cursor)
+        }
+        StatementTransformKind::ToggleNowait => {
+            crate::query::statement_ops::toggle_statement_nowait_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainSummary => {
+            crate::query::statement_ops::wrap_statement_in_explain_summary_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainSettings => {
+            crate::query::statement_ops::wrap_statement_in_explain_settings_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainVerbose => {
+            crate::query::statement_ops::wrap_statement_in_explain_verbose_at(source, cursor)
+        }
+        StatementTransformKind::ToggleSkipLocked => {
+            crate::query::statement_ops::toggle_statement_skip_locked_at(source, cursor)
+        }
+        StatementTransformKind::WrapInExplainBuffers => {
+            crate::query::statement_ops::wrap_statement_in_explain_buffers_at(source, cursor)
+        }
+        StatementTransformKind::WrapInColumnNulls => {
+            crate::query::statement_ops::wrap_statement_in_column_nulls_at(source, cursor)
+        }
+        StatementTransformKind::ToggleIntersectAll => {
+            crate::query::statement_ops::toggle_statement_intersect_all_at(source, cursor)
+        }
+        StatementTransformKind::ToggleExceptAll => {
+            crate::query::statement_ops::toggle_statement_except_all_at(source, cursor)
+        }
+        StatementTransformKind::ToggleConcurrently => {
+            crate::query::statement_ops::toggle_statement_concurrently_at(source, cursor)
+        }
+        StatementTransformKind::ToggleNotValid => {
+            crate::query::statement_ops::toggle_statement_not_valid_at(source, cursor)
+        }
+        StatementTransformKind::ToggleIfExists => {
+            crate::query::statement_ops::toggle_statement_if_exists_at(source, cursor)
+        }
+        StatementTransformKind::ToggleIfNotExists => {
+            crate::query::statement_ops::toggle_statement_if_not_exists_at(source, cursor)
+        }
+        StatementTransformKind::WrapInTransaction => {
+            crate::query::statement_ops::wrap_statement_in_transaction_at(source, cursor)
+        }
+        StatementTransformKind::DeleteStatement => {
+            crate::query::statement_ops::delete_statement_at(source, cursor)
+        }
+        StatementTransformKind::StripComments => {
+            crate::query::statement_ops::strip_statement_comments_at(source, cursor)
+        }
+        StatementTransformKind::Minify => {
+            crate::query::statement_ops::minify_statement_at(source, cursor)
+        }
+        StatementTransformKind::UppercaseKeywords => {
+            crate::query::statement_ops::uppercase_statement_keywords_at(source, cursor)
+        }
+        StatementTransformKind::LowercaseKeywords => {
+            crate::query::statement_ops::lowercase_statement_keywords_at(source, cursor)
+        }
+        StatementTransformKind::Duplicate => {
+            crate::query::statement_ops::duplicate_statement_at(source, cursor)
+        }
     };
     let edit = match outcome {
         Ok(edit) => edit,
@@ -2089,9 +2756,42 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
     };
     if !edit.changed {
-        model.buffer_notice = Some("Statement is already formatted.".to_owned());
+        model.buffer_notice = Some(
+            match kind {
+                StatementTransformKind::Format => "Statement is already formatted.",
+                StatementTransformKind::UppercaseKeywords => {
+                    "Statement keywords are already uppercase."
+                }
+                StatementTransformKind::LowercaseKeywords => {
+                    "Statement keywords are already lowercase."
+                }
+                StatementTransformKind::StripComments => {
+                    "Active SQL statement has no comments to strip."
+                }
+                StatementTransformKind::Minify => "Active SQL statement is already single-line.",
+                _ => "Active SQL statement is already unchanged.",
+            }
+            .to_owned(),
+        );
         return Vec::new();
     }
+    let added_limit = edit.replacement.trim_end().ends_with("LIMIT 100");
+    let added_fetch = edit
+        .replacement
+        .trim_end()
+        .ends_with("FETCH FIRST 100 ROWS ONLY");
+    let added_offset = edit.replacement.trim_end().ends_with("OFFSET 100");
+    let added_union_all = matches!(kind, StatementTransformKind::ToggleUnionAll)
+        && edit.replacement.len() > edit.range.len();
+    let added_nowait = matches!(kind, StatementTransformKind::ToggleNowait)
+        && edit.replacement.ends_with("NOWAIT");
+    let added_skip_locked = matches!(kind, StatementTransformKind::ToggleSkipLocked)
+        && edit.replacement.ends_with("SKIP LOCKED");
+    let added_intersect_all = matches!(kind, StatementTransformKind::ToggleIntersectAll)
+        && edit.replacement.len() > edit.range.len();
+    let added_except_all = matches!(kind, StatementTransformKind::ToggleExceptAll)
+        && edit.replacement.len() > edit.range.len();
+    let added_ddl_keywords = edit.replacement.len() > edit.range.len();
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -2107,6 +2807,308 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
         }
         StatementTransformKind::WrapInCte => {
             "Wrapped active SQL query in WITH base CTE (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInCount => {
+            "Wrapped active SQL query in SELECT count(*) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleLimit => {
+            if added_limit {
+                "Added LIMIT 100 to active SQL statement (not executed).".to_owned()
+            } else {
+                "Removed trailing LIMIT clause from active SQL statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleExplain => {
+            if replacement.contains("EXPLAIN (ANALYZE, BUFFERS)") {
+                "Added EXPLAIN (ANALYZE, BUFFERS) to active SQL statement (not executed)."
+                    .to_owned()
+            } else {
+                "Removed EXPLAIN prefix from active SQL statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleDistinct => {
+            if replacement
+                .split_whitespace()
+                .nth(1)
+                .is_some_and(|kw| kw.eq_ignore_ascii_case("DISTINCT"))
+            {
+                "Added DISTINCT to active SELECT statement (not executed).".to_owned()
+            } else {
+                "Removed DISTINCT from active SELECT statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleReturning => {
+            if replacement.trim_end().ends_with("RETURNING *") {
+                "Added RETURNING * to active DML statement (not executed).".to_owned()
+            } else {
+                "Removed trailing RETURNING * clause (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInSubquery => {
+            "Wrapped active SQL query in SELECT * FROM (...) AS sub (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInTempTable => {
+            "Wrapped active SQL query in CREATE TEMP TABLE tmp_result (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInJsonAgg => {
+            "Wrapped active SQL query in jsonb_agg(to_jsonb(sub.*)) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInDoBlock => {
+            "Wrapped active SQL statement in PL/pgSQL DO block (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExists => {
+            "Wrapped active SQL query in SELECT EXISTS (...) AS has_rows (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInTempView => {
+            "Wrapped active SQL query in CREATE OR REPLACE TEMP VIEW tmp_view (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInMaterializedCte => {
+            "Wrapped active SQL query in WITH base AS MATERIALIZED (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleForUpdate => {
+            if replacement.contains("FOR UPDATE SKIP LOCKED") {
+                "Added FOR UPDATE SKIP LOCKED to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR UPDATE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInNotMaterializedCte => {
+            "Wrapped active SQL query in WITH base AS NOT MATERIALIZED (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInRowNumber => {
+            "Wrapped active SQL query with row_number() OVER () AS row_num (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInPrepare => {
+            "Wrapped active SQL statement in PREPARE ignatius_stmt AS (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleOnConflictDoNothing => {
+            if !replacement.is_empty() {
+                "Added ON CONFLICT DO NOTHING to active INSERT statement (not executed).".to_owned()
+            } else {
+                "Removed ON CONFLICT DO NOTHING from active INSERT statement (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInNotExists => {
+            "Wrapped active SQL query in SELECT NOT EXISTS (...) AS is_empty (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInJsonPretty => {
+            "Wrapped active SQL query in jsonb_pretty(jsonb_agg(...)) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainJson => {
+            "Wrapped active SQL statement in EXPLAIN (FORMAT JSON) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleFetchFirst => {
+            if added_fetch {
+                "Added FETCH FIRST 100 ROWS ONLY to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FETCH clause from active SQL query (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainAnalyzeBuffers => {
+            "Wrapped active SQL statement in EXPLAIN (ANALYZE, BUFFERS) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInRowJson => {
+            "Wrapped active SQL query in SELECT to_jsonb(sub.*) AS row_json (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInDistinctCount => {
+            "Wrapped active SQL query in count(DISTINCT sub.*) and count(*) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::ToggleOffset => {
+            if added_offset {
+                "Added OFFSET 100 to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing OFFSET clause from active SQL query (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainAnalyzeJson => {
+            "Wrapped active SQL statement in EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInResultChecksum => {
+            "Wrapped active SQL query in an MD5 result checksum query (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInDeclareCursor => {
+            "Wrapped active SQL query in DECLARE ignatius_cur CURSOR FOR (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::ToggleForShare => {
+            if replacement.contains("FOR SHARE") {
+                "Added FOR SHARE to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR SHARE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainVerboseSettings => {
+            "Wrapped active SQL statement in EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInDuplicateRows => {
+            "Wrapped active SQL query to surface duplicate rows (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInTempTableDrop => {
+            "Wrapped active SQL query in CREATE TEMP TABLE tmp_result ON COMMIT DROP AS (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::ToggleForNoKeyUpdate => {
+            if replacement.contains("FOR NO KEY UPDATE") {
+                "Added FOR NO KEY UPDATE to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR NO KEY UPDATE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainAnalyzeVerbose => {
+            "Wrapped active statement in EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInSampleRows => {
+            "Wrapped active query in ORDER BY random() LIMIT 20 sample query (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInDistinctRows => {
+            "Wrapped active query in SELECT DISTINCT * subquery (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleForKeyShare => {
+            if replacement.contains("FOR KEY SHARE") {
+                "Added FOR KEY SHARE to active SQL query (not executed).".to_owned()
+            } else {
+                "Removed trailing FOR KEY SHARE clause from active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainCostsOff => {
+            "Wrapped active statement in EXPLAIN (COSTS OFF) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainWal => {
+            "Wrapped active statement in EXPLAIN (ANALYZE, BUFFERS, WAL) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInFirstRow => {
+            "Wrapped active query in first-row LIMIT 1 subquery (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleUnionAll => {
+            if added_union_all {
+                "Switched top-level UNION to UNION ALL in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Switched top-level UNION ALL to UNION in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainYaml => {
+            "Wrapped active statement in EXPLAIN (FORMAT YAML) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainNoTiming => {
+            "Wrapped active statement in EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) (not executed)."
+                .to_owned()
+        }
+        StatementTransformKind::WrapInExplainXml => {
+            "Wrapped active statement in EXPLAIN (FORMAT XML) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleNowait => {
+            if added_nowait {
+                "Added NOWAIT to row-lock clause in active SQL query (not executed).".to_owned()
+            } else {
+                "Removed NOWAIT from row-lock clause in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainSummary => {
+            "Wrapped active statement in EXPLAIN (SUMMARY ON) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainSettings => {
+            "Wrapped active statement in EXPLAIN (SETTINGS ON) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInExplainVerbose => {
+            "Wrapped active statement in EXPLAIN (VERBOSE) (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleSkipLocked => {
+            if added_skip_locked {
+                "Added SKIP LOCKED to row-lock clause in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Removed SKIP LOCKED from row-lock clause in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::WrapInExplainBuffers => {
+            "Wrapped active SQL statement in EXPLAIN (BUFFERS) (not executed).".to_owned()
+        }
+        StatementTransformKind::WrapInColumnNulls => {
+            "Wrapped active SQL query in per-column NULL profile (not executed).".to_owned()
+        }
+        StatementTransformKind::ToggleIntersectAll => {
+            if added_intersect_all {
+                "Switched top-level INTERSECT to INTERSECT ALL in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Switched top-level INTERSECT ALL to INTERSECT in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::ToggleExceptAll => {
+            if added_except_all {
+                "Switched top-level EXCEPT to EXCEPT ALL in active SQL query (not executed)."
+                    .to_owned()
+            } else {
+                "Switched top-level EXCEPT ALL to EXCEPT in active SQL query (not executed)."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::ToggleConcurrently => {
+            concurrently_notice(&replacement, added_ddl_keywords)
+        }
+        StatementTransformKind::ToggleNotValid => {
+            if added_ddl_keywords {
+                "Added NOT VALID to active ALTER TABLE statement (not executed); existing rows stay unchecked until VALIDATE CONSTRAINT."
+                    .to_owned()
+            } else {
+                "Removed NOT VALID from active ALTER TABLE statement (not executed); every existing row is now checked while the lock is held."
+                    .to_owned()
+            }
+        }
+        StatementTransformKind::ToggleIfExists => {
+            if added_ddl_keywords {
+                "Added IF EXISTS to active DROP statement (not executed)."
+                    .to_owned()
+            } else {
+                "Removed IF EXISTS from active DROP statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::ToggleIfNotExists => {
+            if added_ddl_keywords {
+                "Added IF NOT EXISTS to active CREATE statement (not executed); an existing object is kept as is, not compared."
+                    .to_owned()
+            } else {
+                "Removed IF NOT EXISTS from active CREATE statement (not executed).".to_owned()
+            }
+        }
+        StatementTransformKind::WrapInTransaction => {
+            "Wrapped active SQL statement in BEGIN ... ROLLBACK (not executed).".to_owned()
+        }
+        StatementTransformKind::DeleteStatement => {
+            "Deleted active SQL statement (not executed).".to_owned()
+        }
+        StatementTransformKind::StripComments => {
+            "Stripped SQL comments from active statement (not executed).".to_owned()
+        }
+        StatementTransformKind::Minify => {
+            "Collapsed active SQL statement onto one line (not executed).".to_owned()
+        }
+        StatementTransformKind::UppercaseKeywords => {
+            "Uppercased SQL keywords in active statement (not executed).".to_owned()
+        }
+        StatementTransformKind::LowercaseKeywords => {
+            "Lowercased SQL keywords in active statement (not executed).".to_owned()
+        }
+        StatementTransformKind::Duplicate => {
+            "Duplicated active SQL statement (not executed).".to_owned()
         }
     });
     Vec::new()
@@ -2586,6 +3588,22 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::OpenResultControls if model.plan.is_visible() => Vec::new(),
         Action::OpenResultControls => open_result_controls(model),
+        Action::JumpToResultColumn if model.plan.is_visible() => Vec::new(),
+        Action::JumpToResultColumn => apply_grid_command(model, GridCommand::JumpToColumn),
+        Action::JumpToResultRow if model.plan.is_visible() => Vec::new(),
+        Action::JumpToResultRow => apply_grid_command(model, GridCommand::JumpToRow),
+        Action::SortResultColumn if model.plan.is_visible() => Vec::new(),
+        Action::SortResultColumn => apply_grid_command(model, GridCommand::SortSelected),
+        Action::ToggleFreezeFirstColumn if model.plan.is_visible() => Vec::new(),
+        Action::ToggleFreezeFirstColumn => {
+            apply_grid_command(model, GridCommand::ToggleFreezeFirst)
+        }
+        Action::ResetResultView if model.plan.is_visible() => Vec::new(),
+        Action::ResetResultView => apply_grid_command(model, GridCommand::Reset),
+        Action::HideResultColumn if model.plan.is_visible() => Vec::new(),
+        Action::HideResultColumn => apply_grid_command(model, GridCommand::HideSelected),
+        Action::ShowAllResultColumns if model.plan.is_visible() => Vec::new(),
+        Action::ShowAllResultColumns => apply_grid_command(model, GridCommand::ShowAllColumns),
         Action::ToggleColumnStats if model.plan.is_visible() => Vec::new(),
         Action::ToggleColumnStats => apply_grid_command(model, GridCommand::ToggleColumnStats),
         Action::NarrowColumn if model.plan.is_visible() => Vec::new(),
@@ -2778,6 +3796,63 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::SwitchEditorBuffer => {
+            clear_find_replace(model);
+            model.sync_active_buffer_from_editor();
+            let entries = editor_buffer_entries(model);
+            model.palette = Some(crate::app::palette::Palette::over_editor_buffers(
+                entries,
+                model.buffers.active_idx,
+            ));
+            Vec::new()
+        }
+        Action::DuplicateEditorBuffer => {
+            clear_find_replace(model);
+            let previous_buffer_id = model.buffers.active_buffer().id;
+            model.sync_active_buffer_from_editor();
+            if model.buffers.duplicate_active().is_some() {
+                sync_editor_after_buffer_change(model, previous_buffer_id);
+                model.focus = Focus::Editor;
+                model.buffer_notice = None;
+                if model.allows_motion() {
+                    model.motion.begin_tab_glide();
+                }
+            } else {
+                model.buffer_notice = Some(format!(
+                    "Close a tab before duplicating. {} tabs are open.",
+                    crate::buffer::MAX_EDITOR_BUFFERS
+                ));
+            }
+            Vec::new()
+        }
+        Action::CloseOtherEditorBuffers => {
+            clear_find_replace(model);
+            model.sync_active_buffer_from_editor();
+            let (closed, kept_pinned) = model.buffers.close_others();
+            model.buffer_notice = if closed == 0 && kept_pinned == 0 {
+                Some("Only the active editor buffer is open.".to_owned())
+            } else if closed == 0 {
+                Some(format!(
+                    "No unpinned other buffers to close; kept {kept_pinned} pinned tab{}.",
+                    if kept_pinned == 1 { "" } else { "s" }
+                ))
+            } else if kept_pinned > 0 {
+                Some(format!(
+                    "Closed {closed} buffer{}; kept {kept_pinned} pinned tab{}.",
+                    if closed == 1 { "" } else { "s" },
+                    if kept_pinned == 1 { "" } else { "s" }
+                ))
+            } else {
+                Some(format!(
+                    "Closed {closed} other buffer{}.",
+                    if closed == 1 { "" } else { "s" }
+                ))
+            };
+            if closed > 0 && model.allows_motion() {
+                model.motion.begin_tab_glide();
+            }
+            Vec::new()
+        }
         Action::ToggleEditorSplit => {
             model.sync_active_buffer_from_editor();
             model.buffers.cycle_split_mode();
@@ -2852,27 +3927,472 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ExplainPlan => begin_plan(model, false),
         Action::AnalyzePlan => begin_plan(model, true),
+        Action::PlanJumpHotspot => plan_jump_hotspot(model),
+        Action::PlanJumpEstimateMismatch => plan_jump_mismatch(model),
+        Action::PlanJumpSeqScan => plan_jump_seq_scan(model),
+        Action::PlanJumpNestedLoop => plan_jump_nested_loop(model),
+        Action::PlanJumpIndexScan => plan_jump_index_scan(model),
+        Action::PlanJumpParallel => plan_jump_parallel(model),
+        Action::PlanJumpSort => plan_jump_sort(model),
+        Action::PlanJumpHash => plan_jump_hash(model),
+        Action::PlanJumpBufferRead => plan_jump_buffer_read(model),
+        Action::PlanJumpCte => plan_jump_cte(model),
+        Action::PlanJumpBitmapScan => plan_jump_bitmap_scan(model),
+        Action::PlanJumpAggregate => plan_jump_aggregate(model),
+        Action::PlanJumpMergeJoin => plan_jump_merge_join(model),
+        Action::PlanJumpMaterialize => plan_jump_materialize(model),
+        Action::PlanJumpAppend => plan_jump_append(model),
+        Action::PlanJumpLimit => plan_jump_limit(model),
+        Action::PlanJumpModifyTable => plan_jump_modify_table(model),
+        Action::PlanJumpFunctionScan => plan_jump_function_scan(model),
+        Action::PlanJumpTidScan => plan_jump_tid_scan(model),
+        Action::PlanJumpWindow => plan_jump_window(model),
+        Action::PlanJumpMultiLoop => plan_jump_multi_loop(model),
+        Action::PlanJumpSubqueryScan => plan_jump_subquery_scan(model),
+        Action::PlanJumpSetOp => plan_jump_setop(model),
+        Action::PlanJumpLockRows => plan_jump_lock_rows(model),
+        Action::PlanJumpValuesScan => plan_jump_values_scan(model),
+        Action::PlanJumpUnique => plan_jump_unique(model),
+        Action::PlanJumpResult => plan_jump_result(model),
+        Action::PlanJumpProjectSet => plan_jump_project_set(model),
+        Action::PlanJumpRecursiveUnion => plan_jump_recursive_union(model),
+        Action::PlanJumpWorkTableScan => plan_jump_worktable_scan(model),
+        Action::PlanJumpSampleScan => plan_jump_sample_scan(model),
+        Action::PlanJumpTableFunction => plan_jump_table_function(model),
+        Action::PlanJumpGroup => plan_jump_group(model),
+        Action::PlanJumpMemoize => plan_jump_memoize(model),
+        Action::PlanJumpIncrementalSort => plan_jump_incremental_sort(model),
+        Action::PlanJumpSubplan => plan_jump_subplan(model),
+        Action::PlanJumpIndexOnlyScan => plan_jump_index_only_scan(model),
+        Action::PlanJumpGather => plan_jump_gather(model),
+        Action::PlanJumpMergeAppend => plan_jump_merge_append(model),
+        Action::PlanJumpAntiJoin => plan_jump_anti_join(model),
+        Action::PlanJumpSemiJoin => plan_jump_semi_join(model),
+        Action::PlanJumpOuterJoin => plan_jump_outer_join(model),
+        Action::PlanJumpHeapFetches => plan_jump_heap_fetches(model),
+        Action::PlanJumpLossyBitmap => plan_jump_lossy_bitmap(model),
+        Action::PlanJumpWorkerShortfall => plan_jump_worker_shortfall(model),
+        Action::PlanJumpNeverExecuted => plan_jump_never_executed(model),
+        Action::PlanJumpDiskSpill => plan_jump_disk_spill(model),
+        Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
+        Action::PlanExpandAll => plan_expand_all(model),
+        Action::PlanCollapseAll => plan_collapse_all(model),
+        Action::CopyPlanSummary => begin_copy_plan_summary(model),
+        Action::CopyPlanNode => begin_copy_plan_node(model),
+        Action::CopyPlanMarkdown => begin_copy_plan_markdown(model),
+        Action::CopyPlanJson => begin_copy_plan_json(model),
+        Action::CopyPlanCsv => begin_copy_plan_csv(model),
+        Action::CopyPlanTsv => begin_copy_plan_tsv(model),
+        Action::CopyPlanYaml => begin_copy_plan_yaml(model),
+        Action::CopyPlanNdjson => begin_copy_plan_ndjson(model),
+        Action::CopyPlanMermaid => begin_copy_plan_mermaid(model),
+        Action::CopyPlanDot => begin_copy_plan_dot(model),
+        Action::CopyPlanToml => begin_copy_plan_toml(model),
+        Action::CopyPlanXml => begin_copy_plan_xml(model),
+        Action::CopyPlanHtml => begin_copy_plan_html(model),
+        Action::CopyPlanAscii => begin_copy_plan_ascii(model),
+        Action::CopyPlanTree => begin_copy_plan_tree(model),
         Action::CopyValue => begin_copy(model),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
         Action::CopyRowAsCsv => begin_copy_retained(model, crate::app::model::CopyKind::RowCsv),
+        Action::CopyRowAsTsv => begin_copy_retained(model, crate::app::model::CopyKind::RowTsv),
         Action::CopyRowAsMarkdown => {
             begin_copy_retained(model, crate::app::model::CopyKind::RowMarkdown)
         }
         Action::CopyTableAsMarkdown => {
             begin_copy_retained(model, crate::app::model::CopyKind::TableMarkdown)
         }
+        Action::CopyTableAsCsv => begin_copy_retained(model, crate::app::model::CopyKind::TableCsv),
+        Action::CopyTableAsJson => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableJson)
+        }
+        Action::CopyTableAsTsv => begin_copy_retained(model, crate::app::model::CopyKind::TableTsv),
+        Action::CopyTableAsNdjson => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableNdjson)
+        }
+        Action::CopyTableAsInsertSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableInsertSql)
+        }
+        Action::CopyColumnValues => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnValues)
+        }
+        Action::CopyColumnDistinctValues => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnDistinctValues)
+        }
+        Action::CopyColumnInList => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnInList)
+        }
+        Action::CopyColumnStats => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnStats)
+        }
+        Action::CopyTableValuesCte => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableValuesCte)
+        }
+        Action::CopyTableAsYaml => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableYaml)
+        }
+        Action::CopyTableColumnarJson => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableColumnarJson)
+        }
+        Action::CopyTableHtml => begin_copy_retained(model, crate::app::model::CopyKind::TableHtml),
+        Action::CopyTableSqlValues => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableSqlValues)
+        }
+        Action::CopyTableToml => begin_copy_retained(model, crate::app::model::CopyKind::TableToml),
+        Action::CopyTableXml => begin_copy_retained(model, crate::app::model::CopyKind::TableXml),
+        Action::CopyTableAscii => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableAscii)
+        }
+        Action::CopyTablePsql => begin_copy_retained(model, crate::app::model::CopyKind::TablePsql),
+        Action::CopyTablePsqlExpanded => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TablePsqlExpanded)
+        }
+        Action::CopyTableCopyStdin => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableCopyStdin)
+        }
+        Action::CopyTableUpsertSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableUpsertSql)
+        }
+        Action::CopyTableTypedValuesCte => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableTypedValuesCte)
+        }
+        Action::CopyTableCreateTableSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableCreateTableSql)
+        }
+        Action::CopyColumnJsonArray => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
+        }
+        Action::CopyColumnSqlLiterals => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnSqlLiterals)
+        }
+        Action::CopyColumnMarkdownList => {
+            begin_copy_retained(model, crate::app::model::CopyKind::ColumnMarkdownList)
+        }
+        Action::CopyRowAsYaml => begin_copy_retained(model, crate::app::model::CopyKind::RowYaml),
+        Action::CopyRowHtml => begin_copy_retained(model, crate::app::model::CopyKind::RowHtml),
+        Action::CopyRowToml => begin_copy_retained(model, crate::app::model::CopyKind::RowToml),
+        Action::CopyRowXml => begin_copy_retained(model, crate::app::model::CopyKind::RowXml),
+        Action::CopyRowSqlValues => {
+            begin_copy_retained(model, crate::app::model::CopyKind::RowSqlValues)
+        }
+        Action::CopyRowAscii => begin_copy_retained(model, crate::app::model::CopyKind::RowAscii),
+        Action::CopyRowPsqlExpanded => {
+            begin_copy_retained(model, crate::app::model::CopyKind::RowPsqlExpanded)
+        }
+        Action::CopyRowCopyStdin => {
+            begin_copy_retained(model, crate::app::model::CopyKind::RowCopyStdin)
+        }
+        Action::InsertValuesCte => insert_values_cte(model),
+        Action::InsertResultColumnName => insert_result_column_sql(model, false),
+        Action::InsertVisibleColumnList => insert_result_column_sql(model, true),
         Action::FilterBySelectedCell => filter_by_selected_cell(model),
-        Action::InsertCellWhereClause => insert_cell_where_clause(model),
+        Action::ExcludeBySelectedCell => exclude_by_selected_cell(model),
+        Action::FilterColumnNull => filter_selected_column_null(model, true),
+        Action::FilterColumnNotNull => filter_selected_column_null(model, false),
+        Action::ClearResultFilter => clear_result_filter(model),
+        Action::InsertCellWhereClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Equal)
+        }
+        Action::InsertCellNotEqualClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::NotEqual)
+        }
+        Action::InsertCellIlikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Ilike)
+        }
+        Action::InsertCellNotIlikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::NotIlike)
+        }
+        Action::InsertCellIsNotDistinctClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::IsNotDistinctFrom)
+        }
+        Action::InsertCellIsDistinctClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::IsDistinctFrom)
+        }
+        Action::InsertCellGteClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::GreaterThanOrEqual)
+        }
+        Action::InsertCellLteClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::LessThanOrEqual)
+        }
+        Action::InsertCellGtClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::GreaterThan)
+        }
+        Action::InsertCellLtClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::LessThan)
+        }
+        Action::InsertCellLikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Like)
+        }
+        Action::InsertCellNotLikeClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::NotLike)
+        }
+        Action::InsertCellPrefixClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Prefix)
+        }
+        Action::InsertCellSuffixClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Suffix)
+        }
+        Action::InsertCellIprefixClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Iprefix)
+        }
+        Action::InsertCellIsuffixClause => {
+            insert_cell_where_predicate(model, CellWherePredicate::Isuffix)
+        }
+        Action::InsertRowWhereClause => insert_row_where_clause(model),
+        Action::InsertRowJsonbLiteral => insert_row_jsonb_literal(model),
+        Action::InsertRowUpdateSql => insert_row_keyed_sql(model, KeyedRowSqlKind::Update),
+        Action::InsertRowDeleteSql => insert_row_keyed_sql(model, KeyedRowSqlKind::Delete),
+        Action::InsertRowUpsertSql => insert_row_keyed_sql(model, KeyedRowSqlKind::Upsert),
+        Action::InsertFilterWhereClause => insert_filter_where_clause(model),
+        Action::InsertResultOrderBy => insert_result_order_by(model),
+        Action::InsertCellSqlLiteral => insert_cell_sql_literal(model),
         Action::InsertColumnInList => insert_column_in_list(model),
+        Action::InsertColumnArrayLiteral => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::ArrayLiteral)
+        }
+        Action::InsertColumnAnyClause => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::AnyClause)
+        }
+        Action::InsertColumnNotAnyClause => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::NotAnyClause)
+        }
+        Action::InsertColumnUnnestCte => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::UnnestCte)
+        }
+        Action::InsertColumnValuesCte => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::ValuesCte)
+        }
+        Action::InsertColumnBetweenClause => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::BetweenClause)
+        }
+        Action::InsertColumnNotBetweenClause => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::NotBetweenClause)
+        }
+        Action::InsertColumnNotInList => {
+            insert_column_collection_sql(model, ColumnCollectionSqlKind::NotInList)
+        }
         Action::ObjectSelectPreview => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::SelectPreview)
+        }
+        Action::ObjectSelectLatest => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::SelectLatest)
+        }
+        Action::ObjectColumnDistribution => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDistribution)
+        }
+        Action::ObjectColumnDistinct => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDistinct)
+        }
+        Action::ObjectTableSize => insert_object_quick_sql(model, ObjectQuickSqlKind::TableSize),
+        Action::ObjectTableStats => insert_object_quick_sql(model, ObjectQuickSqlKind::TableStats),
+        Action::ObjectIndexUsage => insert_object_quick_sql(model, ObjectQuickSqlKind::IndexUsage),
+        Action::ObjectColumnNullCheck => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnNullCheck)
+        }
+        Action::ObjectAnalyzeTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::AnalyzeTemplate)
+        }
+        Action::ObjectCollapseAll => object_collapse_all(model),
+        Action::ClearObjectFilter => clear_object_filter(model),
+        Action::ObjectColumnDuplicates => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnDuplicates)
+        }
+        Action::ObjectTableLocks => insert_object_quick_sql(model, ObjectQuickSqlKind::TableLocks),
+        Action::ObjectTableConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableConstraints)
+        }
+        Action::ObjectTableTriggers => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableTriggers)
+        }
+        Action::ObjectTablePolicies => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePolicies)
+        }
+        Action::ObjectTableGrants => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableGrants)
+        }
+        Action::ObjectTableIoStats => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableIoStats)
+        }
+        Action::ObjectTablePartitions => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePartitions)
+        }
+        Action::ObjectColumnStats => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnStats)
+        }
+        Action::ObjectTableForeignKeys => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableForeignKeys)
+        }
+        Action::ObjectTableOptions => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableOptions)
+        }
+        Action::ObjectTableToast => insert_object_quick_sql(model, ObjectQuickSqlKind::TableToast),
+        Action::ObjectColumnMinMax => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnMinMax)
+        }
+        Action::ObjectTableIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableIndexes)
+        }
+        Action::ObjectTableVacuumStatus => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableVacuumStatus)
+        }
+        Action::ObjectTableColumns => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumns)
+        }
+        Action::ObjectColumnLengthStats => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnLengthStats)
+        }
+        Action::ObjectTableRules => insert_object_quick_sql(model, ObjectQuickSqlKind::TableRules),
+        Action::ObjectTableSequences => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableSequences)
+        }
+        Action::ObjectTableDependencies => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableDependencies)
+        }
+        Action::ObjectColumnPercentiles => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPercentiles)
+        }
+        Action::ObjectTablePublications => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePublications)
+        }
+        Action::ObjectTableExtendedStats => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableExtendedStats)
+        }
+        Action::ObjectTableIndexIo => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableIndexIo)
+        }
+        Action::ObjectColumnWhitespaceCheck => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnWhitespaceCheck)
+        }
+        Action::ObjectTableInheritance => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableInheritance)
+        }
+        Action::ObjectTableComments => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableComments)
+        }
+        Action::ObjectTableReferencingViews => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableReferencingViews)
+        }
+        Action::ObjectColumnCaseConflicts => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnCaseConflicts)
+        }
+        Action::ObjectTableReplicaIdentity => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableReplicaIdentity)
+        }
+        Action::ObjectTableColumnDefaults => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumnDefaults)
+        }
+        Action::ObjectTableBloatEstimate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableBloatEstimate)
+        }
+        Action::ObjectColumnCardinality => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnCardinality)
+        }
+        Action::ObjectTableAutovacuumThresholds => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableAutovacuumThresholds)
+        }
+        Action::ObjectTableUnusedIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableUnusedIndexes)
+        }
+        Action::ObjectTableColumnGrants => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumnGrants)
+        }
+        Action::ObjectColumnPatternProfile => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPatternProfile)
+        }
+        Action::ObjectTableFreezeAge => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableFreezeAge)
+        }
+        Action::ObjectTableDuplicateIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableDuplicateIndexes)
+        }
+        Action::ObjectTableUnindexedFks => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableUnindexedFks)
+        }
+        Action::ObjectColumnEmptyVsNull => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnEmptyVsNull)
+        }
+        Action::ObjectTableInvalidIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableInvalidIndexes)
+        }
+        Action::ObjectTableHotUpdates => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableHotUpdates)
+        }
+        Action::ObjectTableColumnStorage => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumnStorage)
+        }
+        Action::ObjectColumnNonAscii => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnNonAscii)
+        }
+        Action::ObjectTableNotValidConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableNotValidConstraints)
+        }
+        Action::ObjectTableDisabledTriggers => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableDisabledTriggers)
+        }
+        Action::ObjectTableSeqVsIdxScans => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableSeqVsIdxScans)
+        }
+        Action::ObjectColumnRareValues => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnRareValues)
+        }
+        Action::ObjectTableCheckConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableCheckConstraints)
+        }
+        Action::ObjectTableDmlActivity => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableDmlActivity)
+        }
+        Action::ObjectTableColumnCollations => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableColumnCollations)
+        }
+        Action::ObjectColumnTopLengths => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnTopLengths)
+        }
+        Action::ObjectTableExclusionConstraints => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableExclusionConstraints)
+        }
+        Action::ObjectTableGeneratedColumns => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableGeneratedColumns)
+        }
+        Action::ObjectTablePartialIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TablePartialIndexes)
+        }
+        Action::ObjectColumnPrefixDistribution => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnPrefixDistribution)
+        }
+        Action::ObjectSelectSample => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::SelectSample)
+        }
+        Action::ObjectColumnIndexes => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnIndexes)
+        }
+        Action::ObjectTableVisibilityMap => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::TableVisibilityMap)
+        }
+        Action::ObjectColumnTimeBuckets => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnTimeBuckets)
+        }
+        Action::ObjectVacuumTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::VacuumTemplate)
+        }
+        Action::ObjectCreateIndexTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::CreateIndexTemplate)
         }
         Action::ObjectCountRows => insert_object_quick_sql(model, ObjectQuickSqlKind::CountRows),
         Action::ObjectInsertTemplate => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::InsertTemplate)
         }
+        Action::ObjectUpdateTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::UpdateTemplate)
+        }
+        Action::ObjectDeleteTemplate => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::DeleteTemplate)
+        }
         Action::ObjectColumnList => insert_object_quick_sql(model, ObjectQuickSqlKind::ColumnList),
+        Action::ObjectInsertQualifiedName => {
+            insert_object_quick_sql(model, ObjectQuickSqlKind::QualifiedName)
+        }
+        Action::ObjectCopyQualifiedName => begin_copy_object_qualified_name(model),
         Action::GenerateCellUpdate => begin_cell_update(model),
         Action::RefreshResult => begin_refresh_result(model),
         Action::FormatBuffer => {
@@ -2885,6 +4405,196 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::WrapStatementInCte => {
             apply_statement_transform(model, StatementTransformKind::WrapInCte)
+        }
+        Action::WrapStatementInCount => {
+            apply_statement_transform(model, StatementTransformKind::WrapInCount)
+        }
+        Action::ToggleStatementLimit => {
+            apply_statement_transform(model, StatementTransformKind::ToggleLimit)
+        }
+        Action::ToggleStatementExplain => {
+            apply_statement_transform(model, StatementTransformKind::ToggleExplain)
+        }
+        Action::ToggleStatementDistinct => {
+            apply_statement_transform(model, StatementTransformKind::ToggleDistinct)
+        }
+        Action::ToggleStatementReturning => {
+            apply_statement_transform(model, StatementTransformKind::ToggleReturning)
+        }
+        Action::WrapStatementInSubquery => {
+            apply_statement_transform(model, StatementTransformKind::WrapInSubquery)
+        }
+        Action::WrapStatementInTempTable => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTempTable)
+        }
+        Action::WrapStatementInJsonAgg => {
+            apply_statement_transform(model, StatementTransformKind::WrapInJsonAgg)
+        }
+        Action::WrapStatementInDoBlock => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDoBlock)
+        }
+        Action::WrapStatementInExists => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExists)
+        }
+        Action::WrapStatementInTempView => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTempView)
+        }
+        Action::WrapStatementInMaterializedCte => {
+            apply_statement_transform(model, StatementTransformKind::WrapInMaterializedCte)
+        }
+        Action::ToggleStatementForUpdate => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForUpdate)
+        }
+        Action::WrapStatementInNotMaterializedCte => {
+            apply_statement_transform(model, StatementTransformKind::WrapInNotMaterializedCte)
+        }
+        Action::WrapStatementInRowNumber => {
+            apply_statement_transform(model, StatementTransformKind::WrapInRowNumber)
+        }
+        Action::WrapStatementInPrepare => {
+            apply_statement_transform(model, StatementTransformKind::WrapInPrepare)
+        }
+        Action::ToggleStatementOnConflictDoNothing => {
+            apply_statement_transform(model, StatementTransformKind::ToggleOnConflictDoNothing)
+        }
+        Action::WrapStatementInNotExists => {
+            apply_statement_transform(model, StatementTransformKind::WrapInNotExists)
+        }
+        Action::WrapStatementInJsonPretty => {
+            apply_statement_transform(model, StatementTransformKind::WrapInJsonPretty)
+        }
+        Action::WrapStatementInExplainJson => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainJson)
+        }
+        Action::ToggleStatementFetchFirst => {
+            apply_statement_transform(model, StatementTransformKind::ToggleFetchFirst)
+        }
+        Action::WrapStatementInExplainAnalyzeBuffers => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainAnalyzeBuffers)
+        }
+        Action::WrapStatementInRowJson => {
+            apply_statement_transform(model, StatementTransformKind::WrapInRowJson)
+        }
+        Action::WrapStatementInDistinctCount => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDistinctCount)
+        }
+        Action::ToggleStatementOffset => {
+            apply_statement_transform(model, StatementTransformKind::ToggleOffset)
+        }
+        Action::WrapStatementInExplainAnalyzeJson => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainAnalyzeJson)
+        }
+        Action::WrapStatementInResultChecksum => {
+            apply_statement_transform(model, StatementTransformKind::WrapInResultChecksum)
+        }
+        Action::WrapStatementInDeclareCursor => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDeclareCursor)
+        }
+        Action::ToggleStatementForShare => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForShare)
+        }
+        Action::WrapStatementInExplainVerboseSettings => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainVerboseSettings)
+        }
+        Action::WrapStatementInDuplicateRows => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDuplicateRows)
+        }
+        Action::WrapStatementInTempTableDrop => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTempTableDrop)
+        }
+        Action::ToggleStatementForNoKeyUpdate => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForNoKeyUpdate)
+        }
+        Action::WrapStatementInExplainAnalyzeVerbose => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainAnalyzeVerbose)
+        }
+        Action::WrapStatementInSampleRows => {
+            apply_statement_transform(model, StatementTransformKind::WrapInSampleRows)
+        }
+        Action::WrapStatementInDistinctRows => {
+            apply_statement_transform(model, StatementTransformKind::WrapInDistinctRows)
+        }
+        Action::ToggleStatementForKeyShare => {
+            apply_statement_transform(model, StatementTransformKind::ToggleForKeyShare)
+        }
+        Action::WrapStatementInExplainCostsOff => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainCostsOff)
+        }
+        Action::WrapStatementInExplainWal => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainWal)
+        }
+        Action::WrapStatementInFirstRow => {
+            apply_statement_transform(model, StatementTransformKind::WrapInFirstRow)
+        }
+        Action::ToggleStatementUnionAll => {
+            apply_statement_transform(model, StatementTransformKind::ToggleUnionAll)
+        }
+        Action::WrapStatementInExplainYaml => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainYaml)
+        }
+        Action::WrapStatementInExplainNoTiming => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainNoTiming)
+        }
+        Action::WrapStatementInExplainXml => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainXml)
+        }
+        Action::ToggleStatementNowait => {
+            apply_statement_transform(model, StatementTransformKind::ToggleNowait)
+        }
+        Action::WrapStatementInExplainSummary => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainSummary)
+        }
+        Action::WrapStatementInExplainSettings => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainSettings)
+        }
+        Action::WrapStatementInExplainVerbose => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainVerbose)
+        }
+        Action::ToggleStatementSkipLocked => {
+            apply_statement_transform(model, StatementTransformKind::ToggleSkipLocked)
+        }
+        Action::WrapStatementInExplainBuffers => {
+            apply_statement_transform(model, StatementTransformKind::WrapInExplainBuffers)
+        }
+        Action::WrapStatementInColumnNulls => {
+            apply_statement_transform(model, StatementTransformKind::WrapInColumnNulls)
+        }
+        Action::ToggleStatementIntersectAll => {
+            apply_statement_transform(model, StatementTransformKind::ToggleIntersectAll)
+        }
+        Action::ToggleStatementExceptAll => {
+            apply_statement_transform(model, StatementTransformKind::ToggleExceptAll)
+        }
+        Action::ToggleStatementConcurrently => {
+            apply_statement_transform(model, StatementTransformKind::ToggleConcurrently)
+        }
+        Action::ToggleStatementNotValid => {
+            apply_statement_transform(model, StatementTransformKind::ToggleNotValid)
+        }
+        Action::ToggleStatementIfExists => {
+            apply_statement_transform(model, StatementTransformKind::ToggleIfExists)
+        }
+        Action::ToggleStatementIfNotExists => {
+            apply_statement_transform(model, StatementTransformKind::ToggleIfNotExists)
+        }
+        Action::WrapStatementInTransaction => {
+            apply_statement_transform(model, StatementTransformKind::WrapInTransaction)
+        }
+        Action::DeleteStatement => {
+            apply_statement_transform(model, StatementTransformKind::DeleteStatement)
+        }
+        Action::StripStatementComments => {
+            apply_statement_transform(model, StatementTransformKind::StripComments)
+        }
+        Action::MinifyStatement => apply_statement_transform(model, StatementTransformKind::Minify),
+        Action::UppercaseStatementKeywords => {
+            apply_statement_transform(model, StatementTransformKind::UppercaseKeywords)
+        }
+        Action::LowercaseStatementKeywords => {
+            apply_statement_transform(model, StatementTransformKind::LowercaseKeywords)
+        }
+        Action::DuplicateStatement => {
+            apply_statement_transform(model, StatementTransformKind::Duplicate)
         }
         Action::CopyStatementSql => begin_copy_statement_sql(model),
         Action::RunBuffer => {
@@ -2962,6 +4672,38 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ));
             Vec::new()
         }
+        Action::NextStatement if model.focus == Focus::Editor => {
+            if let Some(offset) = crate::query::statements::next_statement_start(
+                model.editor.text(),
+                model.editor.cursor(),
+            ) {
+                model.editor.set_cursor(offset);
+                model.sync_active_buffer_from_editor();
+                model.buffer_notice = None;
+            } else {
+                model.buffer_notice = Some("Already at the last SQL statement.".to_owned());
+            }
+            Vec::new()
+        }
+        Action::PrevStatement if model.focus == Focus::Editor => {
+            if let Some(offset) = crate::query::statements::prev_statement_start(
+                model.editor.text(),
+                model.editor.cursor(),
+            ) {
+                model.editor.set_cursor(offset);
+                model.sync_active_buffer_from_editor();
+                model.buffer_notice = None;
+            } else {
+                model.buffer_notice = Some("Already at the first SQL statement.".to_owned());
+            }
+            Vec::new()
+        }
+        Action::DeleteLine if model.focus == Focus::Editor => {
+            edit_editor(model, |editor| {
+                editor.delete_line();
+            });
+            Vec::new()
+        }
         Action::SetSearchPath => begin_set_search_path(model),
         Action::SetStatementTimeout => {
             begin_set_session_timeout(model, crate::connection::SessionTimeoutKind::Statement)
@@ -2973,8 +4715,238 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model,
             crate::connection::SessionTimeoutKind::IdleInTransaction,
         ),
+        Action::SetSessionTimezone => begin_set_session_timezone(model),
+        Action::SetApplicationName => begin_set_application_name(model),
+        Action::SetSessionRole => begin_set_session_role(model),
+        Action::SetWorkMem => begin_set_work_mem(model),
+        Action::SetSessionJit => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::Jit)
+        }
+        Action::SetEnableSeqscan => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableSeqscan)
+        }
+        Action::SetEnableIndexscan => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableIndexscan)
+        }
+        Action::SetEnableIndexonlyscan => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableIndexonlyscan,
+        ),
+        Action::SetEnableBitmapscan => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableBitmapscan,
+        ),
+        Action::SetEnableSort => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableSort)
+        }
+        Action::SetEnableHashagg => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableHashagg)
+        }
+        Action::SetEnableHashjoin => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableHashjoin)
+        }
+        Action::SetEnableNestloop => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableNestloop)
+        }
+        Action::SetEnableMergejoin => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMergejoin)
+        }
+        Action::SetEnableMaterial => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMaterial)
+        }
+        Action::SetEnableMemoize => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableMemoize)
+        }
+        Action::SetEnableIncrementalSort => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableIncrementalSort,
+        ),
+        Action::SetEnableGathermerge => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableGathermerge,
+        ),
+        Action::SetEnableParallelHash => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableParallelHash,
+        ),
+        Action::SetEnablePartitionPruning => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnablePartitionPruning,
+        ),
+        Action::SetParallelWorkers => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ParallelWorkers)
+        }
+        Action::SetJoinCollapseLimit => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JoinCollapseLimit,
+        ),
+        Action::SetFromCollapseLimit => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::FromCollapseLimit,
+        ),
+        Action::SetEnableParallelAppend => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableParallelAppend,
+        ),
+        Action::SetEnablePartitionwiseJoin => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnablePartitionwiseJoin,
+        ),
+        Action::SetEnablePartitionwiseAggregate => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate,
+        ),
+        Action::SetGeqoThreshold => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoThreshold)
+        }
+        Action::SetEnableTidscan => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::EnableTidscan)
+        }
+        Action::SetEnableAsyncAppend => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EnableAsyncAppend,
+        ),
+        Action::SetGeqo => begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::Geqo),
+        Action::SetDefaultStatisticsTarget => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::DefaultStatisticsTarget,
+        ),
+        Action::SetSeqPageCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::SeqPageCost)
+        }
+        Action::SetRandomPageCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RandomPageCost)
+        }
+        Action::SetMaintenanceWorkMem => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::MaintenanceWorkMem,
+        ),
+        Action::SetEffectiveCacheSize => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EffectiveCacheSize,
+        ),
+        Action::SetPlanCacheMode => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::PlanCacheMode)
+        }
+        Action::SetConstraintExclusion => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ConstraintExclusion,
+        ),
+        Action::SetParallelLeaderParticipation => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelLeaderParticipation,
+        ),
+        Action::SetHashMemMultiplier => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::HashMemMultiplier,
+        ),
+        Action::SetCpuTupleCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::CpuTupleCost)
+        }
+        Action::SetParallelSetupCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelSetupCost,
+        ),
+        Action::SetParallelTupleCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelTupleCost,
+        ),
+        Action::SetJitAboveCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::JitAboveCost)
+        }
+        Action::SetCpuIndexTupleCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::CpuIndexTupleCost,
+        ),
+        Action::SetCpuOperatorCost => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::CpuOperatorCost)
+        }
+        Action::SetJitInlineAboveCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JitInlineAboveCost,
+        ),
+        Action::SetJitOptimizeAboveCost => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JitOptimizeAboveCost,
+        ),
+        Action::SetMinParallelTableScanSize => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::MinParallelTableScanSize,
+        ),
+        Action::SetMinParallelIndexScanSize => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::MinParallelIndexScanSize,
+        ),
+        Action::SetCursorTupleFraction => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::CursorTupleFraction,
+        ),
+        Action::SetGeqoEffort => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoEffort)
+        }
+        Action::SetJitExpressions => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::JitExpressions)
+        }
+        Action::SetJitTupleDeforming => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::JitTupleDeforming,
+        ),
+        Action::SetGeqoSelectionBias => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::GeqoSelectionBias,
+        ),
+        Action::SetGeqoSeed => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::GeqoSeed)
+        }
+        Action::SetSynchronousCommit => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::SynchronousCommit,
+        ),
+        Action::SetByteaOutput => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::ByteaOutput)
+        }
+        Action::SetIntervalStyle => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::IntervalStyle)
+        }
+        Action::SetExtraFloatDigits => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ExtraFloatDigits,
+        ),
+        Action::SetClientMinMessages => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ClientMinMessages,
+        ),
+        Action::SetQuoteAllIdentifiers => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::QuoteAllIdentifiers,
+        ),
+        Action::SetCheckFunctionBodies => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::CheckFunctionBodies,
+        ),
+        Action::SetRowSecurity => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::RowSecurity)
+        }
+        Action::SetDatestyleOrder => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::DateStyle)
+        }
+        Action::SetParallelMaintenanceWorkers => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers,
+        ),
+        Action::SetEffectiveIoConcurrency => begin_set_planner_guc(
+            model,
+            crate::connection::SessionPlannerGuc::EffectiveIoConcurrency,
+        ),
+        Action::SetVacuumCostDelay => {
+            begin_set_planner_guc(model, crate::connection::SessionPlannerGuc::VacuumCostDelay)
+        }
         Action::ToggleReadOnly => begin_toggle_read_only(model),
+        Action::SetSessionIsolation => begin_set_session_isolation(model),
         Action::BeginTransaction => begin_tx_action(model, Action::BeginTransaction),
+        Action::BeginTransactionWithIsolation => {
+            begin_tx_action(model, Action::BeginTransactionWithIsolation)
+        }
         Action::CommitTransaction => begin_tx_action(model, Action::CommitTransaction),
         Action::RollbackTransaction => begin_tx_action(model, Action::RollbackTransaction),
         Action::CreateSavepoint => begin_tx_action(model, Action::CreateSavepoint),
@@ -3061,6 +5033,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         | Action::MoveLineUp
         | Action::MoveLineDown
         | Action::JumpToLine
+        | Action::NextStatement
+        | Action::PrevStatement
+        | Action::DeleteLine
         | Action::MoveWord(_)
         | Action::MoveLineStart
         | Action::MoveLineEnd
@@ -3373,6 +5348,9 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         other @ (Action::NewEditorBuffer
         | Action::CloseEditorBuffer
+        | Action::SwitchEditorBuffer
+        | Action::DuplicateEditorBuffer
+        | Action::CloseOtherEditorBuffers
         | Action::NextEditorBuffer
         | Action::PrevEditorBuffer
         | Action::OpenQuery) => {
@@ -5326,10 +7304,24 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
 
     let state = crate::app::model::DataBrowserState::new(schema, table);
     let browse = state.request.clone();
-    model.data_browser_request = model.data_browser_request.wrapping_add(1);
-    let request = model.data_browser_request;
     model.data_browser = Some(state);
-    vec![Effect::LoadBrowsePage { request, browse }]
+    load_browse_page(model, browse)
+}
+
+/// Requests one browser page, noting whether it will read rounded floats.
+fn load_browse_page(model: &mut Model, browse: crate::crud::BrowseRequest) -> Vec<Effect> {
+    // Only the session connection carries the tracked setting. The page runs
+    // there unless the metadata connection has its own.
+    let rounded = model.extra_float_digits_rounds()
+        && model.metadata_link != crate::app::model::MetadataLink::Dedicated;
+    if let Some(browser) = &mut model.data_browser {
+        browser.requested_rounded = rounded;
+    }
+    model.data_browser_request = model.data_browser_request.wrapping_add(1);
+    vec![Effect::LoadBrowsePage {
+        request: model.data_browser_request,
+        browse,
+    }]
 }
 
 /// Handles input while the keyset-paginated data browser overlay is open.
@@ -5386,11 +7378,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = next_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Insert('p' | 'P' | '[') => {
@@ -5407,11 +7395,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = prev_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Insert('s' | 'S') => {
@@ -5430,11 +7414,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = sort_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Activate | Action::Insert('\n' | 'g' | 'G') => {
@@ -5481,11 +7461,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = reload_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         _ => {}
@@ -6058,14 +8034,16 @@ fn rollback_off_refusal(
     }
     let impact = [baseline, candidate]
         .iter()
-        .map(|sql| crate::query::classify_all(&statements::split(sql)))
+        .map(|sql| crate::query::classify_sql(sql))
         .max()
         .unwrap_or(crate::query::Impact::Read);
     if impact == crate::query::Impact::Read {
         return None;
     }
     let label = impact.label();
-    Some(if production {
+    let note = crate::query::legacy_only_note(&[baseline, candidate])
+        .map_or_else(String::new, |note| format!(" {note}"));
+    let refusal = if production {
         format!(
             "Refused: this benchmark {label} (by its keywords, which is advisory), and with rollback off every run would commit it on a production connection. Nothing was sent. Press m to turn rollback back on."
         )
@@ -6073,7 +8051,8 @@ fn rollback_off_refusal(
         format!(
             "Refused: this benchmark {label} (by its keywords, which is advisory), and the session is read-only, so the server would reject it. Nothing was sent."
         )
-    })
+    };
+    Some(refusal + &note)
 }
 
 /// Handles input while the query latency benchmark overlay is open.
@@ -7943,11 +9922,42 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 return Vec::new();
             }
+            if purpose == crate::app::model::NamePurpose::JumpToResultRow {
+                let raw = prompt.typed.clone();
+                model.name_prompt = None;
+                let visible_rows = model.displayed_rows().len();
+                match crate::app::grid::parse_row_jump(&raw, visible_rows) {
+                    Ok(row_idx) => {
+                        let focus_changed = model.focus != Focus::Results;
+                        reveal_palette_results(model);
+                        model.selected_row = row_idx;
+                        model.result_grid.note = None;
+                        model.buffer_notice = None;
+                        if focus_changed && model.allows_motion() {
+                            model.motion.begin_focus_pulse();
+                        }
+                    }
+                    Err(message) => {
+                        model.result_grid.note = Some(message.clone());
+                        model.buffer_notice = Some(message);
+                    }
+                }
+                return Vec::new();
+            }
             let name = prompt.typed.trim().to_owned();
             if let crate::app::model::NamePurpose::SaveQuery { source, .. } = purpose {
                 return saved_queries::submit_save(model, name, source);
             }
-            if name.is_empty() {
+            if name.is_empty()
+                && !matches!(
+                    purpose,
+                    crate::app::model::NamePurpose::SetSessionTimezone
+                        | crate::app::model::NamePurpose::SetApplicationName
+                        | crate::app::model::NamePurpose::SetSessionRole
+                        | crate::app::model::NamePurpose::SetWorkMem
+                        | crate::app::model::NamePurpose::SetPlannerGuc(_)
+                )
+            {
                 return Vec::new();
             }
             if purpose == crate::app::model::NamePurpose::RenameBuffer
@@ -7974,23 +9984,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     Vec::new()
                 }
                 crate::app::model::NamePurpose::SetSearchPath => {
-                    if !model.connection.is_usable() {
-                        model.buffer_notice =
-                            Some("Connect to PostgreSQL before updating search_path.".to_owned());
-                        return Vec::new();
-                    }
-                    if model.is_tx_or_query_busy() {
-                        model.buffer_notice = Some(
-                            "Wait for the active operation to finish before updating search_path."
-                                .to_owned(),
-                        );
-                        return Vec::new();
-                    }
-                    if model.transaction == crate::query::result::TransactionState::Failed {
-                        model.buffer_notice = Some(
-                            "Run ROLLBACK in the failed transaction before updating search_path."
-                                .to_owned(),
-                        );
+                    if let Some(reason) = session_setting_guard(model, "search_path") {
+                        model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
                     match crate::connection::parse_search_path(&name) {
@@ -8005,7 +10000,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                 }
                 crate::app::model::NamePurpose::SetSessionTimeout(kind) => {
-                    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+                    if let Some(reason) = session_setting_guard(model, kind.setting_name()) {
                         model.buffer_notice = Some(reason);
                         return Vec::new();
                     }
@@ -8021,12 +10016,97 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }
                     }
                 }
+                crate::app::model::NamePurpose::SetSessionTimezone => {
+                    if let Some(reason) = session_setting_guard(model, "session TimeZone") {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_timezone_input(&name) {
+                        Ok(timezone) => vec![Effect::SetSessionTimezone {
+                            generation: model.connection_generation,
+                            timezone,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid TimeZone: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetApplicationName => {
+                    if let Some(reason) = session_setting_guard(model, "session application_name") {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::validate_application_name_input(&name) {
+                        Ok(valid) => vec![Effect::SetApplicationName {
+                            generation: model.connection_generation,
+                            name: valid,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice =
+                                Some(format!("Invalid application_name: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetSessionRole => {
+                    if let Some(reason) = session_setting_guard(model, "session ROLE") {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_role_name_input(&name) {
+                        Ok(role) => vec![Effect::SetSessionRole {
+                            generation: model.connection_generation,
+                            role,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid ROLE: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetWorkMem => {
+                    if let Some(reason) = session_setting_guard(model, "session work_mem") {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match crate::connection::parse_work_mem_input(&name) {
+                        Ok(work_mem) => vec![Effect::SetWorkMem {
+                            generation: model.connection_generation,
+                            work_mem,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(format!("Invalid work_mem: {message}."));
+                            Vec::new()
+                        }
+                    }
+                }
+                crate::app::model::NamePurpose::SetPlannerGuc(kind) => {
+                    if let Some(reason) =
+                        session_setting_guard(model, &format!("session {}", kind.guc_name()))
+                    {
+                        model.buffer_notice = Some(reason);
+                        return Vec::new();
+                    }
+                    match kind.parse_input(&name) {
+                        Ok(value) => vec![Effect::SetPlannerGuc {
+                            generation: model.connection_generation,
+                            kind,
+                            value,
+                        }],
+                        Err(message) => {
+                            model.buffer_notice = Some(message);
+                            Vec::new()
+                        }
+                    }
+                }
                 crate::app::model::NamePurpose::CreateSavepoint
                 | crate::app::model::NamePurpose::RollbackToSavepoint
                 | crate::app::model::NamePurpose::ReleaseSavepoint => {
                     submit_savepoint_prompt(model, purpose, &name)
                 }
                 crate::app::model::NamePurpose::JumpToLine
+                | crate::app::model::NamePurpose::JumpToResultRow
                 | crate::app::model::NamePurpose::SaveQuery { .. }
                 | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
@@ -8081,6 +10161,10 @@ fn confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return dispatch_tx_control(model, crate::query::tx::TxOperation::Commit);
             }
             if is_read_only_disable {
+                if let Some(reason) = session_setting_guard(model, "session read-only mode") {
+                    model.buffer_notice = Some(reason);
+                    return Vec::new();
+                }
                 return vec![Effect::SetSessionReadOnly {
                     generation: model.connection_generation,
                     read_only: false,
@@ -8267,18 +10351,8 @@ fn begin_copy(model: &mut Model) -> Vec<Effect> {
 /// Opens the session `search_path` prompt, prefilled from a selected schema node
 /// in Objects when applicable or the current `SessionInfo::search_path`.
 fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
-    if !model.connection.is_usable() {
-        model.buffer_notice = Some("Connect to PostgreSQL before updating search_path.".to_owned());
-        return Vec::new();
-    }
-    if model.is_tx_or_query_busy() {
-        model.buffer_notice =
-            Some("Wait for the active operation to finish before updating search_path.".to_owned());
-        return Vec::new();
-    }
-    if model.transaction == crate::query::result::TransactionState::Failed {
-        model.buffer_notice =
-            Some("Run ROLLBACK in the failed transaction before updating search_path.".to_owned());
+    if let Some(reason) = session_setting_guard(model, "search_path") {
+        model.buffer_notice = Some(reason);
         return Vec::new();
     }
     let current = model
@@ -8323,8 +10397,37 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
         return Vec::new();
     };
-    let is_table = kind == crate::app::model::CopyKind::TableMarkdown;
-    let source_row = if is_table {
+    let is_table = matches!(
+        kind,
+        crate::app::model::CopyKind::TableMarkdown
+            | crate::app::model::CopyKind::TableCsv
+            | crate::app::model::CopyKind::TableJson
+            | crate::app::model::CopyKind::TableTsv
+            | crate::app::model::CopyKind::TableNdjson
+            | crate::app::model::CopyKind::TableInsertSql
+            | crate::app::model::CopyKind::TableValuesCte
+            | crate::app::model::CopyKind::TableYaml
+            | crate::app::model::CopyKind::TableColumnarJson
+            | crate::app::model::CopyKind::TableHtml
+            | crate::app::model::CopyKind::TableSqlValues
+            | crate::app::model::CopyKind::TableToml
+            | crate::app::model::CopyKind::TableXml
+            | crate::app::model::CopyKind::TableAscii
+            | crate::app::model::CopyKind::TablePsql
+            | crate::app::model::CopyKind::TablePsqlExpanded
+            | crate::app::model::CopyKind::TableCopyStdin
+            | crate::app::model::CopyKind::TableUpsertSql
+            | crate::app::model::CopyKind::TableTypedValuesCte
+            | crate::app::model::CopyKind::TableCreateTableSql
+    );
+    let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
+        let count = model.displayed_rows().len();
+        if count == 0 {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+            return Vec::new();
+        }
+        count
+    } else if is_table {
         let Some(first) = model.displayed_rows().first().copied() else {
             model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
             return Vec::new();
@@ -8364,6 +10467,10 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
             return Vec::new();
         }
+        Err(CopyBuildError::Refused(reason)) => {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Refused { reason });
+            return Vec::new();
+        }
         Err(CopyBuildError::TooLarge(estimated)) => {
             model.clipboard_notice =
                 Some(crate::app::model::ClipboardNotice::TooLarge { bytes: estimated });
@@ -8396,7 +10503,70 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
 
 enum CopyBuildError {
     Unavailable,
+    Refused(String),
     TooLarge(usize),
+}
+
+fn project_visible_table(
+    model: &Model,
+    set: &crate::query::ResultSet,
+) -> Option<(Vec<String>, Vec<Vec<crate::query::value::Cell>>, usize)> {
+    let visible_cols = model.result_grid.visible_columns(set.columns.len());
+    let displayed = model.displayed_rows();
+    if visible_cols.is_empty() || displayed.is_empty() {
+        return None;
+    }
+    let cols: Vec<String> = visible_cols
+        .iter()
+        .filter_map(|&idx| set.columns.get(idx).cloned())
+        .collect();
+    if cols.is_empty() {
+        return None;
+    }
+    let total_visible = displayed.len();
+    let projected_rows: Vec<Vec<crate::query::value::Cell>> = displayed
+        .iter()
+        .take(crate::query::copy_sql::MAX_TABLE_COPY_ROWS)
+        .filter_map(|&row_idx| set.rows.get(row_idx))
+        .map(|row| {
+            visible_cols
+                .iter()
+                .map(|&col_idx| {
+                    row.get(col_idx)
+                        .cloned()
+                        .unwrap_or(crate::query::value::Cell::Null)
+                })
+                .collect()
+        })
+        .collect();
+    if projected_rows.is_empty() {
+        return None;
+    }
+    Some((cols, projected_rows, total_visible))
+}
+
+/// Why a statement that writes or matches stored values refuses rounded floats.
+pub(crate) const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
+
+/// The server type of each visible column, by result position.
+fn visible_column_types<'a>(
+    model: &Model,
+    set: &'a crate::query::ResultSet,
+) -> Vec<Option<&'a str>> {
+    model
+        .result_grid
+        .visible_columns(set.columns.len())
+        .into_iter()
+        .map(|column| set.column_type(column))
+        .collect()
+}
+
+fn table_export_refusal(reason: &'static str) -> CopyBuildError {
+    if reason == crate::query::copy_sql::TABLE_EXPORT_TOO_LARGE {
+        CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1)
+    } else {
+        CopyBuildError::Refused(reason.to_owned())
+    }
 }
 
 fn build_retained_copy_text(
@@ -8408,40 +10578,303 @@ fn build_retained_copy_text(
     if set.columns.is_empty() {
         return Err(CopyBuildError::Unavailable);
     }
-    if kind == crate::app::model::CopyKind::TableMarkdown {
-        let visible_cols = model.result_grid.visible_columns(set.columns.len());
-        let displayed = model.displayed_rows();
-        if visible_cols.is_empty() || displayed.is_empty() {
+    if matches!(
+        kind,
+        crate::app::model::CopyKind::TableMarkdown
+            | crate::app::model::CopyKind::TableCsv
+            | crate::app::model::CopyKind::TableJson
+            | crate::app::model::CopyKind::TableTsv
+            | crate::app::model::CopyKind::TableNdjson
+            | crate::app::model::CopyKind::TableInsertSql
+            | crate::app::model::CopyKind::TableValuesCte
+            | crate::app::model::CopyKind::TableYaml
+            | crate::app::model::CopyKind::TableColumnarJson
+            | crate::app::model::CopyKind::TableHtml
+            | crate::app::model::CopyKind::TableSqlValues
+            | crate::app::model::CopyKind::TableToml
+            | crate::app::model::CopyKind::TableXml
+            | crate::app::model::CopyKind::TableAscii
+            | crate::app::model::CopyKind::TablePsql
+            | crate::app::model::CopyKind::TablePsqlExpanded
+            | crate::app::model::CopyKind::TableCopyStdin
+            | crate::app::model::CopyKind::TableUpsertSql
+            | crate::app::model::CopyKind::TableTypedValuesCte
+            | crate::app::model::CopyKind::TableCreateTableSql
+    ) {
+        let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
-        }
-        let cols: Vec<String> = visible_cols
-            .iter()
-            .filter_map(|&idx| set.columns.get(idx).cloned())
-            .collect();
-        let projected_rows: Vec<Vec<crate::query::value::Cell>> = displayed
-            .iter()
-            .take(crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS)
-            .filter_map(|&row_idx| set.rows.get(row_idx))
-            .map(|row| {
-                visible_cols
-                    .iter()
-                    .map(|&col_idx| {
-                        row.get(col_idx)
-                            .cloned()
-                            .unwrap_or(crate::query::value::Cell::Null)
-                    })
-                    .collect()
-            })
-            .collect();
+        };
         let row_refs: Vec<&[crate::query::value::Cell]> =
             projected_rows.iter().map(Vec::as_slice).collect();
-        return crate::query::copy_sql::build_markdown_table(
-            &cols,
-            &row_refs,
-            crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS,
-        )
-        .map(|(md, _, _)| md)
-        .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
+        let built = match kind {
+            crate::app::model::CopyKind::TableMarkdown => {
+                crate::query::copy_sql::build_markdown_table(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_MARKDOWN_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableCsv => crate::query::copy_sql::build_table_csv(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableJson => crate::query::copy_sql::build_table_json(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableTsv => crate::query::copy_sql::build_table_tsv(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableNdjson => crate::query::copy_sql::build_table_ndjson(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableInsertSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                crate::query::copy_sql::build_table_insert_sql(
+                    target,
+                    &names,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableValuesCte => {
+                crate::query::copy_sql::build_values_cte(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableYaml => crate::query::copy_sql::build_table_yaml(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableColumnarJson => {
+                crate::query::copy_sql::build_table_columnar_json(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableHtml => crate::query::copy_sql::build_table_html(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableSqlValues => {
+                crate::query::copy_sql::build_table_sql_values(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableToml => crate::query::copy_sql::build_table_toml(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableXml => crate::query::copy_sql::build_table_xml(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TableAscii => crate::query::copy_sql::build_table_ascii(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TablePsql => crate::query::copy_sql::build_table_psql(
+                &cols,
+                &row_refs,
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+            ),
+            crate::app::model::CopyKind::TablePsqlExpanded => {
+                crate::query::copy_sql::build_table_psql_expanded(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::TableCopyStdin => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                crate::query::copy_sql::build_table_copy_stdin(
+                    target,
+                    &names,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            // These three report a builder refusal in its own words, not as a
+            // size limit, so they return before the shared error mapping.
+            crate::app::model::CopyKind::TableUpsertSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let key = visible
+                    .iter()
+                    .position(|&column| column == model.selected_column)
+                    .ok_or(CopyBuildError::Unavailable)?;
+                // An upsert writes over stored values, so rounded text is refused.
+                if model.visible_floats_rounded() {
+                    return Err(CopyBuildError::Refused(format!(
+                        "Cannot upsert: {ROUNDED_FLOAT_REASON}"
+                    )));
+                }
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                return crate::query::copy_sql::build_table_upsert_sql(
+                    target,
+                    &names,
+                    &row_refs,
+                    key,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+                .map(|(text, _, _)| text)
+                .map_err(table_export_refusal);
+            }
+            crate::app::model::CopyKind::TableTypedValuesCte => {
+                return crate::query::copy_sql::build_typed_values_cte(
+                    &cols,
+                    &visible_column_types(model, set),
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+                .map(|(text, _, _)| text)
+                .map_err(table_export_refusal);
+            }
+            crate::app::model::CopyKind::TableCreateTableSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                // A new table may take result labels as its column names, but it
+                // must not then claim to be the source table.
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .unwrap_or_else(|_| (None, cols.clone()));
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                return crate::query::copy_sql::build_result_create_table_sql(
+                    target,
+                    &names,
+                    &visible_column_types(model, set),
+                )
+                .map_err(table_export_refusal);
+            }
+            _ => unreachable!("table copy kind checked above"),
+        };
+        return built
+            .map(|(text, _, _)| text)
+            .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
+    }
+    if matches!(
+        kind,
+        crate::app::model::CopyKind::ColumnValues
+            | crate::app::model::CopyKind::ColumnDistinctValues
+            | crate::app::model::CopyKind::ColumnInList
+            | crate::app::model::CopyKind::ColumnJsonArray
+            | crate::app::model::CopyKind::ColumnSqlLiterals
+            | crate::app::model::CopyKind::ColumnMarkdownList
+    ) {
+        let col = model.selected_column;
+        if col >= set.columns.len()
+            || !model
+                .result_grid
+                .visible_columns(set.columns.len())
+                .contains(&col)
+        {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let displayed = model.displayed_rows();
+        if displayed.is_empty() {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let cells: Vec<&crate::query::value::Cell> = displayed
+            .iter()
+            .filter_map(|&row_idx| set.rows.get(row_idx).and_then(|row| row.get(col)))
+            .collect();
+        let built = match kind {
+            crate::app::model::CopyKind::ColumnValues => {
+                crate::query::copy_sql::build_column_values(
+                    &cells,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::ColumnDistinctValues => {
+                crate::query::copy_sql::build_column_distinct_values(
+                    &cells,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::ColumnJsonArray => {
+                crate::query::copy_sql::build_column_json_array(
+                    &cells,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::ColumnSqlLiterals => {
+                crate::query::copy_sql::build_column_sql_literals(
+                    &cells,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            crate::app::model::CopyKind::ColumnMarkdownList => {
+                crate::query::copy_sql::build_column_markdown_list(
+                    &cells,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+            }
+            _ => {
+                let col_name = set.columns.get(col).map_or("", String::as_str);
+                crate::query::copy_sql::build_in_list(
+                    col_name,
+                    &cells,
+                    crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES,
+                )
+            }
+        };
+        return built.map(|(text, _, _)| text).map_err(|reason| {
+            if reason.contains("1 MiB") {
+                CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1)
+            } else {
+                CopyBuildError::Unavailable
+            }
+        });
+    }
+    if kind == crate::app::model::CopyKind::ColumnStats {
+        let col = model.selected_column;
+        if col >= set.columns.len()
+            || !model
+                .result_grid
+                .visible_columns(set.columns.len())
+                .contains(&col)
+        {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let displayed = model.displayed_rows();
+        if displayed.is_empty() {
+            return Err(CopyBuildError::Unavailable);
+        }
+        let stats = crate::app::grid::ColumnQuickStats::compute(set, &displayed, col);
+        let col_name = set.columns.get(col).map_or("", String::as_str);
+        let filtered = !model.result_filter.trim().is_empty();
+        return stats
+            .render_summary(col_name, set.rows.len(), filtered)
+            .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
     }
 
     let row = set
@@ -8460,13 +10893,105 @@ fn build_retained_copy_text(
         crate::app::model::CopyKind::RowCsv => {
             crate::query::copy_sql::build_row_csv(&set.columns, row)
         }
+        crate::app::model::CopyKind::RowTsv
+        | crate::app::model::CopyKind::RowYaml
+        | crate::app::model::CopyKind::RowHtml
+        | crate::app::model::CopyKind::RowToml
+        | crate::app::model::CopyKind::RowXml
+        | crate::app::model::CopyKind::RowSqlValues
+        | crate::app::model::CopyKind::RowAscii
+        | crate::app::model::CopyKind::RowPsqlExpanded
+        | crate::app::model::CopyKind::RowCopyStdin => {
+            let visible = model.result_grid.visible_columns(set.columns.len());
+            if visible.is_empty() {
+                return Err(CopyBuildError::Unavailable);
+            }
+            let cols: Vec<String> = visible
+                .iter()
+                .filter_map(|&idx| set.columns.get(idx).cloned())
+                .collect();
+            let cells: Vec<crate::query::value::Cell> = visible
+                .iter()
+                .map(|&idx| {
+                    row.get(idx)
+                        .cloned()
+                        .unwrap_or(crate::query::value::Cell::Null)
+                })
+                .collect();
+            if kind == crate::app::model::CopyKind::RowYaml {
+                crate::query::copy_sql::build_row_yaml(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowHtml {
+                crate::query::copy_sql::build_row_html(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowToml {
+                crate::query::copy_sql::build_row_toml(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowXml {
+                crate::query::copy_sql::build_row_xml(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowSqlValues {
+                crate::query::copy_sql::build_row_sql_values(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowAscii {
+                crate::query::copy_sql::build_row_ascii(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowPsqlExpanded {
+                crate::query::copy_sql::build_row_psql_expanded(&cols, &cells)
+            } else if kind == crate::app::model::CopyKind::RowCopyStdin {
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                crate::query::copy_sql::build_row_copy_stdin(target, &names, &cells)
+            } else {
+                crate::query::copy_sql::build_row_tsv(&cols, &cells)
+            }
+        }
         crate::app::model::CopyKind::RowMarkdown => {
             crate::query::copy_sql::build_markdown_table(&set.columns, &[row.as_slice()], 1)
                 .map(|(md, _, _)| md)
         }
         crate::app::model::CopyKind::Cell
         | crate::app::model::CopyKind::TableMarkdown
-        | crate::app::model::CopyKind::StatementSql => {
+        | crate::app::model::CopyKind::TableCsv
+        | crate::app::model::CopyKind::TableJson
+        | crate::app::model::CopyKind::TableTsv
+        | crate::app::model::CopyKind::TableNdjson
+        | crate::app::model::CopyKind::TableInsertSql
+        | crate::app::model::CopyKind::TableValuesCte
+        | crate::app::model::CopyKind::TableYaml
+        | crate::app::model::CopyKind::TableColumnarJson
+        | crate::app::model::CopyKind::TableHtml
+        | crate::app::model::CopyKind::TableSqlValues
+        | crate::app::model::CopyKind::TableToml
+        | crate::app::model::CopyKind::TableXml
+        | crate::app::model::CopyKind::TableAscii
+        | crate::app::model::CopyKind::TablePsql
+        | crate::app::model::CopyKind::TablePsqlExpanded
+        | crate::app::model::CopyKind::TableCopyStdin
+        | crate::app::model::CopyKind::TableUpsertSql
+        | crate::app::model::CopyKind::TableTypedValuesCte
+        | crate::app::model::CopyKind::TableCreateTableSql
+        | crate::app::model::CopyKind::ColumnValues
+        | crate::app::model::CopyKind::ColumnDistinctValues
+        | crate::app::model::CopyKind::ColumnInList
+        | crate::app::model::CopyKind::ColumnJsonArray
+        | crate::app::model::CopyKind::ColumnSqlLiterals
+        | crate::app::model::CopyKind::ColumnMarkdownList
+        | crate::app::model::CopyKind::ColumnStats
+        | crate::app::model::CopyKind::StatementSql
+        | crate::app::model::CopyKind::ObjectQualifiedName
+        | crate::app::model::CopyKind::PlanSummary
+        | crate::app::model::CopyKind::PlanNode
+        | crate::app::model::CopyKind::PlanMarkdown
+        | crate::app::model::CopyKind::PlanJson
+        | crate::app::model::CopyKind::PlanCsv
+        | crate::app::model::CopyKind::PlanTsv
+        | crate::app::model::CopyKind::PlanYaml
+        | crate::app::model::CopyKind::PlanNdjson
+        | crate::app::model::CopyKind::PlanMermaid
+        | crate::app::model::CopyKind::PlanDot
+        | crate::app::model::CopyKind::PlanToml
+        | crate::app::model::CopyKind::PlanXml
+        | crate::app::model::CopyKind::PlanHtml
+        | crate::app::model::CopyKind::PlanAscii
+        | crate::app::model::CopyKind::PlanTree => {
             unreachable!("handled before row serializer")
         }
     };
@@ -8520,9 +11045,24 @@ fn filter_by_selected_cell(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Inserts a query-ready `WHERE` clause for the selected retained cell into the
-/// active SQL editor as a single undoable edit without executing any SQL.
-fn insert_cell_where_clause(model: &mut Model) -> Vec<Effect> {
+fn apply_composed_result_filter(model: &mut Model, term: &str) {
+    match crate::app::result_filter::append_filter_term(&model.result_filter, term) {
+        Ok(next) => {
+            model.result_filter = next;
+            model.result_filtering = false;
+            model.selected_row = 0;
+            model.buffer_notice = Some(format!(
+                "Updated Results filter with {}.",
+                crate::query::value::sanitize_for_display(term)
+            ));
+        }
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Could not append filter: {reason}."));
+        }
+    }
+}
+
+fn exclude_by_selected_cell(model: &mut Model) -> Vec<Effect> {
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
@@ -8532,12 +11072,180 @@ fn insert_cell_where_clause(model: &mut Model) -> Vec<Effect> {
         || model.visible_result().is_none()
     {
         model.buffer_notice =
-            Some("Focus Results on a retained cell to insert a WHERE clause.".to_owned());
+            Some("Focus Results on a retained cell to exclude by cell.".to_owned());
         return Vec::new();
     }
     let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice = Some("Select a retained result cell to exclude by cell.".to_owned());
+        return Vec::new();
+    };
+    let expr = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let col_name = set.columns.get(model.selected_column)?;
+        let cell = set.rows.get(source_row)?.get(model.selected_column)?;
+        Some(crate::app::result_filter::build_cell_exclude_expression(
+            col_name, cell,
+        ))
+    });
+    let Some(expr) = expr else {
+        model.buffer_notice = Some("Select a retained result cell to exclude by cell.".to_owned());
+        return Vec::new();
+    };
+    apply_composed_result_filter(model, &expr);
+    Vec::new()
+}
+
+fn filter_selected_column_null(model: &mut Model, is_null: bool) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(
+            "Focus Results on a retained column to filter NULL or NOT NULL values.".to_owned(),
+        );
+        return Vec::new();
+    }
+    let expr = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let col_name = set.columns.get(model.selected_column)?;
+        Some(crate::app::result_filter::build_column_null_expression(
+            col_name, is_null,
+        ))
+    });
+    let Some(expr) = expr else {
         model.buffer_notice =
-            Some("Select a retained result cell to insert a WHERE clause.".to_owned());
+            Some("Select a visible column to filter NULL or NOT NULL values.".to_owned());
+        return Vec::new();
+    };
+    apply_composed_result_filter(model, &expr);
+    Vec::new()
+}
+
+fn clear_result_filter(model: &mut Model) -> Vec<Effect> {
+    if model.plan.is_visible() {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results || model.phase.is_busy() {
+        model.buffer_notice = Some("Focus Results to clear the active filter.".to_owned());
+        return Vec::new();
+    }
+    if model.result_filter.is_empty() {
+        model.buffer_notice = Some("No Results filter is active.".to_owned());
+        return Vec::new();
+    }
+    let selected_source_row = model.selected_source_row();
+    model.result_filter.clear();
+    model.result_filtering = false;
+    restore_selected_source_row(model, selected_source_row);
+    model.buffer_notice = Some("Cleared Results filter.".to_owned());
+    Vec::new()
+}
+
+/// The target and column list of a generated `INSERT` or `COPY ... FROM STDIN`
+/// over the requested result positions. Without one identifiable source relation
+/// there is no target, and the result labels sit beside the placeholder.
+fn infer_insert_target(
+    model: &Model,
+    columns: &[String],
+    positions: &[usize],
+) -> Result<(Option<crate::query::RelationReference>, Vec<String>), crate::query::InsertColumnRefusal>
+{
+    let target = match model.last_sql.as_deref() {
+        Some(sql) => crate::query::map_insert_columns(sql, columns, positions)?,
+        None => None,
+    };
+    Ok(match target {
+        Some(target) => (Some(target.relation), target.columns),
+        None => (
+            None,
+            positions
+                .iter()
+                .filter_map(|&idx| columns.get(idx).cloned())
+                .collect(),
+        ),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellWherePredicate {
+    Equal,
+    NotEqual,
+    Ilike,
+    NotIlike,
+    IsNotDistinctFrom,
+    IsDistinctFrom,
+    GreaterThanOrEqual,
+    LessThanOrEqual,
+    GreaterThan,
+    LessThan,
+    Like,
+    NotLike,
+    Prefix,
+    Suffix,
+    Iprefix,
+    Isuffix,
+}
+
+impl CellWherePredicate {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Equal => "WHERE clause",
+            Self::NotEqual => "negated WHERE clause",
+            Self::Ilike => "ILIKE WHERE clause",
+            Self::NotIlike => "NOT ILIKE WHERE clause",
+            Self::IsNotDistinctFrom => "IS NOT DISTINCT FROM WHERE clause",
+            Self::IsDistinctFrom => "IS DISTINCT FROM WHERE clause",
+            Self::GreaterThanOrEqual => ">= WHERE clause",
+            Self::LessThanOrEqual => "<= WHERE clause",
+            Self::GreaterThan => "> WHERE clause",
+            Self::LessThan => "< WHERE clause",
+            Self::Like => "LIKE WHERE clause",
+            Self::NotLike => "NOT LIKE WHERE clause",
+            Self::Prefix => "prefix LIKE WHERE clause",
+            Self::Suffix => "suffix LIKE WHERE clause",
+            Self::Iprefix => "prefix ILIKE WHERE clause",
+            Self::Isuffix => "suffix ILIKE WHERE clause",
+        }
+    }
+}
+
+/// Inserts a query-ready `WHERE` clause for the selected retained cell into the
+/// active SQL editor as a single undoable edit without executing any SQL.
+fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate) -> Vec<Effect> {
+    let label = predicate.label();
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(format!(
+            "Focus Results on a retained cell to insert a {label}."
+        ));
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice = Some(format!(
+            "Select a retained result cell to insert a {label}."
+        ));
         return Vec::new();
     };
     let built = model.visible_result().and_then(|set| {
@@ -8550,20 +11258,66 @@ fn insert_cell_where_clause(model: &mut Model) -> Vec<Effect> {
         }
         let col_name = set.columns.get(model.selected_column)?;
         let cell = set.rows.get(source_row)?.get(model.selected_column)?;
-        Some((
-            col_name.clone(),
-            crate::query::copy_sql::build_where_clause(col_name, cell),
-        ))
+        let sql_res = match predicate {
+            CellWherePredicate::Equal => crate::query::copy_sql::build_where_clause(col_name, cell),
+            CellWherePredicate::NotEqual => {
+                crate::query::copy_sql::build_not_where_clause(col_name, cell)
+            }
+            CellWherePredicate::Ilike => {
+                crate::query::copy_sql::build_cell_ilike_clause(col_name, cell)
+            }
+            CellWherePredicate::NotIlike => {
+                crate::query::copy_sql::build_cell_not_ilike_clause(col_name, cell)
+            }
+            CellWherePredicate::IsNotDistinctFrom => {
+                crate::query::copy_sql::build_cell_is_not_distinct_clause(col_name, cell)
+            }
+            CellWherePredicate::IsDistinctFrom => {
+                crate::query::copy_sql::build_cell_is_distinct_clause(col_name, cell)
+            }
+            CellWherePredicate::GreaterThanOrEqual => {
+                crate::query::copy_sql::build_cell_gte_clause(col_name, cell)
+            }
+            CellWherePredicate::LessThanOrEqual => {
+                crate::query::copy_sql::build_cell_lte_clause(col_name, cell)
+            }
+            CellWherePredicate::GreaterThan => {
+                crate::query::copy_sql::build_cell_gt_clause(col_name, cell)
+            }
+            CellWherePredicate::LessThan => {
+                crate::query::copy_sql::build_cell_lt_clause(col_name, cell)
+            }
+            CellWherePredicate::Like => {
+                crate::query::copy_sql::build_cell_like_clause(col_name, cell)
+            }
+            CellWherePredicate::NotLike => {
+                crate::query::copy_sql::build_cell_not_like_clause(col_name, cell)
+            }
+            CellWherePredicate::Prefix => {
+                crate::query::copy_sql::build_cell_prefix_clause(col_name, cell)
+            }
+            CellWherePredicate::Suffix => {
+                crate::query::copy_sql::build_cell_suffix_clause(col_name, cell)
+            }
+            CellWherePredicate::Iprefix => {
+                crate::query::copy_sql::build_cell_iprefix_clause(col_name, cell)
+            }
+            CellWherePredicate::Isuffix => {
+                crate::query::copy_sql::build_cell_isuffix_clause(col_name, cell)
+            }
+        };
+        Some((col_name.clone(), sql_res))
     });
     let Some((col_name, result)) = built else {
-        model.buffer_notice =
-            Some("Select a retained result cell to insert a WHERE clause.".to_owned());
+        model.buffer_notice = Some(format!(
+            "Select a retained result cell to insert a {label}."
+        ));
         return Vec::new();
     };
     let sql = match result {
         Ok(sql) => sql,
         Err(reason) => {
-            model.buffer_notice = Some(format!("Cannot insert WHERE clause: {reason}."));
+            model.buffer_notice = Some(format!("Cannot insert {label}: {reason}."));
             return Vec::new();
         }
     };
@@ -8573,13 +11327,523 @@ fn insert_cell_where_clause(model: &mut Model) -> Vec<Effect> {
     });
     if inserted {
         model.buffer_notice = Some(format!(
-            "Inserted WHERE clause for {} into SQL editor (not executed).",
+            "Inserted {label} for {} into SQL editor (not executed).",
+            crate::query::value::sanitize_for_display(&col_name)
+        ));
+    } else {
+        model.buffer_notice = Some(format!(
+            "Cannot insert {label}: generated SQL exceeds editor paste limit."
+        ));
+    }
+    Vec::new()
+}
+
+/// Inserts a PostgreSQL `WHERE` clause matching the active Results filter into
+/// the SQL editor as a single undoable edit without executing any SQL.
+fn insert_filter_where_clause(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(
+            "Focus Results on a retained result with an active filter to insert WHERE SQL."
+                .to_owned(),
+        );
+        return Vec::new();
+    }
+    if model.result_filter.trim().is_empty() {
+        model.buffer_notice = Some("Apply a Results filter before inserting WHERE SQL.".to_owned());
+        return Vec::new();
+    }
+    let Some(set) = model.visible_result().filter(|set| set.is_available()) else {
+        model.buffer_notice = Some("No retained columns are available for WHERE SQL.".to_owned());
+        return Vec::new();
+    };
+    let sql = match crate::app::result_filter::build_filter_where_clause(
+        &model.result_filter,
+        &set.columns,
+    ) {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot insert filter WHERE clause: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.buffer_notice =
+            Some("Inserted active filter WHERE clause into SQL editor (not executed).".to_owned());
+    } else {
+        model.buffer_notice = Some(
+            "Cannot insert filter WHERE clause: generated SQL exceeds editor paste limit."
+                .to_owned(),
+        );
+    }
+    Vec::new()
+}
+
+/// Inserts a PostgreSQL `ORDER BY` clause matching the active Results sort into
+/// the SQL editor as a single undoable edit without executing any SQL.
+fn insert_result_order_by(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results with a sorted column to insert ORDER BY SQL.".to_owned());
+        return Vec::new();
+    }
+    let Some(sort) = model.result_grid.sort else {
+        model.buffer_notice =
+            Some("Sort a Results column before inserting ORDER BY SQL.".to_owned());
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let col_name = set.columns.get(sort.column)?;
+        let asc = sort.direction == crate::app::grid::SortDirection::Ascending;
+        Some((
+            col_name.clone(),
+            crate::query::copy_sql::build_order_by_clause(col_name, asc),
+        ))
+    });
+    let Some((col_name, result)) = built else {
+        model.buffer_notice =
+            Some("Sorted Results column is unavailable for ORDER BY SQL.".to_owned());
+        return Vec::new();
+    };
+    let sql = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot insert ORDER BY clause: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.buffer_notice = Some(format!(
+            "Inserted ORDER BY for {} into SQL editor (not executed).",
             crate::query::value::sanitize_for_display(&col_name)
         ));
     } else {
         model.buffer_notice = Some(
-            "Cannot insert WHERE clause: generated SQL exceeds editor paste limit.".to_owned(),
+            "Cannot insert ORDER BY clause: generated SQL exceeds editor paste limit.".to_owned(),
         );
+    }
+    Vec::new()
+}
+
+/// Pastes the selected retained result cell as a PostgreSQL single-quoted
+/// literal or `NULL` into the SQL editor as one undoable edit without running SQL.
+fn insert_cell_sql_literal(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on a retained cell to paste a SQL literal.".to_owned());
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice =
+            Some("Select a retained result cell to paste a SQL literal.".to_owned());
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let cell = set.rows.get(source_row)?.get(model.selected_column)?;
+        Some(crate::query::copy_sql::build_cell_sql_literal(cell))
+    });
+    let Some(result) = built else {
+        model.buffer_notice =
+            Some("Select a retained result cell to paste a SQL literal.".to_owned());
+        return Vec::new();
+    };
+    let literal = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot paste SQL literal: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&literal);
+    });
+    if inserted {
+        model.buffer_notice =
+            Some("Inserted SQL literal for selected cell into editor (not executed).".to_owned());
+    } else {
+        model.buffer_notice =
+            Some("Cannot paste SQL literal: generated SQL exceeds editor paste limit.".to_owned());
+    }
+    Vec::new()
+}
+
+fn insert_visible_row_sql(
+    model: &mut Model,
+    label: &str,
+    build: impl FnOnce(&[String], &[crate::query::value::Cell]) -> Result<String, &'static str>,
+) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(format!(
+            "Focus Results on a retained row to insert a {label}."
+        ));
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice = Some(format!("Select a retained result row to insert a {label}."));
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let row = set.rows.get(source_row)?;
+        let visible_cols = model.result_grid.visible_columns(set.columns.len());
+        if visible_cols.is_empty() {
+            return None;
+        }
+        let cols: Vec<String> = visible_cols
+            .iter()
+            .filter_map(|&idx| set.columns.get(idx).cloned())
+            .collect();
+        let cells: Vec<crate::query::value::Cell> = visible_cols
+            .iter()
+            .map(|&idx| {
+                row.get(idx)
+                    .cloned()
+                    .unwrap_or(crate::query::value::Cell::Null)
+            })
+            .collect();
+        Some(build(&cols, &cells))
+    });
+    let Some(result) = built else {
+        model.buffer_notice = Some(format!(
+            "Select a retained result row with visible columns to insert a {label}."
+        ));
+        return Vec::new();
+    };
+    let sql = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot insert {label}: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.focus = Focus::Editor;
+        model.buffer_notice = Some(format!(
+            "Inserted {label} for selected row into SQL editor (not executed)."
+        ));
+    } else {
+        model.buffer_notice = Some(format!(
+            "Cannot insert {label}: generated SQL exceeds editor paste limit."
+        ));
+    }
+    Vec::new()
+}
+
+fn insert_row_where_clause(model: &mut Model) -> Vec<Effect> {
+    insert_visible_row_sql(
+        model,
+        "row WHERE clause",
+        crate::query::copy_sql::build_row_where_clause,
+    )
+}
+
+fn insert_row_jsonb_literal(model: &mut Model) -> Vec<Effect> {
+    insert_visible_row_sql(
+        model,
+        "row JSONB literal",
+        crate::query::copy_sql::build_row_jsonb_literal,
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnCollectionSqlKind {
+    ArrayLiteral,
+    AnyClause,
+    NotAnyClause,
+    UnnestCte,
+    ValuesCte,
+    BetweenClause,
+    NotBetweenClause,
+    NotInList,
+}
+
+impl ColumnCollectionSqlKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::ArrayLiteral => "ARRAY literal",
+            Self::AnyClause => "= ANY predicate",
+            Self::NotAnyClause => "<> ALL predicate",
+            Self::UnnestCte => "unnest CTE",
+            Self::ValuesCte => "column VALUES CTE",
+            Self::BetweenClause => "BETWEEN predicate",
+            Self::NotBetweenClause => "NOT BETWEEN predicate",
+            Self::NotInList => "NOT IN list",
+        }
+    }
+}
+
+/// Inserts a deduplicated non-NULL column collection SQL snippet (`ARRAY[...]`,
+/// `= ANY(ARRAY[...])`, or `NOT IN (...)`) into the active SQL editor as a single
+/// undoable edit.
+fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind) -> Vec<Effect> {
+    let label = kind.label();
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(format!(
+            "Focus Results on a retained column to draft {label}."
+        ));
+        return Vec::new();
+    }
+    let visible_rows = model.displayed_rows();
+    if visible_rows.is_empty() {
+        model.buffer_notice = Some(format!(
+            "No visible retained rows are available for {label}."
+        ));
+        return Vec::new();
+    }
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() {
+            return None;
+        }
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        if !visible.contains(&model.selected_column) {
+            return None;
+        }
+        let col_name = set.columns.get(model.selected_column)?;
+        let cells: Vec<&crate::query::value::Cell> = visible_rows
+            .iter()
+            .filter_map(|&row_idx| {
+                set.rows
+                    .get(row_idx)
+                    .and_then(|row| row.get(model.selected_column))
+            })
+            .collect();
+        let max_values = crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES;
+        let result = match kind {
+            ColumnCollectionSqlKind::ArrayLiteral => {
+                crate::query::copy_sql::build_column_array_literal(&cells, max_values)
+            }
+            ColumnCollectionSqlKind::AnyClause => {
+                crate::query::copy_sql::build_column_any_clause(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::NotAnyClause => {
+                crate::query::copy_sql::build_column_not_any_clause(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::UnnestCte => {
+                crate::query::copy_sql::build_column_unnest_cte(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::ValuesCte => {
+                crate::query::copy_sql::build_column_values_cte(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::BetweenClause => {
+                crate::query::copy_sql::build_column_between_clause(col_name, &cells, max_values)
+            }
+            ColumnCollectionSqlKind::NotBetweenClause => {
+                crate::query::copy_sql::build_column_not_between_clause(
+                    col_name, &cells, max_values,
+                )
+            }
+            ColumnCollectionSqlKind::NotInList => {
+                crate::query::copy_sql::build_column_not_in_list(col_name, &cells, max_values)
+            }
+        };
+        Some((col_name.clone(), result))
+    });
+    let Some((col_name, result)) = built else {
+        model.buffer_notice = Some(format!(
+            "Select a visible retained column to draft {label}."
+        ));
+        return Vec::new();
+    };
+    let (sql, count, truncated) = match result {
+        Ok(res) => res,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot draft {label}: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.focus = Focus::Editor;
+        let col_display = crate::query::value::sanitize_for_display(&col_name);
+        model.buffer_notice = Some(if truncated {
+            format!(
+                "Drafted {label} for {col_display} ({count} distinct values, truncated at {}; not executed).",
+                crate::query::copy_sql::DEFAULT_IN_LIST_MAX_VALUES
+            )
+        } else {
+            format!("Drafted {label} for {col_display} ({count} distinct value(s); not executed).")
+        });
+    } else {
+        model.buffer_notice = Some(format!(
+            "Cannot draft {label}: generated SQL exceeds editor paste limit."
+        ));
+    }
+    Vec::new()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyedRowSqlKind {
+    Update,
+    Delete,
+    Upsert,
+}
+
+impl KeyedRowSqlKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Update => "UPDATE",
+            Self::Delete => "DELETE",
+            Self::Upsert => "UPSERT",
+        }
+    }
+}
+
+/// Drafts a keyed `UPDATE`, `DELETE`, or `ON CONFLICT` upsert statement for the
+/// selected retained row over visible columns keyed by the selected visible column.
+fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect> {
+    let label = kind.label();
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice = Some(format!(
+            "Focus Results on a retained row and column to draft an {label}."
+        ));
+        return Vec::new();
+    }
+    let Some(source_row) = model.selected_source_row() else {
+        model.buffer_notice = Some(format!("Select a retained result row to draft an {label}."));
+        return Vec::new();
+    };
+    let built = model.visible_result().and_then(|set| {
+        if !set.is_available() || set.columns.is_empty() {
+            return None;
+        }
+        let row = set.rows.get(source_row)?;
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        let key_col_index = visible
+            .iter()
+            .position(|&col| col == model.selected_column)?;
+        // DELETE names only its key; UPDATE and UPSERT write every visible column.
+        let (positions, key_col_index) = match kind {
+            KeyedRowSqlKind::Delete => (vec![model.selected_column], 0),
+            KeyedRowSqlKind::Update | KeyedRowSqlKind::Upsert => (visible, key_col_index),
+        };
+        let cells: Vec<crate::query::value::Cell> = positions
+            .iter()
+            .map(|&idx| {
+                row.get(idx)
+                    .cloned()
+                    .unwrap_or(crate::query::value::Cell::Null)
+            })
+            .collect();
+        // `positions` is what gets written or matched: the key alone for DELETE.
+        if model.floats_rounded(&positions) {
+            return Some((false, Err(ROUNDED_FLOAT_REASON.to_owned())));
+        }
+        let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
+            Ok(inferred) => inferred,
+            Err(refusal) => return Some((false, Err(refusal.to_string()))),
+        };
+        let target = relation
+            .as_ref()
+            .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+        let build = match kind {
+            KeyedRowSqlKind::Update => crate::query::copy_sql::build_row_update_sql,
+            KeyedRowSqlKind::Delete => crate::query::copy_sql::build_row_delete_sql,
+            KeyedRowSqlKind::Upsert => crate::query::copy_sql::build_row_upsert_sql,
+        };
+        Some((
+            target.is_some(),
+            build(target, &names, &cells, key_col_index).map_err(str::to_owned),
+        ))
+    });
+    let Some((inferred_table, result)) = built else {
+        model.buffer_notice = Some(format!(
+            "Select a retained result row with a visible key column to draft an {label}."
+        ));
+        return Vec::new();
+    };
+    let sql = match result {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot draft {label} statement: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.focus = Focus::Editor;
+        model.buffer_notice = Some(if inferred_table {
+            format!("Drafted {label} statement for selected row into SQL editor (not executed).")
+        } else {
+            format!(
+                "Drafted {label} statement for selected row with placeholder table \"table_name\" (not executed)."
+            )
+        });
+    } else {
+        model.buffer_notice = Some(format!(
+            "Cannot draft {label} statement: generated SQL exceeds editor paste limit."
+        ));
     }
     Vec::new()
 }
@@ -8689,19 +11953,17 @@ fn insert_row_sql(model: &mut Model) -> Vec<Effect> {
             return None;
         }
         let row = set.rows.get(source_row)?;
-        let inferred = model
-            .last_sql
-            .as_deref()
-            .and_then(|sql| crate::query::parse_update_source(sql, &set.columns, 0).ok());
-        let target = inferred.as_ref().map(|src| {
-            (
-                src.relation.schema.as_deref(),
-                src.relation.relation.as_str(),
-            )
-        });
+        let every_column: Vec<usize> = (0..set.columns.len()).collect();
+        let (relation, names) = match infer_insert_target(model, &set.columns, &every_column) {
+            Ok(inferred) => inferred,
+            Err(refusal) => return Some((false, Err(refusal.to_string()))),
+        };
+        let target = relation
+            .as_ref()
+            .map(|source| (source.schema.as_deref(), source.relation.as_str()));
         Some((
             target.is_some(),
-            crate::query::copy_sql::build_row_insert(target, &set.columns, row),
+            crate::query::copy_sql::build_row_insert(target, &names, row).map_err(str::to_owned),
         ))
     });
     let Some((inferred_table, result)) = built else {
@@ -8735,21 +11997,309 @@ fn insert_row_sql(model: &mut Model) -> Vec<Effect> {
     Vec::new()
 }
 
+/// Inserts a standalone PostgreSQL `WITH sample (...) AS (VALUES ...)` CTE
+/// over visible retained rows as one undoable edit without running SQL.
+fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on retained rows to draft a VALUES CTE.".to_owned());
+        return Vec::new();
+    }
+    let built = model
+        .visible_result()
+        .filter(|set| set.is_available())
+        .and_then(|set| project_visible_table(model, set))
+        .map(|(cols, projected_rows, total_visible)| {
+            let row_refs: Vec<&[crate::query::value::Cell]> =
+                projected_rows.iter().map(Vec::as_slice).collect();
+            (
+                total_visible,
+                crate::query::copy_sql::build_values_cte(
+                    &cols,
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                ),
+            )
+        });
+    let Some((total_visible, result)) = built else {
+        model.buffer_notice =
+            Some("No visible retained rows are available for a VALUES CTE.".to_owned());
+        return Vec::new();
+    };
+    let (sql, included, truncated) = match result {
+        Ok(res) => res,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot draft VALUES CTE: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.focus = Focus::Editor;
+        model.buffer_notice = Some(if truncated {
+            format!(
+                "Inserted VALUES CTE ({included} of {total_visible} rows, capped at {}; not executed).",
+                crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+            )
+        } else {
+            format!(
+                "Inserted VALUES CTE ({included} row{}; not executed).",
+                if included == 1 { "" } else { "s" }
+            )
+        });
+    } else {
+        model.buffer_notice =
+            Some("Cannot insert VALUES CTE: generated SQL exceeds editor paste limit.".to_owned());
+    }
+    Vec::new()
+}
+
+/// Inserts a quoted column name or visible column projection list from Results
+/// into the active editor as a single undo step without executing SQL.
+fn insert_result_column_sql(model: &mut Model, all_visible: bool) -> Vec<Effect> {
+    if refuse_unavailable_result(model) {
+        return Vec::new();
+    }
+    if model.focus != Focus::Results
+        || model.phase.is_busy()
+        || model.plan.is_visible()
+        || model.visible_result().is_none()
+    {
+        model.buffer_notice =
+            Some("Focus Results on a retained result with columns to paste column SQL.".to_owned());
+        return Vec::new();
+    }
+    let Some(set) = model.visible_result().filter(|set| set.is_available()) else {
+        model.buffer_notice = Some("No retained columns are available to insert.".to_owned());
+        return Vec::new();
+    };
+    let (built, count) = if all_visible {
+        let visible = model.result_grid.visible_columns(set.columns.len());
+        let names: Vec<String> = visible
+            .iter()
+            .filter_map(|index| set.columns.get(*index).cloned())
+            .collect();
+        let count = names.len();
+        (
+            crate::query::copy_sql::build_quoted_column_list(&names),
+            count,
+        )
+    } else {
+        let Some(col_idx) = selected_grid_column(model) else {
+            model.buffer_notice =
+                Some("No visible result column is selected to insert.".to_owned());
+            return Vec::new();
+        };
+        let Some(col_name) = set.columns.get(col_idx) else {
+            model.buffer_notice = Some("Selected result column is no longer available.".to_owned());
+            return Vec::new();
+        };
+        (
+            crate::query::copy_sql::build_quoted_column_name(col_name),
+            1,
+        )
+    };
+    let sql = match built {
+        Ok(sql) => sql,
+        Err(reason) => {
+            model.buffer_notice = Some(format!("Cannot paste column SQL: {reason}."));
+            return Vec::new();
+        }
+    };
+    let mut inserted = false;
+    edit_editor(model, |editor| {
+        inserted = editor.insert_paste(&sql);
+    });
+    if inserted {
+        model.focus = Focus::Editor;
+        model.buffer_notice = Some(if all_visible {
+            format!(
+                "Inserted visible column list ({count} column{}; not executed).",
+                if count == 1 { "" } else { "s" }
+            )
+        } else {
+            "Inserted quoted column name into SQL editor (not executed).".to_owned()
+        });
+    } else {
+        model.buffer_notice =
+            Some("Cannot paste column SQL: text exceeds editor paste limit.".to_owned());
+    }
+    Vec::new()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectQuickSqlKind {
     SelectPreview,
+    SelectLatest,
+    ColumnDistribution,
+    ColumnDistinct,
+    TableSize,
+    TableStats,
+    IndexUsage,
+    ColumnNullCheck,
+    AnalyzeTemplate,
+    ColumnDuplicates,
+    TableLocks,
+    TableConstraints,
+    TableTriggers,
+    TablePolicies,
+    TableGrants,
+    TableIoStats,
+    TablePartitions,
+    ColumnStats,
+    TableForeignKeys,
+    TableOptions,
+    TableToast,
+    ColumnMinMax,
+    TableIndexes,
+    TableVacuumStatus,
+    TableColumns,
+    ColumnLengthStats,
+    TableRules,
+    TableSequences,
+    TableDependencies,
+    ColumnPercentiles,
+    TablePublications,
+    TableExtendedStats,
+    TableIndexIo,
+    ColumnWhitespaceCheck,
+    TableInheritance,
+    TableComments,
+    TableReferencingViews,
+    ColumnCaseConflicts,
+    TableReplicaIdentity,
+    TableColumnDefaults,
+    TableBloatEstimate,
+    ColumnCardinality,
+    TableAutovacuumThresholds,
+    TableUnusedIndexes,
+    TableColumnGrants,
+    ColumnPatternProfile,
+    TableFreezeAge,
+    TableDuplicateIndexes,
+    TableUnindexedFks,
+    ColumnEmptyVsNull,
+    TableInvalidIndexes,
+    TableHotUpdates,
+    TableColumnStorage,
+    ColumnNonAscii,
+    TableNotValidConstraints,
+    TableDisabledTriggers,
+    TableSeqVsIdxScans,
+    ColumnRareValues,
+    TableCheckConstraints,
+    TableDmlActivity,
+    TableColumnCollations,
+    ColumnTopLengths,
+    TableExclusionConstraints,
+    TableGeneratedColumns,
+    TablePartialIndexes,
+    ColumnPrefixDistribution,
+    SelectSample,
+    ColumnIndexes,
+    TableVisibilityMap,
+    ColumnTimeBuckets,
+    VacuumTemplate,
+    CreateIndexTemplate,
     CountRows,
     InsertTemplate,
+    UpdateTemplate,
+    DeleteTemplate,
     ColumnList,
+    QualifiedName,
 }
 
 impl ObjectQuickSqlKind {
     const fn label(self) -> &'static str {
         match self {
             Self::SelectPreview => "SELECT preview",
+            Self::SelectLatest => "latest-rows SELECT",
+            Self::ColumnDistribution => "column value distribution",
+            Self::ColumnDistinct => "distinct column values",
+            Self::TableSize => "relation size query",
+            Self::TableStats => "table statistics query",
+            Self::IndexUsage => "index usage query",
+            Self::ColumnNullCheck => "column NULL check",
+            Self::AnalyzeTemplate => "ANALYZE VERBOSE template",
+            Self::ColumnDuplicates => "duplicate column values query",
+            Self::TableLocks => "relation locks query",
+            Self::TableConstraints => "table constraints query",
+            Self::TableTriggers => "table triggers query",
+            Self::TablePolicies => "RLS policies query",
+            Self::TableGrants => "table grants query",
+            Self::TableIoStats => "table I/O stats query",
+            Self::TablePartitions => "table partitions query",
+            Self::ColumnStats => "column planner stats query",
+            Self::TableForeignKeys => "table foreign keys query",
+            Self::TableOptions => "table options query",
+            Self::TableToast => "table TOAST size query",
+            Self::ColumnMinMax => "column min/max summary query",
+            Self::TableIndexes => "table indexes query",
+            Self::TableVacuumStatus => "table vacuum status query",
+            Self::TableColumns => "table columns metadata query",
+            Self::ColumnLengthStats => "column length stats query",
+            Self::TableRules => "table rules query",
+            Self::TableSequences => "table sequences query",
+            Self::TableDependencies => "table dependencies query",
+            Self::ColumnPercentiles => "column percentiles query",
+            Self::TablePublications => "table publications query",
+            Self::TableExtendedStats => "extended statistics query",
+            Self::TableIndexIo => "index I/O stats query",
+            Self::ColumnWhitespaceCheck => "column whitespace check query",
+            Self::TableInheritance => "table inheritance hierarchy query",
+            Self::TableComments => "relation comments query",
+            Self::TableReferencingViews => "referencing views query",
+            Self::ColumnCaseConflicts => "column case conflicts query",
+            Self::TableReplicaIdentity => "table replica identity query",
+            Self::TableColumnDefaults => "table column defaults query",
+            Self::TableBloatEstimate => "table bloat estimate query",
+            Self::ColumnCardinality => "column cardinality audit query",
+            Self::TableAutovacuumThresholds => "table autovacuum thresholds query",
+            Self::TableUnusedIndexes => "table unused indexes query",
+            Self::TableColumnGrants => "table column grants query",
+            Self::ColumnPatternProfile => "column pattern profile query",
+            Self::TableFreezeAge => "table freeze age query",
+            Self::TableDuplicateIndexes => "table duplicate indexes query",
+            Self::TableUnindexedFks => "table unindexed foreign keys query",
+            Self::ColumnEmptyVsNull => "column empty vs NULL breakdown query",
+            Self::TableInvalidIndexes => "table invalid indexes query",
+            Self::TableHotUpdates => "table HOT updates query",
+            Self::TableColumnStorage => "table column storage query",
+            Self::ColumnNonAscii => "column non-ASCII audit query",
+            Self::TableNotValidConstraints => "NOT VALID constraints",
+            Self::TableDisabledTriggers => "disabled triggers",
+            Self::TableSeqVsIdxScans => "seq vs idx scans",
+            Self::ColumnRareValues => "rare column values",
+            Self::TableCheckConstraints => "CHECK constraints",
+            Self::TableDmlActivity => "DML activity",
+            Self::TableColumnCollations => "column collations",
+            Self::ColumnTopLengths => "longest column values",
+            Self::TableExclusionConstraints => "EXCLUDE constraints",
+            Self::TableGeneratedColumns => "generated and identity columns",
+            Self::TablePartialIndexes => "partial and expression indexes",
+            Self::ColumnPrefixDistribution => "column prefix distribution",
+            Self::SelectSample => "block sample SELECT",
+            Self::ColumnIndexes => "column indexes query",
+            Self::TableVisibilityMap => "visibility map estimate query",
+            Self::ColumnTimeBuckets => "rows-per-day buckets query",
+            Self::VacuumTemplate => "VACUUM (VERBOSE, ANALYZE) template",
+            Self::CreateIndexTemplate => "CREATE INDEX template",
             Self::CountRows => "SELECT count(*)",
             Self::InsertTemplate => "INSERT template",
+            Self::UpdateTemplate => "UPDATE template",
+            Self::DeleteTemplate => "DELETE template",
             Self::ColumnList => "column list",
+            Self::QualifiedName => "qualified object name",
         }
     }
 }
@@ -8758,9 +12308,37 @@ impl ObjectQuickSqlKind {
 /// one undoable edit without executing any SQL against PostgreSQL.
 fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<Effect> {
     use crate::query::object_sql::{
-        DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_column_list_sql, build_count_sql,
-        build_insert_template_sql, build_select_preview_sql, is_insertable_relation,
-        is_queryable_relation,
+        DEFAULT_PREVIEW_LIMIT, ObjectSqlError, build_analyze_template_sql,
+        build_column_cardinality_sql, build_column_case_conflicts_sql, build_column_distinct_sql,
+        build_column_distribution_sql, build_column_duplicates_sql, build_column_empty_vs_null_sql,
+        build_column_indexes_sql, build_column_length_stats_sql, build_column_list_sql,
+        build_column_minmax_sql, build_column_non_ascii_sql, build_column_null_check_sql,
+        build_column_pattern_profile_sql, build_column_percentiles_sql,
+        build_column_prefix_distribution_sql, build_column_rare_values_sql, build_column_stats_sql,
+        build_column_time_buckets_sql, build_column_top_lengths_sql,
+        build_column_whitespace_check_sql, build_count_sql, build_create_index_template_sql,
+        build_delete_template_sql, build_index_usage_sql, build_insert_template_sql,
+        build_qualified_name_sql, build_relation_size_sql, build_select_latest_sql,
+        build_select_preview_sql, build_select_sample_sql, build_table_autovacuum_thresholds_sql,
+        build_table_bloat_estimate_sql, build_table_check_constraints_sql,
+        build_table_column_collations_sql, build_table_column_defaults_sql,
+        build_table_column_grants_sql, build_table_column_storage_sql, build_table_columns_sql,
+        build_table_comments_sql, build_table_constraints_sql, build_table_dependencies_sql,
+        build_table_disabled_triggers_sql, build_table_dml_activity_sql,
+        build_table_duplicate_indexes_sql, build_table_exclusion_constraints_sql,
+        build_table_extended_stats_sql, build_table_foreign_keys_sql, build_table_freeze_age_sql,
+        build_table_generated_columns_sql, build_table_grants_sql, build_table_hot_updates_sql,
+        build_table_index_io_sql, build_table_indexes_sql, build_table_inheritance_sql,
+        build_table_invalid_indexes_sql, build_table_io_stats_sql, build_table_locks_sql,
+        build_table_not_valid_constraints_sql, build_table_options_sql,
+        build_table_partial_indexes_sql, build_table_partitions_sql, build_table_policies_sql,
+        build_table_publications_sql, build_table_referencing_views_sql,
+        build_table_replica_identity_sql, build_table_rules_sql, build_table_seq_vs_idx_scans_sql,
+        build_table_sequences_sql, build_table_stats_sql, build_table_toast_sql,
+        build_table_triggers_sql, build_table_unindexed_fks_sql, build_table_unused_indexes_sql,
+        build_table_vacuum_status_sql, build_table_visibility_map_sql, build_update_template_sql,
+        build_vacuum_template_sql, has_visibility_map, is_insertable_relation,
+        is_queryable_relation, is_sized_relation, is_table_relation, is_trigger_relation,
     };
 
     let label = kind.label();
@@ -8770,6 +12348,14 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
         ));
         return Vec::new();
     }
+    let selected_col = model
+        .tree
+        .selected_column_with_parent()
+        .map(|(_, col)| col.name.clone());
+    let selected_col_type = model
+        .tree
+        .selected_column_with_parent()
+        .map(|(_, col)| col.data_type.clone());
     let Some((object, columns)) = model.tree.selected_object_with_columns() else {
         model.buffer_notice = Some(format!(
             "Select an object or column in Objects to insert a {label}."
@@ -8798,6 +12384,710 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 )
             }
         }
+        ObjectQuickSqlKind::SelectLatest => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_select_latest_sql(
+                    &object.schema,
+                    &object.name,
+                    &columns,
+                    selected_col.as_deref(),
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            }
+        }
+        ObjectQuickSqlKind::ColumnDistribution => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_distribution_sql(
+                    &object.schema,
+                    &object.name,
+                    col_name,
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::ColumnDistinct => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_distinct_sql(
+                    &object.schema,
+                    &object.name,
+                    col_name,
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableSize => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_relation_size_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_stats_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::IndexUsage => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_index_usage_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnNullCheck => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_null_check_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::AnalyzeTemplate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_analyze_template_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnDuplicates => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_duplicates_sql(
+                    &object.schema,
+                    &object.name,
+                    col_name,
+                    DEFAULT_PREVIEW_LIMIT,
+                )
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableLocks => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_locks_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableGrants => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_grants_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableIoStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_io_stats_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TablePartitions => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_partitions_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_stats_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableForeignKeys => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_foreign_keys_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableOptions => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_options_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableToast => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_toast_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnMinMax => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_minmax_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableIndexes => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableVacuumStatus => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_vacuum_status_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumns => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_columns_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnLengthStats => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_length_stats_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableRules => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_rules_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableSequences => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_sequences_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableDependencies => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_dependencies_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnPercentiles => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_percentiles_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TablePublications => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_publications_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableExtendedStats => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_extended_stats_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableIndexIo => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_index_io_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnWhitespaceCheck => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_whitespace_check_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableInheritance => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_inheritance_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableComments => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_comments_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableReferencingViews => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_referencing_views_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnCaseConflicts => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_case_conflicts_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableReplicaIdentity => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_replica_identity_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumnDefaults => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_column_defaults_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableBloatEstimate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_bloat_estimate_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnCardinality => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_cardinality_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableAutovacuumThresholds => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_autovacuum_thresholds_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableUnusedIndexes => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_unused_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumnGrants => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_column_grants_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnPatternProfile => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_pattern_profile_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableFreezeAge => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_freeze_age_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableDuplicateIndexes => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_duplicate_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableUnindexedFks => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_unindexed_fks_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnEmptyVsNull => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_empty_vs_null_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableInvalidIndexes => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_invalid_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableHotUpdates => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_hot_updates_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumnStorage => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_column_storage_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnNonAscii => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_non_ascii_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableNotValidConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_not_valid_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableDisabledTriggers => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_disabled_triggers_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableSeqVsIdxScans => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_seq_vs_idx_scans_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnRareValues => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_rare_values_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableCheckConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_check_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableDmlActivity => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_dml_activity_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableColumnCollations => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_column_collations_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnTopLengths => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_top_lengths_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableExclusionConstraints => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_exclusion_constraints_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TableGeneratedColumns => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_generated_columns_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TablePartialIndexes => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_partial_indexes_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnPrefixDistribution => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_prefix_distribution_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::SelectSample => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_select_sample_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnIndexes => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                build_column_indexes_sql(&object.schema, &object.name, col_name)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableVisibilityMap => {
+            if !has_visibility_map(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_visibility_map_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::ColumnTimeBuckets => {
+            if !is_queryable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let (Some(col_name), Some(data_type)) =
+                (selected_col.as_deref(), selected_col_type.as_deref())
+            {
+                build_column_time_buckets_sql(&object.schema, &object.name, col_name, data_type)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
+        ObjectQuickSqlKind::TableTriggers => {
+            if !is_trigger_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_triggers_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::TablePolicies => {
+            if !is_table_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_table_policies_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::VacuumTemplate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_vacuum_template_sql(&object.schema, &object.name)
+            }
+        }
+        ObjectQuickSqlKind::CreateIndexTemplate => {
+            if !is_sized_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else if let Some(col_name) = selected_col.as_deref() {
+                let partitioned =
+                    object.kind == crate::postgres::metadata::ObjectKind::PartitionedTable;
+                build_create_index_template_sql(&object.schema, &object.name, col_name, partitioned)
+            } else {
+                Err(ObjectSqlError::NoColumns)
+            }
+        }
         ObjectQuickSqlKind::CountRows => {
             if !is_queryable_relation(object.kind) {
                 Err(ObjectSqlError::UnsupportedObjectKind {
@@ -8816,7 +13106,26 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
                 build_insert_template_sql(&object.schema, &object.name, &columns)
             }
         }
+        ObjectQuickSqlKind::UpdateTemplate => {
+            if !is_insertable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_update_template_sql(&object.schema, &object.name, &columns)
+            }
+        }
+        ObjectQuickSqlKind::DeleteTemplate => {
+            if !is_insertable_relation(object.kind) {
+                Err(ObjectSqlError::UnsupportedObjectKind {
+                    kind: object.kind.singular(),
+                })
+            } else {
+                build_delete_template_sql(&object.schema, &object.name, &columns)
+            }
+        }
         ObjectQuickSqlKind::ColumnList => build_column_list_sql(&column_names()),
+        ObjectQuickSqlKind::QualifiedName => build_qualified_name_sql(&object.schema, &object.name),
     };
 
     let sql = match built {
@@ -8842,6 +13151,1092 @@ fn insert_object_quick_sql(model: &mut Model, kind: ObjectQuickSqlKind) -> Vec<E
     Vec::new()
 }
 
+fn object_collapse_all(model: &mut Model) -> Vec<Effect> {
+    if !model.sidebar_visible {
+        model.buffer_notice =
+            Some("Show the Objects tree sidebar before collapsing branches.".to_owned());
+        return Vec::new();
+    }
+    if model.focus != Focus::Objects {
+        model.buffer_notice = Some("Focus the Objects pane before collapsing branches.".to_owned());
+        return Vec::new();
+    }
+    let collapsed = model.tree.collapse_all();
+    model.buffer_notice = Some(if collapsed == 0 {
+        "All Objects tree branches are already collapsed.".to_owned()
+    } else {
+        format!(
+            "Collapsed {collapsed} Objects tree branch{}.",
+            if collapsed == 1 { "" } else { "es" }
+        )
+    });
+    Vec::new()
+}
+
+fn clear_object_filter(model: &mut Model) -> Vec<Effect> {
+    if !model.sidebar_visible {
+        model.buffer_notice =
+            Some("Show the Objects tree sidebar before clearing its filter.".to_owned());
+        return Vec::new();
+    }
+    if model.focus != Focus::Objects {
+        model.buffer_notice = Some("Focus the Objects pane to clear the tree filter.".to_owned());
+        return Vec::new();
+    }
+    model.buffer_notice = Some(if model.tree.clear_filter() {
+        "Cleared Objects tree filter.".to_owned()
+    } else {
+        "No Objects tree filter is active.".to_owned()
+    });
+    Vec::new()
+}
+
+fn begin_copy_object_qualified_name(model: &mut Model) -> Vec<Effect> {
+    if model.focus != Focus::Objects || model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some((object, _)) = model.tree.selected_object_with_columns() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let Ok(qualified) =
+        crate::query::object_sql::build_qualified_name_sql(&object.schema, &object.name)
+    else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    if !model.clipboard_osc52 {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+        return Vec::new();
+    }
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(qualified) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    let bytes = payload.len();
+    let characters = payload.characters();
+    drop(payload);
+
+    model.clipboard_notice = None;
+    model.review_scroll = 0;
+    model.pending_copy_kind = crate::app::model::CopyKind::ObjectQualifiedName;
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: crate::query::JobId(model.connection_generation),
+        source_row: model.tree.selected,
+        column: 0,
+        bytes,
+        characters,
+    });
+    Vec::new()
+}
+
+fn plan_jump_hotspot(model: &mut Model) -> Vec<Effect> {
+    if let Some(node) = model.plan.jump_to_hotspot() {
+        let label = crate::query::value::sanitize_for_display(&node.node_type);
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to plan hotspot ({label})."));
+    } else {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to the hotspot.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_mismatch(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to estimate mismatches.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_mismatch() {
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to estimate mismatch {index} of {total}."));
+    } else {
+        model.buffer_notice =
+            Some("No row-estimate mismatches (>= 10x) in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_seq_scan(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to Seq Scan nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_seq_scan() {
+        let relation = model
+            .plan
+            .selected_node()
+            .and_then(|node| node.relation.as_deref())
+            .map(crate::query::value::sanitize_for_display)
+            .filter(|name| !name.is_empty());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(match relation {
+            Some(rel) => format!("Jumped to Seq Scan on {rel} ({index} of {total})."),
+            None => format!("Jumped to Seq Scan {index} of {total}."),
+        });
+    } else {
+        model.buffer_notice = Some("No Seq Scan nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_nested_loop(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to Nested Loop nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_nested_loop() {
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to Nested Loop {index} of {total}."));
+    } else {
+        model.buffer_notice = Some("No Nested Loop nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_index_scan(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to index scan nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_index_scan() {
+        let label = model.plan.selected_node().map(|node| {
+            let op = crate::query::value::sanitize_for_display(&node.node_type);
+            let idx = node
+                .index
+                .as_deref()
+                .map(crate::query::value::sanitize_for_display)
+                .filter(|name| !name.is_empty());
+            let rel = node
+                .relation
+                .as_deref()
+                .map(crate::query::value::sanitize_for_display)
+                .filter(|name| !name.is_empty());
+            match (idx, rel) {
+                (Some(i), Some(r)) => format!("{op} on {r} ({i})"),
+                (Some(i), None) => format!("{op} ({i})"),
+                (None, Some(r)) => format!("{op} on {r}"),
+                (None, None) => op,
+            }
+        });
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(match label {
+            Some(detail) => format!("Jumped to {detail} ({index} of {total})."),
+            None => format!("Jumped to index scan {index} of {total}."),
+        });
+    } else {
+        model.buffer_notice = Some("No index scan nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_parallel(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to parallel nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_parallel() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "node".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!(
+            "Jumped to parallel node ({op}) {index} of {total}."
+        ));
+    } else {
+        model.buffer_notice = Some("No parallel nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_sort(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to Sort nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_sort() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "Sort".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Sort {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No Sort nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_hash(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to hash nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_hash() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "Hash".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Hash {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No hash nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_buffer_read(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to buffer-reading nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_buffer_read() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "node".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Buffer read {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No buffer read nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_cte(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to CTE nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_cte() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "CTE".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("CTE {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No CTE or subplan nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_bitmap_scan(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to bitmap scan nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_bitmap_scan() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "Bitmap Scan".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Bitmap scan {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No bitmap scan nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_aggregate(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to aggregate nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_aggregate() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "Aggregate".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Aggregate {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some("No aggregate or window nodes in this query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_filtered(
+    model: &mut Model,
+    no_doc_notice: &str,
+    empty_notice: &str,
+    fallback_label: &str,
+    prefix: &str,
+    jump: fn(&mut crate::app::plan::PlanView) -> Option<(usize, usize)>,
+) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice = Some(no_doc_notice.to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = jump(&mut model.plan) {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| fallback_label.to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("{prefix} {index}/{total}: {op}."));
+    } else {
+        model.buffer_notice = Some(empty_notice.to_owned());
+    }
+    Vec::new()
+}
+
+/// As [`plan_jump_filtered`], for jumps over measured fields. An empty search of
+/// a truncated plan says nothing about the nodes that were not retained.
+fn plan_jump_measured(
+    model: &mut Model,
+    no_doc_notice: &str,
+    empty_notice: &str,
+    fallback_label: &str,
+    prefix: &str,
+    jump: fn(&mut crate::app::plan::PlanView) -> Option<(usize, usize)>,
+) -> Vec<Effect> {
+    let empty_notice = if model.plan.document().is_some_and(|plan| plan.truncated) {
+        format!("{empty_notice} The plan is truncated; only retained nodes were searched.")
+    } else {
+        empty_notice.to_owned()
+    };
+    plan_jump_filtered(
+        model,
+        no_doc_notice,
+        &empty_notice,
+        fallback_label,
+        prefix,
+        jump,
+    )
+}
+
+fn plan_jump_merge_join(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to merge join nodes.",
+        "No Merge Join nodes in this query plan.",
+        "Merge Join",
+        "Merge join",
+        crate::app::plan::PlanView::jump_to_next_merge_join,
+    )
+}
+
+fn plan_jump_materialize(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to materialize nodes.",
+        "No Materialize or Memoize nodes in this query plan.",
+        "Materialize",
+        "Materialize",
+        crate::app::plan::PlanView::jump_to_next_materialize,
+    )
+}
+
+fn plan_jump_append(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to append nodes.",
+        "No Append or Recursive Union nodes in this query plan.",
+        "Append",
+        "Append",
+        crate::app::plan::PlanView::jump_to_next_append,
+    )
+}
+
+fn plan_jump_limit(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Limit nodes.",
+        "No Limit nodes in this query plan.",
+        "Limit",
+        "Limit",
+        crate::app::plan::PlanView::jump_to_next_limit,
+    )
+}
+
+fn plan_jump_modify_table(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to ModifyTable nodes.",
+        "No ModifyTable or LockRows nodes in this query plan.",
+        "ModifyTable",
+        "ModifyTable",
+        crate::app::plan::PlanView::jump_to_next_modify_table,
+    )
+}
+
+fn plan_jump_function_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to function scan nodes.",
+        "No Function Scan, Values Scan, or ProjectSet nodes in this query plan.",
+        "Function scan",
+        "Function scan",
+        crate::app::plan::PlanView::jump_to_next_function_scan,
+    )
+}
+
+fn plan_jump_tid_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to TID scan nodes.",
+        "No Tid Scan or Tid Range Scan nodes in this query plan.",
+        "TID scan",
+        "TID scan",
+        crate::app::plan::PlanView::jump_to_next_tid_scan,
+    )
+}
+
+fn plan_jump_window(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to WindowAgg nodes.",
+        "No WindowAgg nodes in this query plan.",
+        "Window",
+        "Window",
+        crate::app::plan::PlanView::jump_to_next_window,
+    )
+}
+
+fn plan_jump_multi_loop(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to multi-loop nodes.",
+        "No nodes with Actual Loops > 1 in this query plan.",
+        "Multi-loop",
+        "Multi-loop",
+        crate::app::plan::PlanView::jump_to_next_multi_loop,
+    )
+}
+
+fn plan_jump_subquery_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Subquery Scan nodes.",
+        "No Subquery Scan nodes in this query plan.",
+        "Subquery Scan",
+        "Subquery Scan",
+        crate::app::plan::PlanView::jump_to_next_subquery_scan,
+    )
+}
+
+fn plan_jump_setop(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to SetOp nodes.",
+        "No SetOp nodes in this query plan.",
+        "SetOp",
+        "SetOp",
+        crate::app::plan::PlanView::jump_to_next_setop,
+    )
+}
+
+fn plan_jump_lock_rows(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to LockRows nodes.",
+        "No LockRows nodes in this query plan.",
+        "LockRows",
+        "LockRows",
+        crate::app::plan::PlanView::jump_to_next_lock_rows,
+    )
+}
+
+fn plan_jump_values_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Values Scan nodes.",
+        "No Values Scan nodes in this query plan.",
+        "Values Scan",
+        "Values Scan",
+        crate::app::plan::PlanView::jump_to_next_values_scan,
+    )
+}
+
+fn plan_jump_unique(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Unique nodes.",
+        "No Unique nodes in this query plan.",
+        "Unique",
+        "Unique",
+        crate::app::plan::PlanView::jump_to_next_unique,
+    )
+}
+
+fn plan_jump_result(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Result nodes.",
+        "No Result nodes in this query plan.",
+        "Result",
+        "Result",
+        crate::app::plan::PlanView::jump_to_next_result,
+    )
+}
+
+fn plan_jump_project_set(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to ProjectSet nodes.",
+        "No ProjectSet nodes in this query plan.",
+        "ProjectSet",
+        "ProjectSet",
+        crate::app::plan::PlanView::jump_to_next_project_set,
+    )
+}
+
+fn plan_jump_recursive_union(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Recursive Union nodes.",
+        "No Recursive Union nodes in this query plan.",
+        "Recursive Union",
+        "Recursive Union",
+        crate::app::plan::PlanView::jump_to_next_recursive_union,
+    )
+}
+
+fn plan_jump_worktable_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to WorkTable Scan nodes.",
+        "No WorkTable Scan nodes in this query plan.",
+        "WorkTable Scan",
+        "WorkTable Scan",
+        crate::app::plan::PlanView::jump_to_next_worktable_scan,
+    )
+}
+
+fn plan_jump_sample_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Sample Scan nodes.",
+        "No Sample Scan nodes in this query plan.",
+        "Sample Scan",
+        "Sample Scan",
+        crate::app::plan::PlanView::jump_to_next_sample_scan,
+    )
+}
+
+fn plan_jump_table_function(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Table Function Scan nodes.",
+        "No Table Function Scan nodes in this query plan.",
+        "Table Function Scan",
+        "Table Function Scan",
+        crate::app::plan::PlanView::jump_to_next_table_function,
+    )
+}
+
+fn plan_jump_group(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Group nodes.",
+        "No Group nodes in this query plan.",
+        "Group",
+        "Group",
+        crate::app::plan::PlanView::jump_to_next_group,
+    )
+}
+
+fn plan_jump_memoize(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Memoize nodes.",
+        "No Memoize nodes in this query plan.",
+        "Memoize",
+        "Memoize",
+        crate::app::plan::PlanView::jump_to_next_memoize,
+    )
+}
+
+fn plan_jump_incremental_sort(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Incremental Sort nodes.",
+        "No Incremental Sort nodes in this query plan.",
+        "Incremental Sort",
+        "Incremental Sort",
+        crate::app::plan::PlanView::jump_to_next_incremental_sort,
+    )
+}
+
+fn plan_jump_subplan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to SubPlan or InitPlan nodes.",
+        "No SubPlan or InitPlan nodes in this query plan.",
+        "SubPlan",
+        "SubPlan",
+        crate::app::plan::PlanView::jump_to_next_subplan,
+    )
+}
+
+fn plan_jump_index_only_scan(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Index Only Scan nodes.",
+        "No Index Only Scan nodes in this query plan.",
+        "Index Only Scan",
+        "Index Only Scan",
+        crate::app::plan::PlanView::jump_to_next_index_only_scan,
+    )
+}
+
+fn plan_jump_gather(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Gather nodes.",
+        "No Gather or Gather Merge nodes in this query plan.",
+        "Gather",
+        "Gather",
+        crate::app::plan::PlanView::jump_to_next_gather,
+    )
+}
+
+fn plan_jump_merge_append(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Merge Append nodes.",
+        "No Merge Append nodes in this query plan.",
+        "Merge Append",
+        "Merge Append",
+        crate::app::plan::PlanView::jump_to_next_merge_append,
+    )
+}
+
+fn plan_jump_anti_join(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Anti Join nodes.",
+        "No Anti Join nodes in this query plan.",
+        "Anti Join",
+        "Anti Join",
+        crate::app::plan::PlanView::jump_to_next_anti_join,
+    )
+}
+
+fn plan_jump_semi_join(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Semi Join nodes.",
+        "No Semi Join nodes in this query plan.",
+        "Semi Join",
+        "Semi Join",
+        crate::app::plan::PlanView::jump_to_next_semi_join,
+    )
+}
+
+fn plan_jump_outer_join(model: &mut Model) -> Vec<Effect> {
+    plan_jump_filtered(
+        model,
+        "Open a ready query plan before jumping to Outer Join nodes.",
+        "No Outer Join nodes in this query plan.",
+        "Outer Join",
+        "Outer Join",
+        crate::app::plan::PlanView::jump_to_next_outer_join,
+    )
+}
+
+fn plan_jump_heap_fetches(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to heap fetches.",
+        "No heap fetches are reported in this query plan (EXPLAIN ANALYZE only).",
+        "Index Only Scan",
+        "Heap fetches",
+        crate::app::plan::PlanView::jump_to_next_heap_fetches,
+    )
+}
+
+fn plan_jump_lossy_bitmap(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to lossy bitmap scans.",
+        "No lossy heap blocks are reported in this query plan (EXPLAIN ANALYZE only).",
+        "Bitmap Heap Scan",
+        "Lossy bitmap",
+        crate::app::plan::PlanView::jump_to_next_lossy_bitmap,
+    )
+}
+
+fn plan_jump_worker_shortfall(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to worker shortfalls.",
+        "No worker shortfall is reported in this query plan (EXPLAIN ANALYZE only).",
+        "Gather",
+        "Worker shortfall",
+        crate::app::plan::PlanView::jump_to_next_worker_shortfall,
+    )
+}
+
+fn plan_jump_never_executed(model: &mut Model) -> Vec<Effect> {
+    plan_jump_measured(
+        model,
+        "Open a ready query plan before jumping to never-executed nodes.",
+        "No never-executed nodes are reported in this query plan (EXPLAIN ANALYZE only).",
+        "Plan node",
+        "Never executed",
+        crate::app::plan::PlanView::jump_to_next_never_executed,
+    )
+}
+
+fn plan_jump_disk_spill(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to disk-spilling nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_disk_spill() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "node".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!("Jumped to disk spill ({op}) {index} of {total}."));
+    } else {
+        model.buffer_notice = Some("No disk-spilling nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_jump_filter_discard(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before jumping to filter-discarding nodes.".to_owned());
+        return Vec::new();
+    }
+    if let Some((index, total)) = model.plan.jump_to_next_filter_discard() {
+        let op = model
+            .plan
+            .selected_node()
+            .map(|node| crate::query::value::sanitize_for_display(&node.node_type))
+            .unwrap_or_else(|| "node".to_owned());
+        model.focus = Focus::Results;
+        model.buffer_notice = Some(format!(
+            "Jumped to filter discard ({op}) {index} of {total}."
+        ));
+    } else {
+        model.buffer_notice =
+            Some("No filter-discarding nodes in the active query plan.".to_owned());
+    }
+    Vec::new()
+}
+
+fn plan_expand_all(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice = Some("Open a ready query plan before expanding branches.".to_owned());
+        return Vec::new();
+    }
+    let expanded = model.plan.expand_all();
+    model.focus = Focus::Results;
+    model.buffer_notice = Some(if expanded == 0 {
+        "All query plan branches are already expanded.".to_owned()
+    } else {
+        format!(
+            "Expanded {expanded} query plan branch{}.",
+            if expanded == 1 { "" } else { "es" }
+        )
+    });
+    Vec::new()
+}
+
+fn plan_collapse_all(model: &mut Model) -> Vec<Effect> {
+    if model.plan.document().is_none() {
+        model.buffer_notice =
+            Some("Open a ready query plan before collapsing branches.".to_owned());
+        return Vec::new();
+    }
+    let collapsed = model.plan.collapse_all();
+    model.focus = Focus::Results;
+    model.buffer_notice = Some(if collapsed == 0 {
+        "Query plan branches are already collapsed.".to_owned()
+    } else {
+        format!(
+            "Collapsed {collapsed} query plan branch{}.",
+            if collapsed == 1 { "" } else { "es" }
+        )
+    });
+    Vec::new()
+}
+
+fn queue_plan_copy_review(
+    model: &mut Model,
+    kind: crate::app::model::CopyKind,
+    text: String,
+    source_row: usize,
+    column: usize,
+) -> Vec<Effect> {
+    if !model.clipboard_osc52 {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Disabled);
+        return Vec::new();
+    }
+    let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(text) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    let bytes = payload.len();
+    let characters = payload.characters();
+    drop(payload);
+
+    model.clipboard_notice = None;
+    model.review_scroll = 0;
+    model.pending_copy_kind = kind;
+    model.pending_copy = Some(crate::app::model::PendingCopy {
+        result_job: crate::query::JobId(model.connection_generation),
+        source_row,
+        column,
+        bytes,
+        characters,
+    });
+    Vec::new()
+}
+
+fn begin_copy_plan_summary(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let analyzed = usize::from(doc.analyzed);
+    let Ok(summary) = doc.render_summary() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanSummary,
+        summary,
+        node_count,
+        analyzed,
+    )
+}
+
+fn begin_copy_plan_node(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(preorder_index) = model.plan.selected_preorder_index() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let Ok(detail) = doc.render_node_detail(&model.plan.selected_path) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanNode,
+        detail,
+        preorder_index,
+        node_count,
+    )
+}
+
+fn begin_copy_plan_markdown(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let analyzed = usize::from(doc.analyzed);
+    let Ok(markdown) = doc.render_markdown() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanMarkdown,
+        markdown,
+        node_count,
+        analyzed,
+    )
+}
+
+fn begin_copy_plan_json(model: &mut Model) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let analyzed = usize::from(doc.analyzed);
+    let Ok(json) = doc.render_json() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    queue_plan_copy_review(
+        model,
+        crate::app::model::CopyKind::PlanJson,
+        json,
+        node_count,
+        analyzed,
+    )
+}
+
+fn begin_copy_plan_document(
+    model: &mut Model,
+    kind: crate::app::model::CopyKind,
+    render: fn(&crate::query::plan::PlanDocument) -> Result<String, &'static str>,
+) -> Vec<Effect> {
+    if model.phase.is_busy() {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    }
+    let Some(doc) = model.plan.document() else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
+        return Vec::new();
+    };
+    let node_count = doc.node_count;
+    let analyzed = usize::from(doc.analyzed);
+    let Ok(payload) = render(doc) else {
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
+            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
+        });
+        return Vec::new();
+    };
+    queue_plan_copy_review(model, kind, payload, node_count, analyzed)
+}
+
+fn begin_copy_plan_csv(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanCsv,
+        crate::query::plan::PlanDocument::render_csv,
+    )
+}
+
+fn begin_copy_plan_tsv(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanTsv,
+        crate::query::plan::PlanDocument::render_tsv,
+    )
+}
+
+fn begin_copy_plan_yaml(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanYaml,
+        crate::query::plan::PlanDocument::render_yaml,
+    )
+}
+
+fn begin_copy_plan_ndjson(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanNdjson,
+        crate::query::plan::PlanDocument::render_ndjson,
+    )
+}
+
+fn begin_copy_plan_mermaid(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanMermaid,
+        crate::query::plan::PlanDocument::render_mermaid,
+    )
+}
+
+fn begin_copy_plan_dot(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanDot,
+        crate::query::plan::PlanDocument::render_dot,
+    )
+}
+
+fn begin_copy_plan_toml(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanToml,
+        crate::query::plan::PlanDocument::render_toml,
+    )
+}
+
+fn begin_copy_plan_xml(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanXml,
+        crate::query::plan::PlanDocument::render_xml,
+    )
+}
+
+fn begin_copy_plan_html(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanHtml,
+        crate::query::plan::PlanDocument::render_html,
+    )
+}
+
+fn begin_copy_plan_ascii(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanAscii,
+        crate::query::plan::PlanDocument::render_ascii,
+    )
+}
+
+fn begin_copy_plan_tree(model: &mut Model) -> Vec<Effect> {
+    begin_copy_plan_document(
+        model,
+        crate::app::model::CopyKind::PlanTree,
+        crate::query::plan::PlanDocument::render_tree,
+    )
+}
+
 /// Re-derives the selected value after a copy confirmation and wraps it for the
 /// transport. Any changed identity or count is a stale candidate, not a guess.
 fn copy_payload_for_candidate(
@@ -8859,6 +14254,197 @@ fn copy_payload_for_candidate(
             )
             .ok()?
             .text
+        }
+        crate::app::model::CopyKind::ObjectQualifiedName => {
+            if model.focus != Focus::Objects
+                || model.phase.is_busy()
+                || model.connection_generation != candidate.result_job.0
+                || model.tree.selected != candidate.source_row
+            {
+                return None;
+            }
+            let (object, _) = model.tree.selected_object_with_columns()?;
+            crate::query::object_sql::build_qualified_name_sql(&object.schema, &object.name).ok()?
+        }
+        crate::app::model::CopyKind::PlanSummary => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_summary().ok()?
+        }
+        crate::app::model::CopyKind::PlanNode => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.column
+                || model.plan.selected_preorder_index() != Some(candidate.source_row)
+            {
+                return None;
+            }
+            doc.render_node_detail(&model.plan.selected_path).ok()?
+        }
+        crate::app::model::CopyKind::PlanMarkdown => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_markdown().ok()?
+        }
+        crate::app::model::CopyKind::PlanJson => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_json().ok()?
+        }
+        crate::app::model::CopyKind::PlanCsv => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_csv().ok()?
+        }
+        crate::app::model::CopyKind::PlanTsv => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_tsv().ok()?
+        }
+        crate::app::model::CopyKind::PlanYaml => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_yaml().ok()?
+        }
+        crate::app::model::CopyKind::PlanNdjson => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_ndjson().ok()?
+        }
+        crate::app::model::CopyKind::PlanMermaid => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_mermaid().ok()?
+        }
+        crate::app::model::CopyKind::PlanDot => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_dot().ok()?
+        }
+        crate::app::model::CopyKind::PlanToml => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_toml().ok()?
+        }
+        crate::app::model::CopyKind::PlanXml => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_xml().ok()?
+        }
+        crate::app::model::CopyKind::PlanHtml => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_html().ok()?
+        }
+        crate::app::model::CopyKind::PlanAscii => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_ascii().ok()?
+        }
+        crate::app::model::CopyKind::PlanTree => {
+            if model.phase.is_busy() || model.connection_generation != candidate.result_job.0 {
+                return None;
+            }
+            let doc = model.plan.document()?;
+            if doc.node_count != candidate.source_row
+                || usize::from(doc.analyzed) != candidate.column
+            {
+                return None;
+            }
+            doc.render_tree().ok()?
         }
         other => {
             if model.focus != Focus::Results
@@ -8888,20 +14474,85 @@ fn copy_payload_for_candidate(
                 }
                 kind @ (crate::app::model::CopyKind::RowJson
                 | crate::app::model::CopyKind::RowCsv
-                | crate::app::model::CopyKind::RowMarkdown) => {
+                | crate::app::model::CopyKind::RowTsv
+                | crate::app::model::CopyKind::RowMarkdown
+                | crate::app::model::CopyKind::RowYaml
+                | crate::app::model::CopyKind::RowHtml
+                | crate::app::model::CopyKind::RowToml
+                | crate::app::model::CopyKind::RowXml
+                | crate::app::model::CopyKind::RowSqlValues
+                | crate::app::model::CopyKind::RowAscii
+                | crate::app::model::CopyKind::RowPsqlExpanded
+                | crate::app::model::CopyKind::RowCopyStdin) => {
                     if model.selected_source_row() != Some(candidate.source_row) {
                         return None;
                     }
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
-                crate::app::model::CopyKind::TableMarkdown => build_retained_copy_text(
-                    model,
-                    crate::app::model::CopyKind::TableMarkdown,
-                    set,
-                    candidate.source_row,
-                )
-                .ok()?,
-                crate::app::model::CopyKind::StatementSql => return None,
+                kind @ (crate::app::model::CopyKind::TableMarkdown
+                | crate::app::model::CopyKind::TableCsv
+                | crate::app::model::CopyKind::TableJson
+                | crate::app::model::CopyKind::TableTsv
+                | crate::app::model::CopyKind::TableNdjson
+                | crate::app::model::CopyKind::TableInsertSql
+                | crate::app::model::CopyKind::TableValuesCte
+                | crate::app::model::CopyKind::TableYaml
+                | crate::app::model::CopyKind::TableColumnarJson
+                | crate::app::model::CopyKind::TableHtml
+                | crate::app::model::CopyKind::TableSqlValues
+                | crate::app::model::CopyKind::TableToml
+                | crate::app::model::CopyKind::TableXml
+                | crate::app::model::CopyKind::TableAscii
+                | crate::app::model::CopyKind::TablePsql
+                | crate::app::model::CopyKind::TablePsqlExpanded
+                | crate::app::model::CopyKind::TableCopyStdin
+                | crate::app::model::CopyKind::TableTypedValuesCte
+                | crate::app::model::CopyKind::TableCreateTableSql) => {
+                    build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
+                }
+                kind @ (crate::app::model::CopyKind::ColumnValues
+                | crate::app::model::CopyKind::ColumnDistinctValues
+                | crate::app::model::CopyKind::ColumnInList
+                | crate::app::model::CopyKind::ColumnJsonArray
+                | crate::app::model::CopyKind::ColumnSqlLiterals
+                | crate::app::model::CopyKind::ColumnMarkdownList
+                | crate::app::model::CopyKind::TableUpsertSql) => {
+                    if model.selected_column != candidate.column {
+                        return None;
+                    }
+                    build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
+                }
+                crate::app::model::CopyKind::ColumnStats => {
+                    if model.selected_column != candidate.column
+                        || model.displayed_rows().len() != candidate.source_row
+                    {
+                        return None;
+                    }
+                    build_retained_copy_text(
+                        model,
+                        crate::app::model::CopyKind::ColumnStats,
+                        set,
+                        candidate.source_row,
+                    )
+                    .ok()?
+                }
+                crate::app::model::CopyKind::StatementSql
+                | crate::app::model::CopyKind::ObjectQualifiedName
+                | crate::app::model::CopyKind::PlanSummary
+                | crate::app::model::CopyKind::PlanNode
+                | crate::app::model::CopyKind::PlanMarkdown
+                | crate::app::model::CopyKind::PlanJson
+                | crate::app::model::CopyKind::PlanCsv
+                | crate::app::model::CopyKind::PlanTsv
+                | crate::app::model::CopyKind::PlanYaml
+                | crate::app::model::CopyKind::PlanNdjson
+                | crate::app::model::CopyKind::PlanMermaid
+                | crate::app::model::CopyKind::PlanDot
+                | crate::app::model::CopyKind::PlanToml
+                | crate::app::model::CopyKind::PlanXml
+                | crate::app::model::CopyKind::PlanHtml
+                | crate::app::model::CopyKind::PlanAscii
+                | crate::app::model::CopyKind::PlanTree => return None,
             }
         }
     };
@@ -9349,6 +15000,26 @@ fn finish_update_target(
         );
         return Vec::new();
     }
+    // The key is matched against cell text, so a rounded float key can select
+    // another row.
+    let key_positions: Vec<usize> = relation
+        .columns
+        .iter()
+        .filter(|column| column.primary_key)
+        .filter_map(|column| {
+            lookup
+                .source
+                .projected_columns
+                .iter()
+                .position(|name| name == &column.name)
+        })
+        .collect();
+    if model.floats_rounded(&key_positions) {
+        model.cell_update_notice = Some(format!(
+            "Cell update refused: {ROUNDED_FLOAT_REASON}. No UPDATE was sent."
+        ));
+        return Vec::new();
+    }
     let mut prompt = UpdatePrompt::new(lookup.candidate, lookup.source, relation);
     prompt.patch = lookup.patch;
     model.update_prompt = Some(prompt);
@@ -9388,11 +15059,14 @@ fn begin_plan(model: &mut Model, analyze: bool) -> Vec<Effect> {
     if sql.is_empty() || is_explain_statement(&sql) {
         return Vec::new();
     }
-    let parsed = statements::split(&sql);
-    if parsed.len() != 1 {
+    if statements::single_statement(&sql).is_none() {
+        if let Some(refusal) = statements::legacy_count_refusal(&sql, "planning a statement") {
+            model.error = Some(refusal);
+            clear_error_location(model);
+        }
         return Vec::new();
     }
-    let impact = crate::query::classify_all(&parsed);
+    let impact = crate::query::classify_sql(&sql);
     if analyze {
         let required = model
             .connection
@@ -9423,8 +15097,7 @@ fn start_plan(
     {
         return Vec::new();
     }
-    let parsed = statements::split(&sql);
-    if parsed.len() != 1 || is_explain_statement(&sql) {
+    if statements::single_statement(&sql).is_none() || is_explain_statement(&sql) {
         return Vec::new();
     }
     let job = model.allocate_job();
@@ -9472,6 +15145,7 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
             | crate::query::result::TransactionState::Unknown
     ) {
         model.savepoints.clear();
+        model.active_tx_isolation = None;
     }
     model.focus = Focus::Results;
 
@@ -9668,6 +15342,7 @@ fn run_metacommand(
             model.result_filtering = false;
             model.inspector = None;
             model.last_sql = None;
+            model.result_floats_rounded = false;
             model.last_execution = Some(crate::query::result::Execution {
                 job: model.allocate_job(),
                 statements: vec![crate::query::result::StatementResult {
@@ -9767,7 +15442,7 @@ fn run_sql_statement(
 
     // The advisory classification decides which PROD submissions need
     // a review. That review authorizes one execution.
-    let impact = crate::query::classify_all(&parsed);
+    let impact = crate::query::classify_sql(&sql);
     if model.environment().is_production() && impact.needs_confirmation() {
         if watch_interval_secs.is_some() {
             model.error = Some(
@@ -10066,10 +15741,57 @@ fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
                 model.result_grid.note = None;
             }
         }
+        GridCommand::JumpToColumn => {
+            let entries = result_column_jump_entries(model);
+            let total_columns = model.visible_result().map_or(0, |set| set.columns.len());
+            let selected = selected_grid_column(model).unwrap_or(0);
+            let context_note =
+                (total_columns > crate::app::grid::MAX_COLUMN_JUMP_ENTRIES).then(|| {
+                    format!(
+                        "Showing first {} of {} source columns.",
+                        crate::app::grid::MAX_COLUMN_JUMP_ENTRIES,
+                        total_columns
+                    )
+                });
+            model.palette = Some(crate::app::palette::Palette::over_result_column_jump(
+                entries,
+                selected,
+                context_note,
+            ));
+        }
+        GridCommand::JumpToRow => {
+            let visible_rows = model.displayed_rows().len();
+            if visible_rows == 0 {
+                model.result_grid.note = Some("There are no visible rows to jump to.".into());
+            } else {
+                let current_row = model.selected_row.saturating_add(1).min(visible_rows);
+                model.result_grid.note = None;
+                model.name_prompt = Some(crate::app::model::NamePrompt::for_jump_to_result_row(
+                    current_row,
+                    visible_rows,
+                ));
+            }
+        }
         GridCommand::Reset => {
             let selected_source_row = model.selected_source_row();
             model.result_grid.reset_view();
             restore_selected_source_row(model, selected_source_row);
+        }
+        GridCommand::HideSelected => {
+            let Some(column) = selected_grid_column(model) else {
+                model.result_grid.note = Some("There is no visible result column to hide.".into());
+                return Vec::new();
+            };
+            toggle_result_column(model, column);
+        }
+        GridCommand::ShowAllColumns => {
+            let restored = model.result_grid.show_all_columns();
+            if restored > 0 {
+                model.buffer_notice = Some(format!(
+                    "Restored {restored} hidden result column{}.",
+                    if restored == 1 { "" } else { "s" }
+                ));
+            }
         }
     }
     Vec::new()
@@ -10105,6 +15827,51 @@ fn toggle_result_column(model: &mut Model, index: usize) {
         let new_position = old_position.min(after.len().saturating_sub(1));
         model.selected_column = after[new_position];
         model.result_grid.horizontal_start = new_position;
+    }
+}
+
+/// Focuses Results and clears covered overlays before jumping within the grid.
+fn reveal_palette_results(model: &mut Model) {
+    model.focus = Focus::Results;
+    model.inspector = None;
+    model.definition = None;
+    model.completion.menu = None;
+    model.tree.filtering = false;
+    model.result_filtering = false;
+}
+
+/// Jumps directly to a source column, unhiding it if hidden without rerunning SQL.
+fn jump_to_result_column(model: &mut Model, index: usize) {
+    let Some(set) = model.visible_result() else {
+        model.result_grid.note = Some("There is no retained result to change.".into());
+        return;
+    };
+    let count = set.columns.len();
+    let Some(col_name) = set.columns.get(index) else {
+        model.result_grid.note = Some("That result column is no longer available.".into());
+        return;
+    };
+    let col_label = crate::query::value::sanitize_for_display(col_name);
+    let was_hidden = model.result_grid.hidden_columns.remove(&index);
+    let visible = model.result_grid.visible_columns(count);
+    let focus_changed = model.focus != Focus::Results;
+    reveal_palette_results(model);
+    model.selected_column = index;
+    model.result_grid.horizontal_start = visible
+        .iter()
+        .position(|candidate| *candidate == index)
+        .unwrap_or(0);
+    model.result_grid.note = if was_hidden {
+        Some(format!(
+            "Shown and jumped to column {}: {col_label}.",
+            index + 1
+        ))
+    } else {
+        None
+    };
+    model.buffer_notice = None;
+    if focus_changed && model.allows_motion() {
+        model.motion.begin_focus_pulse();
     }
 }
 
@@ -10160,6 +15927,18 @@ fn grid_control_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry>
     let selected_detail = format!("selected column {}: {selected_name}", selected + 1);
     vec![
         PaletteEntry {
+            label: "Jump to result column".into(),
+            detail: format!("{} source columns", set.columns.len()),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::JumpToColumn),
+        },
+        PaletteEntry {
+            label: "Jump to result row".into(),
+            detail: format!("{} rows shown", model.displayed_rows().len()),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::JumpToRow),
+        },
+        PaletteEntry {
             label: "Sort selected column".into(),
             detail: sort_detail,
             group: "Result grid",
@@ -10170,6 +15949,18 @@ fn grid_control_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry>
             detail: format!("{} source columns", set.columns.len()),
             group: "Result grid",
             command: PaletteCommand::Grid(GridCommand::ChooseColumns),
+        },
+        PaletteEntry {
+            label: "Hide selected column".into(),
+            detail: selected_detail.clone(),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::HideSelected),
+        },
+        PaletteEntry {
+            label: "Show all columns".into(),
+            detail: format!("{} hidden", model.result_grid.hidden_columns.len()),
+            group: "Result grid",
+            command: PaletteCommand::Grid(GridCommand::ShowAllColumns),
         },
         PaletteEntry {
             label: "Widen selected column".into(),
@@ -10238,6 +16029,51 @@ fn result_column_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry
                 detail: format!("{visibility}  {type_name}"),
                 group: "Result columns",
                 command: PaletteCommand::ResultColumn(index),
+            }
+        })
+        .collect()
+}
+
+/// Palette entries for jumping directly to any source column in the retained result.
+fn result_column_jump_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
+    use crate::app::palette::{PaletteCommand, PaletteEntry};
+    let Some(set) = model.visible_result() else {
+        return Vec::new();
+    };
+    let selected_source_row = model.selected_source_row();
+    let selected_col = selected_grid_column(model);
+    set.columns
+        .iter()
+        .enumerate()
+        .take(crate::app::grid::MAX_COLUMN_JUMP_ENTRIES)
+        .map(|(index, name)| {
+            let type_name = set.column_type(index).map_or_else(
+                || "type unavailable".to_owned(),
+                crate::query::value::sanitize_for_display,
+            );
+            let status = if model.result_grid.hidden_columns.contains(&index) {
+                " (hidden)"
+            } else if selected_col == Some(index) {
+                " (selected)"
+            } else {
+                ""
+            };
+            let cell = selected_source_row
+                .and_then(|row_idx| set.rows.get(row_idx))
+                .and_then(|row| row.get(index));
+            let detail = match crate::app::grid::column_jump_preview(cell) {
+                Some(preview) => format!("{type_name}{status}  {preview}"),
+                None => format!("{type_name}{status}"),
+            };
+            PaletteEntry {
+                label: format!(
+                    "Column {}: {}",
+                    index + 1,
+                    crate::query::value::sanitize_for_display(name)
+                ),
+                detail,
+                group: "Result columns",
+                command: PaletteCommand::JumpToResultColumn(index),
             }
         })
         .collect()
@@ -10433,6 +16269,12 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(crate::app::palette::PaletteCommand::ChooseExportFormat(format)) => {
                     begin_export_format(model, format)
                 }
+                Some(crate::app::palette::PaletteCommand::SetSessionIsolation(level)) => {
+                    dispatch_set_session_isolation(model, level)
+                }
+                Some(crate::app::palette::PaletteCommand::BeginTransactionWithIsolation(level)) => {
+                    dispatch_begin_with_isolation(model, level)
+                }
                 Some(crate::app::palette::PaletteCommand::Open(name)) => {
                     let Some((path, version)) = reviewed_open else {
                         model.error = Some(
@@ -10511,11 +16353,32 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     }
                     Vec::new()
                 }
+                Some(PaletteCommand::SwitchEditorBuffer(id)) => {
+                    clear_find_replace(model);
+                    let previous_idx = model.buffers.active_idx;
+                    let previous_buffer_id = model.buffers.active_buffer().id;
+                    model.sync_active_buffer_from_editor();
+                    if let Some(next_idx) = model.buffers.switch_to_id(id) {
+                        sync_editor_after_buffer_change(model, previous_buffer_id);
+                        reveal_palette_editor(model);
+                        if next_idx != previous_idx && model.allows_motion() {
+                            model.motion.begin_tab_glide();
+                        }
+                    } else {
+                        model.buffer_notice =
+                            Some("That editor buffer is no longer open.".to_owned());
+                    }
+                    Vec::new()
+                }
                 Some(crate::app::palette::PaletteCommand::Grid(command)) => {
                     apply_grid_command(model, command)
                 }
                 Some(crate::app::palette::PaletteCommand::ResultColumn(index)) => {
                     toggle_result_column(model, index);
+                    Vec::new()
+                }
+                Some(crate::app::palette::PaletteCommand::JumpToResultColumn(index)) => {
+                    jump_to_result_column(model, index);
                     Vec::new()
                 }
                 None => Vec::new(),
@@ -10547,6 +16410,69 @@ fn reveal_palette_editor(model: &mut Model) {
     model.completion.menu = None;
     model.tree.filtering = false;
     model.result_filtering = false;
+}
+
+fn editor_buffer_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
+    use crate::app::palette::{PaletteCommand, PaletteEntry};
+    model
+        .buffers
+        .buffers
+        .iter()
+        .enumerate()
+        .map(|(index, buf)| {
+            let mut tags = Vec::new();
+            if index == model.buffers.active_idx {
+                tags.push("active");
+            }
+            if model.buffers.split_mode != crate::buffer::EditorSplitMode::None
+                && model.buffers.secondary_idx == Some(index)
+            {
+                tags.push("split");
+            }
+            if buf.pinned {
+                tags.push("pinned");
+            }
+            if buf.editor.is_modified() {
+                tags.push("unsaved");
+            }
+            let lines = buf.editor.line_count();
+            let line_summary = format!("{lines} line{}", if lines == 1 { "" } else { "s" });
+            let snippet = buf
+                .editor
+                .text()
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| {
+                    let safe = crate::query::value::sanitize_for_display(line);
+                    crate::query::value::truncate_to_width(&safe, 40, false)
+                });
+            let prefix = if tags.is_empty() {
+                line_summary
+            } else {
+                let joined = tags
+                    .into_iter()
+                    .map(|tag| format!("[{tag}]"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("{joined}  {line_summary}")
+            };
+            let detail = match snippet {
+                Some(preview) => format!("{prefix}  {preview}"),
+                None => prefix,
+            };
+            PaletteEntry {
+                label: format!(
+                    "{}. {}",
+                    index + 1,
+                    crate::query::value::sanitize_for_display(&buf.title)
+                ),
+                detail,
+                group: "Buffers",
+                command: PaletteCommand::SwitchEditorBuffer(buf.id),
+            }
+        })
+        .collect()
 }
 
 fn open_statement_outline(model: &mut Model) -> Vec<Effect> {
@@ -10983,6 +16909,76 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.notices.clear();
     model.transaction = crate::query::result::TransactionState::Unknown;
     model.savepoints.clear();
+    model.active_tx_isolation = None;
+    model.session_isolation = None;
+    model.session_timezone = None;
+    model.session_application_name = None;
+    model.session_role = None;
+    model.session_work_mem = None;
+    model.session_jit = None;
+    model.session_enable_seqscan = None;
+    model.session_enable_indexscan = None;
+    model.session_enable_hashjoin = None;
+    model.session_enable_nestloop = None;
+    model.session_parallel_workers = None;
+    model.session_random_page_cost = None;
+    model.session_enable_bitmapscan = None;
+    model.session_enable_mergejoin = None;
+    model.session_maintenance_work_mem = None;
+    model.session_effective_cache_size = None;
+    model.session_enable_indexonlyscan = None;
+    model.session_enable_sort = None;
+    model.session_enable_hashagg = None;
+    model.session_seq_page_cost = None;
+    model.session_enable_material = None;
+    model.session_enable_memoize = None;
+    model.session_enable_incremental_sort = None;
+    model.session_join_collapse_limit = None;
+    model.session_enable_gathermerge = None;
+    model.session_enable_parallel_hash = None;
+    model.session_enable_partition_pruning = None;
+    model.session_from_collapse_limit = None;
+    model.session_enable_parallel_append = None;
+    model.session_enable_partitionwise_join = None;
+    model.session_enable_partitionwise_aggregate = None;
+    model.session_geqo_threshold = None;
+    model.session_enable_tidscan = None;
+    model.session_enable_async_append = None;
+    model.session_geqo = None;
+    model.session_default_statistics_target = None;
+    model.session_plan_cache_mode = None;
+    model.session_constraint_exclusion = None;
+    model.session_parallel_leader_participation = None;
+    model.session_hash_mem_multiplier = None;
+    model.session_cpu_tuple_cost = None;
+    model.session_parallel_setup_cost = None;
+    model.session_parallel_tuple_cost = None;
+    model.session_jit_above_cost = None;
+    model.session_cpu_index_tuple_cost = None;
+    model.session_cpu_operator_cost = None;
+    model.session_jit_inline_above_cost = None;
+    model.session_jit_optimize_above_cost = None;
+    model.session_min_parallel_table_scan_size = None;
+    model.session_min_parallel_index_scan_size = None;
+    model.session_cursor_tuple_fraction = None;
+    model.session_geqo_effort = None;
+    model.session_jit_expressions = None;
+    model.session_jit_tuple_deforming = None;
+    model.session_geqo_selection_bias = None;
+    model.session_geqo_seed = None;
+    model.session_synchronous_commit = None;
+    model.session_bytea_output = None;
+    model.session_intervalstyle = None;
+    model.session_extra_float_digits = None;
+    model.session_client_min_messages = None;
+    model.session_quote_all_identifiers = None;
+    model.session_check_function_bodies = None;
+    model.session_row_security = None;
+    model.session_datestyle = None;
+    model.session_parallel_maintenance_workers = None;
+    model.session_effective_io_concurrency = None;
+    model.session_vacuum_cost_delay = None;
+    model.session_isolation_in_flight = false;
     model.tx_control_in_flight = None;
     model.pending_tx_commit = false;
     model.pending_read_only_disable = false;
@@ -11261,16 +17257,437 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Compare the pinned baseline against the current result set",
         ),
         (
+            Action::PlanJumpHotspot,
+            "Jump to the bottleneck hotspot node in the active query plan",
+        ),
+        (
+            Action::PlanJumpEstimateMismatch,
+            "Jump to the next row-estimate mismatch in the active query plan",
+        ),
+        (
+            Action::PlanJumpSeqScan,
+            "Jump to the next Seq Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpNestedLoop,
+            "Jump to the next Nested Loop node in the active query plan",
+        ),
+        (
+            Action::PlanJumpIndexScan,
+            "Jump to the next index scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpParallel,
+            "Jump to the next parallel execution node in the active query plan",
+        ),
+        (
+            Action::PlanJumpSort,
+            "Jump to the next Sort or Incremental Sort node in the active query plan",
+        ),
+        (
+            Action::PlanJumpHash,
+            "Jump to the next Hash, Hash Join, or HashAggregate node in the active query plan",
+        ),
+        (
+            Action::PlanJumpBufferRead,
+            "Jump to the next query plan node with physical, local, or temp buffer reads",
+        ),
+        (
+            Action::PlanJumpCte,
+            "Jump to the next CTE or subplan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpBitmapScan,
+            "Jump to the next bitmap scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpAggregate,
+            "Jump to the next aggregate or window node in the active query plan",
+        ),
+        (
+            Action::PlanJumpMergeJoin,
+            "Jump to the next merge join node in the active query plan",
+        ),
+        (
+            Action::PlanJumpMaterialize,
+            "Jump to the next materialize or memoize node in the active query plan",
+        ),
+        (
+            Action::PlanJumpAppend,
+            "Jump to the next append or recursive union node in the active query plan",
+        ),
+        (
+            Action::PlanJumpLimit,
+            "Jump to the next Limit node in the active query plan",
+        ),
+        (
+            Action::PlanJumpModifyTable,
+            "Jump to the next ModifyTable or LockRows node in the active query plan",
+        ),
+        (
+            Action::PlanJumpFunctionScan,
+            "Jump to the next Function/Values/ProjectSet scan in the active query plan",
+        ),
+        (
+            Action::PlanJumpTidScan,
+            "Jump to the next Tid Scan or Tid Range Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpWindow,
+            "Jump to the next WindowAgg node in the active query plan",
+        ),
+        (
+            Action::PlanJumpMultiLoop,
+            "Jump to the next multi-loop node (Actual Loops > 1) in the active query plan",
+        ),
+        (
+            Action::PlanJumpSubqueryScan,
+            "Jump to the next Subquery Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpSetOp,
+            "Jump to the next SetOp node in the active query plan",
+        ),
+        (
+            Action::PlanJumpLockRows,
+            "Jump to the next LockRows node in the active query plan",
+        ),
+        (
+            Action::PlanJumpDiskSpill,
+            "Jump to the next disk-spilling sort, hash, or temp-block node in the active query plan",
+        ),
+        (
+            Action::PlanJumpFilterDiscard,
+            "Jump to the next node discarding rows via Filter or Index Recheck in the active query plan",
+        ),
+        (
+            Action::PlanExpandAll,
+            "Expand all collapsed branches in the active query plan",
+        ),
+        (
+            Action::PlanCollapseAll,
+            "Collapse nested branches in the active query plan",
+        ),
+        (
+            Action::CopyPlanSummary,
+            "Copy the active query plan summary via OSC 52 review",
+        ),
+        (
+            Action::CopyPlanNode,
+            "Copy the selected query plan node details via OSC 52 review",
+        ),
+        (
+            Action::CopyPlanMarkdown,
+            "Copy the active query plan as a Markdown table via OSC 52",
+        ),
+        (
+            Action::CopyPlanJson,
+            "Copy the active query plan as a structured JSON report through the terminal",
+        ),
+        (
+            Action::CopyPlanCsv,
+            "Copy the active query plan as RFC 4180 CSV (requires OSC 52 opt-in)",
+        ),
+        (
+            Action::CopyPlanTsv,
+            "Copy the active query plan as TSV (requires OSC 52 opt-in)",
+        ),
+        (
+            Action::CopyPlanYaml,
+            "Copy the active query plan as a YAML document via OSC 52",
+        ),
+        (
+            Action::CopyPlanNdjson,
+            "Copy the active query plan as NDJSON via OSC 52",
+        ),
+        (
+            Action::CopyPlanMermaid,
+            "Copy the active query plan as a Mermaid flowchart via OSC 52",
+        ),
+        (
+            Action::PlanJumpValuesScan,
+            "Jump to the next Values Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpUnique,
+            "Jump to the next Unique node in the active query plan",
+        ),
+        (
+            Action::PlanJumpResult,
+            "Jump to the next Result node in the active query plan",
+        ),
+        (
+            Action::CopyPlanDot,
+            "Copy the active query plan as Graphviz DOT via OSC 52",
+        ),
+        (
+            Action::PlanJumpProjectSet,
+            "Jump to the next ProjectSet node in the active query plan",
+        ),
+        (
+            Action::PlanJumpRecursiveUnion,
+            "Jump to the next Recursive Union node in the active query plan",
+        ),
+        (
+            Action::PlanJumpWorkTableScan,
+            "Jump to the next WorkTable Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpSampleScan,
+            "Jump to the next Sample Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpTableFunction,
+            "Jump to the next Table Function Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpGroup,
+            "Jump to the next Group node in the active query plan",
+        ),
+        (
+            Action::PlanJumpMemoize,
+            "Jump to the next Memoize node in the active query plan",
+        ),
+        (
+            Action::PlanJumpIncrementalSort,
+            "Jump to the next Incremental Sort node in the active query plan",
+        ),
+        (
+            Action::PlanJumpSubplan,
+            "Jump to the next SubPlan or InitPlan node in the active query plan",
+        ),
+        (
+            Action::CopyPlanToml,
+            "Copy the active query plan as TOML via OSC 52",
+        ),
+        (
+            Action::CopyPlanXml,
+            "Copy the active query plan as XML via OSC 52",
+        ),
+        (
+            Action::CopyPlanHtml,
+            "Copy the active query plan as an HTML table via OSC 52",
+        ),
+        (
+            Action::CopyPlanAscii,
+            "Copy the active query plan as an ASCII box table via OSC 52",
+        ),
+        (
+            Action::CopyPlanTree,
+            "Copy the active query plan as an indented ASCII tree via OSC 52",
+        ),
+        (
+            Action::PlanJumpIndexOnlyScan,
+            "Jump to the next Index Only Scan node in the active query plan",
+        ),
+        (
+            Action::PlanJumpGather,
+            "Jump to the next Gather or Gather Merge node in the active query plan",
+        ),
+        (
+            Action::PlanJumpMergeAppend,
+            "Jump to the next Merge Append node in the active query plan",
+        ),
+        (
+            Action::PlanJumpAntiJoin,
+            "Jump to the next Anti Join node in the active query plan",
+        ),
+        (
+            Action::PlanJumpSemiJoin,
+            "Jump to the next Semi Join node in the active query plan",
+        ),
+        (
+            Action::PlanJumpOuterJoin,
+            "Jump to the next Outer Join (Left/Right/Full) node in the active query plan",
+        ),
+        (
+            Action::PlanJumpHeapFetches,
+            "Jump to the next Index Only Scan node with heap fetches in the active query plan",
+        ),
+        (
+            Action::PlanJumpLossyBitmap,
+            "Jump to the next Bitmap Heap Scan node with lossy heap blocks in the active query plan",
+        ),
+        (
+            Action::PlanJumpWorkerShortfall,
+            "Jump to the next Gather node that launched fewer workers than planned in the active query plan",
+        ),
+        (
+            Action::PlanJumpNeverExecuted,
+            "Jump to the next never-executed node (Actual Loops 0) in the active query plan",
+        ),
+        (
             Action::ToggleColumnStats,
             "Show or hide live column quick-stats in Results",
+        ),
+        (
+            Action::JumpToResultColumn,
+            "Jump to a source column in Results",
+        ),
+        (Action::JumpToResultRow, "Jump to a visible row in Results"),
+        (
+            Action::SortResultColumn,
+            "Sort the selected column in Results",
+        ),
+        (
+            Action::ToggleFreezeFirstColumn,
+            "Freeze or unfreeze the first column in Results",
+        ),
+        (
+            Action::ResetResultView,
+            "Reset result grid widths, hidden columns, and order",
+        ),
+        (
+            Action::HideResultColumn,
+            "Hide the selected column in Results",
+        ),
+        (
+            Action::ShowAllResultColumns,
+            "Show all hidden columns in Results",
+        ),
+        (
+            Action::InsertResultColumnName,
+            "Paste quoted selected column name into SQL editor",
+        ),
+        (
+            Action::InsertVisibleColumnList,
+            "Paste visible Results column list into SQL editor",
         ),
         (
             Action::InsertCellWhereClause,
             "Insert query-ready WHERE clause for selected cell into SQL editor",
         ),
         (
+            Action::InsertCellNotEqualClause,
+            "Draft negated WHERE clause (<> or IS NOT NULL) for selected cell in SQL editor",
+        ),
+        (
+            Action::InsertCellIlikeClause,
+            "Draft case-insensitive ILIKE WHERE clause for selected cell in SQL editor",
+        ),
+        (
+            Action::InsertCellNotIlikeClause,
+            "Draft negated case-insensitive NOT ILIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellIsNotDistinctClause,
+            "Draft NULL-safe IS NOT DISTINCT FROM WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellIsDistinctClause,
+            "Insert NULL-safe WHERE IS DISTINCT FROM clause for selected Results cell",
+        ),
+        (
+            Action::InsertCellGteClause,
+            "Insert a WHERE >= clause from the selected result cell into the editor",
+        ),
+        (
+            Action::InsertCellLteClause,
+            "Insert a WHERE <= clause from the selected result cell into the editor",
+        ),
+        (
+            Action::InsertCellGtClause,
+            "Insert a WHERE > clause from the selected result cell into the editor",
+        ),
+        (
+            Action::InsertCellLtClause,
+            "Insert a WHERE < clause from the selected result cell into the editor",
+        ),
+        (
+            Action::InsertCellLikeClause,
+            "Insert case-sensitive LIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellNotLikeClause,
+            "Insert case-sensitive NOT LIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellPrefixClause,
+            "Insert case-sensitive prefix LIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellSuffixClause,
+            "Insert case-sensitive suffix LIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellIprefixClause,
+            "Insert case-insensitive prefix ILIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertCellIsuffixClause,
+            "Insert case-insensitive suffix ILIKE WHERE clause for selected cell",
+        ),
+        (
+            Action::InsertRowWhereClause,
+            "Draft a composite WHERE clause for the selected result row",
+        ),
+        (
+            Action::InsertRowJsonbLiteral,
+            "Draft the selected result row as a PostgreSQL jsonb literal",
+        ),
+        (
+            Action::InsertRowUpdateSql,
+            "Draft a PostgreSQL UPDATE statement for the selected result row",
+        ),
+        (
+            Action::InsertRowDeleteSql,
+            "Draft DELETE statement for the selected Results row keyed by the selected column",
+        ),
+        (
+            Action::InsertRowUpsertSql,
+            "Draft PostgreSQL ON CONFLICT upsert for the selected Results row",
+        ),
+        (
+            Action::InsertFilterWhereClause,
+            "Draft WHERE clause from active Results filter in SQL editor",
+        ),
+        (
+            Action::InsertResultOrderBy,
+            "Draft ORDER BY clause from active Results sort in SQL editor",
+        ),
+        (
+            Action::InsertCellSqlLiteral,
+            "Paste selected Results cell as escaped SQL literal or NULL",
+        ),
+        (
             Action::InsertColumnInList,
             "Insert query-ready IN (...) list for selected column into SQL editor",
+        ),
+        (
+            Action::InsertColumnArrayLiteral,
+            "Draft a PostgreSQL ARRAY[...] literal from distinct column values",
+        ),
+        (
+            Action::InsertColumnAnyClause,
+            "Draft selected column = ANY(ARRAY[...]) predicate in SQL editor",
+        ),
+        (
+            Action::InsertColumnNotAnyClause,
+            "Draft selected column <> ALL(ARRAY[...]) predicate in SQL editor",
+        ),
+        (
+            Action::InsertColumnUnnestCte,
+            "Draft selected column unnest(ARRAY[...]) CTE query in SQL editor",
+        ),
+        (
+            Action::InsertColumnValuesCte,
+            "Draft selected column WITH vals (VALUES ...) CTE query in SQL editor",
+        ),
+        (
+            Action::InsertColumnBetweenClause,
+            "Draft selected column BETWEEN min AND max WHERE predicate in SQL editor",
+        ),
+        (
+            Action::InsertColumnNotBetweenClause,
+            "Insert WHERE NOT BETWEEN clause from visible Results column values",
+        ),
+        (
+            Action::InsertColumnNotInList,
+            "Draft selected column NOT IN (...) predicate in SQL editor",
+        ),
+        (
+            Action::CopyColumnInList,
+            "Copy visible distinct non-NULL IN (...) list for the selected column via OSC 52 review",
         ),
         (
             Action::CopyRowAsJson,
@@ -11285,12 +17702,152 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Copy selected result row as CSV via OSC 52 review",
         ),
         (
+            Action::CopyRowAsTsv,
+            "Copy the selected Results row as TSV through the terminal",
+        ),
+        (
             Action::CopyRowAsMarkdown,
             "Copy selected result row as a Markdown table via OSC 52 review",
         ),
         (
             Action::CopyTableAsMarkdown,
             "Copy visible retained result rows as a Markdown table via OSC 52 review",
+        ),
+        (
+            Action::CopyTableAsCsv,
+            "Copy visible Results table as CSV via OSC 52 review",
+        ),
+        (
+            Action::CopyTableAsJson,
+            "Copy visible Results table as JSON via OSC 52 review",
+        ),
+        (
+            Action::CopyTableAsTsv,
+            "Copy visible retained rows as bounded TSV via OSC 52 review",
+        ),
+        (
+            Action::CopyTableAsNdjson,
+            "Copy visible retained result rows as NDJSON lines via OSC 52",
+        ),
+        (
+            Action::CopyTableAsInsertSql,
+            "Copy visible retained result rows as multi-row SQL VALUES via OSC 52",
+        ),
+        (
+            Action::CopyColumnValues,
+            "Copy visible column values via OSC 52 review",
+        ),
+        (
+            Action::CopyColumnDistinctValues,
+            "Copy unique non-NULL values from the selected Results column via OSC 52",
+        ),
+        (
+            Action::CopyColumnStats,
+            "Copy selected column quick-stats summary via OSC 52 review",
+        ),
+        (
+            Action::CopyTableValuesCte,
+            "Copy visible Results rows as WITH sample (VALUES ...) CTE via OSC 52",
+        ),
+        (
+            Action::CopyRowAsYaml,
+            "Copy selected Results row as YAML mapping via OSC 52",
+        ),
+        (
+            Action::CopyRowHtml,
+            "Copy selected Results row as a vertical HTML table via OSC 52",
+        ),
+        (
+            Action::CopyRowToml,
+            "Copy selected Results row as TOML document via OSC 52",
+        ),
+        (
+            Action::CopyRowXml,
+            "Copy the selected retained result row as XML via OSC 52",
+        ),
+        (
+            Action::CopyRowSqlValues,
+            "Copy the selected retained result row as SQL VALUES via OSC 52",
+        ),
+        (
+            Action::CopyRowAscii,
+            "Copy selected row as vertical ASCII box table (opt-in OSC 52)",
+        ),
+        (
+            Action::CopyRowPsqlExpanded,
+            "Copy selected row as psql \\x expanded record (opt-in OSC 52)",
+        ),
+        (
+            Action::CopyRowCopyStdin,
+            "Copy selected row as PostgreSQL COPY FROM STDIN block via OSC 52",
+        ),
+        (
+            Action::CopyTableAsYaml,
+            "Copy visible Results rows as YAML sequence via OSC 52",
+        ),
+        (
+            Action::CopyTableColumnarJson,
+            "Copy visible Results rows as columnar JSON object via OSC 52",
+        ),
+        (
+            Action::CopyTableHtml,
+            "Copy visible Results rows as an HTML table via OSC 52",
+        ),
+        (
+            Action::CopyTableSqlValues,
+            "Copy visible Results rows as standalone SQL VALUES tuples via OSC 52",
+        ),
+        (
+            Action::CopyTableToml,
+            "Copy visible Results rows as TOML array of tables via OSC 52",
+        ),
+        (
+            Action::CopyTableXml,
+            "Copy visible retained result rows as an XML table via OSC 52",
+        ),
+        (
+            Action::CopyTableAscii,
+            "Copy visible retained result rows as a plain ASCII box table via OSC 52",
+        ),
+        (
+            Action::CopyTablePsql,
+            "Copy visible rows as psql aligned table (opt-in OSC 52)",
+        ),
+        (
+            Action::CopyTablePsqlExpanded,
+            "Copy visible rows as psql \\x expanded records (opt-in OSC 52)",
+        ),
+        (
+            Action::CopyTableCopyStdin,
+            "Copy visible rows as PostgreSQL COPY FROM STDIN block via OSC 52",
+        ),
+        (
+            Action::CopyTableUpsertSql,
+            "Copy visible rows as keyed INSERT ... ON CONFLICT upsert (cursor column is the key) via OSC 52",
+        ),
+        (
+            Action::CopyTableTypedValuesCte,
+            "Copy visible rows as a VALUES CTE typed by server column types via OSC 52",
+        ),
+        (
+            Action::CopyTableCreateTableSql,
+            "Copy result shape as CREATE TABLE with server column types (no constraints) via OSC 52",
+        ),
+        (
+            Action::CopyColumnJsonArray,
+            "Copy visible Results column values as JSON array via OSC 52",
+        ),
+        (
+            Action::CopyColumnSqlLiterals,
+            "Copy distinct non-NULL column values as SQL literals via OSC 52",
+        ),
+        (
+            Action::CopyColumnMarkdownList,
+            "Copy distinct non-NULL column values as a Markdown list via OSC 52",
+        ),
+        (
+            Action::InsertValuesCte,
+            "Draft VALUES CTE query from visible Results rows",
         ),
         (
             Action::SetSearchPath,
@@ -11309,12 +17866,285 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Set live PostgreSQL session idle_in_transaction_session_timeout",
         ),
         (
+            Action::SetSessionTimezone,
+            "Set or reset live PostgreSQL session TimeZone",
+        ),
+        (
+            Action::SetApplicationName,
+            "Set or reset live PostgreSQL session application_name",
+        ),
+        (
+            Action::SetSessionRole,
+            "Set or reset live PostgreSQL session ROLE",
+        ),
+        (
+            Action::SetWorkMem,
+            "Set or reset live PostgreSQL session work_mem",
+        ),
+        (
+            Action::SetSessionJit,
+            "Set or reset live PostgreSQL session jit (on/off)",
+        ),
+        (
+            Action::SetEnableSeqscan,
+            "Set or reset live PostgreSQL session enable_seqscan (on/off)",
+        ),
+        (
+            Action::SetEnableIndexscan,
+            "Toggle or reset PostgreSQL session enable_indexscan live",
+        ),
+        (
+            Action::SetEnableIndexonlyscan,
+            "Set or reset PostgreSQL session enable_indexonlyscan live",
+        ),
+        (
+            Action::SetEnableBitmapscan,
+            "Toggle or reset PostgreSQL session enable_bitmapscan live",
+        ),
+        (
+            Action::SetEnableSort,
+            "Set or reset PostgreSQL session enable_sort live",
+        ),
+        (
+            Action::SetEnableHashagg,
+            "Set or reset PostgreSQL session enable_hashagg live",
+        ),
+        (
+            Action::SetEnableHashjoin,
+            "Toggle or reset PostgreSQL session enable_hashjoin live",
+        ),
+        (
+            Action::SetEnableNestloop,
+            "Toggle or reset PostgreSQL session enable_nestloop live",
+        ),
+        (
+            Action::SetEnableMergejoin,
+            "Toggle or reset PostgreSQL session enable_mergejoin live",
+        ),
+        (
+            Action::SetEnableMaterial,
+            "Toggle PostgreSQL session enable_material",
+        ),
+        (
+            Action::SetEnableMemoize,
+            "Toggle PostgreSQL session enable_memoize",
+        ),
+        (
+            Action::SetEnableIncrementalSort,
+            "Toggle PostgreSQL session enable_incremental_sort",
+        ),
+        (
+            Action::SetEnableGathermerge,
+            "Toggle PostgreSQL session enable_gathermerge",
+        ),
+        (
+            Action::SetEnableParallelHash,
+            "Toggle PostgreSQL session enable_parallel_hash",
+        ),
+        (
+            Action::SetEnablePartitionPruning,
+            "Toggle PostgreSQL session enable_partition_pruning",
+        ),
+        (
+            Action::SetParallelWorkers,
+            "Set or reset live PostgreSQL session max_parallel_workers_per_gather",
+        ),
+        (
+            Action::SetJoinCollapseLimit,
+            "Set PostgreSQL session join_collapse_limit",
+        ),
+        (
+            Action::SetFromCollapseLimit,
+            "Set PostgreSQL session from_collapse_limit",
+        ),
+        (
+            Action::SetEnableParallelAppend,
+            "Set or reset PostgreSQL session enable_parallel_append (on/off)",
+        ),
+        (
+            Action::SetEnablePartitionwiseJoin,
+            "Set or reset PostgreSQL session enable_partitionwise_join (on/off)",
+        ),
+        (
+            Action::SetEnablePartitionwiseAggregate,
+            "Set or reset PostgreSQL session enable_partitionwise_aggregate (on/off)",
+        ),
+        (
+            Action::SetGeqoThreshold,
+            "Set or reset PostgreSQL session geqo_threshold (2..=1000)",
+        ),
+        (
+            Action::SetEnableTidscan,
+            "Set or reset PostgreSQL session enable_tidscan live",
+        ),
+        (
+            Action::SetEnableAsyncAppend,
+            "Set or reset PostgreSQL session enable_async_append live",
+        ),
+        (Action::SetGeqo, "Set or reset PostgreSQL session geqo live"),
+        (
+            Action::SetDefaultStatisticsTarget,
+            "Set or reset PostgreSQL session default_statistics_target (1..=10000)",
+        ),
+        (
+            Action::SetSeqPageCost,
+            "Set or reset PostgreSQL session seq_page_cost live",
+        ),
+        (
+            Action::SetRandomPageCost,
+            "Set or reset PostgreSQL session random_page_cost live",
+        ),
+        (
+            Action::SetPlanCacheMode,
+            "Set or reset PostgreSQL session plan_cache_mode (auto/force_generic_plan/force_custom_plan)",
+        ),
+        (
+            Action::SetConstraintExclusion,
+            "Set or reset PostgreSQL session constraint_exclusion (partition/on/off)",
+        ),
+        (
+            Action::SetParallelLeaderParticipation,
+            "Set or reset PostgreSQL session parallel_leader_participation (on/off)",
+        ),
+        (
+            Action::SetHashMemMultiplier,
+            "Set or reset PostgreSQL session hash_mem_multiplier (1..=1000)",
+        ),
+        (
+            Action::SetCpuTupleCost,
+            "Set or reset PostgreSQL session cpu_tuple_cost (0..=100)",
+        ),
+        (
+            Action::SetParallelSetupCost,
+            "Set or reset PostgreSQL session parallel_setup_cost (0..=1000000)",
+        ),
+        (
+            Action::SetParallelTupleCost,
+            "Set or reset PostgreSQL session parallel_tuple_cost (0..=100)",
+        ),
+        (
+            Action::SetJitAboveCost,
+            "Set or reset PostgreSQL session jit_above_cost (-1 or 0..=10000000)",
+        ),
+        (
+            Action::SetCpuIndexTupleCost,
+            "Set or reset PostgreSQL session cpu_index_tuple_cost (0..=100)",
+        ),
+        (
+            Action::SetCpuOperatorCost,
+            "Set or reset PostgreSQL session cpu_operator_cost (0..=100)",
+        ),
+        (
+            Action::SetJitInlineAboveCost,
+            "Set or reset PostgreSQL session jit_inline_above_cost (-1 or 0..=10000000)",
+        ),
+        (
+            Action::SetJitOptimizeAboveCost,
+            "Set or reset PostgreSQL session jit_optimize_above_cost (-1 or 0..=10000000)",
+        ),
+        (
+            Action::SetMinParallelTableScanSize,
+            "Set or reset PostgreSQL session min_parallel_table_scan_size (0 or 8kB..=64GB)",
+        ),
+        (
+            Action::SetMinParallelIndexScanSize,
+            "Set or reset PostgreSQL session min_parallel_index_scan_size (0 or 8kB..=64GB)",
+        ),
+        (
+            Action::SetCursorTupleFraction,
+            "Set or reset PostgreSQL session cursor_tuple_fraction (0..=1)",
+        ),
+        (
+            Action::SetGeqoEffort,
+            "Set or reset PostgreSQL session geqo_effort (1..=10)",
+        ),
+        (
+            Action::SetJitExpressions,
+            "Set or reset PostgreSQL session jit_expressions (on/off)",
+        ),
+        (
+            Action::SetJitTupleDeforming,
+            "Set or reset PostgreSQL session jit_tuple_deforming (on/off)",
+        ),
+        (
+            Action::SetGeqoSelectionBias,
+            "Set or reset PostgreSQL session geqo_selection_bias (1.5..=2.0)",
+        ),
+        (
+            Action::SetGeqoSeed,
+            "Set or reset PostgreSQL session geqo_seed (0.0..=1.0)",
+        ),
+        (
+            Action::SetSynchronousCommit,
+            "Set session synchronous_commit (on, off, local, remote_write, remote_apply)",
+        ),
+        (
+            Action::SetByteaOutput,
+            "Set session bytea_output (hex or escape)",
+        ),
+        (
+            Action::SetIntervalStyle,
+            "Set session intervalstyle (postgres, postgres_verbose, sql_standard, iso_8601)",
+        ),
+        (
+            Action::SetExtraFloatDigits,
+            "Set session extra_float_digits (-15..=3)",
+        ),
+        (
+            Action::SetClientMinMessages,
+            "Set session client_min_messages (debug5..debug1, log, notice, warning, error)",
+        ),
+        (
+            Action::SetQuoteAllIdentifiers,
+            "Set session quote_all_identifiers (on or off)",
+        ),
+        (
+            Action::SetCheckFunctionBodies,
+            "Set session check_function_bodies (on or off)",
+        ),
+        (
+            Action::SetRowSecurity,
+            "Set session row_security (on or off)",
+        ),
+        (
+            Action::SetDatestyleOrder,
+            "Set session DateStyle input order (MDY, DMY, or YMD; ISO output)",
+        ),
+        (
+            Action::SetParallelMaintenanceWorkers,
+            "Set session max_parallel_maintenance_workers (0 to 1024)",
+        ),
+        (
+            Action::SetEffectiveIoConcurrency,
+            "Set session effective_io_concurrency (0 to 1000)",
+        ),
+        (
+            Action::SetVacuumCostDelay,
+            "Set session vacuum_cost_delay in milliseconds (0 to 100)",
+        ),
+        (
+            Action::SetMaintenanceWorkMem,
+            "Set or reset PostgreSQL session maintenance_work_mem live",
+        ),
+        (
+            Action::SetEffectiveCacheSize,
+            "Set or reset PostgreSQL session effective_cache_size live",
+        ),
+        (
             Action::ToggleReadOnly,
             "Toggle PostgreSQL session read-only mode in autocommit",
         ),
         (
+            Action::SetSessionIsolation,
+            "Set session default PostgreSQL transaction isolation level",
+        ),
+        (
             Action::BeginTransaction,
             "Begin an explicit PostgreSQL transaction (BEGIN)",
+        ),
+        (
+            Action::BeginTransactionWithIsolation,
+            "Begin an explicit PostgreSQL transaction with isolation level",
         ),
         (
             Action::CommitTransaction,
@@ -11341,8 +18171,313 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Filter Results by the selected retained cell value",
         ),
         (
+            Action::ExcludeBySelectedCell,
+            "Exclude selected cell value from Results",
+        ),
+        (
+            Action::FilterColumnNull,
+            "Filter Results where selected column is NULL",
+        ),
+        (
+            Action::FilterColumnNotNull,
+            "Filter Results where selected column is NOT NULL",
+        ),
+        (Action::ClearResultFilter, "Clear active Results filter"),
+        (
             Action::ObjectSelectPreview,
             "Insert SELECT ... LIMIT 100 preview SQL for the selected object",
+        ),
+        (
+            Action::ObjectSelectLatest,
+            "Draft SELECT ... ORDER BY DESC LIMIT 100 for selected object",
+        ),
+        (
+            Action::ObjectColumnDistribution,
+            "Draft GROUP BY value distribution SQL for selected column",
+        ),
+        (
+            Action::ObjectColumnDistinct,
+            "Draft SELECT DISTINCT SQL for selected column",
+        ),
+        (
+            Action::ObjectTableSize,
+            "Draft table/relation storage size SQL for selected object",
+        ),
+        (
+            Action::ObjectTableStats,
+            "Draft pg_stat_user_tables health query for selected relation",
+        ),
+        (
+            Action::ObjectIndexUsage,
+            "Draft pg_stat_user_indexes usage query for selected relation",
+        ),
+        (
+            Action::ObjectColumnNullCheck,
+            "Draft NULL coverage check query for selected column",
+        ),
+        (
+            Action::ObjectAnalyzeTemplate,
+            "Draft ANALYZE VERBOSE statement for selected relation",
+        ),
+        (
+            Action::ObjectCollapseAll,
+            "Collapse all expanded branches in Objects",
+        ),
+        (
+            Action::ClearObjectFilter,
+            "Clear the active Objects tree filter",
+        ),
+        (
+            Action::ObjectColumnDuplicates,
+            "Draft duplicate values query for selected column",
+        ),
+        (
+            Action::ObjectTableLocks,
+            "Draft pg_locks active locks query for selected table",
+        ),
+        (
+            Action::ObjectTableConstraints,
+            "Draft pg_constraint definitions query for selected table",
+        ),
+        (
+            Action::ObjectTableTriggers,
+            "Draft pg_trigger definitions query for selected table or view",
+        ),
+        (
+            Action::ObjectTablePolicies,
+            "Draft pg_policies RLS query for selected table",
+        ),
+        (
+            Action::ObjectTableGrants,
+            "Draft pg_class ACL grants query for the selected relation",
+        ),
+        (
+            Action::ObjectTableIoStats,
+            "Draft pg_statio_user_tables buffer hit ratio query for the selected relation",
+        ),
+        (
+            Action::ObjectTablePartitions,
+            "Draft pg_inherits child partitions and bounds query for the selected table",
+        ),
+        (
+            Action::ObjectColumnStats,
+            "Draft pg_stats planner statistics query for the selected column",
+        ),
+        (
+            Action::ObjectTableForeignKeys,
+            "Draft outgoing and incoming foreign keys query for the selected table",
+        ),
+        (
+            Action::ObjectTableOptions,
+            "Draft reloptions, persistence, replica identity, and tablespace query",
+        ),
+        (
+            Action::ObjectTableToast,
+            "Draft TOAST table size and page/tuple breakdown query",
+        ),
+        (
+            Action::ObjectColumnMinMax,
+            "Draft min, max, distinct, and non-NULL summary query for the selected column",
+        ),
+        (
+            Action::ObjectTableIndexes,
+            "Draft index definitions and validity query for the selected relation",
+        ),
+        (
+            Action::ObjectTableVacuumStatus,
+            "Draft vacuum, dead-tuple, and XID age query for the selected table",
+        ),
+        (
+            Action::ObjectTableColumns,
+            "Draft catalog column metadata query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnLengthStats,
+            "Draft text length and empty-string query for the selected column",
+        ),
+        (
+            Action::ObjectTableRules,
+            "Draft rewrite rules query for the selected relation",
+        ),
+        (
+            Action::ObjectTableSequences,
+            "Draft owned and identity sequences query for the selected table",
+        ),
+        (
+            Action::ObjectTableDependencies,
+            "Draft dependent objects query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnPercentiles,
+            "Draft discrete percentile distribution query for the selected column",
+        ),
+        (
+            Action::ObjectTablePublications,
+            "Draft logical replication publications query for the selected table",
+        ),
+        (
+            Action::ObjectTableExtendedStats,
+            "Draft extended planner statistics query for the selected relation",
+        ),
+        (
+            Action::ObjectTableIndexIo,
+            "Draft per-index buffer I/O hit ratio query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnWhitespaceCheck,
+            "Draft leading/trailing whitespace and non-ASCII check for the selected column",
+        ),
+        (
+            Action::ObjectTableInheritance,
+            "Draft parent and child table inheritance query for the selected table",
+        ),
+        (
+            Action::ObjectTableComments,
+            "Draft relation and column comments query for the selected relation",
+        ),
+        (
+            Action::ObjectTableReferencingViews,
+            "Draft referencing views and materialized views query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnCaseConflicts,
+            "Draft case-only collision check query for the selected column",
+        ),
+        (
+            Action::ObjectTableReplicaIdentity,
+            "Draft replica identity, persistence, and RLS metadata query for the selected table",
+        ),
+        (
+            Action::ObjectTableColumnDefaults,
+            "Draft column defaults, identity, and generated expression query for the selected relation",
+        ),
+        (
+            Action::ObjectTableBloatEstimate,
+            "Draft heap bloat, dead-tuple percentage, and vacuum recency query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnCardinality,
+            "Draft distinct count, selectivity percentage, and duplicate-row audit query for the selected column",
+        ),
+        (
+            Action::ObjectTableAutovacuumThresholds,
+            "Draft effective autovacuum and autoanalyze threshold query for the selected table",
+        ),
+        (
+            Action::ObjectTableUnusedIndexes,
+            "Draft unused non-unique index audit query for the selected relation",
+        ),
+        (
+            Action::ObjectTableColumnGrants,
+            "Draft column-level privilege grants query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnPatternProfile,
+            "Draft value shape pattern profile query for the selected column",
+        ),
+        (
+            Action::ObjectTableFreezeAge,
+            "Draft XID and multixact freeze age audit query for the selected relation",
+        ),
+        (
+            Action::ObjectTableDuplicateIndexes,
+            "Draft duplicate and prefix-redundant index audit query for the selected relation",
+        ),
+        (
+            Action::ObjectTableUnindexedFks,
+            "Draft unindexed foreign key constraint audit query for the selected table",
+        ),
+        (
+            Action::ObjectColumnEmptyVsNull,
+            "Draft NULL vs empty string vs whitespace breakdown query for the selected column",
+        ),
+        (
+            Action::ObjectTableInvalidIndexes,
+            "Draft invalid, unready, and dead index audit query for the selected relation",
+        ),
+        (
+            Action::ObjectTableHotUpdates,
+            "Draft HOT update ratio and fillfactor inspection query for the selected table",
+        ),
+        (
+            Action::ObjectTableColumnStorage,
+            "Draft column TOAST storage, compression, and alignment query for the selected relation",
+        ),
+        (
+            Action::ObjectColumnNonAscii,
+            "Draft non-ASCII and control-character audit query for the selected column",
+        ),
+        (
+            Action::ObjectTableNotValidConstraints,
+            "Insert NOT VALID table constraints audit SQL (convalidated false check FK)",
+        ),
+        (
+            Action::ObjectTableDisabledTriggers,
+            "Insert disabled, replica, or always table triggers audit SQL",
+        ),
+        (
+            Action::ObjectTableSeqVsIdxScans,
+            "Insert sequential vs index scan ratio SQL from pg_stat_user_tables",
+        ),
+        (
+            Action::ObjectColumnRareValues,
+            "Insert least-frequent column values audit SQL (bottom 50 occurrences)",
+        ),
+        (
+            Action::ObjectTableCheckConstraints,
+            "Insert CHECK constraints audit SQL for selected table",
+        ),
+        (
+            Action::ObjectTableDmlActivity,
+            "Insert insert/update/delete DML activity SQL for selected table",
+        ),
+        (
+            Action::ObjectTableColumnCollations,
+            "Insert per-column collation metadata SQL for selected table",
+        ),
+        (
+            Action::ObjectColumnTopLengths,
+            "Insert longest column values audit SQL (top 25 by character and octet length)",
+        ),
+        (
+            Action::ObjectTableExclusionConstraints,
+            "Insert EXCLUDE constraints audit SQL for selected table",
+        ),
+        (
+            Action::ObjectTableGeneratedColumns,
+            "Insert generated and identity columns audit SQL for selected table",
+        ),
+        (
+            Action::ObjectTablePartialIndexes,
+            "Insert partial and expression indexes audit SQL for selected table",
+        ),
+        (
+            Action::ObjectColumnPrefixDistribution,
+            "Insert 3-char prefix distribution audit SQL for selected column",
+        ),
+        (
+            Action::ObjectSelectSample,
+            "Draft SELECT ... TABLESAMPLE SYSTEM (1) LIMIT 100 for selected table (small tables can return no rows)",
+        ),
+        (
+            Action::ObjectColumnIndexes,
+            "Insert indexes-using-this-column audit SQL for selected column",
+        ),
+        (
+            Action::ObjectTableVisibilityMap,
+            "Insert visibility map and page estimate SQL for selected table (as of last VACUUM, ANALYZE or DDL)",
+        ),
+        (
+            Action::ObjectColumnTimeBuckets,
+            "Insert rows-per-day buckets SQL for selected date or timestamp column (reads the whole table)",
+        ),
+        (
+            Action::ObjectVacuumTemplate,
+            "Draft VACUUM (VERBOSE, ANALYZE) statement for selected table",
+        ),
+        (
+            Action::ObjectCreateIndexTemplate,
+            "Draft CREATE INDEX template for selected column",
         ),
         (
             Action::ObjectCountRows,
@@ -11353,8 +18488,24 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Insert INSERT INTO ... VALUES template for the selected table",
         ),
         (
+            Action::ObjectUpdateTemplate,
+            "Draft UPDATE ... SET ... WHERE template for the selected table",
+        ),
+        (
+            Action::ObjectDeleteTemplate,
+            "Draft DELETE FROM ... WHERE template for the selected table",
+        ),
+        (
             Action::ObjectColumnList,
             "Insert quoted column list for the selected object",
+        ),
+        (
+            Action::ObjectInsertQualifiedName,
+            "Insert qualified object name at editor caret",
+        ),
+        (
+            Action::ObjectCopyQualifiedName,
+            "Copy qualified object name via OSC 52 review",
         ),
         (
             Action::StatementOutline,
@@ -11373,9 +18524,277 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             "Wrap the active SELECT or VALUES query in a CTE",
         ),
         (
+            Action::WrapStatementInCount,
+            "Wrap the active SELECT, VALUES, or WITH query in SELECT count(*)",
+        ),
+        (
+            Action::ToggleStatementLimit,
+            "Add or remove LIMIT 100 on the active SQL statement",
+        ),
+        (
+            Action::ToggleStatementExplain,
+            "Toggle EXPLAIN (ANALYZE, BUFFERS) on the active SQL statement",
+        ),
+        (
+            Action::ToggleStatementDistinct,
+            "Toggle DISTINCT on the active SELECT statement",
+        ),
+        (
+            Action::ToggleStatementReturning,
+            "Toggle RETURNING * on the active DML statement",
+        ),
+        (
+            Action::WrapStatementInSubquery,
+            "Wrap the active query in SELECT * FROM (...) AS sub",
+        ),
+        (
+            Action::WrapStatementInTempTable,
+            "Wrap the active query in CREATE TEMP TABLE tmp_result AS",
+        ),
+        (
+            Action::WrapStatementInJsonAgg,
+            "Wrap the active query in jsonb_agg(to_jsonb(sub.*))",
+        ),
+        (
+            Action::WrapStatementInDoBlock,
+            "Wrap the active statement in a PL/pgSQL DO block",
+        ),
+        (
+            Action::WrapStatementInExists,
+            "Wrap the active query in SELECT EXISTS (...)",
+        ),
+        (
+            Action::WrapStatementInTempView,
+            "Wrap the active query in a temporary view",
+        ),
+        (
+            Action::WrapStatementInMaterializedCte,
+            "Wrap the active query in a materialized CTE",
+        ),
+        (
+            Action::ToggleStatementForUpdate,
+            "Toggle FOR UPDATE SKIP LOCKED on the active query",
+        ),
+        (
+            Action::WrapStatementInNotMaterializedCte,
+            "Wrap the active query in a NOT MATERIALIZED CTE",
+        ),
+        (
+            Action::WrapStatementInRowNumber,
+            "Wrap the active query with row_number() OVER ()",
+        ),
+        (
+            Action::WrapStatementInPrepare,
+            "Wrap the active statement in PREPARE ignatius_stmt AS",
+        ),
+        (
+            Action::ToggleStatementOnConflictDoNothing,
+            "Toggle ON CONFLICT DO NOTHING on the active INSERT",
+        ),
+        (
+            Action::WrapStatementInNotExists,
+            "Wrap active SQL query in SELECT NOT EXISTS (...) AS is_empty",
+        ),
+        (
+            Action::WrapStatementInJsonPretty,
+            "Wrap active SQL query in jsonb_pretty(jsonb_agg(...))",
+        ),
+        (
+            Action::WrapStatementInExplainJson,
+            "Wrap active SQL statement in EXPLAIN (FORMAT JSON)",
+        ),
+        (
+            Action::ToggleStatementFetchFirst,
+            "Toggle FETCH FIRST 100 ROWS ONLY on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainAnalyzeBuffers,
+            "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS)",
+        ),
+        (
+            Action::WrapStatementInRowJson,
+            "Wrap active SQL query in SELECT to_jsonb(sub.*) AS row_json",
+        ),
+        (
+            Action::WrapStatementInDistinctCount,
+            "Wrap active SQL query in count(DISTINCT sub.*) and total row count",
+        ),
+        (
+            Action::ToggleStatementOffset,
+            "Toggle OFFSET 100 on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainAnalyzeJson,
+            "Wrap active SQL statement in EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)",
+        ),
+        (
+            Action::WrapStatementInResultChecksum,
+            "Wrap active SQL query in an MD5 result checksum query",
+        ),
+        (
+            Action::WrapStatementInDeclareCursor,
+            "Wrap active SQL query in DECLARE ignatius_cur CURSOR FOR",
+        ),
+        (
+            Action::ToggleStatementForShare,
+            "Toggle FOR SHARE on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainVerboseSettings,
+            "Wrap active SQL statement in EXPLAIN (VERBOSE, SETTINGS, FORMAT JSON)",
+        ),
+        (
+            Action::WrapStatementInDuplicateRows,
+            "Wrap active SQL query to surface duplicate rows and counts",
+        ),
+        (
+            Action::WrapStatementInTempTableDrop,
+            "Wrap active SQL query in CREATE TEMP TABLE tmp_result ON COMMIT DROP AS",
+        ),
+        (
+            Action::ToggleStatementForNoKeyUpdate,
+            "Toggle FOR NO KEY UPDATE on active SQL query",
+        ),
+        (
+            Action::WrapStatementInExplainAnalyzeVerbose,
+            "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)",
+        ),
+        (
+            Action::WrapStatementInSampleRows,
+            "Wrap active query in ORDER BY random() LIMIT 20 sample query",
+        ),
+        (
+            Action::WrapStatementInDistinctRows,
+            "Wrap active query in SELECT DISTINCT * subquery",
+        ),
+        (
+            Action::ToggleStatementForKeyShare,
+            "Toggle FOR KEY SHARE row lock on active query",
+        ),
+        (
+            Action::WrapStatementInExplainCostsOff,
+            "Wrap active statement in EXPLAIN (COSTS OFF)",
+        ),
+        (
+            Action::WrapStatementInExplainWal,
+            "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, WAL)",
+        ),
+        (
+            Action::WrapStatementInFirstRow,
+            "Wrap active query in SELECT * FROM (...) LIMIT 1",
+        ),
+        (
+            Action::ToggleStatementUnionAll,
+            "Toggle top-level UNION and UNION ALL on active query",
+        ),
+        (
+            Action::WrapStatementInExplainYaml,
+            "Wrap active statement in EXPLAIN (FORMAT YAML)",
+        ),
+        (
+            Action::WrapStatementInExplainNoTiming,
+            "Wrap active statement in EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)",
+        ),
+        (
+            Action::WrapStatementInExplainXml,
+            "Wrap active statement in EXPLAIN (FORMAT XML)",
+        ),
+        (
+            Action::ToggleStatementNowait,
+            "Toggle NOWAIT on trailing row-lock clause in active query",
+        ),
+        (
+            Action::WrapStatementInExplainSummary,
+            "Wrap active statement in EXPLAIN (SUMMARY ON)",
+        ),
+        (
+            Action::WrapStatementInExplainSettings,
+            "Wrap active statement in EXPLAIN (SETTINGS ON)",
+        ),
+        (
+            Action::WrapStatementInExplainVerbose,
+            "Wrap active statement in EXPLAIN (VERBOSE)",
+        ),
+        (
+            Action::ToggleStatementSkipLocked,
+            "Toggle SKIP LOCKED on the active row-lock clause",
+        ),
+        (
+            Action::WrapStatementInExplainBuffers,
+            "Wrap active statement in EXPLAIN (BUFFERS)",
+        ),
+        (
+            Action::WrapStatementInColumnNulls,
+            "Wrap active query in per-column NULL profile",
+        ),
+        (
+            Action::ToggleStatementIntersectAll,
+            "Toggle top-level INTERSECT and INTERSECT ALL in active query",
+        ),
+        (
+            Action::ToggleStatementExceptAll,
+            "Toggle top-level EXCEPT and EXCEPT ALL in active query",
+        ),
+        (
+            Action::ToggleStatementConcurrently,
+            "Toggle CONCURRENTLY on the active CREATE INDEX, DROP INDEX, REINDEX, or REFRESH MATERIALIZED VIEW",
+        ),
+        (
+            Action::ToggleStatementNotValid,
+            "Toggle NOT VALID on the active ALTER TABLE ... ADD CHECK or FOREIGN KEY constraint",
+        ),
+        (
+            Action::ToggleStatementIfExists,
+            "Toggle IF EXISTS on the active DROP statement",
+        ),
+        (
+            Action::ToggleStatementIfNotExists,
+            "Toggle IF NOT EXISTS on the active CREATE statement",
+        ),
+        (
+            Action::WrapStatementInTransaction,
+            "Wrap the active SQL statement in BEGIN ... ROLLBACK",
+        ),
+        (
+            Action::DeleteStatement,
+            "Delete the active SQL statement under the cursor",
+        ),
+        (
+            Action::StripStatementComments,
+            "Remove SQL comments from the active statement",
+        ),
+        (
+            Action::MinifyStatement,
+            "Collapse the active SQL statement onto one line",
+        ),
+        (
+            Action::UppercaseStatementKeywords,
+            "Uppercase SQL keywords in the active statement",
+        ),
+        (
+            Action::LowercaseStatementKeywords,
+            "Lowercase SQL keywords in the active statement",
+        ),
+        (
+            Action::DuplicateStatement,
+            "Duplicate the active SQL statement below",
+        ),
+        (
             Action::CopyStatementSql,
             "Copy the active editor SQL statement via OSC 52 review",
         ),
+        (Action::SwitchEditorBuffer, "Switch editor buffer"),
+        (
+            Action::DuplicateEditorBuffer,
+            "Duplicate active editor buffer",
+        ),
+        (
+            Action::CloseOtherEditorBuffers,
+            "Close other unpinned editor buffers",
+        ),
+        (Action::NextStatement, "Jump to next SQL statement"),
+        (Action::PrevStatement, "Jump to previous SQL statement"),
+        (Action::DeleteLine, "Delete the current SQL line"),
     ] {
         if action == Action::EditPsqlArguments
             && !edit_arguments_available
@@ -12045,6 +19464,16 @@ fn begin_tx_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::BeginTransaction => {
             dispatch_tx_control(model, crate::query::tx::TxOperation::Begin)
         }
+        Action::BeginTransactionWithIsolation => {
+            if let Some(reason) = session_setting_guard(model, "transaction isolation level") {
+                model.buffer_notice = Some(reason);
+                return Vec::new();
+            }
+            model.palette = Some(crate::app::palette::Palette::for_begin_with_isolation(
+                model.session_isolation,
+            ));
+            Vec::new()
+        }
         Action::CommitTransaction => {
             if model.environment().is_production() {
                 model.review_scroll = 0;
@@ -12140,6 +19569,7 @@ fn finish_tx_control(
     generation: u64,
     operation: crate::query::tx::TxOperation,
     transaction: crate::query::result::TransactionState,
+    isolation: Option<crate::query::tx::IsolationLevel>,
     error: Option<Box<crate::diagnostics::Diagnostic>>,
 ) -> Vec<Effect> {
     use crate::query::result::TransactionState;
@@ -12159,6 +19589,7 @@ fn finish_tx_control(
             TransactionState::Autocommit | TransactionState::Unknown
         ) {
             model.savepoints.clear();
+            model.active_tx_isolation = None;
         }
         model.error = Some(*diag);
         model.error_expanded = false;
@@ -12173,11 +19604,18 @@ fn finish_tx_control(
         TransactionState::Autocommit | TransactionState::Unknown
     ) {
         model.savepoints.clear();
+        model.active_tx_isolation = None;
     } else {
         match &operation {
-            TxOperation::Begin => {}
+            TxOperation::Begin => {
+                model.active_tx_isolation = isolation;
+            }
+            TxOperation::BeginWithIsolation(level) => {
+                model.active_tx_isolation = Some(isolation.unwrap_or(*level));
+            }
             TxOperation::Commit | TxOperation::Rollback => {
                 model.savepoints.clear();
+                model.active_tx_isolation = None;
             }
             TxOperation::CreateSavepoint(name) => {
                 if model.savepoints.len() < crate::query::tx::MAX_SAVEPOINTS {
@@ -12199,6 +19637,10 @@ fn finish_tx_control(
 
     let notice = match operation {
         TxOperation::Begin => "Transaction started.".to_owned(),
+        TxOperation::BeginWithIsolation(level) => format!(
+            "Transaction started ({}).",
+            model.active_tx_isolation.unwrap_or(level).label()
+        ),
         TxOperation::Commit => "Transaction committed.".to_owned(),
         TxOperation::Rollback => "Transaction rolled back.".to_owned(),
         TxOperation::CreateSavepoint(name) => format!(
@@ -12234,7 +19676,14 @@ fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics
     model.error_expanded = false;
 }
 
-fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool) -> Option<String> {
+/// Why a session setting cannot be changed now, or `None` when it can.
+///
+/// PostgreSQL reverts a `SET` or `RESET` made inside a transaction on
+/// `ROLLBACK` and on `ROLLBACK TO SAVEPOINT`, so every session control needs a
+/// confirmed autocommit state: the value it reports back must stay true.
+fn session_setting_guard(model: &Model, subject: &str) -> Option<String> {
+    use crate::query::result::TransactionState;
+
     if !model.connection.is_usable() {
         return Some(format!("Connect to PostgreSQL before updating {subject}."));
     }
@@ -12243,25 +19692,25 @@ fn session_setting_guard(model: &Model, subject: &str, require_autocommit: bool)
             "Wait for the active operation to finish before updating {subject}."
         ));
     }
-    if model.transaction == crate::query::result::TransactionState::Failed {
-        return Some(format!(
-            "Run ROLLBACK in the failed transaction before updating {subject}."
-        ));
-    }
-    if require_autocommit && model.transaction != crate::query::result::TransactionState::Autocommit
-    {
-        return Some(format!(
+    match model.transaction {
+        TransactionState::Autocommit => None,
+        TransactionState::Open => Some(format!(
             "End the active transaction (COMMIT or ROLLBACK) before updating {subject}."
-        ));
+        )),
+        TransactionState::Failed => Some(format!(
+            "Run ROLLBACK in the failed transaction before updating {subject}."
+        )),
+        TransactionState::Unknown => Some(format!(
+            "The transaction state is not confirmed yet. Run any statement, for example SELECT 1;, before updating {subject}."
+        )),
     }
-    None
 }
 
 fn begin_set_session_timeout(
     model: &mut Model,
     kind: crate::connection::SessionTimeoutKind,
 ) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, kind.setting_name(), false) {
+    if let Some(reason) = session_setting_guard(model, kind.setting_name()) {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -12279,7 +19728,7 @@ fn begin_set_session_timeout(
 }
 
 fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
-    if let Some(reason) = session_setting_guard(model, "session read-only mode", true) {
+    if let Some(reason) = session_setting_guard(model, "session read-only mode") {
         model.buffer_notice = Some(reason);
         return Vec::new();
     }
@@ -12301,4 +19750,275 @@ fn begin_toggle_read_only(model: &mut Model) -> Vec<Effect> {
         generation: model.connection_generation,
         read_only: next_read_only,
     }]
+}
+
+fn begin_set_session_isolation(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session isolation level") {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.palette = Some(crate::app::palette::Palette::for_session_isolation(
+        model.session_isolation,
+    ));
+    Vec::new()
+}
+
+fn dispatch_set_session_isolation(
+    model: &mut Model,
+    level: crate::query::tx::IsolationLevel,
+) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session isolation level") {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.session_isolation_in_flight = true;
+    vec![Effect::SetSessionIsolation {
+        generation: model.connection_generation,
+        level,
+    }]
+}
+
+fn dispatch_begin_with_isolation(
+    model: &mut Model,
+    level: crate::query::tx::IsolationLevel,
+) -> Vec<Effect> {
+    if let Some(notice) = tx_precondition_notice(model, &Action::BeginTransaction) {
+        model.buffer_notice = Some(notice);
+        return Vec::new();
+    }
+    dispatch_tx_control(
+        model,
+        crate::query::tx::TxOperation::BeginWithIsolation(level),
+    )
+}
+
+fn begin_set_session_timezone(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session TimeZone") {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_session_timezone(
+        model.session_timezone.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_application_name(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session application_name") {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_application_name(
+        model.session_application_name.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_session_role(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session ROLE") {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_session_role(
+        model.session_role.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_work_mem(model: &mut Model) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, "session work_mem") {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_work_mem(
+        model.session_work_mem.as_deref(),
+    ));
+    Vec::new()
+}
+
+fn begin_set_planner_guc(
+    model: &mut Model,
+    kind: crate::connection::SessionPlannerGuc,
+) -> Vec<Effect> {
+    if let Some(reason) = session_setting_guard(model, &format!("session {}", kind.guc_name())) {
+        model.buffer_notice = Some(reason);
+        return Vec::new();
+    }
+    let current = match kind {
+        crate::connection::SessionPlannerGuc::Jit => model.session_jit.as_deref(),
+        crate::connection::SessionPlannerGuc::EnableSeqscan => {
+            model.session_enable_seqscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableIndexscan => {
+            model.session_enable_indexscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableIndexonlyscan => {
+            model.session_enable_indexonlyscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableBitmapscan => {
+            model.session_enable_bitmapscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableSort => model.session_enable_sort.as_deref(),
+        crate::connection::SessionPlannerGuc::EnableHashagg => {
+            model.session_enable_hashagg.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableHashjoin => {
+            model.session_enable_hashjoin.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableNestloop => {
+            model.session_enable_nestloop.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableMergejoin => {
+            model.session_enable_mergejoin.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableMaterial => {
+            model.session_enable_material.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableMemoize => {
+            model.session_enable_memoize.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableIncrementalSort => {
+            model.session_enable_incremental_sort.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableGathermerge => {
+            model.session_enable_gathermerge.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableParallelHash => {
+            model.session_enable_parallel_hash.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnablePartitionPruning => {
+            model.session_enable_partition_pruning.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelWorkers => {
+            model.session_parallel_workers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JoinCollapseLimit => {
+            model.session_join_collapse_limit.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::FromCollapseLimit => {
+            model.session_from_collapse_limit.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableParallelAppend => {
+            model.session_enable_parallel_append.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnablePartitionwiseJoin => {
+            model.session_enable_partitionwise_join.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnablePartitionwiseAggregate => {
+            model.session_enable_partitionwise_aggregate.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoThreshold => {
+            model.session_geqo_threshold.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableTidscan => {
+            model.session_enable_tidscan.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EnableAsyncAppend => {
+            model.session_enable_async_append.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::Geqo => model.session_geqo.as_deref(),
+        crate::connection::SessionPlannerGuc::DefaultStatisticsTarget => {
+            model.session_default_statistics_target.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::SeqPageCost => model.session_seq_page_cost.as_deref(),
+        crate::connection::SessionPlannerGuc::RandomPageCost => {
+            model.session_random_page_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::MaintenanceWorkMem => {
+            model.session_maintenance_work_mem.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EffectiveCacheSize => {
+            model.session_effective_cache_size.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::PlanCacheMode => {
+            model.session_plan_cache_mode.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ConstraintExclusion => {
+            model.session_constraint_exclusion.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelLeaderParticipation => {
+            model.session_parallel_leader_participation.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::HashMemMultiplier => {
+            model.session_hash_mem_multiplier.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CpuTupleCost => {
+            model.session_cpu_tuple_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelSetupCost => {
+            model.session_parallel_setup_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ParallelTupleCost => {
+            model.session_parallel_tuple_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitAboveCost => {
+            model.session_jit_above_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CpuIndexTupleCost => {
+            model.session_cpu_index_tuple_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CpuOperatorCost => {
+            model.session_cpu_operator_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitInlineAboveCost => {
+            model.session_jit_inline_above_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitOptimizeAboveCost => {
+            model.session_jit_optimize_above_cost.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::MinParallelTableScanSize => {
+            model.session_min_parallel_table_scan_size.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::MinParallelIndexScanSize => {
+            model.session_min_parallel_index_scan_size.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CursorTupleFraction => {
+            model.session_cursor_tuple_fraction.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoEffort => model.session_geqo_effort.as_deref(),
+        crate::connection::SessionPlannerGuc::JitExpressions => {
+            model.session_jit_expressions.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::JitTupleDeforming => {
+            model.session_jit_tuple_deforming.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoSelectionBias => {
+            model.session_geqo_selection_bias.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::GeqoSeed => model.session_geqo_seed.as_deref(),
+        crate::connection::SessionPlannerGuc::SynchronousCommit => {
+            model.session_synchronous_commit.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ByteaOutput => model.session_bytea_output.as_deref(),
+        crate::connection::SessionPlannerGuc::IntervalStyle => {
+            model.session_intervalstyle.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ExtraFloatDigits => {
+            model.session_extra_float_digits.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::ClientMinMessages => {
+            model.session_client_min_messages.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::QuoteAllIdentifiers => {
+            model.session_quote_all_identifiers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::CheckFunctionBodies => {
+            model.session_check_function_bodies.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::RowSecurity => model.session_row_security.as_deref(),
+        crate::connection::SessionPlannerGuc::DateStyle => model.session_datestyle.as_deref(),
+        crate::connection::SessionPlannerGuc::ParallelMaintenanceWorkers => {
+            model.session_parallel_maintenance_workers.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::EffectiveIoConcurrency => {
+            model.session_effective_io_concurrency.as_deref()
+        }
+        crate::connection::SessionPlannerGuc::VacuumCostDelay => {
+            model.session_vacuum_cost_delay.as_deref()
+        }
+    };
+    model.name_prompt = Some(crate::app::model::NamePrompt::for_planner_guc(
+        kind, current,
+    ));
+    Vec::new()
 }

@@ -50,7 +50,7 @@ bytes = "1.10"
 futures-util = { version = "0.3.31", default-features = false, features = ["std", "sink"] }
 
 # TLS (ADR-0004).
-rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12", "logging"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "tls12", "logging"] }
 tokio-postgres-rustls = "0.14.0"
 rustls-platform-verifier = "0.7.0"
 # PEM reading for explicit trust roots and client certificates. Maintained by

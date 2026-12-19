@@ -413,3 +413,43 @@ fn browse_page_renderers_produce_plain_ascii_and_distinguish_null() {
     let round_trip: BrowsePage = serde_json::from_str(&json).expect("valid BrowsePage JSON");
     assert_eq!(round_trip, page);
 }
+
+#[test]
+fn filter_predicate_reads_escape_strings_as_the_server_does() {
+    let mut req = sample_request();
+    // The server closes `E'\''` after the escaped quote, so this closes the
+    // filter's parentheses and reopens them.
+    for payload in ["status = E'\\'' ) OR ( E'\\''", "status = E'a\\'"] {
+        req.filter_predicate = Some(payload.to_owned());
+        let err = build_keyset_browse_sql(&req)
+            .expect_err(&format!("expected filter rejection for {payload}"));
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+    }
+    for payload in ["status = E'it\\'s ) fine'", "name'\\' = status"] {
+        req.filter_predicate = Some(payload.to_owned());
+        build_keyset_browse_sql(&req).unwrap_or_else(|err| panic!("{payload}: {err:?}"));
+    }
+}
+
+#[test]
+fn a_filter_that_would_swallow_a_cursor_literal_with_the_setting_off_is_refused() {
+    let columns = vec!["k".to_owned()];
+    let mut request = BrowseRequest::new("public", "t");
+    request.columns = columns.clone();
+    request.pk_columns = columns.clone();
+    request.filter_predicate = Some(r"k <> 'C:\'".to_owned());
+    assert!(build_keyset_browse_sql(&request).is_ok(), "no cursor yet");
+    request.cursor = Some(KeysetCursor {
+        pk_columns: columns,
+        pk_values: vec![Some("z".to_owned())],
+    });
+    assert!(build_keyset_browse_sql(&request).is_ok(), "a harmless key");
+    request.cursor.as_mut().expect("cursor").pk_values =
+        vec![Some("); DELETE FROM t; --".to_owned())];
+    let refused = build_keyset_browse_sql(&request).expect_err("the key would run as SQL");
+    assert!(
+        refused.headline.contains("standard_conforming_strings"),
+        "{}",
+        refused.headline
+    );
+}

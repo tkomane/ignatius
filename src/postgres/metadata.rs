@@ -1146,10 +1146,10 @@ async fn assemble_extension(client: &Client, extension: &str) -> Result<String, 
     let ext_schema: String = row.get("schema");
     let ext_version: String = row.get("version");
     Ok(format!(
-        "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION '{}';\n",
+        "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION {};\n",
         quote_identifier(extension),
         quote_identifier(&ext_schema),
-        ext_version.replace('\'', "''")
+        crate::query::identifiers::quote_literal(&ext_version)
     ))
 }
 

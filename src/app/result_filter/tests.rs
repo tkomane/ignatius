@@ -130,3 +130,164 @@ fn bang_prefix_windows_paths_and_unknown_null_column_behave_accurately() {
     let parsed = ParsedResultFilter::parse("missing_col:null", &set.columns);
     assert_eq!(parsed.unknown_columns, vec!["missing_col"]);
 }
+
+#[test]
+fn prefix_suffix_empty_and_numeric_range_operators_filter_accurately() {
+    let mut set = ResultSet::new(vec!["email".into(), "note".into(), "delta".into()], 20);
+    set.push(vec![
+        Cell::Text("Ada@example.com".into()),
+        Cell::Text("".into()),
+        Cell::Text("-5.5".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("Grace@corp.org".into()),
+        Cell::Text("urgent item".into()),
+        Cell::Text("12".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("linus@example.com".into()),
+        Cell::Null,
+        Cell::Text("100".into()),
+    ]);
+
+    assert_eq!(filter_rows(&set, "email:^ada"), vec![0]);
+    assert_eq!(filter_rows(&set, "email:$example.com"), vec![0, 2]);
+    assert_eq!(filter_rows(&set, "note:empty"), vec![0]);
+    assert_eq!(filter_rows(&set, "note:!empty"), vec![1]);
+    assert_eq!(filter_rows(&set, "delta:-10..20"), vec![0, 1]);
+    assert_eq!(filter_rows(&set, "delta:12..12"), vec![1]);
+
+    // Unknown column with new operators reports unknown_columns with zero matches.
+    let unknown = ParsedResultFilter::parse("nope:^ada nope:empty nope:1..5", &set.columns);
+    assert_eq!(unknown.unknown_columns, vec!["nope"]);
+    assert!(filter_rows(&set, "nope:1..5").is_empty());
+
+    // Reversed range never matches anything as NumericRange.
+    assert!(filter_rows(&set, "delta:20..10").is_empty());
+}
+
+#[test]
+fn cell_exclude_column_null_and_append_filter_term_compose_cleanly() {
+    assert_eq!(
+        build_cell_exclude_expression("status", &Cell::Text("failed".into())),
+        "status:!=failed"
+    );
+    assert_eq!(
+        build_cell_exclude_expression("deleted_at", &Cell::Null),
+        "deleted_at:!null"
+    );
+    assert_eq!(build_column_null_expression("note", true), "note:null");
+    assert_eq!(build_column_null_expression("note", false), "note:!null");
+
+    let first = append_filter_term("", "status:!=failed").unwrap();
+    assert_eq!(first, "status:!=failed");
+    // Idempotent duplicate term does not grow filter.
+    assert_eq!(
+        append_filter_term(&first, "status:!=failed").unwrap(),
+        "status:!=failed"
+    );
+    let second = append_filter_term(&first, "note:!null").unwrap();
+    assert_eq!(second, "status:!=failed note:!null");
+
+    // 16-term limit rejects a 17th distinct term cleanly.
+    let full = (0..MAX_FILTER_TERMS)
+        .map(|i| format!("c{i}:1"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(append_filter_term(&full, "extra:2").is_err());
+
+    // Byte limit rejects oversized term cleanly.
+    let huge = "x".repeat(MAX_FILTER_LEN + 1);
+    assert!(append_filter_term("", &huge).is_err());
+    assert!(append_filter_term("a", &"y".repeat(MAX_FILTER_LEN)).is_err());
+}
+
+#[test]
+fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_inputs() {
+    let cols = vec![
+        "status".to_owned(),
+        "amount".to_owned(),
+        "note".to_owned(),
+        "user name".to_owned(),
+    ];
+
+    let sql = build_filter_where_clause(
+        "status:=Paid amount:>100 amount:10..50 note:null \"user name\":^O'R !\"debug%\"",
+        &cols,
+    )
+    .expect("valid structured filter compiles to WHERE SQL");
+    assert_eq!(
+        sql,
+        concat!(
+            "WHERE \"status\" = 'Paid' ",
+            "AND \"amount\" > 100 ",
+            "AND \"amount\" BETWEEN 10 AND 50 ",
+            "AND \"note\" IS NULL ",
+            "AND \"user name\"::text ILIKE 'O''R%' ESCAPE E'\\\\' ",
+            "AND NOT (COALESCE(\"status\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\' ",
+            "OR COALESCE(\"amount\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\' ",
+            "OR COALESCE(\"note\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\' ",
+            "OR COALESCE(\"user name\"::text, '') ILIKE E'%debug\\\\%%' ESCAPE E'\\\\')"
+        )
+    );
+
+    let like_escaped = build_filter_where_clause("note:100%_a\\b", &cols).expect("LIKE escapes");
+    assert_eq!(
+        like_escaped,
+        "WHERE \"note\"::text ILIKE E'%100\\\\%\\\\_a\\\\\\\\b%' ESCAPE E'\\\\'"
+    );
+
+    let distinct = build_filter_where_clause(
+        "status:!=Failed note:!null \"user name\":$end status:empty",
+        &cols,
+    )
+    .expect("distinct/null/suffix/empty operators");
+    assert_eq!(
+        distinct,
+        concat!(
+            "WHERE \"status\" IS DISTINCT FROM 'Failed' ",
+            "AND \"note\" IS NOT NULL ",
+            "AND \"user name\"::text ILIKE '%end' ESCAPE E'\\\\' ",
+            "AND \"status\"::text = ''"
+        )
+    );
+
+    let dup_cols = vec!["id".to_owned(), "id".to_owned(), "name".to_owned()];
+    let deduped = build_filter_where_clause("id:=7 alice", &dup_cols).expect("deduped cols");
+    assert_eq!(
+        deduped,
+        "WHERE \"id\" = '7' AND (\"id\"::text ILIKE '%alice%' ESCAPE E'\\\\' OR \"name\"::text ILIKE '%alice%' ESCAPE E'\\\\')"
+    );
+}
+
+#[test]
+fn build_filter_where_clause_refuses_unknown_columns_truncation_wide_any_and_nul() {
+    let cols = vec!["id".to_owned(), "status".to_owned()];
+    assert!(build_filter_where_clause("", &cols).is_err());
+    assert!(build_filter_where_clause("   ", &cols).is_err());
+    assert!(build_filter_where_clause("status:=ok", &[]).is_err());
+    assert!(build_filter_where_clause("missing:=1", &cols).is_err());
+    assert!(build_filter_where_clause("\"missing\":abc", &cols).is_err());
+    assert!(build_filter_where_clause("status:bad\0", &cols).is_err());
+    assert!(build_filter_where_clause("status:=ok", &["bad\0".to_owned()]).is_err());
+
+    let too_many_terms = (0..=MAX_FILTER_TERMS)
+        .map(|i| format!("status:=v{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(build_filter_where_clause(&too_many_terms, &cols).is_err());
+
+    let too_long = "a".repeat(MAX_FILTER_LEN + 1);
+    assert!(build_filter_where_clause(&too_long, &cols).is_err());
+
+    let wide_cols: Vec<String> = (0..=MAX_SQL_FILTER_ANY_COLUMNS)
+        .map(|i| format!("c{i}"))
+        .collect();
+    assert!(build_filter_where_clause("needle", &wide_cols).is_err());
+    assert!(build_filter_where_clause("!needle", &wide_cols).is_err());
+    // Explicit column predicate still succeeds even when table has > 64 columns.
+    assert_eq!(
+        build_filter_where_clause("c0:=ok", &wide_cols).unwrap(),
+        "WHERE \"c0\" = 'ok'"
+    );
+}

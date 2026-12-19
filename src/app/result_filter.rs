@@ -6,14 +6,22 @@
 //! `deleted_at:null`, `name:"foo bar"`) and exclusions (`!debug`) narrow
 //! retained rows in memory.
 
+use crate::query::copy_sql::MAX_COPY_SQL_BYTES;
+use crate::query::identifiers::quote_identifier;
+use crate::query::identifiers::quote_literal;
 use crate::query::result::ResultSet;
-use crate::query::value::Cell;
+use crate::query::value::{Cell, sanitize_for_display};
+use std::collections::HashSet;
 
 /// Maximum number of whitespace-separated terms evaluated per filter expression.
 pub const MAX_FILTER_TERMS: usize = 16;
 
 /// Maximum UTF-8 byte length admitted for a filter expression.
 pub const MAX_FILTER_LEN: usize = 1024;
+
+/// Maximum distinct result columns expanded for an unqualified search/exclusion
+/// term when compiling an active Results filter into PostgreSQL `WHERE` SQL.
+pub const MAX_SQL_FILTER_ANY_COLUMNS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NumericCmp {
@@ -39,9 +47,14 @@ enum ColumnFilterOp {
     Contains(String),
     Equals(String),
     NotEquals(String),
+    StartsWith(String),
+    EndsWith(String),
     IsNull,
     IsNotNull,
+    IsEmpty,
+    IsNotEmpty,
     Numeric { cmp: NumericCmp, value: f64 },
+    NumericRange { min: f64, max: f64 },
 }
 
 impl ColumnFilterOp {
@@ -56,13 +69,30 @@ impl ColumnFilterOp {
                 Cell::Text(raw) => raw.to_lowercase() != *needle,
                 Cell::Null => true,
             },
+            Self::StartsWith(prefix) => match cell {
+                Cell::Text(raw) => raw.to_lowercase().starts_with(prefix),
+                Cell::Null => false,
+            },
+            Self::EndsWith(suffix) => match cell {
+                Cell::Text(raw) => raw.to_lowercase().ends_with(suffix),
+                Cell::Null => false,
+            },
             Self::IsNull => matches!(cell, Cell::Null),
             Self::IsNotNull => !matches!(cell, Cell::Null),
+            Self::IsEmpty => matches!(cell, Cell::Text(raw) if raw.is_empty()),
+            Self::IsNotEmpty => matches!(cell, Cell::Text(raw) if !raw.is_empty()),
             Self::Numeric { cmp, value } => match cell {
                 Cell::Text(raw) => raw
                     .trim()
                     .parse::<f64>()
                     .is_ok_and(|parsed| parsed.is_finite() && cmp.matches(parsed, *value)),
+                Cell::Null => false,
+            },
+            Self::NumericRange { min, max } => match cell {
+                Cell::Text(raw) => raw
+                    .trim()
+                    .parse::<f64>()
+                    .is_ok_and(|parsed| parsed.is_finite() && (*min..=*max).contains(&parsed)),
                 Cell::Null => false,
             },
         }
@@ -230,6 +260,59 @@ pub fn build_cell_filter_expression(column: &str, cell: &Cell) -> String {
     }
 }
 
+/// Builds a structured exclusion expression for the selected cell (`col:!=val`
+/// or `col:!null`).
+#[must_use]
+pub fn build_cell_exclude_expression(column: &str, cell: &Cell) -> String {
+    let col_part = format_filter_atom(column, true);
+    match cell {
+        Cell::Null => format!("{col_part}:!null"),
+        Cell::Text(raw) => {
+            let val_part = format_filter_atom(raw, false);
+            format!("{col_part}:!={val_part}")
+        }
+    }
+}
+
+/// Builds a `col:null` or `col:!null` filter expression for a column.
+#[must_use]
+pub fn build_column_null_expression(column: &str, is_null: bool) -> String {
+    let col_part = format_filter_atom(column, true);
+    if is_null {
+        format!("{col_part}:null")
+    } else {
+        format!("{col_part}:!null")
+    }
+}
+
+/// Appends `term` to `existing` idempotently within [`MAX_FILTER_TERMS`] and
+/// [`MAX_FILTER_LEN`].
+pub fn append_filter_term(existing: &str, term: &str) -> Result<String, &'static str> {
+    let trimmed_existing = existing.trim();
+    let trimmed_term = term.trim();
+    if trimmed_term.is_empty() {
+        return Ok(trimmed_existing.to_owned());
+    }
+    if trimmed_existing.is_empty() {
+        if trimmed_term.len() > MAX_FILTER_LEN {
+            return Err("filter exceeds 1024-byte limit");
+        }
+        return Ok(trimmed_term.to_owned());
+    }
+    let existing_tokens = tokenize_filter(trimmed_existing);
+    if existing_tokens.iter().any(|tok| tok.raw == trimmed_term) {
+        return Ok(trimmed_existing.to_owned());
+    }
+    if existing_tokens.len() >= MAX_FILTER_TERMS {
+        return Err("filter already has the maximum 16 terms");
+    }
+    let combined = format!("{trimmed_existing} {trimmed_term}");
+    if combined.len() > MAX_FILTER_LEN {
+        return Err("filter exceeds 1024-byte limit");
+    }
+    Ok(combined)
+}
+
 fn format_filter_atom(value: &str, is_column: bool) -> String {
     let needs_quotes = value.is_empty()
         || value
@@ -347,14 +430,29 @@ fn split_column_token(raw: &str) -> Option<(String, &str, bool)> {
     Some((lhs.to_owned(), rhs, false))
 }
 
+fn parse_numeric_range(rhs: &str) -> Option<(f64, f64)> {
+    let (left, right) = rhs.split_once("..")?;
+    let min = left.trim().parse::<f64>().ok()?;
+    let max = right.trim().parse::<f64>().ok()?;
+    (min.is_finite() && max.is_finite() && min <= max).then_some((min, max))
+}
+
 fn has_explicit_column_operator(rhs: &str) -> bool {
     if rhs.starts_with('=')
         || rhs.starts_with("!=")
+        || rhs.strip_prefix('^').is_some_and(|rest| !rest.is_empty())
+        || rhs.strip_prefix('$').is_some_and(|rest| !rest.is_empty())
         || rhs.eq_ignore_ascii_case("null")
         || rhs.eq_ignore_ascii_case("is:null")
         || rhs.eq_ignore_ascii_case("!null")
         || rhs.eq_ignore_ascii_case("notnull")
         || rhs.eq_ignore_ascii_case("is:notnull")
+        || rhs.eq_ignore_ascii_case("empty")
+        || rhs.eq_ignore_ascii_case("is:empty")
+        || rhs.eq_ignore_ascii_case("!empty")
+        || rhs.eq_ignore_ascii_case("notempty")
+        || rhs.eq_ignore_ascii_case("is:notempty")
+        || parse_numeric_range(rhs).is_some()
     {
         return true;
     }
@@ -378,11 +476,33 @@ fn parse_column_op(rhs: &str) -> ColumnFilterOp {
     {
         return ColumnFilterOp::IsNotNull;
     }
+    if rhs.eq_ignore_ascii_case("empty") || rhs.eq_ignore_ascii_case("is:empty") {
+        return ColumnFilterOp::IsEmpty;
+    }
+    if rhs.eq_ignore_ascii_case("!empty")
+        || rhs.eq_ignore_ascii_case("notempty")
+        || rhs.eq_ignore_ascii_case("is:notempty")
+    {
+        return ColumnFilterOp::IsNotEmpty;
+    }
     if let Some(val) = rhs.strip_prefix("!=") {
         return ColumnFilterOp::NotEquals(unquote_value(val).to_lowercase());
     }
     if let Some(val) = rhs.strip_prefix('=') {
         return ColumnFilterOp::Equals(unquote_value(val).to_lowercase());
+    }
+    if let Some(prefix) = rhs.strip_prefix('^')
+        && !prefix.is_empty()
+    {
+        return ColumnFilterOp::StartsWith(unquote_value(prefix).to_lowercase());
+    }
+    if let Some(suffix) = rhs.strip_prefix('$')
+        && !suffix.is_empty()
+    {
+        return ColumnFilterOp::EndsWith(unquote_value(suffix).to_lowercase());
+    }
+    if let Some((min, max)) = parse_numeric_range(rhs) {
+        return ColumnFilterOp::NumericRange { min, max };
     }
     for (prefix, cmp) in [
         (">=", NumericCmp::Ge),
@@ -425,6 +545,285 @@ fn unquote_value(raw: &str) -> String {
         }
     }
     out
+}
+
+fn escape_sql_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '%' => out.push_str("\\%"),
+            '_' => out.push_str("\\_"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `<column> ILIKE <pattern> ESCAPE <backslash>`, with both literals portable.
+fn ilike(column: &str, pattern: &str) -> String {
+    format!(
+        "{column}::text ILIKE {} ESCAPE {}",
+        quote_literal(pattern),
+        quote_literal("\\")
+    )
+}
+
+fn format_sql_number(value: f64) -> String {
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    normalized.to_string()
+}
+
+fn build_column_sql_predicate(quoted_col: &str, op: &ColumnFilterOp) -> String {
+    match op {
+        ColumnFilterOp::IsNull => format!("{quoted_col} IS NULL"),
+        ColumnFilterOp::IsNotNull => format!("{quoted_col} IS NOT NULL"),
+        ColumnFilterOp::IsEmpty => format!("{quoted_col}::text = ''"),
+        ColumnFilterOp::IsNotEmpty => format!("{quoted_col}::text <> ''"),
+        ColumnFilterOp::Equals(val) => {
+            format!("{quoted_col} = {}", quote_literal(val))
+        }
+        ColumnFilterOp::NotEquals(val) => {
+            format!("{quoted_col} IS DISTINCT FROM {}", quote_literal(val))
+        }
+        ColumnFilterOp::StartsWith(prefix) => {
+            ilike(quoted_col, &format!("{}%", escape_sql_like_pattern(prefix)))
+        }
+        ColumnFilterOp::EndsWith(suffix) => {
+            ilike(quoted_col, &format!("%{}", escape_sql_like_pattern(suffix)))
+        }
+        ColumnFilterOp::Contains(needle) => ilike(
+            quoted_col,
+            &format!("%{}%", escape_sql_like_pattern(needle)),
+        ),
+        ColumnFilterOp::Numeric { cmp, value } => {
+            let symbol = match cmp {
+                NumericCmp::Gt => ">",
+                NumericCmp::Ge => ">=",
+                NumericCmp::Lt => "<",
+                NumericCmp::Le => "<=",
+            };
+            format!("{quoted_col} {symbol} {}", format_sql_number(*value))
+        }
+        ColumnFilterOp::NumericRange { min, max } => {
+            format!(
+                "{quoted_col} BETWEEN {} AND {}",
+                format_sql_number(*min),
+                format_sql_number(*max)
+            )
+        }
+    }
+}
+
+fn parse_column_op_exact(rhs: &str) -> ColumnFilterOp {
+    if rhs.eq_ignore_ascii_case("null") || rhs.eq_ignore_ascii_case("is:null") {
+        return ColumnFilterOp::IsNull;
+    }
+    if rhs.eq_ignore_ascii_case("!null")
+        || rhs.eq_ignore_ascii_case("notnull")
+        || rhs.eq_ignore_ascii_case("is:notnull")
+    {
+        return ColumnFilterOp::IsNotNull;
+    }
+    if rhs.eq_ignore_ascii_case("empty") || rhs.eq_ignore_ascii_case("is:empty") {
+        return ColumnFilterOp::IsEmpty;
+    }
+    if rhs.eq_ignore_ascii_case("!empty")
+        || rhs.eq_ignore_ascii_case("notempty")
+        || rhs.eq_ignore_ascii_case("is:notempty")
+    {
+        return ColumnFilterOp::IsNotEmpty;
+    }
+    if let Some(val) = rhs.strip_prefix("!=") {
+        return ColumnFilterOp::NotEquals(unquote_value(val));
+    }
+    if let Some(val) = rhs.strip_prefix('=') {
+        return ColumnFilterOp::Equals(unquote_value(val));
+    }
+    if let Some(prefix) = rhs.strip_prefix('^')
+        && !prefix.is_empty()
+    {
+        return ColumnFilterOp::StartsWith(unquote_value(prefix));
+    }
+    if let Some(suffix) = rhs.strip_prefix('$')
+        && !suffix.is_empty()
+    {
+        return ColumnFilterOp::EndsWith(unquote_value(suffix));
+    }
+    if let Some((min, max)) = parse_numeric_range(rhs) {
+        return ColumnFilterOp::NumericRange { min, max };
+    }
+    for (prefix, cmp) in [
+        (">=", NumericCmp::Ge),
+        ("<=", NumericCmp::Le),
+        (">", NumericCmp::Gt),
+        ("<", NumericCmp::Lt),
+    ] {
+        if let Some(rest) = rhs.strip_prefix(prefix)
+            && let Ok(value) = rest.trim().parse::<f64>()
+            && value.is_finite()
+        {
+            return ColumnFilterOp::Numeric { cmp, value };
+        }
+    }
+    ColumnFilterOp::Contains(unquote_value(rhs))
+}
+
+fn unique_quoted_columns(columns: &[&str]) -> Result<Vec<String>, String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut out = Vec::new();
+    for &col in columns {
+        if col.contains('\0') {
+            return Err("column name contains a NUL byte".to_owned());
+        }
+        if col.is_empty() {
+            return Err("column name must not be empty".to_owned());
+        }
+        if seen.insert(col) {
+            out.push(quote_identifier(col));
+        }
+    }
+    Ok(out)
+}
+
+/// Compiles a non-empty structured Results filter expression into a bounded,
+/// query-ready PostgreSQL `WHERE ...` clause against `columns`.
+///
+/// Nothing here executes SQL or mutates state. Refuses empty filters, unknown
+/// explicit column names, truncated filters (`> MAX_FILTER_TERMS` or
+/// `> MAX_FILTER_LEN`), unqualified terms across more than
+/// [`MAX_SQL_FILTER_ANY_COLUMNS`] unique columns, NUL bytes, and SQL exceeding
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_filter_where_clause(raw: &str, columns: &[String]) -> Result<String, String> {
+    if raw.contains('\0') {
+        return Err("filter expression contains a NUL byte".to_owned());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("no active filter expression is present".to_owned());
+    }
+    if columns.is_empty() {
+        return Err("no result columns are available".to_owned());
+    }
+    if trimmed.len() > MAX_FILTER_LEN {
+        return Err(format!(
+            "active filter exceeds the {MAX_FILTER_LEN}-byte limit"
+        ));
+    }
+
+    let tokens: Vec<Token> = tokenize_filter(trimmed)
+        .into_iter()
+        .filter(|tok| !tok.raw.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Err("no active filter expression is present".to_owned());
+    }
+    if tokens.len() > MAX_FILTER_TERMS {
+        return Err(format!(
+            "active filter exceeds the {MAX_FILTER_TERMS}-term limit"
+        ));
+    }
+
+    let all_col_refs: Vec<&str> = columns.iter().map(String::as_str).collect();
+    let all_quoted_cols = unique_quoted_columns(&all_col_refs)?;
+
+    let mut clauses: Vec<String> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token.fully_quoted {
+            if all_quoted_cols.len() > MAX_SQL_FILTER_ANY_COLUMNS {
+                return Err(format!(
+                    "unqualified filter SQL supports at most {MAX_SQL_FILTER_ANY_COLUMNS} columns"
+                ));
+            }
+            let escaped = escape_sql_like_pattern(&token.unquoted);
+            let parts: Vec<String> = all_quoted_cols
+                .iter()
+                .map(|qcol| ilike(qcol, &format!("%{escaped}%")))
+                .collect();
+            if parts.len() == 1 {
+                clauses.push(parts.into_iter().next().unwrap_or_default());
+            } else {
+                clauses.push(format!("({})", parts.join(" OR ")));
+            }
+            continue;
+        }
+
+        if let Some(negated) = token.raw.strip_prefix('!')
+            && !negated.is_empty()
+        {
+            if all_quoted_cols.len() > MAX_SQL_FILTER_ANY_COLUMNS {
+                return Err(format!(
+                    "unqualified filter SQL supports at most {MAX_SQL_FILTER_ANY_COLUMNS} columns"
+                ));
+            }
+            let needle = unquote_value(negated);
+            let escaped = escape_sql_like_pattern(&needle);
+            let parts: Vec<String> = all_quoted_cols
+                .iter()
+                .map(|qcol| {
+                    format!(
+                        "COALESCE({qcol}::text, '') ILIKE {} ESCAPE {}",
+                        quote_literal(&format!("%{escaped}%")),
+                        quote_literal("\\")
+                    )
+                })
+                .collect();
+            clauses.push(format!("NOT ({})", parts.join(" OR ")));
+            continue;
+        }
+
+        if let Some((col_name, rhs, col_was_quoted)) = split_column_token(&token.raw) {
+            let matching_cols: Vec<&str> = columns
+                .iter()
+                .filter(|name| name.eq_ignore_ascii_case(&col_name))
+                .map(String::as_str)
+                .collect();
+
+            if !matching_cols.is_empty() {
+                let quoted_matches = unique_quoted_columns(&matching_cols)?;
+                let op = parse_column_op_exact(rhs);
+                let parts: Vec<String> = quoted_matches
+                    .iter()
+                    .map(|qcol| build_column_sql_predicate(qcol, &op))
+                    .collect();
+                if parts.len() == 1 {
+                    clauses.push(parts.into_iter().next().unwrap_or_default());
+                } else {
+                    clauses.push(format!("({})", parts.join(" OR ")));
+                }
+                continue;
+            }
+
+            if col_was_quoted || has_explicit_column_operator(rhs) {
+                return Err(format!(
+                    "unknown filter column '{}'",
+                    sanitize_for_display(&col_name)
+                ));
+            }
+        }
+
+        if all_quoted_cols.len() > MAX_SQL_FILTER_ANY_COLUMNS {
+            return Err(format!(
+                "unqualified filter SQL supports at most {MAX_SQL_FILTER_ANY_COLUMNS} columns"
+            ));
+        }
+        let escaped = escape_sql_like_pattern(&token.unquoted);
+        let parts: Vec<String> = all_quoted_cols
+            .iter()
+            .map(|qcol| ilike(qcol, &format!("%{escaped}%")))
+            .collect();
+        if parts.len() == 1 {
+            clauses.push(parts.into_iter().next().unwrap_or_default());
+        } else {
+            clauses.push(format!("({})", parts.join(" OR ")));
+        }
+    }
+
+    let sql = format!("WHERE {}", clauses.join(" AND "));
+    if sql.len() > MAX_COPY_SQL_BYTES {
+        return Err("generated WHERE clause exceeds the 1 MiB limit".to_owned());
+    }
+    Ok(sql)
 }
 
 #[cfg(test)]
