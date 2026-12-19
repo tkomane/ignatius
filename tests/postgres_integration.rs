@@ -14501,3 +14501,127 @@ fn a_browsed_page_names_its_column_types_against_live_postgresql() {
     );
     assert_eq!(loaded.page.rows[0][0].as_deref(), Some("3"));
 }
+
+// ------------------------------------------------- post-quantum key exchange
+
+/// Host and port from a `postgres://user:pass@host:port/db` URI.
+fn host_and_port(uri: &str) -> Option<(String, u16)> {
+    let authority = uri.split_once("://")?.1.split(['/', '?']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, rest)| rest);
+    let (host, port) = host_port.rsplit_once(':')?;
+    Some((host.to_owned(), port.parse().ok()?))
+}
+
+/// Does a real handshake with the server and reports the key exchange group it
+/// settled on. `pg_stat_ssl` carries no such column, so SQL cannot answer this.
+fn negotiated_key_exchange_group(host: &str, port: u16) -> Result<rustls::NamedGroup, String> {
+    use std::io::{Read, Write};
+
+    let config = ignatius::postgres::tls::client_config(&ignatius::postgres::tls::TlsOptions {
+        mode: SslMode::Require,
+        ..Default::default()
+    })
+    .map_err(|diagnostic| diagnostic.to_string())?
+    .ok_or("TLS configuration was not built")?;
+
+    let mut tcp = std::net::TcpStream::connect((host, port)).map_err(|err| err.to_string())?;
+    tcp.set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|err| err.to_string())?;
+    // The PostgreSQL SSLRequest: length 8, then request code 80877103.
+    tcp.write_all(&[0, 0, 0, 8, 4, 210, 22, 47])
+        .map_err(|err| err.to_string())?;
+    let mut answer = [0_u8; 1];
+    tcp.read_exact(&mut answer).map_err(|err| err.to_string())?;
+    if answer[0] != b'S' {
+        return Err(format!("the server answered {:?} to SSLRequest", answer[0]));
+    }
+
+    let name = rustls::pki_types::ServerName::try_from("localhost").map_err(|e| e.to_string())?;
+    let mut connection = rustls::ClientConnection::new(std::sync::Arc::new(config), name)
+        .map_err(|err| err.to_string())?;
+    while connection.is_handshaking() {
+        connection
+            .complete_io(&mut tcp)
+            .map_err(|err| err.to_string())?;
+    }
+    connection
+        .negotiated_key_exchange_group()
+        .map(|group| group.name())
+        .ok_or_else(|| "the handshake reported no key exchange group".to_owned())
+}
+
+#[test]
+fn a_server_that_offers_the_hybrid_group_negotiates_it() {
+    let uri = tls_target_or_skip!();
+    let Some((host, port)) = host_and_port(&uri) else {
+        eprintln!("skipping: could not read a host and port from the TLS test URI");
+        return;
+    };
+    let fx = fixture(&format!("{uri}?sslmode=require"));
+
+    let version = fx.block_on(
+        fx.session
+            .execute("SHOW server_version_num", 10, JobId(11000)),
+    );
+    let number: u32 = version.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0][0]
+        .raw()
+        .expect("text")
+        .parse()
+        .expect("number");
+    if number < 180_000 {
+        eprintln!(
+            "skipping: ssl_groups needs PostgreSQL 18, and this server is {number}. \
+             The hybrid group cannot be configured on it, so nothing was proved here."
+        );
+        return;
+    }
+
+    // The control. PostgreSQL's own default is X25519:prime256v1, so with no
+    // configuration a server never negotiates the hybrid group, whatever the
+    // client offers.
+    let before = negotiated_key_exchange_group(&host, port);
+    eprintln!("key exchange group before configuring the server: {before:?}");
+
+    let run = |sql: &str, job: u64| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{sql}: {:?}",
+            execution.error
+        );
+    };
+    run(
+        "ALTER SYSTEM SET ssl_groups = 'X25519MLKEM768:X25519:prime256v1'",
+        11001,
+    );
+    run("SELECT pg_reload_conf()", 11002);
+
+    // A reload is a signal, so give the postmaster a moment to apply it.
+    let mut after = negotiated_key_exchange_group(&host, port);
+    for _ in 0..25 {
+        if after == Ok(rustls::NamedGroup::X25519MLKEM768) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        after = negotiated_key_exchange_group(&host, port);
+    }
+
+    // Put the fixture back before judging anything.
+    run("ALTER SYSTEM RESET ssl_groups", 11003);
+    run("SELECT pg_reload_conf()", 11004);
+
+    assert_eq!(
+        after,
+        Ok(rustls::NamedGroup::X25519MLKEM768),
+        "the server was told to offer X25519MLKEM768 and the client offers it first. \
+         A server built against OpenSSL older than 3.5 cannot do this, which is a \
+         fixture problem and not a client one"
+    );
+}

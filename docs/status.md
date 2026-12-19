@@ -1,8 +1,20 @@
 # Status
 
-**Updated: 2026-12-17.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-19.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Post-quantum TLS key exchange - 19 December 2026
+
+The client now offers the hybrid `X25519MLKEM768` group first on TLS 1.3. The provider moved from `ring` to `aws-lc-rs` (ADR-0004, amended).
+
+- **What it gives**: protection of recorded sessions against later decryption, when the server offers the group. Certificates and signatures stay classical.
+- **PostgreSQL does not offer it by default**: the fixture's `ssl_groups` is `X25519:prime256v1`. It needs PostgreSQL 18 built against OpenSSL 3.5 or later and `ssl_groups` naming the group.
+- **Not done**: the status bar and connection report do not show the negotiated group; there is no switch to turn the group off; third-party notices for AWS-LC (OpenSSL-derived code) are an owner release decision.
+- **Verification**:
+  - Focused: `postgres::tls` unit tests pin the first preference, keep classical groups available, and read the hybrid key share out of the ClientHello for every TLS mode.
+  - Live: one test sets `ssl_groups` on the PostgreSQL 18.7 TLS fixture (OpenSSL 3.5.9), completes a real handshake, reads the negotiated group back and restores the setting. It skips below PostgreSQL 18, where the group cannot be configured.
+  - Unverified: Windows and macOS builds of the release workflow, PostgreSQL 14-17 (hosted CI shows only that they still connect), and servers behind a middlebox that mishandles a 1.5 KB ClientHello.
 
 ## Security: legacy string literals, write classification and identifier quoting - 17 December 2026
 

@@ -34,17 +34,19 @@ pub struct TlsOptions {
     pub client_key: Option<PathBuf>,
 }
 
-/// The `ring` crypto provider that ADR 0004 chose.
+/// The crypto provider every connection uses (ADR 0004).
 ///
-/// rustls 0.23.48 deprecated `ring::default_provider` because `ring` offers no
-/// post-quantum key exchange and points users at aws-lc-rs. Moving to aws-lc-rs
-/// adds a C build dependency on every supported platform, so it is a decision
-/// for the ADR, not a side effect of a dependency bump. Until that decision is
-/// taken the deprecation is acknowledged here, in one place, rather than
-/// silenced across the crate.
-#[allow(deprecated)]
-fn ring_provider() -> CryptoProvider {
-    rustls::crypto::ring::default_provider()
+/// aws-lc-rs is chosen for one reason: its default key exchange list starts with
+/// the hybrid `X25519MLKEM768`, so a TLS 1.3 handshake with a server that offers
+/// it is protected against a recorded session being decrypted later by a quantum
+/// computer. A server that does not offer it, and every TLS 1.2 server, gets a
+/// classical group instead and the connection still works. Certificates and
+/// signatures stay classical either way, and nothing here says otherwise.
+///
+/// A test pins the first preference, so a dependency update that reorders the
+/// defaults fails a build instead of silently dropping the protection.
+fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 /// Builds the rustls configuration for a policy, or `None` when TLS is disabled.
@@ -53,7 +55,7 @@ pub fn client_config(options: &TlsOptions) -> Result<Option<rustls::ClientConfig
         return Ok(None);
     }
 
-    let provider = Arc::new(ring_provider());
+    let provider = Arc::new(crypto_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|err| {
@@ -78,7 +80,7 @@ pub fn client_config(options: &TlsOptions) -> Result<Option<rustls::ClientConfig
         }
     } else {
         // require and prefer: encrypt, verify nothing, and say so.
-        Arc::new(NoIdentityCheck::new(ring_provider()))
+        Arc::new(NoIdentityCheck::new(crypto_provider()))
     };
 
     let builder = builder
