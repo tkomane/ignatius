@@ -13,6 +13,7 @@
 
 <a href="#tour">Tour</a> &middot;
 <a href="#interface">Interface</a> &middot;
+<a href="#coming-from-another-client">Switching</a> &middot;
 <a href="#limits">Limits</a> &middot;
 <a href="#quick-start">Quick start</a> &middot;
 <a href="#everyday-keys">Keys</a> &middot;
@@ -26,19 +27,18 @@
 
 </div>
 
-Ignatius is a full-screen PostgreSQL client for the terminal: an object tree, a multi-tab SQL editor and a result grid in one Rust binary, driven from the keyboard. The same binary runs headless as `ignatius query` for scripts and CI. It connects to the servers you name and nothing else: no account, no telemetry, no update check.
+`psql` is the client you trust next to production, and a wide result in it wraps into a wall of text. The graphical clients read well and want a desktop session, a browser or a JVM. Ignatius is a bet that the trade is unnecessary: a full-screen PostgreSQL workbench that runs in the terminal beside the rest of your tools, and is built not to claim more than the server has confirmed.
 
-Three things set it apart from the other terminal clients surveyed in [the landscape review](docs/product/landscape.md):
+It is for PostgreSQL and nothing else. Types, plans, locks, roles and `COPY` are handled as PostgreSQL has them, not through a layer that also has to fit MySQL. No account, no telemetry, no update check: the only connections it makes are to the servers you name.
 
-- **It reports the session as it is, not as it was requested.** TLS state is read back from `pg_stat_ssl`, so `require` and `verify-full` are never shown alike, and the connection details name the key exchange group the handshake actually used. A TLS failure is never retried without TLS. A connection option it cannot honour is an error, not something quietly ignored. A cancelled query reads `Cancellation requested` until the server confirms it.
-- **The environment is a word on screen.** A connection is classified by its profile (`environment = "prod"`) or by `--environment`, never guessed from a host name, and shown as `[PROD]` or `[STAGING]` in text, not by colour alone. Production writes stop for review.
-- **The workbench and the CLI are one binary.** The tool used to explore is the tool used to automate: same configuration, fixed exit codes, machine-readable output.
+- **Run a query.** `Ctrl+R`, and the rows are in a grid, not wrapped lines. Sort, filter or open a JSONB cell as a tree without running it again. A NULL reads `[null]`. [Running a query](#running-a-query)
+- **It is slow.** `Ctrl+K a` draws `EXPLAIN ANALYZE` as a tree, with the node that spent the time named at the top and bad row estimates flagged. [Query plans](#query-plans)
+- **You mistype a column.** The error is drawn under the token, with its SQLSTATE. In a failed transaction it says to run `ROLLBACK`. [Server errors](#server-errors)
+- **One value is wrong.** `Ctrl+K u` on the cell shows the exact `UPDATE` before anything is sent. On a connection marked production it refuses. [Editing data](#editing-data)
+- **A query has run for a minute on production.** `Ctrl+C`. The screen reads `Cancellation requested`, not "cancelled", until PostgreSQL confirms it. The header has said `[PROD]` throughout, as a word. [Cancelling a query](#cancelling-a-query)
+- **CI should keep it working.** The same binary runs headless: JSON out, a schema drift check that fails the build, and exit codes that tell an unreachable server from a rejected password. [In CI](#in-ci)
 
-Against what is probably installed already:
-
-- **`psql`:** results land in a grid that scrolls, sorts, filters and inspects, instead of wrapped lines. A NULL is drawn as `[null]`, so it cannot be mistaken for an empty string or the text `NULL`. The everyday meta-commands (`\d`, `\dt`, `\df`, `\x`, `\watch` and others) still work.
-- **pgcli:** schema-aware completion as well, plus what a REPL has no room for: a plan explorer, reviewed cell edits, A/B benchmarks, schema diffs and a lock dashboard, all behind `Ctrl+K`.
-- **pgAdmin:** the administrative screens (ER diagram, DDL, activity and locks, roles and row-level security, import and export, routine runner) run in a terminal with no browser or desktop session, each has a CLI counterpart, and a change proposed from those screens arrives as SQL to read before it runs.
+Keys, the command palette, themes and motion are under [Interface](#interface). Coming from `psql`, pgcli, pgAdmin or Harlequin: [what changes](#coming-from-another-client).
 
 No release binary is published yet. It builds from source with Rust 1.90 or later; see [Quick start](#quick-start).
 
@@ -91,7 +91,7 @@ A server error is located to its statement, line and column. The error pane repr
 
 `Ctrl+K u` on a selected cell builds a single-row `UPDATE` keyed on the table's primary key and shows the exact statement before anything is sent. The `WHERE` clause also requires the cell to still hold the value on screen, so a row changed by someone else since the `SELECT` updates nothing; that is reported as a conflict and not retried.
 
-Profiles carry an environment. On one marked `prod` the header shows `[PROD]`, writes stop for confirmation and destructive DDL asks for the database name to be typed. `--read-only`, or `read-only = true` in a profile, has the server enforce read-only transactions, so the guard does not depend on the client.
+Profiles carry an environment. On one marked `prod` the header shows `[PROD]`, cell edits are refused, writes typed in the editor stop for confirmation and destructive DDL asks for the database name to be typed. `--read-only`, or `read-only = true` in a profile, has the server enforce read-only transactions, so the guard does not depend on the client.
 
 ### Completion
 
@@ -234,6 +234,17 @@ A `psql` meta-command staged in the editor from the palette, to edit or run.
 First-run setup shows the file it will write and its contents before saving. `Esc` on a first run takes the built-in defaults instead.
 
 </details>
+
+---
+
+## Coming from another client
+
+| Coming from | What changes |
+| --- | --- |
+| `psql` | A grid, a plan tree and an error that points at the token, in place of the pager. `\d`, `\dt`, `\df`, `\x` and `\watch` still work; `\if`, `\gset` and `\!` do not. |
+| pgcli | Schema-aware completion as well, plus what a REPL has no room for: a plan explorer, reviewed cell edits, A/B benchmarks, schema diffs and a lock dashboard. |
+| pgAdmin, DBeaver | The administrative screens (ER diagram, DDL, activity and locks, roles and row-level security, import and export, routine runner) run in a terminal with no browser or desktop session, each has a CLI counterpart, and a change proposed from those screens arrives as SQL to read before it runs. |
+| Harlequin, Lazysql | PostgreSQL only, by design, which is what leaves room for plans, locks, roles and row-level security, and a headless mode with fixed exit codes. |
 
 ---
 
