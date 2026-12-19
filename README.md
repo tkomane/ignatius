@@ -94,7 +94,7 @@ ignatius connect "postgres://app_user@db.internal:5432/analytics?sslmode=verify-
 ignatius connect @production-orders
 ```
 
-Passwords come from the connection string, `PGPASSWORD`, `.pgpass`, then a masked prompt, and never land in config or history. Remote hosts default to `sslmode=verify-full`, and a TLS failure is never retried without TLS. Multi-host failover, session timeouts, cloud identity tokens and every flag are in [connecting](docs/reference/connecting.md).
+Passwords come from the connection string, `PGPASSWORD`, `.pgpass`, then a masked prompt, and never land in config or history. Remote hosts default to `sslmode=verify-full`, and a TLS failure is never retried without TLS. TLS 1.3 connections offer the hybrid post-quantum key exchange `X25519MLKEM768` first, which is designed to keep a recorded session from being decrypted later by a quantum computer, when the server offers it too. PostgreSQL does not by default: it needs version 18 built against OpenSSL 3.5 or later and `ssl_groups` including that group, and certificates stay classical ([ADR-0004](docs/architecture/decisions/0004-tls-and-trust.md)). Multi-host failover, session timeouts, cloud identity tokens and every flag are in [connecting](docs/reference/connecting.md).
 
 ### Configuration Profiles (`config.toml`)
 
