@@ -14,8 +14,14 @@ const ACTIONLINT_REPOSITORY: &str = "docker.io/rhysd/actionlint";
 const ZIZMOR_REPOSITORY: &str = "ghcr.io/zizmorcore/zizmor";
 const GITLEAKS_REPOSITORY: &str = "ghcr.io/gitleaks/gitleaks";
 
-const GOVERNED_DASH_DOCS: [&str; 5] = [
+const GOVERNED_DASH_DOCS: [&str; 11] = [
     "README.md",
+    "docs/reference/capabilities.md",
+    "docs/reference/cli.md",
+    "docs/reference/connecting.md",
+    "docs/reference/keys.md",
+    "docs/reference/privacy.md",
+    "docs/reference/workbench-tour.md",
     "docs/status.md",
     "docs/product/roadmap.md",
     "docs/operations/verification.md",

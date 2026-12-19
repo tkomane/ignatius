@@ -32,6 +32,26 @@ const REFRESH_QUICKSTART: &str = include_str!("../specs/024-retained-result-refr
 const GUI_QUICKSTART: &str = include_str!("../specs/025-gui-grade-experience/quickstart.md");
 const GUI_SPEC: &str = include_str!("../specs/025-gui-grade-experience/spec.md");
 const README: &str = include_str!("../README.md");
+
+/// The README and the reference pages that used to live in it. The README is
+/// the front door and the reference pages hold the detail, so a command, key or
+/// flag counts as documented when any of them names it.
+const USER_DOCS: &str = concat!(
+    include_str!("../README.md"),
+    "\n",
+    include_str!("../docs/reference/workbench-tour.md"),
+    "\n",
+    include_str!("../docs/reference/keys.md"),
+    "\n",
+    include_str!("../docs/reference/connecting.md"),
+    "\n",
+    include_str!("../docs/reference/cli.md"),
+    "\n",
+    include_str!("../docs/reference/privacy.md"),
+    "\n",
+    include_str!("../docs/reference/capabilities.md"),
+    "\n",
+);
 const THEME_TOKENS: &str = include_str!("../docs/design/theme-tokens.md");
 const TERMINAL_COMPATIBILITY: &str = include_str!("../docs/design/terminal-compatibility.md");
 const ICONS_AND_MOTION: &str = include_str!("../docs/design/icons-and-motion.md");
@@ -431,7 +451,7 @@ fn gui_grade_experience_documentation_matches_the_build_and_quickstart() {
         "docs/support/compatibility.md still says mouse dragging is open"
     );
     assert!(
-        !README.contains("Themes, mouse, panes and the rest are specified and not yet"),
+        !USER_DOCS.contains("Themes, mouse, panes and the rest are specified and not yet"),
         "README.md still says Feature 025 themes, mouse, and panes are not yet merged"
     );
     assert!(
@@ -650,17 +670,17 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
     }
 
     assert!(
-        !README.contains("Themes, mouse, panes and the rest are specified and not yet"),
-        "README.md must not contain obsolete open-work wording"
+        !USER_DOCS.contains("Themes, mouse, panes and the rest are specified and not yet"),
+        "the user documentation (README.md or docs/reference) must not contain obsolete open-work wording"
     );
     assert!(
-        !README.contains("`h` / `j` / `k` / `l`"),
-        "README.md must not promise unmapped vim keys"
+        !USER_DOCS.contains("`h` / `j` / `k` / `l`"),
+        "the user documentation (README.md or docs/reference) must not promise unmapped vim keys"
     );
-    let chord_section = README
+    let chord_section = USER_DOCS
         .split("### Two-Key Chord Menu (`Ctrl+K`)")
         .nth(1)
-        .expect("README.md must contain the Two-Key Chord Menu section");
+        .expect("the user documentation (README.md or docs/reference) must contain the Two-Key Chord Menu section");
     let chord_table = chord_section
         .split("\n### ")
         .next()
@@ -668,7 +688,7 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
     for (key, _, description) in CHORDS {
         assert!(
             documented_chord_keys(chord_table).any(|documented| documented == *key),
-            "the chord `Ctrl+K {key}` ({description}) is missing from README.md chord table"
+            "the chord `Ctrl+K {key}` ({description}) is missing from the chord table in docs/reference/keys.md"
         );
     }
     for key in documented_chord_keys(chord_table) {
@@ -684,12 +704,12 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
         );
     }
     assert!(
-        !README.contains('\u{2014}'),
-        "README.md must not contain em dashes"
+        !USER_DOCS.contains('\u{2014}'),
+        "the user documentation (README.md or docs/reference) must not contain em dashes"
     );
     assert!(
-        !README.contains('\u{2013}'),
-        "README.md must not contain en dashes"
+        !USER_DOCS.contains('\u{2013}'),
+        "the user documentation (README.md or docs/reference) must not contain en dashes"
     );
 }
 
@@ -742,18 +762,18 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
             "docs/product/agent-delivery-plan.md must document M6 feature slug {slug}"
         );
         assert!(
-            README.contains(slug),
-            "README.md must document M6 feature slug {slug}"
+            USER_DOCS.contains(slug),
+            "the user documentation (README.md or docs/reference) must document M6 feature slug {slug}"
         );
     }
 
     assert!(
-        README.contains("| `m` | Open the schema ER diagram |"),
-        "README.md chord table must include Ctrl+K m"
+        USER_DOCS.contains("| `m` | Open the schema ER diagram |"),
+        "the chord table must include Ctrl+K m"
     );
     assert!(
-        README.contains("ignatius diagram"),
-        "README.md must document ignatius diagram CLI subcommand"
+        USER_DOCS.contains("ignatius diagram"),
+        "the user documentation (README.md or docs/reference) must document ignatius diagram CLI subcommand"
     );
     assert!(
         KEYMAP.contains("| `m` | Open the schema ER diagram |"),
@@ -769,8 +789,8 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     );
 
     assert!(
-        README.contains("ignatius ddl"),
-        "README.md must document ignatius ddl CLI subcommand"
+        USER_DOCS.contains("ignatius ddl"),
+        "the user documentation (README.md or docs/reference) must document ignatius ddl CLI subcommand"
     );
     assert!(
         KEYMAP.contains("ignatius ddl"),
@@ -786,7 +806,7 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     );
 
     for (name, content) in [
-        ("README.md", README),
+        ("the user documentation", USER_DOCS),
         ("docs/design/keymap.md", KEYMAP),
         ("CHANGELOG.md", CHANGELOG),
     ] {
@@ -801,12 +821,12 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     }
 
     assert!(
-        README.contains("| `j` | Open the server activity and locks dashboard |"),
-        "README.md chord table must include Ctrl+K j"
+        USER_DOCS.contains("| `j` | Open the server activity and locks dashboard |"),
+        "the chord table must include Ctrl+K j"
     );
     assert!(
-        README.contains("ignatius activity"),
-        "README.md must document ignatius activity CLI subcommand"
+        USER_DOCS.contains("ignatius activity"),
+        "the user documentation (README.md or docs/reference) must document ignatius activity CLI subcommand"
     );
     assert!(
         KEYMAP.contains("| `j` | Open the server activity and locks dashboard |"),
@@ -870,12 +890,12 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     );
 
     assert!(
-        README.contains("| `t` | Open the roles, privileges, and RLS auditor |"),
-        "README.md chord table must include Ctrl+K t"
+        USER_DOCS.contains("| `t` | Open the roles, privileges, and RLS auditor |"),
+        "the chord table must include Ctrl+K t"
     );
     assert!(
-        README.contains("ignatius audit"),
-        "README.md must document ignatius audit CLI subcommand"
+        USER_DOCS.contains("ignatius audit"),
+        "the user documentation (README.md or docs/reference) must document ignatius audit CLI subcommand"
     );
     assert!(
         KEYMAP.contains("| `t` | Open the roles, privileges, and RLS auditor |"),
@@ -939,12 +959,12 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     );
 
     assert!(
-        README.contains("| `k` | Open the schema diff and migration designer |"),
-        "README.md chord table must include Ctrl+K k"
+        USER_DOCS.contains("| `k` | Open the schema diff and migration designer |"),
+        "the chord table must include Ctrl+K k"
     );
     assert!(
-        README.contains("ignatius diff"),
-        "README.md must document ignatius diff CLI subcommand"
+        USER_DOCS.contains("ignatius diff"),
+        "the user documentation (README.md or docs/reference) must document ignatius diff CLI subcommand"
     );
     assert!(
         KEYMAP.contains("| `k` | Open the schema diff and migration designer |"),
@@ -1008,24 +1028,24 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     );
 
     assert!(
-        README.contains("| `<` | Open the data import wizard |"),
-        "README.md chord table must include Ctrl+K <"
+        USER_DOCS.contains("| `<` | Open the data import wizard |"),
+        "the chord table must include Ctrl+K <"
     );
     assert!(
-        README.contains("ignatius import"),
-        "README.md must document ignatius import CLI subcommand"
+        USER_DOCS.contains("ignatius import"),
+        "the user documentation (README.md or docs/reference) must document ignatius import CLI subcommand"
     );
     assert!(
-        README.contains("ignatius export"),
-        "README.md must document ignatius export CLI subcommand"
+        USER_DOCS.contains("ignatius export"),
+        "the user documentation (README.md or docs/reference) must document ignatius export CLI subcommand"
     );
     assert!(
-        README.contains("ignatius backup"),
-        "README.md must document ignatius backup CLI subcommand"
+        USER_DOCS.contains("ignatius backup"),
+        "the user documentation (README.md or docs/reference) must document ignatius backup CLI subcommand"
     );
     assert!(
-        README.contains("ignatius restore"),
-        "README.md must document ignatius restore CLI subcommand"
+        USER_DOCS.contains("ignatius restore"),
+        "the user documentation (README.md or docs/reference) must document ignatius restore CLI subcommand"
     );
     assert!(
         KEYMAP.contains("| `<` | Open the data import wizard |"),
@@ -1093,16 +1113,16 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
     );
 
     assert!(
-        README.contains("| `(` | Open the routine runner and profiler |"),
-        "README.md chord table must include Ctrl+K ("
+        USER_DOCS.contains("| `(` | Open the routine runner and profiler |"),
+        "the chord table must include Ctrl+K ("
     );
     assert!(
-        README.contains("ignatius run-routine"),
-        "README.md must document ignatius run-routine CLI subcommand"
+        USER_DOCS.contains("ignatius run-routine"),
+        "the user documentation (README.md or docs/reference) must document ignatius run-routine CLI subcommand"
     );
     assert!(
-        README.contains("ignatius profile-routine"),
-        "README.md must document ignatius profile-routine CLI subcommand"
+        USER_DOCS.contains("ignatius profile-routine"),
+        "the user documentation (README.md or docs/reference) must document ignatius profile-routine CLI subcommand"
     );
     assert!(
         KEYMAP.contains("| `(` | Open the routine runner and profiler |"),
@@ -1257,7 +1277,7 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         ("docs/status.md", STATUS),
         ("docs/operations/verification.md", VERIFICATION),
         (".specify/memory/constitution.md", CONSTITUTION),
-        ("README.md", README),
+        ("the user documentation", USER_DOCS),
     ] {
         assert!(
             !content.contains('\u{2014}'),
@@ -1312,8 +1332,8 @@ fn every_growth_finding_is_documented_with_its_severity() {
         );
     }
     assert!(
-        README.contains("ignatius growth"),
-        "the README must show the growth audit command"
+        USER_DOCS.contains("ignatius growth"),
+        "the user documentation must show the growth audit command"
     );
 }
 
@@ -1327,8 +1347,8 @@ fn every_partition_period_is_documented_and_the_command_is_advertised() {
         );
     }
     assert!(
-        README.contains("ignatius partition"),
-        "the README must show the partition lifecycle command"
+        USER_DOCS.contains("ignatius partition"),
+        "the user documentation must show the partition lifecycle command"
     );
 }
 
@@ -1361,8 +1381,8 @@ fn restore_drills_document_formats_flags_and_exit_codes() {
         );
     }
     assert!(
-        README.contains("ignatius restore-drill"),
-        "the README must show the restore drill command"
+        USER_DOCS.contains("ignatius restore-drill"),
+        "the user documentation must show the restore drill command"
     );
 }
 
@@ -1511,10 +1531,10 @@ fn m23_to_m25_documentation_matches_the_build() {
         (CHANGELOG, "CHANGELOG.md", "Feature 069"),
         (CHANGELOG, "CHANGELOG.md", "Feature 070"),
         (CHANGELOG, "CHANGELOG.md", "Feature 071"),
-        (README, "README.md", "--statement-timeout"),
-        (README, "README.md", "toggle-column-stats"),
-        (README, "README.md", "insert-where-clause"),
-        (README, "README.md", "copy-row-json"),
+        (USER_DOCS, "the user documentation", "--statement-timeout"),
+        (USER_DOCS, "the user documentation", "toggle-column-stats"),
+        (USER_DOCS, "the user documentation", "insert-where-clause"),
+        (USER_DOCS, "the user documentation", "copy-row-json"),
     ] {
         assert!(
             document.contains(expected),
@@ -1528,7 +1548,7 @@ fn m26_to_m28_documentation_matches_the_build() {
     for (name, content) in [
         ("docs/support/compatibility.md", COMPATIBILITY),
         ("CHANGELOG.md", CHANGELOG),
-        ("README.md", README),
+        ("the user documentation", USER_DOCS),
     ] {
         assert!(
             !content.contains('\u{2014}'),
@@ -1600,11 +1620,15 @@ fn m26_to_m28_documentation_matches_the_build() {
         (CHANGELOG, "CHANGELOG.md", "Feature 072"),
         (CHANGELOG, "CHANGELOG.md", "Feature 073"),
         (CHANGELOG, "CHANGELOG.md", "Feature 074"),
-        (README, "README.md", "--idle-in-transaction-session-timeout"),
-        (README, "README.md", "--search-path"),
-        (README, "README.md", "filter-by-cell"),
-        (README, "README.md", "object-select-preview"),
-        (README, "README.md", "history search"),
+        (
+            USER_DOCS,
+            "the user documentation",
+            "--idle-in-transaction-session-timeout",
+        ),
+        (USER_DOCS, "the user documentation", "--search-path"),
+        (USER_DOCS, "the user documentation", "filter-by-cell"),
+        (USER_DOCS, "the user documentation", "object-select-preview"),
+        (USER_DOCS, "the user documentation", "history search"),
     ] {
         assert!(
             document.contains(expected),
