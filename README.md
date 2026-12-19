@@ -13,11 +13,11 @@
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-144F63?labelColor=1B1917)](docs/security/data-handling.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-4B443C?labelColor=1B1917)](LICENSE)
 
+<a href="#see-it-work">See it work</a> &middot;
 <a href="#quick-start">Quick start</a> &middot;
 <a href="#everyday-keys">Keys</a> &middot;
 <a href="#connecting">Connecting</a> &middot;
 <a href="#scripting-and-ci">Scripting</a> &middot;
-<a href="#screenshots">Screenshots</a> &middot;
 <a href="#documentation">Docs</a>
 
 <br />
@@ -33,6 +33,114 @@ No account, no cloud sync, no telemetry. It is keyboard-first with optional mous
 **Fast.** Instant startup and async execution that yields to every keystroke.<br />
 **Deep.** SQL studio, schema-aware completion, plan forensics, benchmarks, diagrams, diffs and live locks in one workspace.<br />
 **Scriptable.** The TUI and the CLI share one engine, one configuration and one exit-code contract.
+
+---
+
+## See it work
+
+<p align="center"><strong>PostgreSQL 14-18</strong> &middot; <strong>16 editor tabs</strong> &middot; <strong>7 themes</strong> &middot; <strong>macOS, Linux, Windows</strong> &middot; <strong>zero telemetry</strong></p>
+
+### Know where you are, always
+
+<p align="center"><img src="docs/assets/screenshots/workbench-overview.png" alt="The workbench: top rail with role, host, database and PROD marker, object tree, SQL editor and sorted results" width="92%" /></p>
+
+The top rail keeps your role, host, database, `[PROD]` or `[STAGING]` label, `[READ ONLY]` mode and `[TX ACTIVE]` state in view, so you never wonder which server a statement is about to hit.
+
+### Run it, watch it, cancel it honestly
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/run-and-settle-still.png" />
+    <img src="docs/assets/motion/run-and-settle.png" alt="A running query with a travelling comet and live clock, then rows landing with a green settle" width="92%" />
+  </picture>
+</p>
+
+A live clock while it runs, and rows that land with `[null]`, empty text and a literal `NULL` told apart even without colour. `Ctrl+C` shows *Cancellation requested* until PostgreSQL confirms the cancel.
+
+### Format it, then read the plan
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/format-and-plan-still.png" />
+    <img src="docs/assets/motion/format-and-plan.png" alt="Formatting a buffer, then EXPLAIN ANALYZE opening a plan explorer with a KPI strip and per-node bars" width="92%" />
+  </picture>
+</p>
+
+`Ctrl+Shift+F` formats locally and `Ctrl+Z` undoes the whole change. `EXPLAIN ANALYZE` opens a plan explorer with a KPI strip, per-node self-time bars, the hotspot called out, and a marker wherever the planner's estimate was far off.
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/plan-explorer.png"><img src="docs/assets/screenshots/plan-explorer.png" alt="The plan explorer with KPI strip, self-time bars and estimate mismatch markers" width="100%" /></a><br /><sub>Plan forensics</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/error-diagnostics.png"><img src="docs/assets/screenshots/error-diagnostics.png" alt="A server error with the misspelled column underlined and SQLSTATE 42703 with next steps" width="100%" /></a><br /><sub>Errors that point at the token</sub></td>
+  </tr>
+</table>
+
+### Writes you can read before they happen
+
+<p align="center"><img src="docs/assets/screenshots/reviewed-update.png" alt="A reviewed cell update showing the exact parameterized UPDATE before anything is written" width="86%" /></p>
+
+Editing a cell previews the exact parameterized `UPDATE` and checks the value has not changed underneath you before writing. Writes against `[PROD]` pause for confirmation, destructive DDL asks you to type the database name, and `--read-only` makes the server enforce it.
+
+### Find anything, complete everything
+
+<table>
+  <tr>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/palette-preview.png"><img src="docs/assets/screenshots/palette-preview.png" alt="The command palette over the workbench with a live SQL preview card" width="100%" /></a><br /><sub>Ctrl+P palette</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/completion-menu.png"><img src="docs/assets/screenshots/completion-menu.png" alt="Schema-aware completion popup beside the cursor with ranked candidates and their source" width="100%" /></a><br /><sub>Schema-aware completion</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/guided-psql-command.png"><img src="docs/assets/screenshots/guided-psql-command.png" alt="A psql command staged in a scratch tab with a guided footer" width="100%" /></a><br /><sub>Guided psql</sub></td>
+  </tr>
+</table>
+
+`Ctrl+P` searches commands, saved queries, history and connection profiles with a live SQL preview. Completion knows your schema. Guided psql editing stages `\d` and friends in a scratch tab so you can read them before you run them.
+
+### Make it yours
+
+<table>
+  <tr>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/workbench-atelier.png"><img src="docs/assets/screenshots/workbench-atelier.png" alt="The atelier theme" width="100%" /></a><br /><sub>Atelier</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/workbench-paper.png"><img src="docs/assets/screenshots/workbench-paper.png" alt="The paper theme" width="100%" /></a><br /><sub>Paper</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/workbench-material.png"><img src="docs/assets/screenshots/workbench-material.png" alt="The material theme" width="100%" /></a><br /><sub>Material</sub></td>
+  </tr>
+</table>
+<table>
+  <tr>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/workbench-field-industrial.png"><img src="docs/assets/screenshots/workbench-field-industrial.png" alt="The field-industrial theme" width="100%" /></a><br /><sub>Field industrial</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/workbench-light.png"><img src="docs/assets/screenshots/workbench-light.png" alt="The light theme" width="100%" /></a><br /><sub>Light</sub></td>
+    <td width="34%"></td>
+  </tr>
+</table>
+
+Seven themes ship built in, with `auto` matching your terminal, and a test pins every text colour in all seven at WCAG 4.5:1 contrast or better. Preview any of them live from `Ctrl+P` before you apply it.
+
+### Benchmark, diff and rehearse
+
+<table>
+  <tr>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/query-bench.png"><img src="docs/assets/screenshots/query-bench.png" alt="The A/B query benchmark with speedup, latency deltas and sparklines" width="100%" /></a><br /><sub>A/B benchmark, rollback-safe</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/schema-snapshot.png"><img src="docs/assets/screenshots/schema-snapshot.png" alt="The schema snapshot and drift guard highlighting breaking and informational drift" width="100%" /></a><br /><sub>Schema drift guard</sub></td>
+    <td width="33%" align="center"><a href="docs/assets/screenshots/sql-runbook.png"><img src="docs/assets/screenshots/sql-runbook.png" alt="The SQL runbook dry-run planner with blocked write cells" width="100%" /></a><br /><sub>Runbook dry run</sub></td>
+  </tr>
+</table>
+
+Race two queries against each other in rollback mode, catch breaking schema drift before it ships, and dry-run a runbook to see which write cells it would block.
+
+### A first run that respects you
+
+<table>
+  <tr>
+    <td width="100%" align="center"><a href="docs/assets/screenshots/studio-preference-tuner.png"><img src="docs/assets/screenshots/studio-preference-tuner.png" alt="The Studio Preference Tuner reviewing the settings file before saving" width="100%" /></a><br /><sub>Preview before you save</sub></td>
+  </tr>
+</table>
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/boot-reveal-still.png" />
+    <img src="docs/assets/motion/boot-reveal.png" alt="The Ignatius wordmark revealing across the connection stages before the workbench opens" width="80%" />
+  </picture>
+</p>
+
+The first run previews icons, theme, density, mouse and motion before saving anything. Startup is a reveal of about a second that any keypress skips, and `ui.reduced-motion = true` shows the resting frame.
+
+More walkthroughs are in the [workbench tour](docs/reference/workbench-tour.md), and everything the workbench and command line can do is in [capabilities](docs/reference/capabilities.md).
 
 ---
 
@@ -159,47 +267,6 @@ ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --outpu
 ```
 
 Formats are `table`, `csv`, `tsv`, `json`, `ndjson`, `markdown` and `insert`. Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed. Exit codes are stable (`0` success, `2` usage or guard refusal, `4` unreachable, `5` credentials rejected, `6` TLS failed, `7` statement error). [Scripting and CI](docs/reference/cli.md) lists every exit code and every command with an example.
-
----
-
-## Screenshots
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/workbench-overview.png" alt="Dark workbench with the production badge and read-only posture" width="100%" /><br /><sub>Overview</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/studio-preference-tuner.png" alt="Studio Preference Tuner first-run review" width="100%" /><br /><sub>First-run tuner</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/completion-menu.png" alt="Schema-aware completion beside the cursor" width="100%" /><br /><sub>Completion</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/palette-preview.png" alt="Saved queries palette over the workbench" width="100%" /><br /><sub>Command palette</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/guided-psql-command.png" alt="Guided psql command staged in a scratch tab" width="100%" /><br /><sub>Guided psql</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/plan-explorer.png" alt="EXPLAIN ANALYZE plan explorer with self-time bars" width="100%" /><br /><sub>Plan explorer</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/error-diagnostics.png" alt="Server error with the offending token underlined" width="100%" /><br /><sub>Error diagnostics</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/reviewed-update.png" alt="Reviewed cell update showing the exact parameterized UPDATE" width="100%" /><br /><sub>Reviewed update</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/workbench-light.png" alt="Workbench in the light theme" width="100%" /><br /><sub>Light</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/workbench-field-industrial.png" alt="Workbench in the field-industrial theme" width="100%" /><br /><sub>Field industrial</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/workbench-material.png" alt="Workbench in the material theme" width="100%" /><br /><sub>Material</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/workbench-atelier.png" alt="Workbench in the atelier theme, the default" width="100%" /><br /><sub>Atelier</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/workbench-paper.png" alt="Workbench in the paper theme" width="100%" /><br /><sub>Paper</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/query-bench.png" alt="A/B query benchmark with latency deltas" width="100%" /><br /><sub>Benchmark</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/screenshots/schema-snapshot.png" alt="Schema snapshot and drift guard" width="100%" /><br /><sub>Schema drift</sub></td>
-    <td align="center"><img src="docs/assets/screenshots/sql-runbook.png" alt="SQL runbook dry-run planner with blocked write cells" width="100%" /><br /><sub>Runbook</sub></td>
-  </tr>
-</table>
-
-More walkthroughs are in the [workbench tour](docs/reference/workbench-tour.md), and [capabilities, themes and plain mode](docs/reference/capabilities.md) lists everything the workbench and command line can do.
 
 ---
 
