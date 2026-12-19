@@ -220,6 +220,17 @@ pub async fn browse_table_page(
     };
 
     let mut result_set = ResultSet::new(columns.clone(), page_size);
+    // The simple query returns text only; a separate prepare names the types.
+    // Without them a reviewed draft treats every column as possibly rounded.
+    if let Ok(statement) = client.prepare(&sql).await {
+        let _ = result_set.set_column_types(
+            statement
+                .columns()
+                .iter()
+                .map(|column| Some(column.type_().name().to_owned()))
+                .collect(),
+        );
+    }
     for cell_row in raw_cell_rows {
         let _ = result_set.push(cell_row);
     }

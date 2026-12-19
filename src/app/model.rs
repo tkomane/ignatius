@@ -2243,6 +2243,19 @@ pub struct DataBrowserState {
     pub loading: bool,
     /// Status or diagnostic message shown in overlay footer.
     pub status_message: Option<String>,
+    /// Whether the page in flight reads rounded floats: it runs on the session
+    /// connection while its tracked `extra_float_digits` is below 1.
+    pub requested_rounded: bool,
+    /// [`Self::requested_rounded`] for the loaded page.
+    pub page_rounded: bool,
+    /// Server type names of the loaded page's columns, where described.
+    pub page_column_types: Vec<Option<String>>,
+}
+
+/// Whether a column's text may be rounded by a low `extra_float_digits`: it is
+/// float-based, or its type is unknown.
+fn may_round(type_name: Option<&str>) -> bool {
+    type_name.is_none_or(crate::query::copy_sql::is_float_text_type)
 }
 
 impl DataBrowserState {
@@ -2272,6 +2285,9 @@ impl DataBrowserState {
             selected_col: 0,
             loading: true,
             status_message: None,
+            requested_rounded: false,
+            page_rounded: false,
+            page_column_types: Vec::new(),
         }
     }
 
@@ -2326,6 +2342,23 @@ impl DataBrowserState {
                 "Table has no primary key; reviewed UPDATE/DELETE is disabled for safety."
                     .to_owned(),
             );
+        }
+        // DELETE matches the key; UPDATE also writes the selected cell back.
+        let selected =
+            (!delete_row).then(|| self.selected_col.min(page.columns.len().saturating_sub(1)));
+        let rounded = self.page_rounded
+            && page
+                .pk_columns
+                .iter()
+                .filter_map(|pk| page.columns.iter().position(|c| c == pk))
+                .chain(selected)
+                .any(|idx| may_round(self.page_column_types.get(idx).and_then(Option::as_deref)));
+        if rounded {
+            let op = if delete_row { "DELETE" } else { "UPDATE" };
+            return Err(format!(
+                "Cannot draft {op} statement: {}.",
+                crate::app::update::ROUNDED_FLOAT_REASON
+            ));
         }
         let row = &page.rows[self.selected_row.min(page.rows.len() - 1)];
         let mut pk_match = Vec::with_capacity(page.pk_columns.len());
@@ -3984,6 +4017,12 @@ pub enum CopyKind {
     TablePsqlExpanded,
     /// Visible retained result rows formatted as a PostgreSQL `COPY ... FROM STDIN;` text block.
     TableCopyStdin,
+    /// Visible retained result rows as a keyed PostgreSQL `INSERT ... ON CONFLICT` statement.
+    TableUpsertSql,
+    /// Visible retained result rows as a `VALUES` CTE whose first row casts to the server types.
+    TableTypedValuesCte,
+    /// The visible result shape as a PostgreSQL `CREATE TABLE` statement.
+    TableCreateTableSql,
     /// Visible non-NULL values of the selected result column joined by newlines.
     ColumnValues,
     /// Deduplicated visible non-NULL values of the selected result column joined by newlines.
@@ -5058,6 +5097,9 @@ pub struct Model {
     pub session_intervalstyle: Option<String>,
     /// Server-confirmed session `extra_float_digits` when updated via session controls.
     pub session_extra_float_digits: Option<String>,
+    /// Whether the retained result was received while the tracked
+    /// `extra_float_digits` was below 1, so its float text is rounded.
+    pub result_floats_rounded: bool,
     /// Server-confirmed session `client_min_messages` when updated via session controls.
     pub session_client_min_messages: Option<String>,
     /// Server-confirmed session `quote_all_identifiers` when updated via session controls.
@@ -5554,6 +5596,37 @@ impl Model {
         } else {
             format!("matching {matching} of {retained} rows")
         }
+    }
+
+    /// Whether the tracked `extra_float_digits` makes the server round floats.
+    /// A typed `SET` is not tracked.
+    #[must_use]
+    pub fn extra_float_digits_rounds(&self) -> bool {
+        self.session_extra_float_digits
+            .as_deref()
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .is_some_and(|digits| digits < 1)
+    }
+
+    /// Whether any of these columns of the retained result may hold rounded
+    /// float text: the setting was low when it was received or is low now, and
+    /// the column is float-based or of unknown type.
+    #[must_use]
+    pub fn floats_rounded(&self, columns: &[usize]) -> bool {
+        (self.result_floats_rounded || self.extra_float_digits_rounds())
+            && self.visible_result().is_some_and(|set| {
+                columns
+                    .iter()
+                    .any(|&column| may_round(set.column_type(column)))
+            })
+    }
+
+    /// [`Self::floats_rounded`] over the visible columns.
+    #[must_use]
+    pub fn visible_floats_rounded(&self) -> bool {
+        self.visible_result().is_some_and(|set| {
+            self.floats_rounded(&self.result_grid.visible_columns(set.columns.len()))
+        })
     }
 
     /// The first result set of the last execution, which the grid displays.

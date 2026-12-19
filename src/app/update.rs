@@ -407,6 +407,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 .flatten();
             let retained_sql = running_cell_update.then(|| model.last_sql.take()).flatten();
             let connection_lost = execution.status == ExecutionStatus::ConnectionLost;
+            // Read before a lost connection forgets the tracked setting.
+            let floats_rounded = model.extra_float_digits_rounds();
             // A lost refresh has no confirmed replacement for the retained snapshot.
             let replace_result = !(running_cell_update || running_refresh && connection_lost);
             if connection_lost {
@@ -516,6 +518,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::query::result::RetentionLossSummary::from_execution(&execution);
                 model.last_execution = Some(*execution);
                 model.last_sql = completed_sql.clone();
+                model.result_floats_rounded = floats_rounded;
                 if !connection_lost {
                     model.cell_update_notice = None;
                 }
@@ -1553,6 +1556,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(res) => {
                         browser.request.columns = res.page.columns.clone();
                         browser.request.pk_columns = res.page.pk_columns.clone();
+                        browser.page_column_types = res.result_set.column_types.clone();
+                        browser.page_rounded = browser.requested_rounded;
                         browser.page = Some(res.page);
                         browser.selected_row = 0;
                         browser.selected_col = 0;
@@ -4045,6 +4050,15 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::CopyTableCopyStdin => {
             begin_copy_retained(model, crate::app::model::CopyKind::TableCopyStdin)
+        }
+        Action::CopyTableUpsertSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableUpsertSql)
+        }
+        Action::CopyTableTypedValuesCte => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableTypedValuesCte)
+        }
+        Action::CopyTableCreateTableSql => {
+            begin_copy_retained(model, crate::app::model::CopyKind::TableCreateTableSql)
         }
         Action::CopyColumnJsonArray => {
             begin_copy_retained(model, crate::app::model::CopyKind::ColumnJsonArray)
@@ -7290,10 +7304,24 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
 
     let state = crate::app::model::DataBrowserState::new(schema, table);
     let browse = state.request.clone();
-    model.data_browser_request = model.data_browser_request.wrapping_add(1);
-    let request = model.data_browser_request;
     model.data_browser = Some(state);
-    vec![Effect::LoadBrowsePage { request, browse }]
+    load_browse_page(model, browse)
+}
+
+/// Requests one browser page, noting whether it will read rounded floats.
+fn load_browse_page(model: &mut Model, browse: crate::crud::BrowseRequest) -> Vec<Effect> {
+    // Only the session connection carries the tracked setting. The page runs
+    // there unless the metadata connection has its own.
+    let rounded = model.extra_float_digits_rounds()
+        && model.metadata_link != crate::app::model::MetadataLink::Dedicated;
+    if let Some(browser) = &mut model.data_browser {
+        browser.requested_rounded = rounded;
+    }
+    model.data_browser_request = model.data_browser_request.wrapping_add(1);
+    vec![Effect::LoadBrowsePage {
+        request: model.data_browser_request,
+        browse,
+    }]
 }
 
 /// Handles input while the keyset-paginated data browser overlay is open.
@@ -7350,11 +7378,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = next_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Insert('p' | 'P' | '[') => {
@@ -7371,11 +7395,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = prev_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Insert('s' | 'S') => {
@@ -7394,11 +7414,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = sort_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         Action::Activate | Action::Insert('\n' | 'g' | 'G') => {
@@ -7445,11 +7461,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 None
             };
             if let Some(browse) = reload_req {
-                model.data_browser_request = model.data_browser_request.wrapping_add(1);
-                return vec![Effect::LoadBrowsePage {
-                    request: model.data_browser_request,
-                    browse,
-                }];
+                return load_browse_page(model, browse);
             }
         }
         _ => {}
@@ -10401,6 +10413,9 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             | crate::app::model::CopyKind::TablePsql
             | crate::app::model::CopyKind::TablePsqlExpanded
             | crate::app::model::CopyKind::TableCopyStdin
+            | crate::app::model::CopyKind::TableUpsertSql
+            | crate::app::model::CopyKind::TableTypedValuesCte
+            | crate::app::model::CopyKind::TableCreateTableSql
     );
     let source_row = if kind == crate::app::model::CopyKind::ColumnStats {
         let count = model.displayed_rows().len();
@@ -10527,6 +10542,30 @@ fn project_visible_table(
     Some((cols, projected_rows, total_visible))
 }
 
+/// Why a statement that writes or matches stored values refuses rounded floats.
+pub(crate) const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
+
+/// The server type of each visible column, by result position.
+fn visible_column_types<'a>(
+    model: &Model,
+    set: &'a crate::query::ResultSet,
+) -> Vec<Option<&'a str>> {
+    model
+        .result_grid
+        .visible_columns(set.columns.len())
+        .into_iter()
+        .map(|column| set.column_type(column))
+        .collect()
+}
+
+fn table_export_refusal(reason: &'static str) -> CopyBuildError {
+    if reason == crate::query::copy_sql::TABLE_EXPORT_TOO_LARGE {
+        CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1)
+    } else {
+        CopyBuildError::Refused(reason.to_owned())
+    }
+}
+
 fn build_retained_copy_text(
     model: &Model,
     kind: crate::app::model::CopyKind,
@@ -10555,6 +10594,9 @@ fn build_retained_copy_text(
             | crate::app::model::CopyKind::TablePsql
             | crate::app::model::CopyKind::TablePsqlExpanded
             | crate::app::model::CopyKind::TableCopyStdin
+            | crate::app::model::CopyKind::TableUpsertSql
+            | crate::app::model::CopyKind::TableTypedValuesCte
+            | crate::app::model::CopyKind::TableCreateTableSql
     ) {
         let Some((cols, projected_rows, _)) = project_visible_table(model, set) else {
             return Err(CopyBuildError::Unavailable);
@@ -10674,6 +10716,61 @@ fn build_retained_copy_text(
                     &row_refs,
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
+            }
+            // These three report a builder refusal in its own words, not as a
+            // size limit, so they return before the shared error mapping.
+            crate::app::model::CopyKind::TableUpsertSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                let key = visible
+                    .iter()
+                    .position(|&column| column == model.selected_column)
+                    .ok_or(CopyBuildError::Unavailable)?;
+                // An upsert writes over stored values, so rounded text is refused.
+                if model.visible_floats_rounded() {
+                    return Err(CopyBuildError::Refused(format!(
+                        "Cannot upsert: {ROUNDED_FLOAT_REASON}"
+                    )));
+                }
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .map_err(|refusal| CopyBuildError::Refused(refusal.to_string()))?;
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                return crate::query::copy_sql::build_table_upsert_sql(
+                    target,
+                    &names,
+                    &row_refs,
+                    key,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+                .map(|(text, _, _)| text)
+                .map_err(table_export_refusal);
+            }
+            crate::app::model::CopyKind::TableTypedValuesCte => {
+                return crate::query::copy_sql::build_typed_values_cte(
+                    &cols,
+                    &visible_column_types(model, set),
+                    &row_refs,
+                    crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
+                )
+                .map(|(text, _, _)| text)
+                .map_err(table_export_refusal);
+            }
+            crate::app::model::CopyKind::TableCreateTableSql => {
+                let visible = model.result_grid.visible_columns(set.columns.len());
+                // A new table may take result labels as its column names, but it
+                // must not then claim to be the source table.
+                let (relation, names) = infer_insert_target(model, &set.columns, &visible)
+                    .unwrap_or_else(|_| (None, cols.clone()));
+                let target = relation
+                    .as_ref()
+                    .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+                return crate::query::copy_sql::build_result_create_table_sql(
+                    target,
+                    &names,
+                    &visible_column_types(model, set),
+                )
+                .map_err(table_export_refusal);
             }
             _ => unreachable!("table copy kind checked above"),
         };
@@ -10865,6 +10962,9 @@ fn build_retained_copy_text(
         | crate::app::model::CopyKind::TablePsql
         | crate::app::model::CopyKind::TablePsqlExpanded
         | crate::app::model::CopyKind::TableCopyStdin
+        | crate::app::model::CopyKind::TableUpsertSql
+        | crate::app::model::CopyKind::TableTypedValuesCte
+        | crate::app::model::CopyKind::TableCreateTableSql
         | crate::app::model::CopyKind::ColumnValues
         | crate::app::model::CopyKind::ColumnDistinctValues
         | crate::app::model::CopyKind::ColumnInList
@@ -11690,6 +11790,10 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
                     .unwrap_or(crate::query::value::Cell::Null)
             })
             .collect();
+        // `positions` is what gets written or matched: the key alone for DELETE.
+        if model.floats_rounded(&positions) {
+            return Some((false, Err(ROUNDED_FLOAT_REASON.to_owned())));
+        }
         let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
             Ok(inferred) => inferred,
             Err(refusal) => return Some((false, Err(refusal.to_string()))),
@@ -14398,7 +14502,9 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::TableAscii
                 | crate::app::model::CopyKind::TablePsql
                 | crate::app::model::CopyKind::TablePsqlExpanded
-                | crate::app::model::CopyKind::TableCopyStdin) => {
+                | crate::app::model::CopyKind::TableCopyStdin
+                | crate::app::model::CopyKind::TableTypedValuesCte
+                | crate::app::model::CopyKind::TableCreateTableSql) => {
                     build_retained_copy_text(model, kind, set, candidate.source_row).ok()?
                 }
                 kind @ (crate::app::model::CopyKind::ColumnValues
@@ -14406,7 +14512,8 @@ fn copy_payload_for_candidate(
                 | crate::app::model::CopyKind::ColumnInList
                 | crate::app::model::CopyKind::ColumnJsonArray
                 | crate::app::model::CopyKind::ColumnSqlLiterals
-                | crate::app::model::CopyKind::ColumnMarkdownList) => {
+                | crate::app::model::CopyKind::ColumnMarkdownList
+                | crate::app::model::CopyKind::TableUpsertSql) => {
                     if model.selected_column != candidate.column {
                         return None;
                     }
@@ -14890,6 +14997,26 @@ fn finish_update_target(
         );
         return Vec::new();
     }
+    // The key is matched against cell text, so a rounded float key can select
+    // another row.
+    let key_positions: Vec<usize> = relation
+        .columns
+        .iter()
+        .filter(|column| column.primary_key)
+        .filter_map(|column| {
+            lookup
+                .source
+                .projected_columns
+                .iter()
+                .position(|name| name == &column.name)
+        })
+        .collect();
+    if model.floats_rounded(&key_positions) {
+        model.cell_update_notice = Some(format!(
+            "Cell update refused: {ROUNDED_FLOAT_REASON}. No UPDATE was sent."
+        ));
+        return Vec::new();
+    }
     let mut prompt = UpdatePrompt::new(lookup.candidate, lookup.source, relation);
     prompt.patch = lookup.patch;
     model.update_prompt = Some(prompt);
@@ -15210,6 +15337,7 @@ fn run_metacommand(
             model.result_filtering = false;
             model.inspector = None;
             model.last_sql = None;
+            model.result_floats_rounded = false;
             model.last_execution = Some(crate::query::result::Execution {
                 job: model.allocate_job(),
                 statements: vec![crate::query::result::StatementResult {
@@ -17687,6 +17815,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         (
             Action::CopyTableCopyStdin,
             "Copy visible rows as PostgreSQL COPY FROM STDIN block via OSC 52",
+        ),
+        (
+            Action::CopyTableUpsertSql,
+            "Copy visible rows as keyed INSERT ... ON CONFLICT upsert (cursor column is the key) via OSC 52",
+        ),
+        (
+            Action::CopyTableTypedValuesCte,
+            "Copy visible rows as a VALUES CTE typed by server column types via OSC 52",
+        ),
+        (
+            Action::CopyTableCreateTableSql,
+            "Copy result shape as CREATE TABLE with server column types (no constraints) via OSC 52",
         ),
         (
             Action::CopyColumnJsonArray,

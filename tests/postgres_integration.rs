@@ -14039,3 +14039,465 @@ CREATE VIEW "m125 Sch.é""s"."Order View" AS SELECT * FROM "m125 Sch.é""s"."sel
     let ended = run("ROLLBACK", 10299);
     assert_eq!(ended.status, ExecutionStatus::Succeeded, "{ended:?}");
 }
+
+fn m126_result(
+    fx: &Fixture,
+    sql: &str,
+    job: u64,
+) -> (ignatius::query::result::Execution, Vec<String>) {
+    let execution = fx.block_on(fx.session.execute(sql, 100, JobId(job)));
+    assert_eq!(
+        execution.status,
+        ExecutionStatus::Succeeded,
+        "{sql}: {execution:?}"
+    );
+    let columns = execution
+        .statements
+        .iter()
+        .find_map(|statement| statement.result_set.as_ref())
+        .map_or_else(Vec::new, |set| set.columns.clone());
+    (execution, columns)
+}
+
+type M126Rows = (Vec<Option<String>>, Vec<Vec<Cell>>);
+
+fn m126_rows(fx: &Fixture, sql: &str, job: u64) -> M126Rows {
+    let (execution, _) = m126_result(fx, sql, job);
+    let set = execution.statements[0].result_set.as_ref().expect("rows");
+    (set.column_types.clone(), set.rows.clone())
+}
+
+fn m126_sqlstate(fx: &Fixture, sql: &str, job: u64) -> String {
+    let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+    execution
+        .error
+        .as_ref()
+        .map(sqlstate)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Stages one table export through the workbench reducer, so the replayed text
+/// carries the real source mapping, hidden columns and cursor key.
+fn m126_export(
+    fx: &Fixture,
+    sql: &str,
+    execution: &ignatius::query::result::Execution,
+    hidden: &[usize],
+    cursor: usize,
+    action: ignatius::app::message::Action,
+) -> String {
+    use ignatius::app::{
+        message::{Action, Effect, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let mut model = Model::new(100);
+    model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+    model.focus = Focus::Results;
+    model.clipboard_osc52 = true;
+    model.last_sql = Some(sql.to_owned());
+    model.last_execution = Some(execution.clone());
+    let columns = model.visible_result().expect("result").columns.clone();
+    model.result_grid.reset_for_result(&columns);
+    for &column in hidden {
+        model.selected_column = column;
+        assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    }
+    model.selected_column = cursor;
+    assert!(update(&mut model, Message::Action(action)).is_empty());
+    match update(&mut model, Message::Action(Action::Activate)).as_slice() {
+        [Effect::CopyValue { payload }] => payload.clone().into_inner(),
+        other => panic!(
+            "expected a copy, got {other:?}; notice {:?}",
+            model.clipboard_notice
+        ),
+    }
+}
+
+#[test]
+fn results_table_upsert_typed_values_cte_and_create_table_exports_work_against_live_postgresql() {
+    use ignatius::app::message::Action;
+    use ignatius::query::copy_sql::{
+        build_result_create_table_sql, build_table_upsert_sql, build_typed_values_cte,
+    };
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+
+    // The source-column mapping of the aliased read, and the pure builders over
+    // its retained rows, replayed against a temporary target only.
+    let sql =
+        "SELECT order_id AS id, total, note AS n, created_at FROM public.orders ORDER BY order_id";
+    let (execution, columns) = m126_result(&fx, sql, 10300);
+    let set = execution.statements[0].result_set.as_ref().expect("orders");
+    let target = ignatius::query::map_insert_columns(sql, &columns, &[0, 1, 2, 3])
+        .expect("plain columns")
+        .expect("one relation");
+    assert_eq!(target.relation.relation, "orders");
+    assert_eq!(target.columns, ["order_id", "total", "note", "created_at"]);
+    let types: Vec<Option<&str>> = (0..4).map(|index| set.column_type(index)).collect();
+    assert!(types.iter().all(Option::is_some), "{types:?}");
+
+    let temp = Some((None, "ignatius_m126_copy"));
+    let create =
+        build_result_create_table_sql(temp, &target.columns, &types).expect("create table");
+    let create = create.replacen("CREATE TABLE", "CREATE TEMP TABLE", 1);
+    m126_result(&fx, &create, 10301);
+    let (copied_types, empty) = m126_rows(&fx, "SELECT * FROM ignatius_m126_copy", 10302);
+    assert_eq!(copied_types, set.column_types);
+    assert!(empty.is_empty());
+
+    let rows: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let (upsert, included, _) =
+        build_table_upsert_sql(temp, &target.columns, &rows, 0, 200).expect("upsert");
+    assert_eq!(included, 3);
+    // No unique constraint yet: the key is not checked by the client.
+    assert_eq!(m126_sqlstate(&fx, &upsert, 10303), "42P10");
+    m126_result(
+        &fx,
+        "ALTER TABLE ignatius_m126_copy ADD PRIMARY KEY (order_id)",
+        10304,
+    );
+    m126_result(&fx, &upsert, 10305);
+    let mut changed = set.rows.clone();
+    changed[0][2] = Cell::Text("changed 'note' \\ \u{e9}".to_owned());
+    let changed_rows: Vec<&[Cell]> = changed.iter().map(Vec::as_slice).collect();
+    let (update_again, _, _) =
+        build_table_upsert_sql(temp, &target.columns, &changed_rows, 0, 200).expect("upsert");
+    m126_result(&fx, &update_again, 10306);
+    let (_, stored) = m126_rows(
+        &fx,
+        "SELECT * FROM ignatius_m126_copy ORDER BY order_id",
+        10307,
+    );
+    assert_eq!(stored, changed);
+
+    let (cte, _, _) = build_typed_values_cte(&columns, &types, &rows, 200).expect("cte");
+    let (cte_types, cte_rows) = m126_rows(&fx, &cte, 10308);
+    assert_eq!(cte_types, set.column_types);
+    assert_eq!(cte_rows, set.rows);
+
+    // The whole route: swapped aliases, a renamed key, a hidden column, values
+    // of many types with NULL, quotes, backslashes and multi-byte text.
+    let setup = r#"
+        CREATE TYPE pg_temp.ignatius_m126_mood AS ENUM ('calm', 'it''s "odd"');
+        CREATE DOMAIN pg_temp.ignatius_m126_posint AS int4 CHECK (VALUE > 0);
+        CREATE TYPE pg_temp.ignatius_m126_pair AS (a int4, b text);
+        CREATE TEMP TABLE ignatius_m126_src (
+            id int8 PRIMARY KEY, first_name text, last_name text, hidden text,
+            small int2, medium int4, amount numeric(12,2), real4 float4, real8 float8,
+            flag bool, short varchar(40), padded char(5), one "char", label name,
+            bytes bytea, day date, clock time, zoned timetz, stamp timestamp,
+            instant timestamptz, span interval, uid uuid, doc json, docb jsonb,
+            numbers int4[], words text[], bits bit(3), varbits varbit, host inet,
+            span4 int4range, mood pg_temp.ignatius_m126_mood,
+            positive pg_temp.ignatius_m126_posint, pair pg_temp.ignatius_m126_pair);
+        INSERT INTO ignatius_m126_src VALUES
+          (1, 'Ada', 'Lovelace', 'keep', 1, 2, 1234.50, 0.1, 0.1, true,
+           'it''s a\b $$x$$; --', 'ab', 'q', 'na"me', '\x00ff275c', '2026-12-17',
+           '13:14:15.123456', '13:14:15+02', '2026-12-17 13:14:15.5',
+           '2026-12-17 13:14:15.5+02', '1 year -2 days 03:04:05',
+           'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '{"a": "it''s\\n"}', '{"b": [1, null]}',
+           '{1,NULL,3}', ARRAY['a,b', 'c"d', 'e\f', NULL, 'NULL', ''], B'101', B'1101',
+           '10.1.2.3/24', '[1,5)', 'it''s "odd"', 7, ROW(1, 'x,"y" \z')),
+          (2, E'line1\nline2\ttab', '', NULL, NULL, NULL, NULL, 'NaN', '-Infinity', NULL,
+           'café 漢字', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+          (3, NULL, 'NULL', 'other', -32768, 2147483647, -0.01, -1.5e-7, 1e300, false,
+           '\N', 'x y', 'z', '', '\x', '0001-01-01 BC', '00:00', '00:00-12',
+           'infinity', '-infinity', '-1 mon', '00000000-0000-0000-0000-000000000000',
+           'null', '""', '{}', '{}', B'000', B'', '::1', 'empty', 'calm', 1,
+           ROW(NULL, ''));
+    "#;
+    m126_result(&fx, setup, 10309);
+
+    const PLAIN: &str = "small, medium, amount, real4, real8, flag, short, padded, one, label, \
+         bytes, day, clock, zoned, stamp, instant, span, uid, doc, docb, numbers, words, \
+         bits, varbits, host, span4, mood, positive, pair";
+    let source = format!(
+        "SELECT last_name AS first_name, id AS key, first_name AS last_name, hidden, {PLAIN} \
+         FROM ignatius_m126_src ORDER BY id"
+    );
+    let (execution, _) = m126_result(&fx, &source, 10310);
+    let set = execution.statements[0].result_set.as_ref().expect("source");
+    assert!(
+        set.column_types.iter().all(Option::is_some),
+        "{:?}",
+        set.column_types
+    );
+    // Result position 3 (`hidden`) is hidden; the cursor is on the key alias.
+    let export = |action| m126_export(&fx, &source, &execution, &[3], 1, action);
+    let upsert = export(Action::CopyTableUpsertSql);
+    let create = export(Action::CopyTableCreateTableSql);
+    let cte = export(Action::CopyTableTypedValuesCte);
+    assert!(
+        upsert.starts_with(
+            "INSERT INTO \"ignatius_m126_src\" (\"last_name\", \"id\", \"first_name\", \"small\""
+        ),
+        "{upsert}"
+    );
+    assert!(
+        upsert.contains("ON CONFLICT (\"id\") DO UPDATE"),
+        "{upsert}"
+    );
+    assert!(!upsert.contains("hidden"), "{upsert}");
+
+    let visible =
+        |table: &str| format!("SELECT id, first_name, last_name, {PLAIN} FROM {table} ORDER BY id");
+    let snapshot = "CREATE TEMP TABLE ignatius_m126_snap AS TABLE ignatius_m126_src; \
+         TRUNCATE ignatius_m126_src";
+    m126_result(&fx, snapshot, 10311);
+    let original = m126_rows(&fx, &visible("ignatius_m126_snap"), 10312);
+    assert_eq!(original.1.len(), 3);
+    assert!(original.0.iter().all(Option::is_some), "{:?}", original.0);
+    // Insert path, then the conflict path over scrambled rows.
+    m126_result(&fx, &upsert, 10313);
+    assert_eq!(
+        m126_rows(&fx, &visible("ignatius_m126_src"), 10314),
+        original
+    );
+    let scramble = format!(
+        "UPDATE ignatius_m126_src SET first_name = 'z', last_name = 'z', {}; {upsert}",
+        PLAIN
+            .split(',')
+            .map(|column| format!("{} = NULL", column.trim()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    m126_result(&fx, &scramble, 10315);
+    assert_eq!(
+        m126_rows(&fx, &visible("ignatius_m126_src"), 10316),
+        original
+    );
+
+    // The DDL names the real source table, so move that out of the way, create
+    // the copy as a temporary table and load it with the same upsert text.
+    assert!(
+        create.starts_with("CREATE TABLE \"ignatius_m126_src\" (\n    \"last_name\" \"text\""),
+        "{create}"
+    );
+    let load = format!(
+        "ALTER TABLE ignatius_m126_src RENAME TO ignatius_m126_orig; {}; \
+         ALTER TABLE ignatius_m126_src ADD UNIQUE (id); {upsert}",
+        create
+            .replacen("CREATE TABLE", "CREATE TEMP TABLE", 1)
+            .trim_end_matches(';')
+    );
+    m126_result(&fx, &load, 10317);
+    assert_eq!(
+        m126_rows(&fx, &visible("ignatius_m126_src"), 10318),
+        original
+    );
+    // Bare server type names: no typmod, and a domain is described by the
+    // server as its base type, so the copy does not keep the domain.
+    for column in [
+        "\"amount\" \"numeric\"",
+        "\"padded\" \"bpchar\"",
+        "\"one\" \"char\"",
+        "\"numbers\" \"_int4\"",
+        "\"bits\" \"bit\"",
+        "\"mood\" \"ignatius_m126_mood\"",
+        "\"positive\" \"int4\"",
+        "\"pair\" \"ignatius_m126_pair\"",
+    ] {
+        assert!(create.contains(column), "{column}: {create}");
+    }
+
+    let (cte_types, cte_rows) = m126_rows(&fx, &cte, 10319);
+    let kept = |index: &usize| *index != 3;
+    let expected_types: Vec<_> = (0..set.columns.len())
+        .filter(kept)
+        .map(|index| set.column_types[index].clone())
+        .collect();
+    let expected_rows: Vec<Vec<Cell>> = set
+        .rows
+        .iter()
+        .map(|row| {
+            (0..row.len())
+                .filter(kept)
+                .map(|index| row[index].clone())
+                .collect()
+        })
+        .collect();
+    assert_eq!(cte_types, expected_types);
+    assert_eq!(cte_rows, expected_rows);
+}
+
+#[test]
+fn keyed_row_drafts_refuse_to_write_back_floats_rounded_by_extra_float_digits() {
+    use ignatius::app::{
+        message::{Action, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_float (id int4 PRIMARY KEY, v float8); \
+         INSERT INTO ignatius_m126_float VALUES (1, 3.14159265358979); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    let sql = "SELECT id, v FROM ignatius_m126_float";
+    let (execution, columns) = m126_result(&fx, sql, 10301);
+    let row = execution.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0]
+        .clone();
+    assert_eq!(row[1].raw(), Some("3"), "the server rounds the text");
+
+    for action in [Action::InsertRowUpdateSql, Action::InsertRowUpsertSql] {
+        let mut model = Model::new(10);
+        model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+        model.focus = Focus::Results;
+        model.last_sql = Some(sql.to_owned());
+        model.last_execution = Some(execution.clone());
+        model.session_extra_float_digits = Some("-15".to_owned());
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.editor.text(), "", "{action:?}");
+        let notice = model.buffer_notice.unwrap_or_default();
+        assert!(notice.contains("extra_float_digits"), "{notice}");
+    }
+
+    // What the refused draft would have done with those cells.
+    let unguarded = ignatius::query::copy_sql::build_row_update_sql(
+        Some((None, "ignatius_m126_float")),
+        &columns,
+        &row,
+        0,
+    )
+    .expect("draft");
+    m126_result(&fx, &format!("{unguarded} RESET extra_float_digits"), 10302);
+    let (_, stored) = m126_rows(&fx, "SELECT v FROM ignatius_m126_float", 10303);
+    assert_eq!(stored[0][0].raw(), Some("3"), "precision is lost for good");
+}
+
+#[test]
+fn a_cell_update_keyed_by_a_rounded_float_is_refused_against_live_postgresql() {
+    use ignatius::app::{
+        message::{Action, Effect, Message},
+        model::{ConnectionState, Focus, Model},
+        update::update,
+    };
+
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_floatkey (id float8 PRIMARY KEY, note text); \
+         INSERT INTO ignatius_m126_floatkey VALUES (3.14159265358979, 'a'), (3, 'a'); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    // The first row is the unrounded key; both display as 3.
+    let sql = "SELECT id, note FROM ignatius_m126_floatkey ORDER BY id DESC";
+    let (execution, columns) = m126_result(&fx, sql, 10301);
+    let row = execution.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows[0]
+        .clone();
+    assert_eq!(row[0].raw(), Some("3"));
+
+    let mut model = Model::new(10);
+    model.connection = ConnectionState::Connected(Box::new(fx.session.info().clone()));
+    model.focus = Focus::Results;
+    model.last_sql = Some(sql.to_owned());
+    model.last_execution = Some(execution);
+    model.session_extra_float_digits = Some("-15".to_owned());
+    model.selected_column = 1;
+    let effects = update(&mut model, Message::Action(Action::GenerateCellUpdate));
+    let [Effect::LoadUpdateTarget { request, relation }] = effects.as_slice() else {
+        panic!("expected the metadata request: {effects:?}");
+    };
+    let metadata = fx
+        .block_on(fx.session.update_relation(None, &relation.relation))
+        .expect("metadata");
+    update(
+        &mut model,
+        Message::UpdateTargetLoaded {
+            request: *request,
+            result: Box::new(Ok(metadata.clone())),
+            transaction: None,
+        },
+    );
+    assert!(model.update_prompt.is_none() && model.pending_update.is_none());
+    let notice = model.cell_update_notice.unwrap_or_default();
+    assert!(notice.contains("extra_float_digits"), "{notice}");
+
+    // What the planner would have sent for that row changes the other one.
+    let source = ignatius::query::parse_update_source(sql, &columns, 1).expect("source");
+    let relation_columns: Vec<_> = metadata
+        .columns
+        .iter()
+        .map(|column| ignatius::query::UpdateColumn {
+            name: column.name.clone(),
+            primary_key: column.primary_key,
+        })
+        .collect();
+    let plan = ignatius::query::plan_update(
+        &source,
+        &metadata.schema,
+        &metadata.relation,
+        &columns,
+        &row,
+        &relation_columns,
+        "typed",
+    )
+    .expect("plan");
+    let bound = plan.bound_sql().expect("bound SQL");
+    m126_result(&fx, &format!("{bound}; RESET extra_float_digits"), 10302);
+    let (_, stored) = m126_rows(
+        &fx,
+        "SELECT id, note FROM ignatius_m126_floatkey ORDER BY id DESC",
+        10303,
+    );
+    let pair = |id: &str, note: &str| vec![Cell::Text(id.to_owned()), Cell::Text(note.to_owned())];
+    assert_eq!(
+        stored,
+        [pair("3.14159265358979", "a"), pair("3", "typed")],
+        "the selected row was the first one"
+    );
+}
+
+#[test]
+fn a_browsed_page_names_its_column_types_against_live_postgresql() {
+    let uri = target_or_skip!();
+    // A session of its own, so it reuses the milestone's job ids.
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        "CREATE TEMP TABLE ignatius_m126_browse (id float8 PRIMARY KEY, v float4); \
+         INSERT INTO ignatius_m126_browse VALUES (3.14159265358979, 2.5); \
+         SET extra_float_digits = -15",
+        10300,
+    );
+    let (_, schema) = m126_rows(
+        &fx,
+        "SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = pg_catalog.pg_my_temp_schema()",
+        10301,
+    );
+    let request = ignatius::app::model::DataBrowserState::new(
+        schema[0][0].raw().expect("temp schema"),
+        "ignatius_m126_browse",
+    )
+    .request;
+    let loaded = fx
+        .block_on(fx.session.browse_table_page(&request))
+        .expect("page");
+    // The reviewed drafts need the types to tell rounded text from exact text.
+    assert_eq!(
+        loaded.result_set.column_types,
+        [Some("float8".to_owned()), Some("float4".to_owned())]
+    );
+    assert_eq!(loaded.page.rows[0][0].as_deref(), Some("3"));
+}

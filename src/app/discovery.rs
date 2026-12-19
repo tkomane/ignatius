@@ -540,6 +540,9 @@ pub fn palette_actions(model: &Model) -> Vec<Action> {
         Action::CopyTablePsql,
         Action::CopyTablePsqlExpanded,
         Action::CopyTableCopyStdin,
+        Action::CopyTableUpsertSql,
+        Action::CopyTableTypedValuesCte,
+        Action::CopyTableCreateTableSql,
         Action::CopyColumnJsonArray,
         Action::CopyColumnSqlLiterals,
         Action::CopyColumnMarkdownList,
@@ -1318,6 +1321,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::CopyTablePsql
         | Action::CopyTablePsqlExpanded
         | Action::CopyTableCopyStdin
+        | Action::CopyTableUpsertSql
+        | Action::CopyTableTypedValuesCte
+        | Action::CopyTableCreateTableSql
         | Action::InsertValuesCte => {
             model.focus == Focus::Results
                 && !model.phase.is_busy()
@@ -2569,6 +2575,9 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::CopyTablePsql
         | Action::CopyTablePsqlExpanded
         | Action::CopyTableCopyStdin
+        | Action::CopyTableUpsertSql
+        | Action::CopyTableTypedValuesCte
+        | Action::CopyTableCreateTableSql
         | Action::InsertValuesCte => {
             if ctx.focus != Focus::Results {
                 "focus Results on retained rows".to_owned()
@@ -3334,6 +3343,9 @@ pub const fn palette_group(action: &Action) -> &'static str {
         | Action::CopyTablePsql
         | Action::CopyTablePsqlExpanded
         | Action::CopyTableCopyStdin
+        | Action::CopyTableUpsertSql
+        | Action::CopyTableTypedValuesCte
+        | Action::CopyTableCreateTableSql
         | Action::CopyColumnJsonArray
         | Action::CopyColumnSqlLiterals
         | Action::CopyColumnMarkdownList

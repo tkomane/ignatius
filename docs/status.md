@@ -4,6 +4,18 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Results Grid exports: upsert, typed VALUES CTE and CREATE TABLE, plus rounded-float guards (`172`, M126) - 17 December 2026
+
+Milestone M126 (`172`) adds three opt-in clipboard exports: `copy-table-upsert-sql`, `copy-table-typed-values-cte` and `copy-table-create-table-sql`. Exports that name a real table's columns go through the source-column mapper.
+
+- **Data-loss guards**: when `extra_float_digits` is set below 1, float cells are rounded text. The upsert export, keyed row drafts, data browser review drafts and the reviewed cell update now refuse rather than write rounded values or match a row by a rounded key. Only the upsert export is new in this milestone; the other paths predate it.
+- **Limits**: the refusal tracks the app's own session control, so a typed `SET extra_float_digits` gets past it. INSERT and COPY exports and copied `WHERE` predicates still carry rounded text. User-defined float ranges, composites and extension types are not recognised. Exported values are the session's text output, so `DateStyle` and `IntervalStyle` affect how they read back.
+- **Verification**:
+  - Live PostgreSQL 18.7: `results_table_upsert_typed_values_cte_and_create_table_exports_work_against_live_postgresql` passed.
+  - Full suite (`cargo --locked xtask verify`): `3,407` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI), and use in a real terminal.
+
 ## Object Tree quick SQL: sample, column indexes, visibility map and day buckets (`171`, M125) - 17 December 2026
 
 Milestone M125 (`171`) adds four non-executing Object Tree builders: `object-select-sample`, `object-column-indexes`, `object-table-visibility-map` and `object-column-time-buckets`.

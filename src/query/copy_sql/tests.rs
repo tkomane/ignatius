@@ -1356,3 +1356,309 @@ fn cell_iprefix_isuffix_and_copy_stdin_escape_nulls_and_enforce_bounds() {
     assert!(build_table_copy_stdin(None, &[], &rows, 5).is_err());
     assert!(build_table_copy_stdin(None, &cols, &[], 5).is_err());
 }
+
+fn text(value: &str) -> Cell {
+    Cell::Text(value.to_owned())
+}
+
+fn names(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+const HOSTILE_VALUES: [(&str, &str); 7] = [
+    ("it's", "'it''s'"),
+    ("a\\b", "'a\\b'"),
+    ("$$x$$", "'$$x$$'"),
+    ("x; DROP TABLE t; --", "'x; DROP TABLE t; --'"),
+    ("line1\nline2", "'line1\nline2'"),
+    ("caf\u{e9}", "'caf\u{e9}'"),
+    ("", "''"),
+];
+
+#[test]
+fn table_upsert_sql_keys_and_escapes() {
+    let columns = names(&["order_id", "note", "total"]);
+    let first = vec![text("1"), text("new"), text("1.50")];
+    let second = vec![text("2"), Cell::Null, text("2")];
+    let rows = [first.as_slice(), second.as_slice()];
+    let target = Some((Some("public"), "orders"));
+    assert_eq!(
+        build_table_upsert_sql(target, &columns, &rows, 0, 200),
+        Ok((
+            "INSERT INTO \"public\".\"orders\" (\"order_id\", \"note\", \"total\")\nVALUES\n  ('1', 'new', '1.50'),\n  ('2', NULL, '2')\nON CONFLICT (\"order_id\") DO UPDATE\nSET \"note\" = EXCLUDED.\"note\",\n    \"total\" = EXCLUDED.\"total\";".to_owned(),
+            2,
+            false
+        ))
+    );
+    let (middle, _, _) = build_table_upsert_sql(None, &columns, &rows[..1], 1, 200).unwrap();
+    assert_eq!(
+        middle,
+        "INSERT INTO \"table_name\" (\"order_id\", \"note\", \"total\")\nVALUES\n  ('1', 'new', '1.50')\nON CONFLICT (\"note\") DO UPDATE\nSET \"order_id\" = EXCLUDED.\"order_id\",\n    \"total\" = EXCLUDED.\"total\";"
+    );
+    let key_only = [text("7")];
+    assert_eq!(
+        build_table_upsert_sql(None, &names(&["id"]), &[&key_only], 0, 200)
+            .unwrap()
+            .0,
+        "INSERT INTO \"table_name\" (\"id\")\nVALUES\n  ('7')\nON CONFLICT (\"id\") DO NOTHING;"
+    );
+    let (_, included, truncated) =
+        build_table_upsert_sql(None, &columns, &rows, 0, 1).expect("capped");
+    assert_eq!((included, truncated), (1, true));
+
+    let hostile_columns = names(&["id", "we\"ird"]);
+    for (raw, literal) in HOSTILE_VALUES {
+        let row = [text("1"), text(raw)];
+        assert_eq!(
+            build_table_upsert_sql(Some((Some("s\"x"), "t")), &hostile_columns, &[&row], 0, 1)
+                .unwrap()
+                .0,
+            format!(
+                "INSERT INTO \"s\"\"x\".\"t\" (\"id\", \"we\"\"ird\")\nVALUES\n  ('1', {literal})\nON CONFLICT (\"id\") DO UPDATE\nSET \"we\"\"ird\" = EXCLUDED.\"we\"\"ird\";"
+            )
+        );
+    }
+    let short = [text("1")];
+    assert!(
+        build_table_upsert_sql(None, &names(&["id", "v"]), &[&short], 0, 1)
+            .unwrap()
+            .0
+            .contains("('1', NULL)")
+    );
+
+    let null_key = [Cell::Null, text("x"), text("1")];
+    let repeated = [text("1"), text("other"), text("9")];
+    let nul_value = [text("1"), text("a\0b"), text("1")];
+    for (result, reason) in [
+        (
+            build_table_upsert_sql(None, &[], &rows, 0, 1),
+            "no columns are available for an UPSERT statement",
+        ),
+        (
+            build_table_upsert_sql(None, &columns, &rows, 0, 0),
+            "UPSERT row limit must be at least 1",
+        ),
+        (
+            build_table_upsert_sql(None, &columns, &[], 0, 1),
+            "no retained rows are available for an UPSERT statement",
+        ),
+        (
+            build_table_upsert_sql(None, &columns, &rows, 3, 1),
+            "selected key column is unavailable",
+        ),
+        (
+            build_table_upsert_sql(None, &names(&["id", ""]), &rows, 0, 1),
+            "column name must not be empty",
+        ),
+        (
+            build_table_upsert_sql(None, &names(&["id", "a\0"]), &rows, 0, 1),
+            "column name contains a NUL byte",
+        ),
+        (
+            build_table_upsert_sql(Some((None, "t\0")), &columns, &rows, 0, 1),
+            "table name contains a NUL byte",
+        ),
+        (
+            build_table_upsert_sql(None, &columns, &[&nul_value], 0, 1),
+            "cell value contains a NUL byte",
+        ),
+        (
+            build_table_upsert_sql(None, &columns, &[&null_key], 0, 1),
+            "key column contains NULL in an included row",
+        ),
+        (
+            build_table_upsert_sql(None, &columns, &[&first, &repeated], 0, 2),
+            "key column has duplicate values in the included rows",
+        ),
+    ] {
+        assert_eq!(result, Err(reason));
+    }
+    // Rows beyond the cap are not included, so their keys do not matter.
+    assert!(build_table_upsert_sql(None, &columns, &[&first, &repeated], 0, 1).is_ok());
+}
+
+#[test]
+fn typed_values_cte_casts_first_row_only() {
+    let columns = names(&["order_id", "total", "note"]);
+    let types = [Some("int8"), Some("numeric"), Some("text")];
+    let first = [text("1"), text("1245.00"), Cell::Null];
+    let second = [text("2"), text("89.99"), text("it's")];
+    assert_eq!(
+        build_typed_values_cte(&columns, &types, &[&first, &second], 200),
+        Ok((
+            "WITH sample (\"order_id\", \"total\", \"note\") AS (\n    VALUES\n        ('1'::\"int8\", '1245.00'::\"numeric\", NULL::\"text\"),\n        ('2', '89.99', 'it''s')\n)\nSELECT *\nFROM sample;".to_owned(),
+            2,
+            false
+        ))
+    );
+    let nulls = [Cell::Null, Cell::Null, Cell::Null];
+    let (sql, _, truncated) = build_typed_values_cte(
+        &columns,
+        &[Some("int8"), Some("_text"), Some("char")],
+        &[&nulls, &first],
+        1,
+    )
+    .unwrap();
+    assert!(truncated);
+    assert!(sql.contains("(NULL::\"int8\", NULL::\"_text\", NULL::\"char\")"));
+    let one = names(&["v"]);
+    let row = [text("x")];
+    assert!(
+        build_typed_values_cte(&one, &[Some("we\"ird")], &[&row], 1)
+            .unwrap()
+            .0
+            .contains("'x'::\"we\"\"ird\"")
+    );
+    for (raw, literal) in HOSTILE_VALUES {
+        let row = [text(raw)];
+        assert_eq!(
+            build_typed_values_cte(&one, &[Some("text")], &[&row, &row], 2)
+                .unwrap()
+                .0,
+            format!(
+                "WITH sample (\"v\") AS (\n    VALUES\n        ({literal}::\"text\"),\n        ({literal})\n)\nSELECT *\nFROM sample;"
+            )
+        );
+    }
+
+    let unusable = "column type cannot be written as a cast";
+    for name in [
+        "record",
+        "_record",
+        "void",
+        "unknown",
+        "cstring",
+        "_cstring",
+        "anyarray",
+        "pg_node_tree",
+        "_pg_node_tree",
+        "pg_mcv_list",
+        "",
+    ] {
+        assert_eq!(
+            build_typed_values_cte(&one, &[Some(name)], &[&row], 1),
+            Err(unusable),
+            "{name:?}"
+        );
+    }
+    let nul = [text("a\0")];
+    for (result, reason) in [
+        (
+            build_typed_values_cte(&[], &[], &[&row], 1),
+            "no columns are available for a VALUES CTE",
+        ),
+        (
+            build_typed_values_cte(&one, &[Some("text")], &[&row], 0),
+            "VALUES CTE row limit must be at least 1",
+        ),
+        (
+            build_typed_values_cte(&one, &[Some("text")], &[], 1),
+            "no retained rows are available for a VALUES CTE",
+        ),
+        (
+            build_typed_values_cte(&names(&["a\0"]), &[Some("text")], &[&row], 1),
+            "column name contains a NUL byte",
+        ),
+        (
+            build_typed_values_cte(&one, &[Some("text")], &[&nul], 1),
+            "cell value contains a NUL byte",
+        ),
+        (
+            build_typed_values_cte(&one, &[], &[&row], 1),
+            "column types are unavailable for this result",
+        ),
+        (
+            build_typed_values_cte(&one, &[None], &[&row], 1),
+            "column types are unavailable for this result",
+        ),
+        (
+            build_typed_values_cte(&one, &[Some("a\0")], &[&row], 1),
+            "column type contains a NUL byte",
+        ),
+    ] {
+        assert_eq!(result, Err(reason));
+    }
+}
+
+#[test]
+fn result_create_table_sql_shape() {
+    let columns = names(&["order_id", "note"]);
+    let types = [Some("int8"), Some("text")];
+    for (target, name) in [
+        (Some((Some("public"), "orders")), "\"public\".\"orders\""),
+        (Some((None, "orders")), "\"orders\""),
+        (None, "\"table_name\""),
+    ] {
+        assert_eq!(
+            build_result_create_table_sql(target, &columns, &types),
+            Ok(format!(
+                "CREATE TABLE {name} (\n    \"order_id\" \"int8\",\n    \"note\" \"text\"\n);"
+            ))
+        );
+    }
+    assert_eq!(
+        build_result_create_table_sql(None, &names(&["x\" int); --"]), &[Some("we\"ird")]),
+        Ok("CREATE TABLE \"table_name\" (\n    \"x\"\" int); --\" \"we\"\"ird\"\n);".to_owned())
+    );
+    for (result, reason) in [
+        (
+            build_result_create_table_sql(None, &[], &[]),
+            "no columns are available for a CREATE TABLE statement",
+        ),
+        (
+            build_result_create_table_sql(None, &names(&[""]), &[Some("text")]),
+            "column name must not be empty",
+        ),
+        (
+            build_result_create_table_sql(None, &names(&["a\0"]), &[Some("text")]),
+            "column name contains a NUL byte",
+        ),
+        (
+            build_result_create_table_sql(None, &names(&["a", "a"]), &types),
+            "result has duplicate column names",
+        ),
+        (
+            build_result_create_table_sql(Some((Some("s\0"), "t")), &columns, &types),
+            "table name contains a NUL byte",
+        ),
+        (
+            build_result_create_table_sql(None, &columns, &[Some("int8"), None]),
+            "column types are unavailable for this result",
+        ),
+        (
+            build_result_create_table_sql(None, &columns, &[Some("int8"), Some("_record")]),
+            "column type cannot be written as a cast",
+        ),
+        (
+            build_result_create_table_sql(None, &columns, &[Some("int8"), Some("a\0")]),
+            "column type contains a NUL byte",
+        ),
+    ] {
+        assert_eq!(result, Err(reason));
+    }
+}
+
+#[test]
+fn table_exports_refuse_oversized_output_with_one_message() {
+    let one = names(&["id"]);
+    let huge = [Cell::Text("x".repeat(MAX_COPY_SQL_BYTES + 1))];
+    let full = [Cell::Text("x".repeat(MAX_COPY_SQL_BYTES))];
+    for row in [&huge, &full] {
+        assert_eq!(
+            build_table_upsert_sql(None, &one, &[row], 0, 1),
+            Err(TABLE_EXPORT_TOO_LARGE)
+        );
+        assert_eq!(
+            build_typed_values_cte(&one, &[Some("text")], &[row], 1),
+            Err(TABLE_EXPORT_TOO_LARGE)
+        );
+    }
+    assert_eq!(
+        build_result_create_table_sql(
+            None,
+            &[String::from_utf8(vec![b'c'; MAX_COPY_SQL_BYTES + 1]).unwrap()],
+            &[Some("text")]
+        ),
+        Err(TABLE_EXPORT_TOO_LARGE)
+    );
+}

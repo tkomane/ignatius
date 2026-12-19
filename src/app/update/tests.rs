@@ -30506,3 +30506,484 @@ fn object_select_sample_column_indexes_visibility_map_and_time_buckets_draft_and
         "Cannot insert rows-per-day buckets query: no loaded columns are available for this object.",
     );
 }
+
+fn typed_copy_model(sql: &str, columns: &[&str], types: &[&str], row: &[&str]) -> Model {
+    let mut model = aliased_copy_model(sql, columns, row);
+    let set = model.last_execution.as_mut().expect("execution").statements[0]
+        .result_set
+        .as_mut()
+        .expect("result");
+    assert!(set.set_column_types(types.iter().map(|t| Some((*t).to_owned())).collect()));
+    model
+}
+
+fn refused_copy(model: &mut Model, action: Action) -> String {
+    assert!(update(model, Message::Action(action.clone())).is_empty());
+    assert!(model.pending_copy.is_none(), "{action:?}");
+    match &model.clipboard_notice {
+        Some(crate::app::model::ClipboardNotice::Refused { reason }) => reason.clone(),
+        other => panic!("{action:?}: expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn table_upsert_and_create_table_name_source_columns_not_result_aliases() {
+    let sql = "SELECT b AS a, a AS b FROM t";
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableUpsertSql),
+        "INSERT INTO \"t\" (\"b\", \"a\")\nVALUES\n  ('1', 'x')\nON CONFLICT (\"b\") DO UPDATE\nSET \"a\" = EXCLUDED.\"a\";"
+    );
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    model.selected_column = 1;
+    assert!(
+        staged_copy_text(&mut model, Action::CopyTableUpsertSql)
+            .ends_with("ON CONFLICT (\"a\") DO UPDATE\nSET \"b\" = EXCLUDED.\"b\";")
+    );
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableCreateTableSql),
+        "CREATE TABLE \"t\" (\n    \"b\" \"int8\",\n    \"a\" \"text\"\n);"
+    );
+}
+
+#[test]
+fn table_upsert_refuses_and_create_table_falls_back_when_a_column_is_not_a_source_column() {
+    for (sql, refusal) in [
+        (
+            "SELECT a + 1 AS a, b FROM t",
+            "Cannot name source columns: result column \"a\" does not map to one plain column of the source table",
+        ),
+        (
+            "SELECT a, a AS b FROM t",
+            "Cannot name source columns: source column \"a\" is selected more than once",
+        ),
+    ] {
+        let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+        assert_eq!(
+            refused_copy(&mut model, Action::CopyTableUpsertSql),
+            refusal
+        );
+        assert_eq!(
+            staged_copy_text(&mut model, Action::CopyTableCreateTableSql),
+            "CREATE TABLE \"table_name\" (\n    \"a\" \"int8\",\n    \"b\" \"text\"\n);",
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn table_exports_use_the_placeholder_without_one_source_relation() {
+    for sql in [
+        Some("SELECT a, b FROM t JOIN u ON true"),
+        Some("SELECT a, b FROM t UNION SELECT c, d FROM u"),
+        Some("WITH c AS (SELECT 1) SELECT a, b FROM c"),
+        Some("SELECT 1 AS a, 2 AS b"),
+        None,
+    ] {
+        for (action, start) in [
+            (
+                Action::CopyTableUpsertSql,
+                "INSERT INTO \"table_name\" (\"a\", \"b\")\n",
+            ),
+            (
+                Action::CopyTableCreateTableSql,
+                "CREATE TABLE \"table_name\" (\n    \"a\" \"int4\",\n    \"b\" \"int4\"\n);",
+            ),
+        ] {
+            let mut model = typed_copy_model("", &["a", "b"], &["int4", "int4"], &["1", "2"]);
+            model.last_sql = sql.map(str::to_owned);
+            let text = staged_copy_text(&mut model, action);
+            assert!(text.starts_with(start), "{sql:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn table_exports_follow_the_audited_lexer() {
+    for action in [Action::CopyTableUpsertSql, Action::CopyTableCreateTableSql] {
+        let mut model = typed_copy_model("SELECT a -- c\rFROM real_t", &["a"], &["int4"], &["1"]);
+        let text = staged_copy_text(&mut model, action.clone());
+        assert!(text.contains(" \"real_t\" ("), "{action:?}: {text}");
+
+        let sql = "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'";
+        let mut model = typed_copy_model(sql, &["a", "tag"], &["int4", "name"], &["1", "x"]);
+        model.selected_column = 1;
+        assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+        model.selected_column = 0;
+        let text = staged_copy_text(&mut model, action.clone());
+        assert!(text.contains(" \"real_t\" ("), "{action:?}: {text}");
+        assert!(text.contains("\"a\""), "{text}");
+        assert!(!text.contains("decoy") && !text.contains("tag"), "{text}");
+    }
+    let sql = "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'";
+    let mut model = typed_copy_model(sql, &["a", "tag"], &["int4", "name"], &["1", "x"]);
+    assert!(refused_copy(&mut model, Action::CopyTableUpsertSql).contains("\"tag\""));
+}
+
+#[test]
+fn typed_values_cte_ignores_the_source_mapping() {
+    let sql = "SELECT b AS a, a AS b FROM t";
+    let mut model = typed_copy_model(sql, &["a", "b"], &["int8", "text"], &["1", "x"]);
+    assert_eq!(
+        staged_copy_text(&mut model, Action::CopyTableTypedValuesCte),
+        "WITH sample (\"a\", \"b\") AS (\n    VALUES\n        ('1'::\"int8\", 'x'::\"text\")\n)\nSELECT *\nFROM sample;"
+    );
+    let mut model = aliased_copy_model(sql, &["a", "b"], &["1", "x"]);
+    for action in [
+        Action::CopyTableTypedValuesCte,
+        Action::CopyTableCreateTableSql,
+    ] {
+        assert_eq!(
+            refused_copy(&mut model, action),
+            "column types are unavailable for this result"
+        );
+    }
+}
+
+#[test]
+fn table_exports_honour_hidden_columns() {
+    let sql = "SELECT y AS a, z AS b, x AS c FROM t";
+    let columns = ["a", "b", "c"];
+    let types = ["int8", "bool", "text"];
+    let hidden_b = || {
+        let mut model = typed_copy_model(sql, &columns, &types, &["1", "t", "v"]);
+        model.selected_column = 1;
+        assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+        model.selected_column = 2;
+        model
+    };
+    assert_eq!(
+        staged_copy_text(&mut hidden_b(), Action::CopyTableUpsertSql),
+        "INSERT INTO \"t\" (\"y\", \"x\")\nVALUES\n  ('1', 'v')\nON CONFLICT (\"x\") DO UPDATE\nSET \"y\" = EXCLUDED.\"y\";"
+    );
+    assert_eq!(
+        staged_copy_text(&mut hidden_b(), Action::CopyTableCreateTableSql),
+        "CREATE TABLE \"t\" (\n    \"y\" \"int8\",\n    \"x\" \"text\"\n);"
+    );
+    assert_eq!(
+        staged_copy_text(&mut hidden_b(), Action::CopyTableTypedValuesCte),
+        "WITH sample (\"a\", \"c\") AS (\n    VALUES\n        ('1'::\"int8\", 'v'::\"text\")\n)\nSELECT *\nFROM sample;"
+    );
+
+    let mut model = hidden_b();
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::CopyTableUpsertSql)).is_empty());
+    assert!(model.pending_copy.is_none());
+    assert_eq!(
+        model.clipboard_notice,
+        Some(crate::app::model::ClipboardNotice::Unavailable)
+    );
+}
+
+#[test]
+fn table_exports_report_size_and_key_refusals_differently() {
+    let huge = "x".repeat(crate::query::copy_sql::MAX_COPY_SQL_BYTES + 1);
+    for action in [Action::CopyTableUpsertSql, Action::CopyTableTypedValuesCte] {
+        let mut model = typed_copy_model("SELECT a FROM t", &["a"], &["text"], &[&huge]);
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(model.pending_copy.is_none(), "{action:?}");
+        assert!(
+            matches!(
+                model.clipboard_notice,
+                Some(crate::app::model::ClipboardNotice::TooLarge { .. })
+            ),
+            "{action:?}: {:?}",
+            model.clipboard_notice
+        );
+    }
+    let mut model = typed_copy_model("SELECT a FROM t", &["a"], &["text"], &["x\0y"]);
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        "cell value contains a NUL byte"
+    );
+}
+
+#[test]
+fn a_staged_upsert_is_dropped_when_the_key_column_changes() {
+    // Same-length names give both keys the same byte and character counts.
+    let mut model = typed_copy_model(
+        "SELECT a, b FROM t",
+        &["a", "b"],
+        &["int4", "int4"],
+        &["1", "2"],
+    );
+    assert!(update(&mut model, Message::Action(Action::CopyTableUpsertSql)).is_empty());
+    assert!(model.pending_copy.is_some());
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+}
+
+const ROUNDED_FLOAT_REASON: &str = "extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
+const ROUNDED_FLOAT_REFUSAL: &str = "Cannot upsert: extra_float_digits is or was below 1, so float values are rounded text that could overwrite stored values or match another row. Reset extra_float_digits and re-run the query";
+
+#[test]
+fn table_upsert_refuses_rounded_float_text() {
+    let sql = "SELECT id, v FROM t";
+    let model_with = |type_name: &str, digits: Option<&str>| {
+        let mut model = typed_copy_model(sql, &["id", "v"], &["int4", type_name], &["1", "3"]);
+        model.session_extra_float_digits = digits.map(str::to_owned);
+        model
+    };
+    for type_name in ["float4", "float8", "_float4", "_float8", "point", "_box"] {
+        for digits in ["0", "-15"] {
+            let mut model = model_with(type_name, Some(digits));
+            assert_eq!(
+                refused_copy(&mut model, Action::CopyTableUpsertSql),
+                ROUNDED_FLOAT_REFUSAL,
+                "{type_name} {digits}"
+            );
+        }
+        for digits in [None, Some("1"), Some("3")] {
+            let mut model = model_with(type_name, digits);
+            assert!(
+                staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"),
+                "{type_name} {digits:?}"
+            );
+        }
+    }
+    let mut model = model_with("numeric", Some("0"));
+    assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+    // A float key counts, and so does a column whose type is unknown.
+    let mut model = typed_copy_model(sql, &["id", "v"], &["float8", "text"], &["1", "x"]);
+    model.session_extra_float_digits = Some("0".to_owned());
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        ROUNDED_FLOAT_REFUSAL
+    );
+    let mut model = aliased_copy_model(sql, &["id", "v"], &["1", "3"]);
+    model.session_extra_float_digits = Some("0".to_owned());
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        ROUNDED_FLOAT_REFUSAL
+    );
+    // A hidden float column is not written, so it does not matter.
+    let mut model = model_with("float8", Some("0"));
+    model.selected_column = 1;
+    assert!(update(&mut model, Message::Action(Action::HideResultColumn)).is_empty());
+    model.selected_column = 0;
+    assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+}
+
+#[test]
+fn table_upsert_remembers_that_a_retained_result_was_fetched_rounded() {
+    let sql = "SELECT id, v FROM t";
+    let mut model = typed_copy_model(sql, &["id", "v"], &["int4", "float8"], &["1", "3"]);
+    model.session_extra_float_digits = Some("0".to_owned());
+    let execution = model.last_execution.clone().expect("execution");
+    model.running_sql = Some(sql.to_owned());
+    finish_statement(&mut model, |job| {
+        let mut execution = execution.clone();
+        execution.job = job;
+        Box::new(execution)
+    });
+    // Resetting the setting does not repair text that was already received.
+    model.session_extra_float_digits = None;
+    assert_eq!(
+        refused_copy(&mut model, Action::CopyTableUpsertSql),
+        ROUNDED_FLOAT_REFUSAL
+    );
+    // Running the query again at the default does.
+    model.running_sql = Some(sql.to_owned());
+    finish_statement(&mut model, |job| {
+        let mut execution = execution.clone();
+        execution.job = job;
+        Box::new(execution)
+    });
+    assert!(staged_copy_text(&mut model, Action::CopyTableUpsertSql).starts_with("INSERT"));
+}
+
+#[test]
+fn keyed_row_drafts_refuse_rounded_float_text() {
+    let sql = "SELECT id, v FROM t";
+    let draft = |types: [&str; 2], selected: usize, digits: Option<&str>, action: Action| {
+        let mut model = typed_copy_model(sql, &["id", "v"], &types, &["1", "3"]);
+        model.selected_column = selected;
+        model.session_extra_float_digits = digits.map(str::to_owned);
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        (
+            model.editor.text().to_owned(),
+            model.buffer_notice.clone().unwrap_or_default(),
+        )
+    };
+    let refused = |label: &str| format!("Cannot draft {label} statement: {ROUNDED_FLOAT_REASON}.");
+    for (action, label) in [
+        (Action::InsertRowUpdateSql, "UPDATE"),
+        (Action::InsertRowUpsertSql, "UPSERT"),
+    ] {
+        // A float column that would be written, or a float key.
+        for (types, selected) in [(["int4", "float8"], 0), (["float4", "text"], 0)] {
+            assert_eq!(
+                draft(types, selected, Some("0"), action.clone()),
+                (String::new(), refused(label))
+            );
+            assert!(
+                !draft(types, selected, Some("1"), action.clone())
+                    .0
+                    .is_empty()
+            );
+        }
+        assert!(
+            !draft(["int4", "numeric"], 0, Some("0"), action.clone())
+                .0
+                .is_empty()
+        );
+    }
+    // A delete writes nothing, so only its key matters.
+    assert_eq!(
+        draft(
+            ["float8", "text"],
+            0,
+            Some("-15"),
+            Action::InsertRowDeleteSql
+        ),
+        (String::new(), refused("DELETE"))
+    );
+    assert_eq!(
+        draft(
+            ["int4", "_float8"],
+            1,
+            Some("0"),
+            Action::InsertRowDeleteSql
+        ),
+        (String::new(), refused("DELETE"))
+    );
+    assert!(
+        draft(
+            ["int4", "float8"],
+            0,
+            Some("-15"),
+            Action::InsertRowDeleteSql
+        )
+        .0
+        .starts_with("DELETE FROM \"t\"")
+    );
+}
+
+#[test]
+fn a_cell_update_refuses_a_primary_key_rounded_by_extra_float_digits() {
+    // Returns whether the replacement prompt opened, and the notice.
+    let lookup = |key_type: &str, note_type: &str, digits: Option<&str>, rounded_result: bool| {
+        let mut model = cell_update_model();
+        let set = model.last_execution.as_mut().expect("execution").statements[0]
+            .result_set
+            .as_mut()
+            .expect("result");
+        assert!(set.set_column_types(vec![Some(key_type.to_owned()), Some(note_type.to_owned())]));
+        model.session_extra_float_digits = digits.map(str::to_owned);
+        model.result_floats_rounded = rounded_result;
+        let effects = update(&mut model, Message::Action(Action::GenerateCellUpdate));
+        let [Effect::LoadUpdateTarget { request, .. }] = effects.as_slice() else {
+            panic!("expected the metadata request: {effects:?}");
+        };
+        update(
+            &mut model,
+            Message::UpdateTargetLoaded {
+                request: *request,
+                result: Box::new(Ok(update_relation())),
+                transaction: None,
+            },
+        );
+        assert!(model.pending_update.is_none());
+        (
+            model.update_prompt.is_some(),
+            model.cell_update_notice.unwrap_or_default(),
+        )
+    };
+    let refused = (
+        false,
+        format!("Cell update refused: {ROUNDED_FLOAT_REASON}. No UPDATE was sent."),
+    );
+    for key_type in ["float4", "float8", "_float8", "point"] {
+        assert_eq!(lookup(key_type, "text", Some("0"), false), refused);
+        // The result stays rounded after the setting is reset.
+        assert_eq!(lookup(key_type, "text", None, true), refused);
+        assert!(lookup(key_type, "text", Some("1"), false).0);
+    }
+    // Only the key selects the row; the typed value is written as entered.
+    assert!(lookup("int4", "float8", Some("-15"), true).0);
+}
+
+#[test]
+fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
+    use crate::app::model::MetadataLink;
+
+    // Returns the editor text and the browser status after one draft key.
+    let draft = |types: [&str; 2], digits: &str, link: MetadataLink, key: char, column: usize| {
+        let mut model = connected();
+        model.session_extra_float_digits = Some(digits.to_owned());
+        model.metadata_link = link;
+        let effects = update(&mut model, Message::Action(Action::DataBrowser));
+        let [Effect::LoadBrowsePage { request, .. }] = effects.as_slice() else {
+            panic!("expected a page load: {effects:?}");
+        };
+        let columns = vec!["id".to_owned(), "v".to_owned()];
+        let mut result_set = crate::query::result::ResultSet::new(columns.clone(), 50);
+        assert!(result_set.set_column_types(types.map(|t| Some(t.to_owned())).to_vec()));
+        let result = crate::postgres::crud::BrowsePageResult {
+            page: crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns,
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![Some("3".into()), Some("3".into())]],
+                page_size: 50,
+                has_more: false,
+                has_prev: false,
+                next_cursor: None,
+                prev_cursor: None,
+            },
+            result_set,
+            sql: String::new(),
+            has_more: false,
+            next_cursor: None,
+            prev_cursor: None,
+        };
+        update(
+            &mut model,
+            Message::BrowsePageLoaded {
+                request: *request,
+                result: Box::new(Ok(result)),
+            },
+        );
+        // A later change of setting or connection does not repair the page.
+        model.session_extra_float_digits = None;
+        model.metadata_link = MetadataLink::Dedicated;
+        for _ in 0..column {
+            update(&mut model, Message::Action(Action::Move(Direction::Right)));
+        }
+        update(&mut model, Message::Action(Action::Insert(key)));
+        let status = model
+            .data_browser
+            .as_ref()
+            .and_then(|browser| browser.status_message.clone())
+            .unwrap_or_default();
+        (model.editor.text().to_owned(), status)
+    };
+    let refused = |label: &str| {
+        (
+            String::new(),
+            format!("Cannot draft {label} statement: {ROUNDED_FLOAT_REASON}."),
+        )
+    };
+    let session = || MetadataLink::Shared;
+    // A float key, for both drafts; a float cell being written back, for UPDATE.
+    for (types, key, column, label) in [
+        (["float8", "text"], 'd', 0, "DELETE"),
+        (["float8", "text"], 'g', 1, "UPDATE"),
+        (["int4", "float4"], 'g', 1, "UPDATE"),
+    ] {
+        assert_eq!(draft(types, "0", session(), key, column), refused(label));
+        assert!(!draft(types, "1", session(), key, column).0.is_empty());
+        assert!(
+            !draft(types, "0", MetadataLink::Dedicated, key, column)
+                .0
+                .is_empty()
+        );
+    }
+    assert!(
+        !draft(["int4", "float8"], "0", session(), 'd', 1)
+            .0
+            .is_empty()
+    );
+}

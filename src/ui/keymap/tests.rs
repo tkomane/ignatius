@@ -994,3 +994,36 @@ fn object_sample_index_visibility_and_bucket_names_resolve_without_a_default_cho
         );
     }
 }
+
+#[test]
+fn keyed_upsert_typed_cte_and_create_table_exports_are_named_and_unbound() {
+    let keymap = Keymap::new();
+    for (name, action, label) in [
+        (
+            "copy-table-upsert-sql",
+            Action::CopyTableUpsertSql,
+            "Table UPSERT SQL",
+        ),
+        (
+            "copy-table-typed-values-cte",
+            Action::CopyTableTypedValuesCte,
+            "Typed VALUES CTE",
+        ),
+        (
+            "copy-table-create-table-sql",
+            Action::CopyTableCreateTableSql,
+            "CREATE TABLE SQL",
+        ),
+    ] {
+        assert_eq!(action_named(name), Some(action.clone()), "{name}");
+        assert_eq!(short_label(&action), label);
+        assert!(
+            !keymap
+                .bindings()
+                .iter()
+                .any(|binding| binding.action == action),
+            "{name} has no default chord"
+        );
+        assert!(palette_reaches(&action), "{name}");
+    }
+}

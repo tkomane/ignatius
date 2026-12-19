@@ -659,6 +659,12 @@ pub enum Action {
     CopyTablePsqlExpanded,
     /// Copy visible retained result rows as a PostgreSQL `COPY ... FROM STDIN;` block via OSC 52 review.
     CopyTableCopyStdin,
+    /// Copy visible retained result rows as a keyed `INSERT ... ON CONFLICT` upsert via OSC 52 review.
+    CopyTableUpsertSql,
+    /// Copy visible retained result rows as a `VALUES` CTE typed by server column types via OSC 52 review.
+    CopyTableTypedValuesCte,
+    /// Copy the visible result shape as a `CREATE TABLE` statement via OSC 52 review.
+    CopyTableCreateTableSql,
     /// Copy visible cells of the selected column as a compact JSON array via OSC 52 review.
     CopyColumnJsonArray,
     /// Copy distinct escaped non-NULL values of the selected column as SQL literals via OSC 52 review.
@@ -1384,6 +1390,9 @@ impl Action {
             Self::CopyTablePsql,
             Self::CopyTablePsqlExpanded,
             Self::CopyTableCopyStdin,
+            Self::CopyTableUpsertSql,
+            Self::CopyTableTypedValuesCte,
+            Self::CopyTableCreateTableSql,
             Self::CopyColumnJsonArray,
             Self::CopyColumnSqlLiterals,
             Self::CopyColumnMarkdownList,

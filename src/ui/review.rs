@@ -828,6 +828,105 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                     };
                     push(&mut rows, summary, Token::Text);
                 }
+                crate::app::model::CopyKind::TableUpsertSql => {
+                    doc.title = "Confirm copy table UPSERT SQL";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a PostgreSQL INSERT ... ON CONFLICT statement through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                    push(
+                        &mut rows,
+                        "Key is the cursor column; its uniqueness is not checked. An unidentified source table becomes \"table_name\".",
+                        Token::Text,
+                    );
+                    push(
+                        &mut rows,
+                        "Values are the session's text output; DateStyle and IntervalStyle affect how they read back.",
+                        Token::Text,
+                    );
+                }
+                crate::app::model::CopyKind::TableTypedValuesCte => {
+                    doc.title = "Confirm copy typed VALUES CTE";
+                    let total_visible = model.displayed_rows().len();
+                    let included = total_visible.min(crate::query::copy_sql::MAX_TABLE_COPY_ROWS);
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send visible retained rows as a typed PostgreSQL VALUES CTE through the terminal?",
+                        Token::Warning,
+                    );
+                    let summary = if total_visible > crate::query::copy_sql::MAX_TABLE_COPY_ROWS {
+                        format!(
+                            "Table: {included} of {total_visible} visible row(s) (capped at {}), {col_count} column(s)",
+                            crate::query::copy_sql::MAX_TABLE_COPY_ROWS
+                        )
+                    } else {
+                        format!("Table: {included} visible row(s), {col_count} column(s)")
+                    };
+                    push(&mut rows, summary, Token::Text);
+                    push(
+                        &mut rows,
+                        "Types are bare pg_type names from the server; no typmod.",
+                        Token::Text,
+                    );
+                    push(
+                        &mut rows,
+                        "Values are the session's text output; DateStyle and IntervalStyle affect how they read back.",
+                        Token::Text,
+                    );
+                    if model.visible_floats_rounded() {
+                        push(
+                            &mut rows,
+                            "extra_float_digits is or was below 1: float values are rounded text.",
+                            Token::Warning,
+                        );
+                    }
+                }
+                crate::app::model::CopyKind::TableCreateTableSql => {
+                    doc.title = "Confirm copy CREATE TABLE SQL";
+                    let col_count = model.visible_result().map_or(0, |set| {
+                        model.result_grid.visible_columns(set.columns.len()).len()
+                    });
+                    push(
+                        &mut rows,
+                        "Send the visible result shape as a PostgreSQL CREATE TABLE statement through the terminal?",
+                        Token::Warning,
+                    );
+                    push(
+                        &mut rows,
+                        format!("Table: {col_count} column(s)"),
+                        Token::Text,
+                    );
+                    push(
+                        &mut rows,
+                        "Shape only: no typmod, NOT NULL, defaults, keys or indexes. An unidentified source table becomes \"table_name\".",
+                        Token::Text,
+                    );
+                    if model.visible_floats_rounded() {
+                        push(
+                            &mut rows,
+                            "extra_float_digits is or was below 1: float values are rounded text.",
+                            Token::Warning,
+                        );
+                    }
+                }
                 crate::app::model::CopyKind::ColumnValues => {
                     doc.title = "Confirm copy column values";
                     let column = model

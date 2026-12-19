@@ -2687,5 +2687,269 @@ pub fn build_table_copy_stdin(
     Ok((out, included, truncated))
 }
 
+/// The one size refusal of the UPSERT, typed CTE and CREATE TABLE exports.
+pub const TABLE_EXPORT_TOO_LARGE: &str = "generated export exceeds the 1 MiB limit";
+
+/// Server types a cast cannot name faithfully: pseudo-types, and types whose
+/// input function refuses every value.
+const UNCASTABLE_TYPES: [&str; 13] = [
+    "record",
+    "void",
+    "unknown",
+    "cstring",
+    "anyarray",
+    "anycompatiblearray",
+    "gtsvector",
+    "pg_brin_bloom_summary",
+    "pg_brin_minmax_multi_summary",
+    "pg_dependencies",
+    "pg_mcv_list",
+    "pg_ndistinct",
+    "pg_node_tree",
+];
+
+/// Whether the server writes this type, or array of it, as float text that
+/// `extra_float_digits` below 1 rounds. The geometric types are float based.
+#[must_use]
+pub fn is_float_text_type(name: &str) -> bool {
+    matches!(
+        name.strip_prefix('_').unwrap_or(name),
+        "float4" | "float8" | "point" | "line" | "lseg" | "box" | "path" | "polygon" | "circle"
+    )
+}
+
+fn export_literal(cell: Option<&Cell>) -> Result<String, &'static str> {
+    match cell {
+        Some(Cell::Text(raw)) => escape_sql_literal(raw).map_err(|reason| {
+            if raw.contains('\0') {
+                reason
+            } else {
+                TABLE_EXPORT_TOO_LARGE
+            }
+        }),
+        Some(Cell::Null) | None => Ok("NULL".to_owned()),
+    }
+}
+
+fn quote_export_column(column: &str) -> Result<String, &'static str> {
+    if column.is_empty() {
+        return Err("column name must not be empty");
+    }
+    if column.contains('\0') {
+        return Err("column name contains a NUL byte");
+    }
+    Ok(quote_identifier(column))
+}
+
+/// Quotes each server type name, by position, refusing a missing or unusable one.
+fn quote_export_types(
+    columns: &[String],
+    column_types: &[Option<&str>],
+) -> Result<Vec<String>, &'static str> {
+    const UNAVAILABLE: &str = "column types are unavailable for this result";
+    if column_types.len() != columns.len() {
+        return Err(UNAVAILABLE);
+    }
+    let names = column_types
+        .iter()
+        .map(|name| name.ok_or(UNAVAILABLE))
+        .collect::<Result<Vec<_>, _>>()?;
+    names
+        .into_iter()
+        .map(|name| {
+            if name.contains('\0') {
+                return Err("column type contains a NUL byte");
+            }
+            // An array type is named after its element with a leading underscore.
+            let element = name.strip_prefix('_').unwrap_or(name);
+            if name.is_empty() || UNCASTABLE_TYPES.contains(&element) {
+                return Err("column type cannot be written as a cast");
+            }
+            Ok(quote_identifier(name))
+        })
+        .collect()
+}
+
+fn push_export_line(out: &mut String, separator: &str, line: &str) -> Result<(), &'static str> {
+    if out.len() + separator.len() + line.len() > MAX_COPY_SQL_BYTES {
+        return Err(TABLE_EXPORT_TOO_LARGE);
+    }
+    out.push_str(separator);
+    out.push_str(line);
+    Ok(())
+}
+
+/// Builds one `INSERT ... ON CONFLICT` statement over up to `max_rows` rows,
+/// keyed by the column at `key_col_index`.
+///
+/// `columns` must already be the target table's column names. The key's
+/// uniqueness is not checked against the server.
+///
+/// # Errors
+///
+/// Refuses empty input, a NULL or repeated key among the included rows, a NUL
+/// byte, and output over [`MAX_COPY_SQL_BYTES`].
+pub fn build_table_upsert_sql(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    rows: &[&[Cell]],
+    key_col_index: usize,
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for an UPSERT statement");
+    }
+    if max_rows == 0 {
+        return Err("UPSERT row limit must be at least 1");
+    }
+    if rows.is_empty() {
+        return Err("no retained rows are available for an UPSERT statement");
+    }
+    if key_col_index >= columns.len() {
+        return Err("selected key column is unavailable");
+    }
+    let quoted = columns
+        .iter()
+        .map(|column| quote_export_column(column))
+        .collect::<Result<Vec<_>, _>>()?;
+    let target = format_sql_target(table)?;
+
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    let mut keys = HashSet::with_capacity(included);
+    for row in &rows[..included] {
+        let Some(key) = row.get(key_col_index).and_then(Cell::raw) else {
+            return Err("key column contains NULL in an included row");
+        };
+        if !keys.insert(key) {
+            return Err("key column has duplicate values in the included rows");
+        }
+    }
+
+    let mut out = String::new();
+    push_export_line(
+        &mut out,
+        "",
+        &format!("INSERT INTO {target} ({})\nVALUES", quoted.join(", ")),
+    )?;
+    for (number, row) in rows[..included].iter().enumerate() {
+        let values = (0..columns.len())
+            .map(|index| export_literal(row.get(index)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let separator = if number == 0 { "\n" } else { ",\n" };
+        push_export_line(&mut out, separator, &format!("  ({})", values.join(", ")))?;
+    }
+    let updates = quoted
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != key_col_index)
+        .map(|(_, column)| format!("{column} = EXCLUDED.{column}"))
+        .collect::<Vec<_>>();
+    let key = &quoted[key_col_index];
+    let conflict = if updates.is_empty() {
+        format!("ON CONFLICT ({key}) DO NOTHING;")
+    } else {
+        format!(
+            "ON CONFLICT ({key}) DO UPDATE\nSET {};",
+            updates.join(",\n    ")
+        )
+    };
+    push_export_line(&mut out, "\n", &conflict)?;
+    Ok((out, included, truncated))
+}
+
+/// Builds a `VALUES` CTE whose first row casts every cell to the server type at
+/// the same position, which fixes the type of the whole column.
+///
+/// Type names are bare `pg_type` names, so type modifiers are not carried and a
+/// domain is reported by the server as its base type.
+///
+/// # Errors
+///
+/// Refuses empty input, missing or unusable types, a NUL byte, and output over
+/// [`MAX_COPY_SQL_BYTES`].
+pub fn build_typed_values_cte(
+    columns: &[String],
+    column_types: &[Option<&str>],
+    rows: &[&[Cell]],
+    max_rows: usize,
+) -> Result<(String, usize, bool), &'static str> {
+    validate_table_copy_inputs(
+        columns,
+        rows,
+        max_rows,
+        "no columns are available for a VALUES CTE",
+        "VALUES CTE row limit must be at least 1",
+        "no retained rows are available for a VALUES CTE",
+    )?;
+    let types = quote_export_types(columns, column_types)?;
+    let quoted: Vec<String> = columns.iter().map(|col| quote_identifier(col)).collect();
+
+    let footer = "\n)\nSELECT *\nFROM sample;";
+    let mut out = String::new();
+    push_export_line(
+        &mut out,
+        "",
+        &format!("WITH sample ({}) AS (\n    VALUES\n", quoted.join(", ")),
+    )?;
+    let truncated = rows.len() > max_rows;
+    let included = rows.len().min(max_rows);
+    for (number, row) in rows[..included].iter().enumerate() {
+        let mut values = Vec::with_capacity(columns.len());
+        for (index, type_name) in types.iter().enumerate() {
+            let value = export_literal(row.get(index))?;
+            values.push(if number == 0 {
+                format!("{value}::{type_name}")
+            } else {
+                value
+            });
+        }
+        let separator = if number == 0 { "" } else { ",\n" };
+        push_export_line(
+            &mut out,
+            separator,
+            &format!("        ({})", values.join(", ")),
+        )?;
+    }
+    push_export_line(&mut out, "", footer)?;
+    Ok((out, included, truncated))
+}
+
+/// Builds a `CREATE TABLE` statement for a result's shape: names and bare server
+/// types only, with no type modifiers, constraints, defaults or indexes.
+///
+/// # Errors
+///
+/// Refuses empty or duplicate names, missing or unusable types, a NUL byte, and
+/// output over [`MAX_COPY_SQL_BYTES`].
+pub fn build_result_create_table_sql(
+    table: Option<(Option<&str>, &str)>,
+    columns: &[String],
+    column_types: &[Option<&str>],
+) -> Result<String, &'static str> {
+    if columns.is_empty() {
+        return Err("no columns are available for a CREATE TABLE statement");
+    }
+    let quoted = columns
+        .iter()
+        .map(|column| quote_export_column(column))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut seen = HashSet::with_capacity(columns.len());
+    if !columns.iter().all(|column| seen.insert(column.as_str())) {
+        return Err("result has duplicate column names");
+    }
+    let target = format_sql_target(table)?;
+    let types = quote_export_types(columns, column_types)?;
+
+    let mut out = String::new();
+    push_export_line(&mut out, "", &format!("CREATE TABLE {target} ("))?;
+    for (number, (column, type_name)) in quoted.iter().zip(&types).enumerate() {
+        let separator = if number == 0 { "\n" } else { ",\n" };
+        push_export_line(&mut out, separator, &format!("    {column} {type_name}"))?;
+    }
+    push_export_line(&mut out, "\n", ");")?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests;

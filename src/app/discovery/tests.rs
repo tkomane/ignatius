@@ -2490,6 +2490,9 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyTablePsql,
         Action::CopyTablePsqlExpanded,
         Action::CopyTableCopyStdin,
+        Action::CopyTableUpsertSql,
+        Action::CopyTableTypedValuesCte,
+        Action::CopyTableCreateTableSql,
         Action::InsertColumnBetweenClause,
         Action::InsertColumnNotBetweenClause,
     ] {
@@ -2552,6 +2555,9 @@ fn results_filter_sql_order_by_literal_and_stats_copy_discover_by_state() {
         Action::CopyTablePsql,
         Action::CopyTablePsqlExpanded,
         Action::CopyTableCopyStdin,
+        Action::CopyTableUpsertSql,
+        Action::CopyTableTypedValuesCte,
+        Action::CopyTableCreateTableSql,
         Action::InsertColumnBetweenClause,
         Action::InsertColumnNotBetweenClause,
     ] {
