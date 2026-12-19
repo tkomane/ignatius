@@ -1,0 +1,111 @@
+# Scripting and CI
+
+Part of the [README](../../README.md). Headless commands, exit codes and every subcommand.
+
+The same binary runs headlessly without a terminal UI. `ignatius query` reads SQL from `-c`, `-f`, or stdin and writes `table`, `csv`, `tsv`, `json`, `ndjson`, `markdown`, or `insert`:
+
+```bash
+ignatius query "$DATABASE_URL" -c "SELECT order_id, total FROM orders" --format json
+
+# Named parameters come from environment variables, never CLI arguments
+IGNATIUS_MONTH=2026-11 ignatius query "$DATABASE_URL" -f monthly.sql --param-env month=IGNATIUS_MONTH
+
+# Stream large exports safely; interrupted writes leave a .partial file and exit 9
+ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --output audit.csv
+```
+
+Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
+
+## Exit Codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | A check found a policy threshold violation (`lint --fail-on`, `snapshot check --fail-on`, `growth --fail-on`, `bench`, or `fleet` drift) |
+| `2` | Usage error or guard refusal |
+| `3` | Configuration error |
+| `4` | Could not reach the server |
+| `5` | Reached the server; credentials rejected |
+| `6` | TLS failed under the requested policy |
+| `7` | PostgreSQL reported an error for a statement |
+| `8` | Cancelled |
+| `9` | Export interrupted; a `.partial` file may remain |
+| `70` | Internal error |
+
+Descriptions match each command's `--help`.
+
+```bash
+# Setup, configuration, history, snippets, saved queries, and offline result diffs
+ignatius doctor
+ignatius config validate
+ignatius connect --check @production-orders
+ignatius history list
+ignatius history search "invoices" --database billing --status failed --since 2026-10-01
+ignatius history stats --json
+ignatius history export --format csv --output history.csv
+ignatius history clear --yes
+ignatius snippet list
+ignatius snippet show cache-hit-ratio
+ignatius queries list --collection billing --tag finance
+ignatius queries show billing/monthly-revenue
+ignatius result-diff baseline.json current.json --key order_id
+ignatius completion zsh > ~/.zfunc/_ignatius
+
+# Catalogue meta-commands such as \dt also work with -c
+ignatius query "$DATABASE_URL" -c '\dt' --format json
+
+# Lint SQL offline, apply versioned migrations, generate a data dictionary
+ignatius lint migrations/ --fail-on error --format sarif --output lint.sarif
+ignatius migrate status "$DATABASE_URL" --dir migrations
+ignatius migrate apply "$DATABASE_URL" --dir migrations --dry-run
+ignatius docs "$DATABASE_URL" --schema public --format markdown --output docs/data-dictionary.md
+
+# Table growth, partition plans, and restore drills into a scratch database
+ignatius growth "$DATABASE_URL" --top 20 --fail-on critical
+ignatius partition status "$DATABASE_URL" --schema billing
+ignatius partition plan "$DATABASE_URL" --table billing.invoices --period monthly --start 2026-12-01 --count 3
+ignatius restore-drill "$DATABASE_URL" --backup /backups/orders.dump --dry-run
+
+# ER diagrams, DDL, streaming COPY, pg_dump and pg_restore, schema diffs
+ignatius diagram "$DATABASE_URL" --schema public --format mermaid --output schema.mmd
+ignatius ddl "$DATABASE_URL" --schema public --output schema.sql
+ignatius import "$DATABASE_URL" --table orders --file orders.csv --dry-run
+ignatius export "$DATABASE_URL" "SELECT * FROM orders" --format csv --output orders.csv
+ignatius backup "$DATABASE_URL" --output orders.dump --format custom
+ignatius restore "$DATABASE_URL" --input orders.dump --dry-run
+ignatius diff "$DATABASE_URL" --source-schema public --target-schema reporting
+
+# Server activity and locks, roles and RLS, routines, LISTEN and NOTIFY, maintenance
+ignatius activity "$DATABASE_URL" --locks
+ignatius audit "$DATABASE_URL" --section rls --schema public
+ignatius run-routine "$DATABASE_URL" process_order -a 42 --rollback true
+ignatius profile-routine "$DATABASE_URL" calculate_tax --format json
+ignatius listen "$DATABASE_URL" order_events --timeout 30 --format jsonl
+ignatius notify "$DATABASE_URL" order_events "order 1042 placed"
+ignatius maintain "$DATABASE_URL" vacuum orders --analyze
+
+# Statement statistics, indexes and bloat, WAL and checkpoints, connection pools
+ignatius profile-queries "$DATABASE_URL" --sort mean --limit 20 --format table
+ignatius index-advisor "$DATABASE_URL" --format table
+ignatius wal-stats "$DATABASE_URL" --format table
+ignatius pool-stats "$DATABASE_URL" --format table
+
+# Masking rules, cross-database copy, synthetic fixtures, replication and server settings
+ignatius mask-rules "$DATABASE_URL" --schema public
+ignatius sync --source "$STAGING_URL" --target "$DEV_URL" --dry-run
+ignatius seed "$DATABASE_URL" --schema public --rows 25 --format sql
+ignatius replication "$DATABASE_URL" --section all --format table
+ignatius cluster "$DATABASE_URL" --section settings --modified-only --format json
+
+# Keyset browsing, plan diffs, result analytics, benchmarks, snapshots, runbooks, fleets
+ignatius browse "$DATABASE_URL" --table public.orders --page-size 50 --format table
+ignatius plan-diff "$DATABASE_URL" --baseline "SELECT * FROM orders" --candidate "SELECT order_id FROM orders WHERE order_id = 1" --analyze
+ignatius analytics "$DATABASE_URL" -c "SELECT * FROM orders" --format parquet -o orders.parquet
+ignatius bench "$DATABASE_URL" -c "SELECT * FROM public.orders" --warmup 2 --runs 10 --format table
+ignatius snapshot capture "$DATABASE_URL" --schema public -o schema.snapshot.json
+ignatius snapshot check "$DATABASE_URL" --against schema.snapshot.json --schema public --fail-on breaking
+ignatius runbook --file incident.md --dry-run --format table
+ignatius plan-history show --series orders-plan --format json
+ignatius fleet --baseline @app-dev --candidate @app-staging --schema public --format json
+```
+

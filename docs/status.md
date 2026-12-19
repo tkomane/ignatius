@@ -4266,7 +4266,7 @@ Implemented `090-object-column-analytics-and-size-sql` (`M44`) on
   the editor, and the Complete popup reached through `Ctrl+K` then `Space` with
   automatic completion off. The Atelier tree shows schema braces and the
   numbered-list glyph beside the sequence group and entry.
-  [Workbench tour](../README.md#workbench-tour)
+  [Workbench tour](reference/workbench-tour.md)
 - Regenerated 16 stills, six animations and their reduced-motion posters
   from synthetic Ratatui buffers. Reviewed the stills and sample animation
   frames at README scale and checked that all 28 referenced assets decode.
