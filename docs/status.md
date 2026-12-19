@@ -4,6 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Security: legacy string literals, write classification and identifier quoting - 17 December 2026
+
+Three defects found while reviewing the M117-M121 audit fixes. All predate M117.
+
+- **Injection through stored data with `standard_conforming_strings = off`.** Client-built literals holding a backslash are now written as `E'...'`, so a stored value cannot close its own literal. Confirmed live before the fix: a stored key emptied a temporary table through the data browser.
+- **Writes read as reads with the setting off.** SQL is now also read the legacy way, and the more dangerous reading wins.
+- **Unquoted names (any setting).** `NOTIFY`, `LISTEN`, `COPY`, maintenance, routine, mask, seed, sync and partition paths now quote identifiers through one helper.
+- **Limits**: a maintenance target such as `"my.schema".t` still splits at the first dot and fails; a typed `COPY` source containing a dot is passed through as typed; the data browser can refuse a backslash filter with a multi-column page cursor even with the setting on.
+- **Verification**:
+  - Live PostgreSQL 18.7: hostile values and names on temporary tables, with the setting on and off.
+  - Full suite (`cargo --locked xtask verify`): `3,443` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo --locked xtask security`): `7/8` gates passed; `cargo-deny` skipped (not on PATH).
+  - Unverified locally: PostgreSQL 14-17 (hosted CI).
+
 ## Results Grid exports: upsert, typed VALUES CTE and CREATE TABLE, plus rounded-float guards (`172`, M126) - 17 December 2026
 
 Milestone M126 (`172`) adds three opt-in clipboard exports: `copy-table-upsert-sql`, `copy-table-typed-values-cte` and `copy-table-create-table-sql`. Exports that name a real table's columns go through the source-column mapper.
@@ -82,7 +96,7 @@ Verification on the committed source tree:
 
 Known gaps left open:
 
-- With `standard_conforming_strings = off`, the client and server can disagree about statement boundaries. Classification is advisory; database privileges remain the control.
+- The `standard_conforming_strings = off` disagreement noted here is addressed by the security entry above. Classification stays advisory; database privileges remain the control.
 - Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
 - An unquoted keyword alias such as `AS group` makes column mapping refuse.
 - A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.

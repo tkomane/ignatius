@@ -138,6 +138,11 @@ fn plan_too_large() -> Diagnostic {
 }
 
 fn validate_single_statement(sql: &str) -> Result<String, Diagnostic> {
+    if let Some(refusal) =
+        statements::legacy_count_refusal(sql, "validating statement for extended EXPLAIN")
+    {
+        return Err(refusal);
+    }
     let parsed = statements::split(sql);
     if parsed.is_empty() {
         return Err(Diagnostic::new(
@@ -205,3 +210,6 @@ async fn run_explain_raw(client: &Client, explain_sql: &str) -> Result<String, D
         .next_action("check the PostgreSQL version and EXPLAIN permissions")
     })
 }
+
+#[cfg(test)]
+mod tests;

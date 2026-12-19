@@ -6,6 +6,7 @@
 //! `ALTER`, `DROP`, and `COMMENT` statements extracted from `pg_catalog` and render them
 //! into deterministic, executable PostgreSQL scripts.
 
+use crate::query::identifiers::quote_literal;
 use std::fmt::Write as _;
 
 use crate::postgres::metadata::{ObjectKind, quote_identifier};
@@ -286,10 +287,7 @@ pub fn format_sequence_ddl(spec: SequenceDdlSpec<'_>) -> String {
 /// Synthesizes a `CREATE TYPE ... AS ENUM (...)` statement from enum labels.
 #[must_use]
 pub fn format_enum_ddl(schema: &str, name: &str, labels: &[String]) -> String {
-    let quoted_labels: Vec<String> = labels
-        .iter()
-        .map(|label| format!("'{}'", label.replace('\'', "''")))
-        .collect();
+    let quoted_labels: Vec<String> = labels.iter().map(|label| quote_literal(label)).collect();
     format!(
         "CREATE TYPE {}.{} AS ENUM ({});",
         quote_identifier(schema),

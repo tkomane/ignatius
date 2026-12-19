@@ -209,3 +209,22 @@ fn render_routine_result_table_and_json() {
     assert!(json.contains("\"success\": true"));
     assert!(json.contains("calculate_tax"));
 }
+
+#[test]
+fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
+    let routine = RoutineSignature {
+        schema: "public".to_owned(),
+        name: "f".to_owned(),
+        kind: RoutineKind::Function,
+        language: "sql".to_owned(),
+        return_type: "text".to_owned(),
+        is_set_returning: false,
+        params: parse_routine_arguments("v text"),
+        source: String::new(),
+        volatility: "stable".to_owned(),
+        security_definer: false,
+    };
+    let args = std::collections::BTreeMap::from([("v".to_owned(), r"x\y".to_owned())]);
+    let sql = build_routine_call_sql(&routine, &args);
+    assert!(sql.contains(r"E'x\\y'::text"), "{sql}");
+}

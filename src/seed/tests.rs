@@ -255,3 +255,25 @@ fn strategy_serde_roundtrip() {
     let deserialized: SeedStrategy = serde_json::from_str(&serialized).expect("deserialize");
     assert_eq!(strat, deserialized);
 }
+
+#[test]
+fn a_constant_holding_a_backslash_is_a_portable_literal_and_exports_unchanged() {
+    let generator = ColumnGenerator {
+        name: "k".to_owned(),
+        data_type: "text".to_owned(),
+        is_nullable: false,
+        is_primary_key: false,
+        strategy: SeedStrategy::ConstantText {
+            text: r"a\b".to_owned(),
+        },
+    };
+    let literal = generator.generate_sql_literal(
+        &mut DeterministicPrng::new(1),
+        0,
+        &std::collections::HashMap::new(),
+    );
+    assert_eq!(literal, r"E'a\\b'");
+    assert_eq!(bare_value(&literal), r"a\b");
+    assert_eq!(bare_value("'plain'"), "plain");
+    assert_eq!(bare_value("7"), "7");
+}

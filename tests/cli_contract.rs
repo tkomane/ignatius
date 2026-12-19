@@ -4932,3 +4932,25 @@ fn setup_subcommand_and_no_setup_flag_appear_in_help_surface() {
     assert!(top_text.contains("--no-setup"));
     assert!(top_text.contains("setup"));
 }
+
+#[test]
+fn a_production_write_hidden_behind_the_string_setting_is_refused_before_connecting() {
+    let output = binary()
+        .args([
+            "query",
+            "postgres://synthetic@127.0.0.1:1/synthetic",
+            "--environment",
+            "production",
+            "-c",
+            r"SELECT '\''; DELETE FROM t; --'",
+        ])
+        .output()
+        .expect("run");
+    assert_eq!(code(&output), 2, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("classified as production"), "{message}");
+    assert!(
+        message.contains("only if standard_conforming_strings is off"),
+        "{message}"
+    );
+}

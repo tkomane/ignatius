@@ -417,3 +417,19 @@ fn help_lists_every_command_that_exists() {
     assert!(help.contains("Ctrl+C"), "cancelling must be discoverable");
     assert!(help.contains("semicolon"), "how to run a statement: {help}");
 }
+
+#[test]
+fn the_confirmation_says_when_only_the_string_setting_makes_it_destructive() {
+    let pending = PendingRun {
+        sql: r"SELECT '\''; DELETE FROM t; --'".into(),
+        impact: crate::query::Impact::Destructive,
+        typed: String::new(),
+        required: "orders".into(),
+        source: None,
+    };
+    let question = confirmation_question(&pending);
+    assert!(
+        question.contains("only if standard_conforming_strings is off"),
+        "{question}"
+    );
+}

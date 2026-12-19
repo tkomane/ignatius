@@ -664,7 +664,10 @@ fn cell_ilike_unnest_cte_columnar_json_and_sql_literals_build_and_reject_safely(
     let ilike_cell = Cell::Text("100%_A\\B's".to_owned());
     assert_eq!(
         build_cell_ilike_clause("tag \"name\"", &ilike_cell),
-        Ok("WHERE \"tag \"\"name\"\"\" ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'".to_owned())
+        Ok(
+            "WHERE \"tag \"\"name\"\"\" ILIKE E'%100\\\\%\\\\_A\\\\\\\\B''s%' ESCAPE E'\\\\'"
+                .to_owned()
+        )
     );
     assert!(build_cell_ilike_clause("note", &Cell::Null).is_err());
     assert!(build_cell_ilike_clause("note", &Cell::Text(String::new())).is_err());
@@ -730,7 +733,10 @@ fn cell_not_ilike_column_values_cte_table_html_and_column_markdown_list_escape_a
     let cell = Cell::Text("100%_A\\B's".to_owned());
     assert_eq!(
         build_cell_not_ilike_clause("tag \"name\"", &cell),
-        Ok("WHERE \"tag \"\"name\"\"\" NOT ILIKE '%100\\%\\_A\\\\B''s%' ESCAPE '\\'".to_owned())
+        Ok(
+            "WHERE \"tag \"\"name\"\"\" NOT ILIKE E'%100\\\\%\\\\_A\\\\\\\\B''s%' ESCAPE E'\\\\'"
+                .to_owned()
+        )
     );
     assert!(build_cell_not_ilike_clause("note", &Cell::Null).is_err());
     assert!(build_cell_not_ilike_clause("note", &Cell::Text(String::new())).is_err());
@@ -1129,11 +1135,11 @@ fn cell_like_not_like_row_ascii_and_table_psql_validate_escape_and_bound() {
 
     assert_eq!(
         build_cell_like_clause("o\"id", &Cell::Text("100%_\\'a".to_owned())).unwrap(),
-        "WHERE \"o\"\"id\" LIKE '%100\\%\\_\\\\''a%' ESCAPE '\\'"
+        "WHERE \"o\"\"id\" LIKE E'%100\\\\%\\\\_\\\\\\\\''a%' ESCAPE E'\\\\'"
     );
     assert_eq!(
         build_cell_not_like_clause("o\"id", &Cell::Text("100%_\\'a".to_owned())).unwrap(),
-        "WHERE \"o\"\"id\" NOT LIKE '%100\\%\\_\\\\''a%' ESCAPE '\\'"
+        "WHERE \"o\"\"id\" NOT LIKE E'%100\\\\%\\\\_\\\\\\\\''a%' ESCAPE E'\\\\'"
     );
     assert!(build_cell_like_clause("", &Cell::Text("a".to_owned())).is_err());
     assert!(build_cell_not_like_clause("a\0b", &Cell::Text("a".to_owned())).is_err());
@@ -1218,10 +1224,13 @@ fn cell_prefix_suffix_and_psql_expanded_render_align_and_enforce_bounds() {
     let prefix = build_cell_prefix_clause("tag\"x", &Cell::Text("100%\\_a'b".to_owned())).unwrap();
     assert_eq!(
         prefix,
-        "WHERE \"tag\"\"x\" LIKE '100\\%\\\\\\_a''b%' ESCAPE '\\'"
+        "WHERE \"tag\"\"x\" LIKE E'100\\\\%\\\\\\\\\\\\_a''b%' ESCAPE E'\\\\'"
     );
     let suffix = build_cell_suffix_clause("tag", &Cell::Text("_end%".to_owned())).unwrap();
-    assert_eq!(suffix, "WHERE \"tag\" LIKE '%\\_end\\%' ESCAPE '\\'");
+    assert_eq!(
+        suffix,
+        "WHERE \"tag\" LIKE E'%\\\\_end\\\\%' ESCAPE E'\\\\'"
+    );
     assert!(build_cell_prefix_clause("tag", &Cell::Null).is_err());
     assert!(build_cell_suffix_clause("tag", &Cell::Text(String::new())).is_err());
     assert!(build_cell_prefix_clause("", &Cell::Text("a".to_owned())).is_err());
@@ -1283,10 +1292,13 @@ fn cell_iprefix_isuffix_and_copy_stdin_escape_nulls_and_enforce_bounds() {
         build_cell_iprefix_clause("tag\"x", &Cell::Text("100%\\_a'b".to_owned())).unwrap();
     assert_eq!(
         iprefix,
-        "WHERE \"tag\"\"x\" ILIKE '100\\%\\\\\\_a''b%' ESCAPE '\\'"
+        "WHERE \"tag\"\"x\" ILIKE E'100\\\\%\\\\\\\\\\\\_a''b%' ESCAPE E'\\\\'"
     );
     let isuffix = build_cell_isuffix_clause("tag", &Cell::Text("_end%".to_owned())).unwrap();
-    assert_eq!(isuffix, "WHERE \"tag\" ILIKE '%\\_end\\%' ESCAPE '\\'");
+    assert_eq!(
+        isuffix,
+        "WHERE \"tag\" ILIKE E'%\\\\_end\\\\%' ESCAPE E'\\\\'"
+    );
     assert!(build_cell_iprefix_clause("tag", &Cell::Null).is_err());
     assert!(build_cell_isuffix_clause("tag", &Cell::Text(String::new())).is_err());
     assert!(build_cell_iprefix_clause("", &Cell::Text("a".to_owned())).is_err());
@@ -1367,7 +1379,7 @@ fn names(values: &[&str]) -> Vec<String> {
 
 const HOSTILE_VALUES: [(&str, &str); 7] = [
     ("it's", "'it''s'"),
-    ("a\\b", "'a\\b'"),
+    ("a\\b", "E'a\\\\b'"),
     ("$$x$$", "'$$x$$'"),
     ("x; DROP TABLE t; --", "'x; DROP TABLE t; --'"),
     ("line1\nline2", "'line1\nline2'"),

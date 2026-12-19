@@ -4,8 +4,8 @@ use crate::query::format::{MAX_FORMAT_BYTES, format_sql};
 use crate::query::highlight::{TokenKind, is_word_byte, tokens};
 use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};
 use crate::query::statements::{
-    Statement, ends_in_line_comment, skip_block_comment, skip_dollar_quoted, skip_double_quoted,
-    skip_line_comment, skip_single_quoted, statement_at, terminated,
+    Statement, ends_in_line_comment, legacy_reading, skip_block_comment, skip_dollar_quoted,
+    skip_double_quoted, skip_line_comment, skip_single_quoted, statement_at, terminated,
 };
 use std::ops::Range;
 
@@ -789,7 +789,9 @@ fn wrap_query_statement_at(
     };
 
     let (leading_comments, body) = split_leading_line_comments(slice);
-    let Some(keyword) = first_sql_keyword(body) else {
+    // A body that reads differently with standard_conforming_strings off is not
+    // wrapped: the keyword checks below would be judging the wrong text.
+    let Some(keyword) = first_sql_keyword(body).filter(|_| legacy_reading(body).is_none()) else {
         return Err(match kind {
             WrapKind::Cte => StatementOpError::NotWrappableInCte,
             WrapKind::Count => StatementOpError::NotWrappableInCount,

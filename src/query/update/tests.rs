@@ -493,8 +493,8 @@ fn insert_columns_refuse_rather_than_guess_past_an_unknown_expansion() {
 #[test]
 fn insert_columns_name_the_relation_that_is_really_read() {
     for sql in [
-        "SELECT a, name'\\' FROM real_t -- ' FROM decoy",
-        "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'",
+        "SELECT a, name'\\' FROM real_t WHERE n = ' FROM decoy'",
+        "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy'",
         "SELECT a, ARRAY[x IS DISTINCT FROM y] FROM real_t",
     ] {
         let names = vec!["a".to_owned(), "tag".to_owned()];
@@ -503,6 +503,15 @@ fn insert_columns_name_the_relation_that_is_really_read() {
             .expect("one relation");
         assert_eq!(mapped.relation.relation, "real_t", "{sql}");
         assert_eq!(mapped.columns, ["a"], "{sql}");
+    }
+    // With standard_conforming_strings off these read `FROM decoy`, so no
+    // relation is named for them.
+    for sql in [
+        "SELECT a, name'\\' FROM real_t -- ' FROM decoy",
+        "SELECT a, name'\\' AS tag FROM real_t WHERE n = ' FROM decoy --'",
+    ] {
+        let names = vec!["a".to_owned(), "tag".to_owned()];
+        assert_eq!(map_insert_columns(sql, &names, &[0]), Ok(None), "{sql}");
     }
 }
 
@@ -513,4 +522,27 @@ fn insert_columns_read_a_relation_after_a_comment_ended_by_a_carriage_return() {
         .expect("maps")
         .expect("one relation");
     assert_eq!(mapped.relation.relation, "real_t");
+}
+
+#[test]
+fn a_source_that_reads_differently_with_the_setting_off_is_not_mapped() {
+    let names = ["id".to_owned(), "name".to_owned()];
+    let hidden = r"SELECT id, name FROM t WHERE note = '\'' --'";
+    assert_eq!(map_insert_columns(hidden, &names, &[0, 1]), Ok(None));
+    assert!(!may_update_source(hidden));
+    assert!(matches!(
+        parse_source(hidden, &names, 0),
+        Err(UpdateRefusal::UnsupportedSource(_))
+    ));
+    // Neither a Windows path nor a client-built literal is in the way.
+    for portable in [
+        r"SELECT id, name FROM t WHERE note = 'C:\'",
+        r"SELECT id, name FROM t WHERE note = E'x\\''; DELETE FROM t; --'",
+    ] {
+        assert!(
+            matches!(map_insert_columns(portable, &names, &[0, 1]), Ok(Some(_))),
+            "{portable}"
+        );
+        assert!(may_update_source(portable), "{portable}");
+    }
 }

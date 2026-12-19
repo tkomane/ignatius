@@ -456,14 +456,31 @@ Deliberate differences:
 
 - **Command tags.** The driver exposes a row count rather than the full tag text,
   so a completed statement reads "3 rows affected" rather than "INSERT 0 3".
-- **Statement boundaries** assume `standard_conforming_strings = on`, the default
-  since PostgreSQL 9.1. Backslash escapes are honoured only inside `E'...'`,
+- **Statement boundaries** used for sending assume
+  `standard_conforming_strings = on`, the default since PostgreSQL 9.1.
+  Backslash escapes are honoured only inside `E'...'`,
   where the `E` is a token of its own (`name'...'` and `LIKE'...'` are not
   escape strings), including the segments continued onto later lines. A `--`
   comment ends at a carriage return or a line feed.
-  Known limitation: statement classification and the editor lexers assume
-  `standard_conforming_strings = on`; with it off, client and server can
-  disagree about statement boundaries.
+  The client does not track the setting. Instead, SQL holding a backslash is
+  also read as the server would with it off, when that reading lexes to the end:
+  the write guard, production reviews and refusals, plain mode, runbooks,
+  benchmarks, `\watch` and result refresh act on the more dangerous reading and
+  say when only that reading raised it. Plan, plan diff and benchmark refuse
+  SQL that reads as more than one statement, and the editor's query wraps and
+  source-column mapping refuse SQL that reads differently. A Data Browser page
+  whose filter and cursor values would read differently is not requested.
+  Literals the client builds (page cursors, drafts, exports, reviewed DDL,
+  catalog queries and `COPY` options) are written as `E'...'` when they hold a
+  backslash, so they read the same under either setting.
+  Known limitations with the setting off: sending still splits on the reading
+  with it on, so one piece can hold several server statements, which the review
+  has covered but the result view does not show separately; highlighting,
+  formatting, outline, caret mapping and statement-at-cursor still assume it on;
+  and SQL you type keeps its own meaning, including what a backslash does. A
+  string holding SQL after a backslash-quote, such as
+  `'C:\dir\', 'x; DROP TABLE t; --'`, is over-reported on every server.
+  Classification remains advisory: database permissions are the boundary.
   Dollar tags follow PostgreSQL's identifier byte rules with exact case
   matching. A dollar sign inside an unquoted identifier remains part of
   that identifier.
@@ -1335,9 +1352,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   defaults, keys or indexes. Pseudo-types (such as `record` and `anyarray`) and
   types that accept no input (such as `pg_node_tree`) are refused. Values are
   the server's text under the session's output settings, so read them back with
-  compatible `DateStyle`, `IntervalStyle` and `lc_monetary` settings. The
-  statements quote literals for `standard_conforming_strings = on` and assume
-  it. With `extra_float_digits` below 1, `float4`, `float8` and geometric values
+  compatible `DateStyle`, `IntervalStyle` and `lc_monetary` settings. Their
+  literals read the same whether `standard_conforming_strings` is on or off.
+  With `extra_float_digits` below 1, `float4`, `float8` and geometric values
   are rounded text: the upsert is refused for a result received that way (reset
   the setting and run the query again) and the other two reviews say so. The
   `insert-row-update-sql` and `insert-row-upsert-sql` drafts are refused the

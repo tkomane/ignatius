@@ -14,6 +14,7 @@ pub(crate) use edit_arguments::{ArgumentKind, EditableArgument, editable_argumen
 
 use crate::branding::BINARY_NAME;
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::query::identifiers::quote_literal;
 use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};
 use crate::query::result::ResultSet;
 use crate::query::statements::{
@@ -405,11 +406,8 @@ pub fn watch_suffix(sql: &str) -> Option<&'static str> {
     if sql.trim_start().starts_with('\\') || contains_watch_directive(sql) {
         return None;
     }
-    let statements = crate::query::split(sql);
-    let [statement] = statements.as_slice() else {
-        return None;
-    };
-    if crate::query::classify(statement) != crate::query::Impact::Read
+    let statement = crate::query::statements::single_statement(sql)?;
+    if crate::query::classify(&statement) != crate::query::Impact::Read
         || validate_watch_parameters(sql).is_err()
     {
         return None;
@@ -1051,21 +1049,18 @@ fn parse_watch_args(rest: &str, companion_sql: Option<String>) -> Result<MetaCom
 }
 
 fn like_literal(glob: &str) -> String {
-    let mut out = String::with_capacity(glob.len() + 16);
-    out.push('\'');
+    let mut pattern = String::with_capacity(glob.len() + 16);
     for ch in glob.chars() {
         match ch {
-            '!' => out.push_str("!!"),
-            '%' => out.push_str("!%"),
-            '_' => out.push_str("!_"),
-            '*' => out.push('%'),
-            '?' => out.push('_'),
-            '\'' => out.push_str("''"),
-            other => out.push(other),
+            '!' => pattern.push_str("!!"),
+            '%' => pattern.push_str("!%"),
+            '_' => pattern.push_str("!_"),
+            '*' => pattern.push('%'),
+            '?' => pattern.push('_'),
+            other => pattern.push(other),
         }
     }
-    out.push_str("' ESCAPE '!'");
-    out
+    format!("{} ESCAPE '!'", quote_literal(&pattern))
 }
 
 fn schema_and_name_filter(

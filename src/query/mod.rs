@@ -20,7 +20,7 @@ pub mod statement_ops;
 pub mod tx;
 pub mod update;
 
-pub use classify::{Impact, classify, classify_all};
+pub use classify::{Impact, classify, classify_all, classify_sql, legacy_only_note};
 pub use export::{Abandoned, Export, Finished};
 pub use format::{FormatError, FormattedSql, MAX_FORMAT_BYTES, ProtectedRegion, format_sql};
 pub use highlight::{TokenKind, kind_at, tokens};

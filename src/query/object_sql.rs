@@ -5,6 +5,7 @@
 //! database.
 
 use crate::postgres::metadata::{ColumnInfo, ObjectKind};
+use crate::query::identifiers::quote_literal;
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
 use crate::query::parameters::MAX_DISTINCT_PARAMETERS;
 use std::collections::HashSet;
@@ -520,21 +521,13 @@ pub fn build_column_distinct_sql(
     ))
 }
 
-/// Escapes a raw value into a PostgreSQL single-quoted string literal (`'...'`).
-fn escape_sql_string(raw: &str) -> String {
-    format!("'{}'", raw.replace('\'', "''"))
-}
-
 fn regclass_literal(schema: &str, name: &str, catalog_qualified: bool) -> String {
     let cast = if catalog_qualified {
         "pg_catalog.regclass"
     } else {
         "regclass"
     };
-    format!(
-        "{}::{cast}",
-        escape_sql_string(&qualified_table(schema, name))
-    )
+    format!("{}::{cast}", quote_literal(&qualified_table(schema, name)))
 }
 
 /// Builds a `pg_size_pretty(...)` storage-breakdown query using a single-quote-escaped
@@ -550,8 +543,8 @@ pub fn build_relation_size_sql(schema: &str, name: &str) -> Result<String, Objec
 /// Builds a `pg_stat_user_tables` scan/tuple/vacuum/analyze health query for `"schema"."name"`.
 pub fn build_table_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let schema_lit = escape_sql_string(schema);
-    let name_lit = escape_sql_string(name);
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
     check_byte_cap(format!(
         "SELECT schemaname, relname, seq_scan, idx_scan, n_live_tup, n_dead_tup,\n       last_vacuum, last_autovacuum, last_analyze, last_autoanalyze\nFROM pg_stat_user_tables\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit};"
     ))
@@ -560,8 +553,8 @@ pub fn build_table_stats_sql(schema: &str, name: &str) -> Result<String, ObjectS
 /// Builds a `pg_stat_user_indexes` scan/tuple/size query for `"schema"."name"`.
 pub fn build_index_usage_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let schema_lit = escape_sql_string(schema);
-    let name_lit = escape_sql_string(name);
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
     check_byte_cap(format!(
         "SELECT indexrelname AS index_name, idx_scan, idx_tup_read, idx_tup_fetch,\n       pg_size_pretty(pg_relation_size(indexrelid)) AS index_size\nFROM pg_stat_user_indexes\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit}\nORDER BY idx_scan DESC, indexrelname ASC;"
     ))
@@ -643,8 +636,8 @@ pub fn build_table_triggers_sql(schema: &str, name: &str) -> Result<String, Obje
 /// Builds a `pg_catalog.pg_policies` RLS inspection query for `(schema, name)`.
 pub fn build_table_policies_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let schema_lit = escape_sql_string(schema);
-    let name_lit = escape_sql_string(name);
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
     check_byte_cap(format!(
         "SELECT p.policyname AS policy_name,\n       p.permissive,\n       p.roles,\n       p.cmd AS command,\n       p.qual AS using_expr,\n       p.with_check\nFROM pg_catalog.pg_policies p\nWHERE p.schemaname = {schema_lit}\n  AND p.tablename = {name_lit}\nORDER BY p.policyname ASC;"
     ))
@@ -721,8 +714,8 @@ pub fn build_table_grants_sql(schema: &str, name: &str) -> Result<String, Object
 /// Builds a `pg_catalog.pg_statio_user_tables` buffer hit ratio query for `(schema, name)`.
 pub fn build_table_io_stats_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let schema_lit = escape_sql_string(schema);
-    let name_lit = escape_sql_string(name);
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
     check_byte_cap(format!(
         "SELECT schemaname, relname,\n       heap_blks_read, heap_blks_hit,\n       round(100.0 * heap_blks_hit / NULLIF(heap_blks_hit + heap_blks_read, 0), 2) AS heap_hit_pct,\n       idx_blks_read, idx_blks_hit,\n       round(100.0 * idx_blks_hit / NULLIF(idx_blks_hit + idx_blks_read, 0), 2) AS idx_hit_pct,\n       toast_blks_read, toast_blks_hit\nFROM pg_catalog.pg_statio_user_tables\nWHERE schemaname = {schema_lit}\n  AND relname = {name_lit};"
     ))
@@ -745,9 +738,9 @@ pub fn build_column_stats_sql(
 ) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
     validate_identifier(column, "column")?;
-    let schema_lit = escape_sql_string(schema);
-    let name_lit = escape_sql_string(name);
-    let col_lit = escape_sql_string(column);
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
+    let col_lit = quote_literal(column);
     check_byte_cap(format!(
         "SELECT schemaname, tablename, attname,\n       null_frac, avg_width, n_distinct, correlation,\n       most_common_vals::text AS most_common_vals,\n       most_common_freqs::text AS most_common_freqs\nFROM pg_catalog.pg_stats\nWHERE schemaname = {schema_lit}\n  AND tablename = {name_lit}\n  AND attname = {col_lit};"
     ))
@@ -883,8 +876,8 @@ pub fn build_column_percentiles_sql(
 /// Builds a `pg_catalog.pg_publication_tables` logical replication publications query for `(schema, name)`.
 pub fn build_table_publications_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
-    let schema_lit = escape_sql_string(schema);
-    let name_lit = escape_sql_string(name);
+    let schema_lit = quote_literal(schema);
+    let name_lit = quote_literal(name);
     check_byte_cap(format!(
         "SELECT pt.pubname AS publication_name,\n       pg_catalog.pg_get_userbyid(p.pubowner) AS owner,\n       p.puballtables AS all_tables,\n       p.pubinsert AS publish_insert,\n       p.pubupdate AS publish_update,\n       p.pubdelete AS publish_delete,\n       p.pubtruncate AS publish_truncate,\n       p.pubviaroot AS via_root\nFROM pg_catalog.pg_publication_tables pt\nJOIN pg_catalog.pg_publication p ON p.pubname = pt.pubname\nWHERE pt.schemaname = {schema_lit}\n  AND pt.tablename = {name_lit}\nORDER BY pt.pubname ASC;"
     ))
@@ -919,7 +912,7 @@ pub fn build_column_whitespace_check_sql(
     let target = qualified_table(schema, name);
     let col = quote_identifier(column);
     check_byte_cap(format!(
-        "SELECT count(*) FILTER (WHERE {col}::text ~ '^\\s') AS leading_space_rows,\n       count(*) FILTER (WHERE {col}::text ~ '\\s$') AS trailing_space_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND btrim({col}::text) = '') AS blank_only_rows,\n       count(*) FILTER (WHERE {col}::text ~ '[\\r\\n\\t]') AS control_ws_rows,\n       count(*) FILTER (WHERE {col}::text ~ '[^\\x01-\\x7F]') AS non_ascii_rows,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) AS total_rows\nFROM {target};"
+        "SELECT count(*) FILTER (WHERE {col}::text ~ E'^\\\\s') AS leading_space_rows,\n       count(*) FILTER (WHERE {col}::text ~ E'\\\\s$') AS trailing_space_rows,\n       count(*) FILTER (WHERE {col} IS NOT NULL AND btrim({col}::text) = '') AS blank_only_rows,\n       count(*) FILTER (WHERE {col}::text ~ E'[\\\\r\\\\n\\\\t]') AS control_ws_rows,\n       count(*) FILTER (WHERE {col}::text ~ E'[^\\\\x01-\\\\x7F]') AS non_ascii_rows,\n       count(*) FILTER (WHERE {col} IS NULL) AS null_rows,\n       count(*) AS total_rows\nFROM {target};"
     ))
 }
 
@@ -1312,7 +1305,7 @@ pub fn build_column_indexes_sql(
     validate_table(schema, name)?;
     validate_identifier(column, "column")?;
     let regclass = regclass_literal(schema, name, true);
-    let column = escape_sql_string(column);
+    let column = quote_literal(column);
     check_byte_cap(format!(
         "SELECT ic.relname AS index_name,\n       am.amname AS access_method,\n       i.indisprimary AS is_primary,\n       i.indisunique AS is_unique,\n       i.indisvalid AS is_valid,\n       pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 AS key_position,\n       (pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 <= i.indnkeyatts) AS is_key_column,\n       (i.indpred IS NOT NULL) AS is_partial,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_index i ON i.indrelid = a.attrelid\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE a.attrelid = {regclass}\n  AND a.attname = {column}\n  AND NOT a.attisdropped\n  AND (a.attnum = ANY (i.indkey::int2[])\n       OR EXISTS (\n           SELECT 1\n           FROM pg_catalog.pg_depend d\n           WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass\n             AND d.objid = i.indexrelid\n             AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass\n             AND d.refobjid = a.attrelid\n             AND d.refobjsubid = a.attnum))\nORDER BY key_position ASC NULLS LAST, ic.relname ASC;"
     ))

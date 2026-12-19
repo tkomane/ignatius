@@ -209,16 +209,18 @@ pub fn outcome_line(execution: &Execution) -> String {
 /// The confirmation question asked before a write to a production target.
 #[must_use]
 pub fn confirmation_question(pending: &PendingRun) -> String {
+    let note = crate::query::legacy_only_note(&[&pending.sql])
+        .map_or_else(String::new, |note| format!("{note}\n"));
     if pending.impact.needs_typed_confirmation() {
         format!(
-            "This statement {}, and this database is classified as production.\n\
+            "This statement {}, and this database is classified as production.\n{note}\
              Type the database name ({}) to run it, or press enter to cancel: ",
             pending.impact.label(),
             pending.required
         )
     } else {
         format!(
-            "This statement {}, and this database is classified as production.\n\
+            "This statement {}, and this database is classified as production.\n{note}\
              Type yes to run it, or press enter to cancel: ",
             pending.impact.label()
         )
@@ -515,7 +517,7 @@ pub fn run(
         pending_completion = None;
 
         // The same guardrail the full-screen client applies, asked in words.
-        let impact = crate::query::classify_all(&statements::split(&sql));
+        let impact = crate::query::classify_sql(&sql);
         if info.environment.is_production() && impact.needs_confirmation() {
             let pending = PendingRun {
                 sql: sql.clone(),

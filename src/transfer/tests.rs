@@ -33,7 +33,7 @@ fn copy_from_sql_builder_formats_clean_csv_and_text_statements() {
     let sql_tsv = build_copy_from_sql(&options);
     assert_eq!(
         sql_tsv,
-        "COPY \"public\".\"orders\" (\"id\", \"customer_id\", \"total\") FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL '\\N')"
+        "COPY \"public\".\"orders\" (\"id\", \"customer_id\", \"total\") FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL E'\\\\N')"
     );
 }
 
