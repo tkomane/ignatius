@@ -18,6 +18,15 @@ and `rustls-platform-verifier` for trust decisions so the macOS Keychain, the
 Windows certificate stores and the usual Linux bundles work without exporting
 anything.
 
+rustls 0.23.48 deprecated `ring::default_provider` because `ring` has no
+post-quantum key exchange. The client keeps `ring` on purpose: aws-lc-rs would
+add a C build dependency on every supported platform. The cost is that the
+client offers no post-quantum key exchange, so a server configured to prefer
+one negotiates a classical group instead. That is accepted for now and recorded
+here rather than hidden. The deprecation is acknowledged in exactly one
+function, `ring_provider` in `src/postgres/tls.rs`. Revisit this when the C
+build dependency is acceptable or `ring` is dropped upstream.
+
 Supported modes in this release: `disable`, `prefer`, `require`, `verify-full`.
 `verify-ca` is **refused with an explanatory error**, not silently treated as
 something else.

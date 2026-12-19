@@ -34,13 +34,26 @@ pub struct TlsOptions {
     pub client_key: Option<PathBuf>,
 }
 
+/// The `ring` crypto provider that ADR 0004 chose.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` because `ring` offers no
+/// post-quantum key exchange and points users at aws-lc-rs. Moving to aws-lc-rs
+/// adds a C build dependency on every supported platform, so it is a decision
+/// for the ADR, not a side effect of a dependency bump. Until that decision is
+/// taken the deprecation is acknowledged here, in one place, rather than
+/// silenced across the crate.
+#[allow(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Builds the rustls configuration for a policy, or `None` when TLS is disabled.
 pub fn client_config(options: &TlsOptions) -> Result<Option<rustls::ClientConfig>, Diagnostic> {
     if options.mode == SslMode::Disable {
         return Ok(None);
     }
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|err| {
@@ -65,9 +78,7 @@ pub fn client_config(options: &TlsOptions) -> Result<Option<rustls::ClientConfig
         }
     } else {
         // require and prefer: encrypt, verify nothing, and say so.
-        Arc::new(NoIdentityCheck::new(
-            rustls::crypto::ring::default_provider(),
-        ))
+        Arc::new(NoIdentityCheck::new(ring_provider()))
     };
 
     let builder = builder
