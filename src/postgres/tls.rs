@@ -338,27 +338,69 @@ impl KeyExchange {
     }
 
     /// A sentence for the connection report. It claims post-quantum protection
-    /// only for a group that was read back and is one.
+    /// only for a group that was read back and is one, and calls a group
+    /// classical only when it is on a list of groups known to be.
     #[must_use]
     pub fn description(&self) -> String {
-        match self {
-            Self::Unknown => "The key exchange group was not read back for this session, \
+        let name = self.group_name().unwrap_or_default();
+        match self.kind() {
+            None => "The key exchange group was not read back for this session, \
                  so it is not claimed to be post-quantum."
                 .to_owned(),
-            Self::Negotiated(NamedGroup::Unknown(code)) => format!(
-                "The key exchange used group 0x{code:04x}, which this client does not \
-                 recognise, so it is not claimed to be post-quantum."
-            ),
-            Self::Negotiated(group) if group.post_quantum_secure() => format!(
-                "Key exchange {} is post-quantum, so a quantum computer is believed \
+            Some(GroupKind::PostQuantum) => format!(
+                "Key exchange {name} is post-quantum, so a quantum computer is believed \
                  unable to recover this session's keys from a recording of it. The \
-                 certificate and its signature are still classical.",
-                self.group_name().unwrap_or_default()
+                 certificate and its signature are still classical."
             ),
-            Self::Negotiated(_) => format!(
-                "Key exchange {} is classical, not post-quantum.",
-                self.group_name().unwrap_or_default()
+            Some(GroupKind::Classical) => {
+                format!("Key exchange {name} is classical, not post-quantum.")
+            }
+            Some(GroupKind::Unclassified) => format!(
+                "The key exchange group ({name}) is not one this client classifies, \
+                 so it is not claimed to be post-quantum."
             ),
+        }
+    }
+
+    /// What kind of group was negotiated, or `None` when none was read back.
+    fn kind(&self) -> Option<GroupKind> {
+        match self {
+            Self::Unknown => None,
+            Self::Negotiated(group) => Some(GroupKind::of(*group)),
+        }
+    }
+}
+
+/// What a negotiated group is known to be.
+///
+/// rustls answers "is it post-quantum" for the groups it lists, and a group it
+/// does not list is not necessarily classical. So a group is called classical
+/// only when it is on this explicit list of groups that are, and anything else
+/// is left unclassified rather than guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupKind {
+    PostQuantum,
+    Classical,
+    Unclassified,
+}
+
+impl GroupKind {
+    fn of(group: NamedGroup) -> Self {
+        if group.post_quantum_secure() {
+            return Self::PostQuantum;
+        }
+        match group {
+            NamedGroup::X25519
+            | NamedGroup::X448
+            | NamedGroup::secp256r1
+            | NamedGroup::secp384r1
+            | NamedGroup::secp521r1
+            | NamedGroup::FFDHE2048
+            | NamedGroup::FFDHE3072
+            | NamedGroup::FFDHE4096
+            | NamedGroup::FFDHE6144
+            | NamedGroup::FFDHE8192 => Self::Classical,
+            _ => Self::Unclassified,
         }
     }
 }

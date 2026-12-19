@@ -92,6 +92,11 @@ What it does and does not tell:
 - **The client's leg.** Behind a pooler or proxy that ends TLS, the group is the
   one negotiated with the proxy, while `pg_stat_ssl` describes the proxy's own
   connection to the server.
+- **Classical is a list, not a default.** A group is called classical only when
+  it is on an explicit list of groups known to be. rustls's own post-quantum
+  answer omits `secp384r1MLKEM1024`, so a group on neither list is reported as
+  not classified rather than as classical. A test checks every group the client
+  offers, so a rustls update that adds one fails the build.
 - **Confidentiality of the key exchange only.** A post-quantum group does not
   make the certificate or its signature post-quantum.
 

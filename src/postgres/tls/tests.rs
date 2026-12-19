@@ -85,6 +85,17 @@ fn labels_stay_short_enough_for_a_status_bar() {
     };
     assert!(state.label().len() <= 24, "{}", state.label());
     assert!(state.label().contains("verify-full"));
+
+    // Naming the group makes it longer, and the longest group name offered is
+    // X25519MLKEM768, so this is the real bound for a label that has one.
+    let named = TlsState::Active {
+        version: "TLSv1.3".into(),
+        cipher: "TLS_AES_256_GCM_SHA384".into(),
+        mode: SslMode::VerifyFull,
+        key_exchange: KeyExchange::Negotiated(NamedGroup::X25519MLKEM768),
+    };
+    assert!(named.label().len() <= 40, "{}", named.label());
+    assert_eq!(named.protection_label(), state.label());
 }
 
 // ---------------------------------------------------- post-quantum key exchange
@@ -233,13 +244,53 @@ fn only_a_group_that_is_post_quantum_is_described_as_post_quantum() {
 }
 
 #[test]
-fn a_group_the_client_does_not_recognise_is_not_called_classical() {
+fn a_group_the_client_does_not_classify_is_not_called_classical() {
+    // A group rustls does not list as post-quantum is not thereby classical, so
+    // nothing outside the explicit classical list gets that word.
+    for group in [
+        NamedGroup::Unknown(0xfe00),
+        NamedGroup::secp384r1MLKEM1024,
+        NamedGroup::MLKEM512,
+    ] {
+        if GroupKind::of(group) == GroupKind::PostQuantum {
+            continue;
+        }
+        let text = active(KeyExchange::Negotiated(group)).description();
+        assert!(text.contains("not one this client classifies"), "{text}");
+        assert!(text.contains("not claimed to be post-quantum"), "{text}");
+        assert!(!text.contains("is classical"), "{text}");
+        assert!(!text.contains("is post-quantum"), "{text}");
+    }
     let text = active(KeyExchange::Negotiated(NamedGroup::Unknown(0xfe00))).description();
     assert!(text.contains("0xfe00"), "{text}");
-    assert!(text.contains("does not recognise"), "{text}");
-    assert!(text.contains("not claimed to be post-quantum"), "{text}");
-    assert!(!text.contains("is classical"), "{text}");
-    assert!(!text.contains("is post-quantum"), "{text}");
+}
+
+#[test]
+fn every_group_the_client_offers_is_classified_as_one_kind_or_the_other() {
+    // A rustls update that adds a group to the default list must not leave it
+    // described as something it was never checked to be.
+    let provider = crypto_provider();
+    assert!(!provider.kx_groups.is_empty());
+    for group in provider.kx_groups.iter().map(|group| group.name()) {
+        let kind = GroupKind::of(group);
+        assert_ne!(
+            kind,
+            GroupKind::Unclassified,
+            "{group:?} is offered but unclassified"
+        );
+        assert_eq!(
+            kind == GroupKind::PostQuantum,
+            group.post_quantum_secure(),
+            "{group:?}"
+        );
+    }
+    assert_eq!(
+        GroupKind::of(NamedGroup::X25519MLKEM768),
+        GroupKind::PostQuantum
+    );
+    assert_eq!(GroupKind::of(NamedGroup::X25519), GroupKind::Classical);
+    assert_eq!(GroupKind::of(NamedGroup::secp256r1), GroupKind::Classical);
+    assert_eq!(GroupKind::of(NamedGroup::secp384r1), GroupKind::Classical);
 }
 
 #[test]
