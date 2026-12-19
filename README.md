@@ -12,6 +12,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-4B443C?labelColor=1B1917)](LICENSE)
 
 <a href="#tour">Tour</a> &middot;
+<a href="#interface">Interface</a> &middot;
 <a href="#limits">Limits</a> &middot;
 <a href="#quick-start">Quick start</a> &middot;
 <a href="#everyday-keys">Keys</a> &middot;
@@ -45,9 +46,16 @@ No release binary is published yet. It builds from source with Rust 1.90 or late
 
 ## Tour
 
-### Result grid
+### Running a query
 
-The screenshot above is the grid after one query. Rows 4, 12 and 3 of the `notes` column show three values that are easy to confuse: the text `NULL`, a real NULL drawn as `[null]`, and an empty string. By default `psql` leaves the last two equally blank. Sorting is local to the rows already fetched and says so in the header. The bar under the grid summarises the selected column: row, null and distinct counts, plus min, max, sum and average for numbers.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/run-and-settle-still.png" />
+  <img src="docs/assets/motion/run-and-settle.png" alt="A query runs: a marker moves back and forth beside the word Running and an elapsed clock, then 14 rows arrive, the status reads Completed, and the grid shows a NULL, an empty string and the text NULL as three different cells." width="100%" />
+</picture>
+
+`Ctrl+R` runs the buffer, `Ctrl+T` the statement under the cursor. While it runs, the status shows the word `Running`, the elapsed time and a marker that travels back and forth. It is deliberately not a bar that fills: PostgreSQL reports no progress for a running statement, so the interface does not imply one.
+
+When the rows arrive, rows 2, 3 and 4 of the `notes` column show three values that are easy to confuse: a real NULL drawn as `[null]`, an empty string, and the text `NULL`. By default `psql` leaves the first two equally blank. The bar under the grid summarises the selected column: row, null and distinct counts, plus min, max, sum and average for numbers. The screenshot at the top of this page is the same result sorted by `amount_cents`; the sort is local to the rows already fetched and the header says so.
 
 `/` filters rows (`^prefix`, `min..max`, `col:null`, negation), `Ctrl+K g` freezes or hides columns, and `Ctrl+K i` opens JSONB, arrays, ranges, PostGIS and pgvector values as a tree. Up to 16 editor tabs stay open, and unsaved buffers are journalled so they survive a crash.
 
@@ -89,7 +97,70 @@ Profiles carry an environment. On one marked `prod` the header shows `[PROD]`, w
 
 <img src="docs/assets/screenshots/completion-menu.png" alt="The completion popup after FROM. The first candidate is active_orders, labelled CTE, defined in this statement, followed by tables, views and functions with their schema and return type." width="100%" />
 
-`Ctrl+K` then `Space` opens completion (`Ctrl+Space` too, where the terminal forwards it). Candidates come from the connected catalogue and from the statement being written: in the capture the CTE declared earlier in the statement is offered alongside tables, views and functions, each labelled with its kind, schema and return type. `Ctrl+P` opens the command palette for everything else: commands, saved queries, statement history and connection profiles.
+`Ctrl+K` then `Space` opens completion (`Ctrl+Space` too, where the terminal forwards it). Candidates come from the connected catalogue and from the statement being written: in the capture the CTE declared earlier in the statement is offered alongside tables, views and functions, each labelled with its kind, schema and return type.
+
+---
+
+## Interface
+
+### Keys and the command palette
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/palette-themes-still.png" />
+  <img src="docs/assets/motion/palette-themes.png" alt="Ctrl+P opens the command palette. Typing Theme: narrows it to the seven themes, and moving down the list redraws a small workbench preview in each one: header, a line of SQL, two result rows and colour swatches. Enter applies paper and the new colours sweep across the panes." width="100%" />
+</picture>
+
+Plain keys type SQL. Commands are on `Ctrl` combinations and function keys, and the less frequent ones on two-key chords: `Ctrl+K` opens a guide that lists every key that can follow, then one more key acts or `Esc` backs out.
+
+The footer lists the keys that apply to what is on screen at that moment. In the screenshot at the top it offers Format, Run and Plan; while a query is being cancelled, Cancel and Format; with the completion popup open, Accept, Move and Cancel; in the palette, Choose, Move and Close. Before the first query the empty result pane says which keys to press (the `material` capture below).
+
+`Ctrl+P` searches everything by name: commands, saved queries, statement history and connection profiles, with a preview of the selected entry beside the list. The recording shows it choosing a theme. Typing `Theme:` leaves the seven themes, each move of the selection redraws the preview in that theme, and nothing changes until `Enter`.
+
+The mouse is on by default and optional. Click to focus a pane or select a cell, double-click to inspect, click a column header to sort, drag a divider to resize, scroll with the wheel. Hold `Shift` while dragging and the terminal's own text selection takes over. `ui.mouse = false` turns it off without removing a feature. Every action can be rebound under `[keys]`.
+
+### Themes
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-atelier.png"><img src="docs/assets/screenshots/workbench-atelier.png" alt="The workbench in the atelier theme" width="100%" /></a><br /><sub><code>atelier</code>, the default</sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-paper.png"><img src="docs/assets/screenshots/workbench-paper.png" alt="The workbench in the paper theme" width="100%" /></a><br /><sub><code>paper</code></sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-overview.png"><img src="docs/assets/screenshots/workbench-overview.png" alt="The workbench in the dark theme" width="100%" /></a><br /><sub><code>dark</code></sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-light.png"><img src="docs/assets/screenshots/workbench-light.png" alt="The workbench in the light theme" width="100%" /></a><br /><sub><code>light</code></sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-field-industrial.png"><img src="docs/assets/screenshots/workbench-field-industrial.png" alt="The workbench in the field-industrial theme" width="100%" /></a><br /><sub><code>field-industrial</code></sub></td>
+    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-material.png"><img src="docs/assets/screenshots/workbench-material.png" alt="The workbench in the material theme before any query has run. The empty result pane reads: No query has run yet, and lists Ctrl+R to run the buffer and Ctrl+P for the command palette." width="100%" /></a><br /><sub><code>material</code>, before the first query</sub></td>
+  </tr>
+</table>
+
+Seven themes are built in: the six above and `high-contrast`, which holds text to 7:1. Five of the frames are the same query and result so that only the colour differs, and `material` is shown before its first query; click any of them for full size. `ui.theme = "auto"` asks the terminal for its background colour and picks a dark or light palette, and a `[theme]` table overrides individual colours of any built-in.
+
+A unit test holds every text colour in all seven themes to a contrast ratio of at least 4.5:1 against each of the four surface colours it can be drawn on. On a 16-colour terminal, or with `NO_COLOR` set, backgrounds are left to the terminal and every distinction is carried by a word: `[PROD]`, `[null]`, `[focused]`, `[modified]`.
+
+### Motion
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/boot-reveal-still.png" />
+  <img src="docs/assets/motion/boot-reveal.png" alt="Connecting to a server. The header names each stage in turn: resolving the profile, TLS handshake, server handshake, loading catalogue, while the Ignatius wordmark is drawn from left to right. The workbench then opens." width="100%" />
+</picture>
+
+Animation is used where a state changes, and it follows rules that are written down and tested:
+
+- **The new state is on screen in the first frame.** A transition only changes how that state is painted for a moment. Switching theme repaints the header and footer at once and sweeps the panes in 320 ms; a finished query shows its row count immediately and only text colours settle. A failure, a cancellation or a lost connection does not animate at all.
+- **Input wins.** Any key, paste or click ends every transition at its final frame, and the key is still delivered. No transition lasts longer than 800 ms.
+- **The safety labels never animate.** `[PROD]`, `[READ ONLY]`, `[TX ACTIVE]` and `[TX FAILED]` are never dimmed, faded or drawn half in one theme. While a confirmation or review is open, nothing moves.
+- **Connecting says what it is doing.** The header names the stage (profile, TLS handshake, server handshake, catalogue) while the wordmark is drawn. That takes about a second under its own cap of 1.4 s, happens once per process, and any key skips it.
+- **It can be turned off completely.** With `ui.reduced-motion = true` no transition starts and the running marker is not drawn; the same words and the same elapsed time remain. Tests render two different moments under reduced motion and require the frames to be byte-identical. The recordings on this page each carry a still for `prefers-reduced-motion`.
+
+### Small terminals, no colour, screen readers
+
+The three-pane layout needs 80x24. Below that it becomes one pane at a time, and below 40x8 it says what size it has and what it needs. Glyphs come in three tiers: `unicode` box drawing by default, `nerd-font` icons only when asked for, and `ascii` with `+-|` borders. `ignatius --plain connect` drops the full-screen interface for a line-oriented one with no colour or box drawing, for screen readers, `TERM=dumb` and pipes, and keeps the production safeguards.
+
+---
+
+## In CI
 
 ### Schema snapshots and drift
 
@@ -115,7 +186,9 @@ ignatius bench "$DATABASE_URL" -c "SELECT * FROM public.orders" --warmup 2 --run
 
 Exit codes are fixed and distinguish the failures a pipeline cares about: `4` server unreachable, `5` credentials rejected, `6` TLS failed, `7` statement error, `8` cancelled. Against a profile marked `prod`, `query` and `bench` refuse anything that is not a read unless `--allow-write` is passed. Details are under [Scripting and CI](#scripting-and-ci).
 
-### Also included
+---
+
+## Also included
 
 Each of these is a `Ctrl+K` chord in the workbench and a subcommand on the command line.
 
@@ -131,29 +204,6 @@ Each of these is a `Ctrl+K` chord in the workbench and a subcommand on the comma
 | `LISTEN`/`NOTIFY` monitor, guarded `VACUUM`, `ANALYZE`, `REINDEX` | `Ctrl+K >` | `ignatius listen`, `ignatius maintain` |
 
 `Ctrl+K` on its own lists every chord. `ignatius --plain connect` is a line-oriented mode with no alternate screen, colour or box drawing, for screen readers, `TERM=dumb` and pipes. The full list is in [capabilities](docs/reference/capabilities.md), and the [workbench tour](docs/reference/workbench-tour.md) walks through each screen.
-
-<details>
-<summary><strong>Themes</strong>: seven built in, plus <code>auto</code> and custom palettes</summary>
-<br />
-
-`atelier` is the default and is the theme in the screenshot at the top of this page. `auto` reads the terminal background and picks a dark or light palette. A unit test holds every text colour in all seven to a contrast ratio of at least 4.5:1 against every surface it can be drawn on. `Theme:` in `Ctrl+P` previews each one before it is applied.
-
-<table>
-  <tr>
-    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-overview.png"><img src="docs/assets/screenshots/workbench-overview.png" alt="The workbench in the dark theme" width="100%" /></a><br /><sub><code>dark</code></sub></td>
-    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-paper.png"><img src="docs/assets/screenshots/workbench-paper.png" alt="The workbench in the paper theme" width="100%" /></a><br /><sub><code>paper</code></sub></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-field-industrial.png"><img src="docs/assets/screenshots/workbench-field-industrial.png" alt="The workbench in the field-industrial theme" width="100%" /></a><br /><sub><code>field-industrial</code></sub></td>
-    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-light.png"><img src="docs/assets/screenshots/workbench-light.png" alt="The workbench in the light theme" width="100%" /></a><br /><sub><code>light</code></sub></td>
-  </tr>
-  <tr>
-    <td width="50%" align="center"><a href="docs/assets/screenshots/workbench-material.png"><img src="docs/assets/screenshots/workbench-material.png" alt="The workbench in the material theme, before any query has run" width="100%" /></a><br /><sub><code>material</code>, before the first query</sub></td>
-    <td width="50%"></td>
-  </tr>
-</table>
-
-</details>
 
 <details>
 <summary><strong>More screens</strong>: plan detail, benchmark, runbook, saved queries, psql commands, first-run setup</summary>
