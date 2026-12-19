@@ -62,6 +62,8 @@ pub enum ObjectSqlError {
         /// Human label of the object kind.
         kind: &'static str,
     },
+    /// A time-bucket template was asked for a column that is not a date or timestamp.
+    NotTemporalColumn,
 }
 
 impl fmt::Display for ObjectSqlError {
@@ -90,6 +92,9 @@ impl fmt::Display for ObjectSqlError {
             }
             Self::UnsupportedObjectKind { kind } => {
                 write!(f, "quick SQL template is not supported for {kind}")
+            }
+            Self::NotTemporalColumn => {
+                write!(f, "time buckets need a date or timestamp column")
             }
         }
     }
@@ -126,6 +131,29 @@ pub const fn is_sized_relation(kind: ObjectKind) -> bool {
         kind,
         ObjectKind::Table | ObjectKind::MaterializedView | ObjectKind::PartitionedTable
     )
+}
+
+/// Returns `true` when `kind` has heap pages of its own for a visibility map.
+///
+/// A partitioned table is excluded: it stores no rows, so its page figures are
+/// meaningless (`relpages` reads -1 after `ANALYZE`).
+#[must_use]
+pub const fn has_visibility_map(kind: ObjectKind) -> bool {
+    matches!(kind, ObjectKind::Table | ObjectKind::MaterializedView)
+}
+
+/// Returns `true` when `data_type`, as PostgreSQL formats it, is a built-in
+/// date or timestamp type. Arrays and domains are refused.
+#[must_use]
+pub fn is_temporal_column_type(data_type: &str) -> bool {
+    let lower = data_type.trim().to_ascii_lowercase();
+    if lower.ends_with("[]") {
+        return false;
+    }
+    // A user type such as `timestamp_log` must not pass, so the word has to end.
+    matches!(lower.as_str(), "date" | "timestamp" | "timestamptz")
+        || lower.starts_with("timestamp ")
+        || lower.starts_with("timestamp(")
 }
 
 /// Returns `true` when `kind` is a concrete or partitioned PostgreSQL table.
@@ -1262,6 +1290,66 @@ pub fn build_column_prefix_distribution_sql(
     let col = quote_identifier(column);
     check_byte_cap(format!(
         "SELECT left({col}::text, 3) AS prefix,\n       count(*) AS row_count,\n       round(100.0 * count(*) / NULLIF(sum(count(*)) OVER (), 0), 2) AS pct\nFROM {target}\nWHERE {col} IS NOT NULL\nGROUP BY left({col}::text, 3)\nORDER BY row_count DESC, prefix ASC\nLIMIT 25;"
+    ))
+}
+
+/// Builds a block-sampled `SELECT` of at most 100 rows from `"schema"."name"`.
+pub fn build_select_sample_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let target = qualified_table(schema, name);
+    check_byte_cap(format!(
+        "SELECT *\nFROM {target} TABLESAMPLE SYSTEM (1)\nLIMIT 100;"
+    ))
+}
+
+/// Builds an audit of the indexes that use `(schema, name, column)` as a key or
+/// included column, or inside an index expression or predicate.
+pub fn build_column_indexes_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    let regclass = regclass_literal(schema, name, true);
+    let column = escape_sql_string(column);
+    check_byte_cap(format!(
+        "SELECT ic.relname AS index_name,\n       am.amname AS access_method,\n       i.indisprimary AS is_primary,\n       i.indisunique AS is_unique,\n       i.indisvalid AS is_valid,\n       pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 AS key_position,\n       (pg_catalog.array_position(i.indkey::int2[], a.attnum) + 1 <= i.indnkeyatts) AS is_key_column,\n       (i.indpred IS NOT NULL) AS is_partial,\n       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition\nFROM pg_catalog.pg_attribute a\nJOIN pg_catalog.pg_index i ON i.indrelid = a.attrelid\nJOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid\nLEFT JOIN pg_catalog.pg_am am ON am.oid = ic.relam\nWHERE a.attrelid = {regclass}\n  AND a.attname = {column}\n  AND NOT a.attisdropped\n  AND (a.attnum = ANY (i.indkey::int2[])\n       OR EXISTS (\n           SELECT 1\n           FROM pg_catalog.pg_depend d\n           WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass\n             AND d.objid = i.indexrelid\n             AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass\n             AND d.refobjid = a.attrelid\n             AND d.refobjsubid = a.attnum))\nORDER BY key_position ASC NULLS LAST, ic.relname ASC;"
+    ))
+}
+
+/// Builds a query for the stored page and all-visible page estimates of `"schema"."name"`.
+pub fn build_table_visibility_map_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    let regclass = regclass_literal(schema, name, true);
+    check_byte_cap(format!(
+        "SELECT c.relpages AS pages,\n       c.relallvisible AS all_visible_pages,\n       round(100.0 * c.relallvisible / NULLIF(c.relpages, 0), 2) AS all_visible_pct,\n       CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END AS estimated_rows,\n       s.n_dead_tup,\n       s.n_ins_since_vacuum,\n       s.last_vacuum,\n       s.last_autovacuum\nFROM pg_catalog.pg_class c\nLEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid\nWHERE c.oid = {regclass};"
+    ))
+}
+
+/// Builds a newest-first rows-per-day query over a date or timestamp column.
+pub fn build_column_time_buckets_sql(
+    schema: &str,
+    name: &str,
+    column: &str,
+    data_type: &str,
+) -> Result<String, ObjectSqlError> {
+    validate_table(schema, name)?;
+    validate_identifier(column, "column")?;
+    if !is_temporal_column_type(data_type) {
+        return Err(ObjectSqlError::NotTemporalColumn);
+    }
+    let target = qualified_table(schema, name);
+    let col = quote_identifier(column);
+    // `date_trunc` turns a date into a session-zone `timestamptz`.
+    let bucket = if data_type.trim().eq_ignore_ascii_case("date") {
+        col.clone()
+    } else {
+        format!("date_trunc('day', {col})")
+    };
+    // `isfinite` drops NULL and both infinities, which are not days.
+    check_byte_cap(format!(
+        "SELECT {bucket} AS bucket,\n       count(*) AS row_count\nFROM {target}\nWHERE isfinite({col})\nGROUP BY 1\nORDER BY 1 DESC\nLIMIT 100;"
     ))
 }
 

@@ -2306,6 +2306,10 @@ fn object_column_analytics_and_size_actions_discover_by_selection_and_kind() {
         Action::ObjectTableGeneratedColumns,
         Action::ObjectTablePartialIndexes,
         Action::ObjectColumnPrefixDistribution,
+        Action::ObjectSelectSample,
+        Action::ObjectColumnIndexes,
+        Action::ObjectTableVisibilityMap,
+        Action::ObjectColumnTimeBuckets,
         Action::ObjectVacuumTemplate,
     ] {
         assert!(!action_is_available(&model, &action), "{action:?}");
@@ -2641,4 +2645,90 @@ fn plan_diagnostic_jumps_are_offered_only_when_the_plan_reports_the_fact() {
             .ready(crate::query::plan::PlanDocument::parse(json, true).expect("real plan"));
         assert!(action_is_available(&model, &action));
     }
+}
+
+#[test]
+fn object_sample_index_visibility_and_bucket_actions_discover_by_kind_and_type() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary};
+
+    let relation = |kind, data_type: &str| {
+        let mut node = Node::new(NodeKind::Object(ObjectSummary {
+            kind,
+            schema: "public".to_owned(),
+            name: "orders".to_owned(),
+            readable: true,
+            detail: None,
+        }));
+        node.expanded = true;
+        node.loaded = true;
+        node.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+            name: "created_at".to_owned(),
+            data_type: data_type.to_owned(),
+            nullable: false,
+            primary_key: false,
+            default: None,
+            requires_default_on_insert: false,
+        }))];
+        node
+    };
+    let all = [
+        Action::ObjectSelectSample,
+        Action::ObjectColumnIndexes,
+        Action::ObjectTableVisibilityMap,
+        Action::ObjectColumnTimeBuckets,
+    ];
+
+    let mut model = Model::new(100);
+    connected(&mut model);
+    model.tree.roots = vec![relation(ObjectKind::Table, "timestamp with time zone")];
+    model.tree.selected = 1;
+    model.focus = Focus::Editor;
+    for action in &all {
+        assert!(!action_is_available(&model, action), "{action:?}");
+        assert_eq!(palette_group(action), "Objects");
+    }
+    assert_eq!(
+        action_prerequisite(&model, &Action::ObjectColumnTimeBuckets).as_deref(),
+        Some("focus Objects on a relation column")
+    );
+
+    model.focus = Focus::Objects;
+    for action in &all {
+        assert!(action_is_available(&model, action), "{action:?}");
+    }
+
+    model.tree.roots = vec![relation(ObjectKind::Table, "text")];
+    assert!(!action_is_available(
+        &model,
+        &Action::ObjectColumnTimeBuckets
+    ));
+    assert_eq!(
+        action_prerequisite(&model, &Action::ObjectColumnTimeBuckets).as_deref(),
+        Some("select a date or timestamp column inside an expanded table or view")
+    );
+
+    // A partitioned table has no pages of its own, so no visibility map query.
+    model.tree.roots = vec![relation(ObjectKind::PartitionedTable, "date")];
+    assert!(action_is_available(&model, &Action::ObjectSelectSample));
+    assert!(!action_is_available(
+        &model,
+        &Action::ObjectTableVisibilityMap
+    ));
+    assert_eq!(
+        action_prerequisite(&model, &Action::ObjectTableVisibilityMap).as_deref(),
+        Some("select a table, partition or materialized view in Objects")
+    );
+
+    model.tree.roots = vec![relation(ObjectKind::View, "date")];
+    assert!(!action_is_available(&model, &Action::ObjectSelectSample));
+    assert!(!action_is_available(
+        &model,
+        &Action::ObjectTableVisibilityMap
+    ));
+    assert!(action_is_available(&model, &Action::ObjectColumnIndexes));
+    assert!(action_is_available(
+        &model,
+        &Action::ObjectColumnTimeBuckets
+    ));
 }

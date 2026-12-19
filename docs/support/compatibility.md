@@ -1450,6 +1450,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-dml-activity`, `object-table-column-collations`,
   `object-column-top-lengths`, `object-table-exclusion-constraints`,
   `object-table-generated-columns`, `object-table-partial-indexes`,
+  `object-select-sample`, `object-column-indexes`,
+  `object-table-visibility-map`, `object-column-time-buckets`,
   `object-column-prefix-distribution`, `object-vacuum-template`,
   `object-create-index-template`, and
   `object-insert-name` insert quoted SQL or `"schema"."object"` identifiers into
@@ -1464,7 +1466,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-column-cardinality`, `object-column-pattern-profile`,
   `object-column-empty-vs-null`, `object-column-non-ascii`,
   `object-column-rare-values`, `object-column-top-lengths`, and
-  `object-column-prefix-distribution` operate on a
+  `object-column-prefix-distribution`, `object-column-indexes`, and
+  `object-column-time-buckets` operate on a
   selected column row (using its parent object), `object-table-size`,
   `object-table-stats`,
   `object-index-usage`, `object-analyze-template`, `object-table-locks`,
@@ -1473,7 +1476,7 @@ ASCII separators when colour or Unicode styling is unavailable.
   `object-table-index-io`, `object-table-bloat-estimate`,
   `object-table-unused-indexes`, `object-table-freeze-age`,
   `object-table-duplicate-indexes`, `object-table-invalid-indexes`,
-  `object-table-column-storage`,
+  `object-table-column-storage`, `object-select-sample`,
   `object-column-stats` (column row),
   `object-vacuum-template`, and `object-create-index-template` (63-byte
   PostgreSQL index name cap, omitting `CONCURRENTLY` on partitioned parent
@@ -1508,6 +1511,19 @@ ASCII separators when colour or Unicode styling is unavailable.
   while `object-copy-name` copies `"schema"."object"` through the opt-in OSC 52
   value-free confirmation review.
   Generated SQL preserves exact identifier bytes, including CR and CRLF.
+  Limits of the Feature 171 drafts: `object-select-sample` samples whole pages,
+  so rows are clustered and a small table often returns none.
+  `object-column-indexes` reports indexes, not their scan statistics, returns no
+  rows for a view or foreign table, and omits indexes created on one partition
+  when run on the partitioned parent; `key_position` and `is_key_column` are
+  NULL when the column appears only in an index expression or predicate.
+  `object-table-visibility-map` is offered for tables and materialized views
+  only (a partitioned table stores no pages), and its page figures are estimates
+  stored by the last `VACUUM`, `ANALYZE` or DDL. `object-column-time-buckets`
+  accepts built-in `date` and `timestamp` columns (not domains or arrays), reads
+  the whole table, returns the newest 100 days that have rows, leaves out
+  NULL, `infinity` and `-infinity`, buckets a `date` column on the date itself,
+  and cuts `timestamptz` days in the session `TimeZone`.
   Object, dependency and filtered History palette entries insert their SQL
   text exactly. Terminal paste converts CR and CRLF to LF.
   INSERT templates omit stored and virtual generated columns and

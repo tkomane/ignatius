@@ -30373,3 +30373,136 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work
         );
     }
 }
+
+#[test]
+fn object_select_sample_column_indexes_visibility_map_and_time_buckets_draft_and_undo_cleanly() {
+    use crate::app::tree::{Node, NodeKind};
+    use crate::postgres::{ColumnInfo, ObjectKind, ObjectSummary};
+    use crate::query::object_sql::{
+        build_column_indexes_sql, build_column_time_buckets_sql, build_select_sample_sql,
+        build_table_visibility_map_sql,
+    };
+
+    let relation = |kind, data_type: &str| {
+        let mut node = Node::new(NodeKind::Object(ObjectSummary {
+            kind,
+            schema: "public".to_owned(),
+            name: "orders".to_owned(),
+            readable: true,
+            detail: None,
+        }));
+        node.expanded = true;
+        node.loaded = true;
+        node.children = vec![Node::new(NodeKind::Column(ColumnInfo {
+            name: "created_at".to_owned(),
+            data_type: data_type.to_owned(),
+            nullable: false,
+            primary_key: false,
+            default: None,
+            requires_default_on_insert: false,
+        }))];
+        node
+    };
+    let mut model = connected();
+    model.tree.roots = vec![relation(ObjectKind::Table, "timestamp with time zone")];
+    model.tree.selected = 1;
+
+    for (action, sql, label) in [
+        (
+            Action::ObjectSelectSample,
+            build_select_sample_sql("public", "orders").unwrap(),
+            "block sample SELECT",
+        ),
+        (
+            Action::ObjectColumnIndexes,
+            build_column_indexes_sql("public", "orders", "created_at").unwrap(),
+            "column indexes query",
+        ),
+        (
+            Action::ObjectTableVisibilityMap,
+            build_table_visibility_map_sql("public", "orders").unwrap(),
+            "visibility map estimate query",
+        ),
+        (
+            Action::ObjectColumnTimeBuckets,
+            build_column_time_buckets_sql(
+                "public",
+                "orders",
+                "created_at",
+                "timestamp with time zone",
+            )
+            .unwrap(),
+            "rows-per-day buckets query",
+        ),
+    ] {
+        model.editor.set_text("");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert_eq!(model.focus, Focus::Editor);
+        assert_eq!(model.editor.text(), sql, "{action:?}");
+        let notice = format!("Inserted {label} for ");
+        assert!(
+            model
+                .buffer_notice
+                .as_deref()
+                .is_some_and(|text| text.starts_with(&notice)
+                    && text.ends_with("into SQL editor (not executed).")),
+            "{:?}",
+            model.buffer_notice
+        );
+        assert!(update(&mut model, Message::Action(Action::Undo)).is_empty());
+        assert!(model.editor.text().is_empty(), "{action:?}");
+    }
+
+    let mut refused = |kind, data_type: &str, selected, action: Action, notice: &str| {
+        model.tree.roots = vec![relation(kind, data_type)];
+        model.tree.selected = selected;
+        model.editor.set_text("-- intact");
+        model.focus = Focus::Objects;
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        assert_eq!(model.editor.text(), "-- intact", "{notice}");
+        assert_eq!(model.buffer_notice.as_deref(), Some(notice));
+    };
+    refused(
+        ObjectKind::View,
+        "date",
+        0,
+        Action::ObjectSelectSample,
+        "Cannot insert block sample SELECT: quick SQL template is not supported for view.",
+    );
+    refused(
+        ObjectKind::View,
+        "date",
+        0,
+        Action::ObjectTableVisibilityMap,
+        "Cannot insert visibility map estimate query: quick SQL template is not supported for view.",
+    );
+    refused(
+        ObjectKind::PartitionedTable,
+        "date",
+        0,
+        Action::ObjectTableVisibilityMap,
+        "Cannot insert visibility map estimate query: quick SQL template is not supported for partitioned table.",
+    );
+    refused(
+        ObjectKind::Table,
+        "text",
+        1,
+        Action::ObjectColumnTimeBuckets,
+        "Cannot insert rows-per-day buckets query: time buckets need a date or timestamp column.",
+    );
+    refused(
+        ObjectKind::Table,
+        "date",
+        0,
+        Action::ObjectColumnIndexes,
+        "Cannot insert column indexes query: no loaded columns are available for this object.",
+    );
+    refused(
+        ObjectKind::Table,
+        "date",
+        0,
+        Action::ObjectColumnTimeBuckets,
+        "Cannot insert rows-per-day buckets query: no loaded columns are available for this object.",
+    );
+}
