@@ -38,11 +38,13 @@ fn require_and_verify_full_are_never_described_identically() {
         version: "TLSv1.3".into(),
         cipher: "TLS_AES_256_GCM_SHA384".into(),
         mode: SslMode::Require,
+        key_exchange: KeyExchange::Unknown,
     };
     let verify = TlsState::Active {
         version: "TLSv1.3".into(),
         cipher: "TLS_AES_256_GCM_SHA384".into(),
         mode: SslMode::VerifyFull,
+        key_exchange: KeyExchange::Unknown,
     };
     assert_ne!(require.description(), verify.description());
     assert!(require.description().contains("no identity check"));
@@ -79,6 +81,7 @@ fn labels_stay_short_enough_for_a_status_bar() {
         version: "TLSv1.3".into(),
         cipher: "TLS_AES_256_GCM_SHA384".into(),
         mode: SslMode::VerifyFull,
+        key_exchange: KeyExchange::Unknown,
     };
     assert!(state.label().len() <= 24, "{}", state.label());
     assert!(state.label().contains("verify-full"));
@@ -143,4 +146,223 @@ fn every_tls_mode_sends_a_hybrid_key_share() {
             "{mode:?} did not send an X25519MLKEM768 key share"
         );
     }
+}
+
+// -------------------------------------------- the negotiated key exchange group
+
+fn active(key_exchange: KeyExchange) -> TlsState {
+    TlsState::Active {
+        version: "TLSv1.3".into(),
+        cipher: "TLS_AES_256_GCM_SHA384".into(),
+        mode: SslMode::VerifyFull,
+        key_exchange,
+    }
+}
+
+fn server_name() -> ServerName<'static> {
+    ServerName::try_from("localhost").expect("name").to_owned()
+}
+
+#[test]
+fn group_names_are_the_registered_names() {
+    let name = |group| KeyExchange::Negotiated(group).group_name();
+    assert_eq!(
+        name(NamedGroup::X25519MLKEM768).as_deref(),
+        Some("X25519MLKEM768")
+    );
+    assert_eq!(name(NamedGroup::X25519).as_deref(), Some("X25519"));
+    assert_eq!(name(NamedGroup::secp256r1).as_deref(), Some("secp256r1"));
+    assert_eq!(
+        name(NamedGroup::Unknown(0xfe00)).as_deref(),
+        Some("unrecognised group 0xfe00")
+    );
+    assert_eq!(KeyExchange::Unknown.group_name(), None);
+}
+
+#[test]
+fn the_label_names_the_group_only_when_it_was_read_back() {
+    let hybrid = active(KeyExchange::Negotiated(NamedGroup::X25519MLKEM768));
+    let unread = active(KeyExchange::Unknown);
+
+    assert_eq!(hybrid.label(), "TLS TLSv1.3 verify-full X25519MLKEM768");
+    assert_eq!(unread.label(), "TLS TLSv1.3 verify-full");
+    // A server that starts or stops offering the hybrid group must not change
+    // what a record bound to this connection was bound to.
+    assert_eq!(hybrid.protection_label(), unread.protection_label());
+    assert_eq!(hybrid.protection_label(), "TLS TLSv1.3 verify-full");
+}
+
+#[test]
+fn only_the_states_with_a_session_can_name_a_group() {
+    for state in [
+        TlsState::Disabled,
+        TlsState::NotNegotiated,
+        TlsState::Unknown,
+    ] {
+        assert_eq!(state.label(), state.protection_label());
+    }
+}
+
+#[test]
+fn a_group_that_was_not_read_is_described_as_unknown_not_as_either_kind() {
+    let text = active(KeyExchange::Unknown).description();
+    assert!(text.contains("not read back"), "{text}");
+    assert!(text.contains("not claimed to be post-quantum"), "{text}");
+    assert!(!text.contains("is classical"), "{text}");
+    assert!(!text.contains("is post-quantum"), "{text}");
+}
+
+#[test]
+fn only_a_group_that_is_post_quantum_is_described_as_post_quantum() {
+    let hybrid = active(KeyExchange::Negotiated(NamedGroup::X25519MLKEM768)).description();
+    assert!(
+        hybrid.contains("X25519MLKEM768 is post-quantum"),
+        "{hybrid}"
+    );
+    assert!(hybrid.contains("certificate and its signature are still classical"));
+
+    for classical in [
+        NamedGroup::X25519,
+        NamedGroup::secp256r1,
+        NamedGroup::secp384r1,
+    ] {
+        let text = active(KeyExchange::Negotiated(classical)).description();
+        assert!(text.contains("is classical, not post-quantum"), "{text}");
+        assert!(!text.contains("is post-quantum"), "{text}");
+    }
+}
+
+#[test]
+fn a_group_the_client_does_not_recognise_is_not_called_classical() {
+    let text = active(KeyExchange::Negotiated(NamedGroup::Unknown(0xfe00))).description();
+    assert!(text.contains("0xfe00"), "{text}");
+    assert!(text.contains("does not recognise"), "{text}");
+    assert!(text.contains("not claimed to be post-quantum"), "{text}");
+    assert!(!text.contains("is classical"), "{text}");
+    assert!(!text.contains("is post-quantum"), "{text}");
+}
+
+#[test]
+fn a_group_is_kept_only_when_the_server_agrees_the_session_is_tls_1_3() {
+    let group = KeyExchange::Negotiated(NamedGroup::X25519MLKEM768);
+    assert_eq!(group.confirmed_against("TLSv1.3"), group);
+    for other in ["TLSv1.2", "TLSv1.1", "TLS", ""] {
+        assert_eq!(
+            group.confirmed_against(other),
+            KeyExchange::Unknown,
+            "{other:?}"
+        );
+    }
+    assert_eq!(
+        KeyExchange::Unknown.confirmed_against("TLSv1.3"),
+        KeyExchange::Unknown
+    );
+}
+
+#[test]
+fn an_observer_has_read_nothing_until_a_handshake_reports_a_group() {
+    let observer = KeyExchangeObserver::default();
+    assert_eq!(observer.key_exchange(), KeyExchange::Unknown);
+
+    observer.record(NamedGroup::X25519);
+    assert_eq!(
+        observer.key_exchange(),
+        KeyExchange::Negotiated(NamedGroup::X25519)
+    );
+
+    // The most recent handshake wins, and a clone sees the same answer.
+    let clone = observer.clone();
+    observer.record(NamedGroup::X25519MLKEM768);
+    assert_eq!(
+        clone.key_exchange(),
+        KeyExchange::Negotiated(NamedGroup::X25519MLKEM768)
+    );
+
+    observer.reset();
+    assert_eq!(clone.key_exchange(), KeyExchange::Unknown);
+}
+
+#[test]
+fn the_recorder_keeps_the_group_rustls_reports_and_nothing_else() {
+    let observer = KeyExchangeObserver::default();
+    let recorder = KeyExchangeRecorder {
+        observer: observer.clone(),
+    };
+
+    recorder.set_kx_hint(server_name(), NamedGroup::X25519MLKEM768);
+    assert_eq!(
+        observer.key_exchange(),
+        KeyExchange::Negotiated(NamedGroup::X25519MLKEM768)
+    );
+
+    // A hint handed back would make rustls offer that one group only, which
+    // would drop the hybrid share the next time. No session is stored either, so
+    // no handshake is resumed past the point where the group is reported.
+    assert_eq!(recorder.kx_hint(&server_name()), None);
+    assert!(recorder.tls12_session(&server_name()).is_none());
+    assert!(recorder.take_tls13_ticket(&server_name()).is_none());
+}
+
+#[test]
+fn every_configuration_carries_its_own_observer() {
+    let options = TlsOptions {
+        mode: SslMode::Require,
+        ..TlsOptions::default()
+    };
+    let (first_config, first) = client_config_with_observer(&options)
+        .expect("build")
+        .expect("tls enabled");
+    let (_, second) = client_config_with_observer(&options)
+        .expect("build")
+        .expect("tls enabled");
+
+    first.record(NamedGroup::X25519);
+    assert_eq!(second.key_exchange(), KeyExchange::Unknown);
+    assert!(
+        format!("{:?}", first_config.resumption).contains("KeyExchangeRecorder"),
+        "the configuration does not report handshakes to its observer: {:?}",
+        first_config.resumption
+    );
+    assert!(
+        client_config_with_observer(&TlsOptions::default())
+            .expect("build")
+            .is_some(),
+        "the default mode is not disable"
+    );
+}
+
+#[test]
+fn disable_has_no_connector_and_so_nothing_to_observe() {
+    assert!(
+        observed_connector(&TlsOptions {
+            mode: SslMode::Disable,
+            ..TlsOptions::default()
+        })
+        .expect("build")
+        .is_none()
+    );
+}
+
+#[test]
+fn a_new_connection_attempt_clears_what_an_earlier_one_reported() {
+    // One configuration serves every address a host name resolves to. An
+    // earlier attempt that completed a handshake and then failed, for example on
+    // a password, must not be reported for the attempt that follows it.
+    let mut connector = observed_connector(&TlsOptions {
+        mode: SslMode::Require,
+        ..TlsOptions::default()
+    })
+    .expect("build")
+    .expect("tls enabled");
+    let observer = connector.observer();
+
+    observer.record(NamedGroup::X25519MLKEM768);
+    assert_ne!(observer.key_exchange(), KeyExchange::Unknown);
+
+    <ObservedConnector as MakeTlsConnect<tokio::io::DuplexStream>>::make_tls_connect(
+        &mut connector,
+        "db.example.test",
+    )
+    .expect("a connector");
+    assert_eq!(observer.key_exchange(), KeyExchange::Unknown);
 }

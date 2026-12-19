@@ -14,7 +14,7 @@
 
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
-use ignatius::postgres::{StreamEvent, TlsState, session};
+use ignatius::postgres::{KeyExchange, StreamEvent, TlsState, session};
 use ignatius::query::ParameterBindings;
 use ignatius::query::result::{ExecutionStatus, JobId};
 use ignatius::query::value::Cell;
@@ -2925,7 +2925,7 @@ fn restricted_completion_marks_readability_over_verified_tls() {
             mode: SslMode::VerifyFull,
             ..
         } => assert_eq!(
-            fx.session.info().tls.label(),
+            fx.session.info().tls.protection_label(),
             format!("TLS {version} verify-full")
         ),
         state => panic!("expected encrypted verify-full transport, got {state:?}"),
@@ -14552,6 +14552,14 @@ fn negotiated_key_exchange_group(host: &str, port: u16) -> Result<rustls::NamedG
         .ok_or_else(|| "the handshake reported no key exchange group".to_owned())
 }
 
+/// What was seen after the server was reconfigured: the probe handshake with the
+/// hybrid group on, then a session with it on, then a session with TLS 1.3 off.
+struct ReconfiguredServer {
+    probe_after: Result<rustls::NamedGroup, String>,
+    hybrid: Result<TlsState, String>,
+    tls12: Result<TlsState, String>,
+}
+
 #[test]
 fn a_server_that_offers_the_hybrid_group_negotiates_it() {
     let uri = tls_target_or_skip!();
@@ -14582,40 +14590,149 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
         return;
     }
 
+    // Statements are run by the session opened above, which keeps its own
+    // connection however the server is configured. A failure is returned, not
+    // raised, so it cannot stop the run before the server is put back.
+    let mut job = 11000_u64;
+    let mut run = |sql: &str| -> Result<(), String> {
+        job += 1;
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        if execution.status == ExecutionStatus::Succeeded {
+            Ok(())
+        } else {
+            Err(format!("{sql}: {:?}", execution.error))
+        }
+    };
+    let restore = |run: &mut dyn FnMut(&str) -> Result<(), String>| -> Result<(), String> {
+        run("ALTER SYSTEM RESET ssl_max_protocol_version")?;
+        run("ALTER SYSTEM RESET ssl_groups")?;
+        run("SELECT pg_reload_conf()")
+    };
+    let target = tls_target(&uri, "sslmode=require");
+    // A new session each time: only a connection opened after a reload can show
+    // what the reloaded server does.
+    let reconnect = || -> Result<TlsState, String> {
+        fx.block_on(session::connect(&target, Duration::ZERO))
+            .map(|opened| opened.info().tls.clone())
+            .map_err(|diagnostic| diagnostic.to_string())
+    };
+
+    // An earlier run that stopped half way would leave the server configured.
+    // Start from the defaults so the control below is a control.
+    restore(&mut run).expect("the fixture can be reset");
+    let mut settled = negotiated_key_exchange_group(&host, port);
+    for _ in 0..25 {
+        if settled != Ok(rustls::NamedGroup::X25519MLKEM768) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        settled = negotiated_key_exchange_group(&host, port);
+    }
+
     // The control. PostgreSQL's own default is X25519:prime256v1, so with no
     // configuration a server never negotiates the hybrid group, whatever the
     // client offers.
     let before = negotiated_key_exchange_group(&host, port);
     eprintln!("key exchange group before configuring the server: {before:?}");
+    let session_before = reconnect();
 
-    let run = |sql: &str, job: u64| {
-        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
-        assert_eq!(
-            execution.status,
-            ExecutionStatus::Succeeded,
-            "{sql}: {:?}",
-            execution.error
-        );
-    };
-    run(
-        "ALTER SYSTEM SET ssl_groups = 'X25519MLKEM768:X25519:prime256v1'",
-        11001,
-    );
-    run("SELECT pg_reload_conf()", 11002);
+    // The hybrid group, then TLS 1.2 only, each read from a session opened after
+    // the reload. Everything that can fail is collected, then the server is put
+    // back, and only then is anything asserted.
+    let mut changed = || -> Result<ReconfiguredServer, String> {
+        run("ALTER SYSTEM SET ssl_groups = 'X25519MLKEM768:X25519:prime256v1'")?;
+        run("SELECT pg_reload_conf()")?;
 
-    // A reload is a signal, so give the postmaster a moment to apply it.
-    let mut after = negotiated_key_exchange_group(&host, port);
-    for _ in 0..25 {
-        if after == Ok(rustls::NamedGroup::X25519MLKEM768) {
-            break;
+        // A reload is a signal, so give the postmaster a moment to apply it.
+        let mut after = negotiated_key_exchange_group(&host, port);
+        for _ in 0..25 {
+            if after == Ok(rustls::NamedGroup::X25519MLKEM768) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            after = negotiated_key_exchange_group(&host, port);
         }
-        std::thread::sleep(Duration::from_millis(200));
-        after = negotiated_key_exchange_group(&host, port);
-    }
+        let hybrid = reconnect();
+
+        // With TLS 1.3 refused there is no group to read, and the session must
+        // say so instead of keeping the one from the handshake before it.
+        run("ALTER SYSTEM SET ssl_max_protocol_version = 'TLSv1.2'")?;
+        run("SELECT pg_reload_conf()")?;
+        let mut tls12 = reconnect();
+        for _ in 0..25 {
+            if matches!(&tls12, Ok(TlsState::Active { version, .. }) if version == "TLSv1.2") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            tls12 = reconnect();
+        }
+        Ok(ReconfiguredServer {
+            probe_after: after,
+            hybrid,
+            tls12,
+        })
+    };
+    let outcome = changed();
 
     // Put the fixture back before judging anything.
-    run("ALTER SYSTEM RESET ssl_groups", 11003);
-    run("SELECT pg_reload_conf()", 11004);
+    restore(&mut run).expect("the fixture can be put back");
+    let ReconfiguredServer {
+        probe_after: after,
+        hybrid: session_hybrid,
+        tls12: session_tls12,
+    } = outcome.expect("the fixture can be configured");
+
+    // The session opened before the change reports the classical group it used.
+    // That it is named at all shows the group is read back from the handshake
+    // and is neither absent nor assumed.
+    let session_before = session_before.expect("the TLS fixture accepts a connection");
+    let before_group = match &session_before {
+        TlsState::Active {
+            key_exchange: KeyExchange::Negotiated(group),
+            ..
+        } => *group,
+        state => panic!("the session did not report a key exchange group: {state:?}"),
+    };
+    // The probe is a second handshake and only a cross-check: it must have seen
+    // the group the session reports.
+    assert_eq!(before, Ok(before_group));
+    assert!(
+        !before_group.post_quantum_secure(),
+        "the fixture's own default is classical: {before_group:?}"
+    );
+    assert!(session_before.description().contains("is classical"));
+
+    let session_hybrid = session_hybrid.expect("a session after configuring the hybrid group");
+    match &session_hybrid {
+        TlsState::Active {
+            key_exchange: KeyExchange::Negotiated(group),
+            version,
+            ..
+        } => {
+            assert_eq!(*group, rustls::NamedGroup::X25519MLKEM768);
+            assert_eq!(version, "TLSv1.3");
+        }
+        state => {
+            panic!("the session after configuring the hybrid group did not report it: {state:?}")
+        }
+    }
+    assert!(session_hybrid.label().ends_with("X25519MLKEM768"));
+    assert!(session_hybrid.description().contains("is post-quantum"));
+
+    let session_tls12 = session_tls12.expect("a session with TLS 1.3 refused");
+    match &session_tls12 {
+        TlsState::Active {
+            key_exchange,
+            version,
+            ..
+        } => {
+            assert_eq!(version, "TLSv1.2", "the server was told to refuse TLS 1.3");
+            assert_eq!(*key_exchange, KeyExchange::Unknown);
+        }
+        state => panic!("expected an encrypted TLS 1.2 session: {state:?}"),
+    }
+    assert!(session_tls12.description().contains("not read back"));
+    assert!(!session_tls12.label().contains("X25519"));
 
     assert_eq!(
         after,

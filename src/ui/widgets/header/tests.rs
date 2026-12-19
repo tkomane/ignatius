@@ -316,6 +316,7 @@ fn connected_model(env: crate::connection::Environment) -> Model {
             mode: crate::connection::SslMode::VerifyFull,
             version: "TLSv1.3".into(),
             cipher: "TLS_AES_256_GCM_SHA384".into(),
+            key_exchange: crate::postgres::KeyExchange::Unknown,
         },
         read_only: false,
         search_path: "public".into(),

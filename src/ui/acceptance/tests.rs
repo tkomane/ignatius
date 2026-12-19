@@ -1513,6 +1513,7 @@ fn showcase_base_model(theme_choice: ThemeChoice) -> Model {
             version: "TLSv1.3".into(),
             cipher: "TLS_AES_256_GCM_SHA384".into(),
             mode: crate::connection::SslMode::VerifyFull,
+            key_exchange: crate::postgres::KeyExchange::Unknown,
         },
         environment: Environment::Production,
         statement_timeout: None,
