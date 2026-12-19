@@ -1,6 +1,6 @@
 # ADR-0004: rustls with the platform trust store
 
-- Status: Accepted
+- Status: Accepted, amended 2026-12-19 (crypto provider)
 - Date: 2026-08-15
 
 ## Context
@@ -13,19 +13,54 @@ attacker.
 
 ## Decision
 
-rustls 0.23 with the `ring` provider, `tokio-postgres-rustls` as the connector,
-and `rustls-platform-verifier` for trust decisions so the macOS Keychain, the
-Windows certificate stores and the usual Linux bundles work without exporting
-anything.
+rustls 0.23.49 or later with the `aws-lc-rs` provider, `tokio-postgres-rustls` as
+the connector, and `rustls-platform-verifier` for trust decisions so the macOS
+Keychain, the Windows certificate stores and the usual Linux bundles work without
+exporting anything.
 
-rustls 0.23.48 deprecated `ring::default_provider` because `ring` has no
-post-quantum key exchange. The client keeps `ring` on purpose: aws-lc-rs would
-add a C build dependency on every supported platform. The cost is that the
-client offers no post-quantum key exchange, so a server configured to prefer
-one negotiates a classical group instead. That is accepted for now and recorded
-here rather than hidden. The deprecation is acknowledged in exactly one
-function, `ring_provider` in `src/postgres/tls.rs`. Revisit this when the C
-build dependency is acceptable or `ring` is dropped upstream.
+### Post-quantum key exchange (amended 2026-12-19)
+
+The provider was `ring` until this amendment. `ring` has no post-quantum key
+exchange, and rustls 0.23.48 deprecated its default provider for that reason.
+A client that cannot offer one leaves every recorded session open to a quantum
+computer later, which is not acceptable for a database client. The provider is
+now `aws-lc-rs`, whose first key exchange preference is the hybrid
+`X25519MLKEM768`.
+
+What this does and does not give:
+
+- **Hybrid key exchange only.** X25519 and ML-KEM-768 are combined, so a session
+  stays safe unless both are broken. It applies to **TLS 1.3 only**.
+- **Only when the server offers it.** A server that does not, and every TLS 1.2
+  server, gets a classical group and the connection works as before. Nothing is
+  retried or downgraded by the client.
+- **PostgreSQL does not offer it by default.** The default `ssl_groups` is
+  `X25519:prime256v1`, observed on the 18.7 fixture. A server needs PostgreSQL 18
+  built against OpenSSL 3.5 or later and `ssl_groups` naming `X25519MLKEM768`,
+  for example `X25519MLKEM768:X25519:prime256v1`. How to offer it on PostgreSQL 17
+  and earlier was not checked.
+- **Certificates and signatures stay classical.** This protects confidentiality
+  against later decryption. It does not make server identity quantum-safe.
+- **The product does not yet show the negotiated group.** `pg_stat_ssl` has no
+  column for it, and the connector does not expose it, so the status bar never
+  claims a connection is post-quantum. A test reads the group back from a real
+  handshake instead.
+
+Costs accepted with the change:
+
+- **A C library in the build.** `aws-lc-sys` compiles AWS-LC with the platform C
+  compiler. On Windows the `rustls` feature enables prebuilt NASM objects, so no
+  assembler is installed. macOS needed neither CMake nor NASM locally.
+- **Licences.** The new crates declare ISC, Apache-2.0, MIT and BSD-3-Clause,
+  all already on the `deny.toml` allow list. The AWS-LC source tree also carries
+  OpenSSL-derived code under the OpenSSL licence in its own LICENSE file, which
+  the crate metadata does not list. Shipping binaries needs third-party notices
+  that include it; the repository has no notices file yet. That is a release
+  decision for the owner, not something this change settles.
+- **Larger first flight.** The hybrid key share is 1,216 bytes, so the
+  ClientHello grows to about 1.5 KB. A middlebox that mishandles large
+  ClientHello messages could break a connection that worked before. There is no
+  switch to turn the group off yet.
 
 Supported modes in this release: `disable`, `prefer`, `require`, `verify-full`.
 `verify-ca` is **refused with an explanatory error**, not silently treated as

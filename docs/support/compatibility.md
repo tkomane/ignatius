@@ -165,6 +165,14 @@ decided from the literal address and never guessed from a name. A TLS failure is
 never retried without TLS. The state shown is read back from `pg_stat_ssl`, and
 is shown as unknown when that view is not readable.
 
+**Post-quantum key exchange.** On TLS 1.3 the client offers the hybrid
+`X25519MLKEM768` group first and falls back to a classical group when the server
+does not offer it. PostgreSQL does not offer it by default: it needs PostgreSQL
+18 built against OpenSSL 3.5 or later and `ssl_groups` set to include
+`X25519MLKEM768`. Certificates stay classical, and the connection report does not
+say which group was used. Hosted evidence for older servers is only that they
+still connect. See [ADR-0004](../architecture/decisions/0004-tls-and-trust.md).
+
 ## Connection parameters
 
 **Applied**: `service`, `passfile`, `host`, `port`, `dbname`, `user`, `password`,
