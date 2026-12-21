@@ -279,7 +279,7 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotForUpdateToggleable => {
-                "Toggle FOR UPDATE SKIP LOCKED supports SELECT, TABLE, or WITH SELECT queries."
+                "Toggle FOR UPDATE SKIP LOCKED supports SELECT, TABLE, or read-only WITH queries."
                     .to_owned()
             }
             Self::ComplexLockClause => {
@@ -400,7 +400,7 @@ impl StatementOpError {
                     .to_owned()
             }
             Self::NotUnionAllToggleable => {
-                "Toggle UNION ALL requires a query containing a top-level UNION or UNION ALL operator."
+                "Toggle UNION ALL supports SELECT, VALUES, TABLE, or read-only WITH queries containing a top-level UNION."
                     .to_owned()
             }
             Self::ComplexUnionClause => {
@@ -2966,6 +2966,38 @@ fn scan_depth_zero_tokens(statement: &str) -> Vec<DepthZeroToken> {
     out
 }
 
+/// The index of the token after a CTE's optional `SEARCH` and `CYCLE` clauses,
+/// where `next` is the token after its body. Reading the clauses by position
+/// lets them name columns after keywords such as `update`.
+fn after_search_and_cycle(sql: &str, tokens: &[DepthZeroToken], mut next: usize) -> usize {
+    let is_word = |index: usize, word: &str| {
+        tokens
+            .get(index)
+            .is_some_and(|t| t.word.as_deref() == Some(word))
+    };
+    // Steps over `column [, ...] SET column`, given its first column.
+    let after_set_column = |mut column: usize| {
+        while tokens
+            .get(column + 1)
+            .is_some_and(|t| &sql[t.start..t.end] == ",")
+        {
+            column += 2;
+        }
+        column + 3
+    };
+    // SEARCH { BREADTH | DEPTH } FIRST BY column [, ...] SET column
+    if is_word(next, "SEARCH") {
+        next = after_set_column(next + 4);
+    }
+    // CYCLE column [, ...] SET column [ TO value DEFAULT value ] USING column
+    if is_word(next, "CYCLE") {
+        next = (after_set_column(next + 1)..tokens.len())
+            .find(|index| is_word(*index, "USING"))
+            .map_or(tokens.len(), |using| using + 2);
+    }
+    next
+}
+
 /// Whether a `WITH` statement changes data, in a CTE body or in the statement
 /// that follows the list. Matching on position keeps `FOR UPDATE`, literals and
 /// columns named after these keywords readable.
@@ -2999,7 +3031,8 @@ fn with_modifies_data(statement: &str) -> bool {
             let close = tokens.get(index + 1);
             let body = &sql[open.end..close.map_or(sql.len(), |t| t.start)];
             let first = scan_depth_zero_tokens(body);
-            if is_dml(first.first()) || is_dml(tokens.get(index + 2)) {
+            let follows = after_search_and_cycle(sql, &tokens, index + 2);
+            if is_dml(first.first()) || is_dml(tokens.get(follows)) {
                 return true;
             }
             if first.first().and_then(|t| t.word.as_deref()) == Some("WITH") {
@@ -3013,8 +3046,9 @@ fn with_modifies_data(statement: &str) -> bool {
 /// Toggle a trailing `FOR UPDATE SKIP LOCKED` clause on the active query statement.
 ///
 /// Removes `FOR UPDATE`, `FOR UPDATE NOWAIT`, or `FOR UPDATE SKIP LOCKED` when present,
-/// appends `FOR UPDATE SKIP LOCKED` otherwise, and refuses non-query statements or targeted /
-/// non-exclusive locking clauses such as `FOR SHARE` or `FOR UPDATE OF table`.
+/// appends `FOR UPDATE SKIP LOCKED` otherwise, and refuses non-query statements, a
+/// data-modifying `WITH`, or targeted / non-exclusive locking clauses such as `FOR SHARE` or
+/// `FOR UPDATE OF table`.
 ///
 /// # Errors
 ///
@@ -3122,15 +3156,9 @@ fn toggle_statement_row_lock_at(
 
     let top_tokens = scan_depth_zero_tokens(&stmt.text);
     let first_word = top_tokens.first().and_then(|t| t.word.as_deref());
-    let has_dml_head = top_tokens.iter().any(|t| {
-        matches!(
-            t.word.as_deref(),
-            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
-        )
-    });
     let is_supported_query = match first_word {
         Some("SELECT" | "TABLE") => true,
-        Some("WITH") => !has_dml_head,
+        Some("WITH") => !with_modifies_data(&stmt.text),
         _ => false,
     };
     if !is_supported_query {
@@ -3638,15 +3666,9 @@ fn toggle_set_op_all_at(
     let Some(first) = top_tokens.first() else {
         return Err(StatementOpError::NoStatement);
     };
-    let has_dml_head = top_tokens.iter().any(|t| {
-        matches!(
-            t.word.as_deref(),
-            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
-        )
-    });
     let is_supported_query = match first.word.as_deref() {
         Some("SELECT" | "VALUES" | "TABLE") => true,
-        Some("WITH") => !has_dml_head,
+        Some("WITH") => !with_modifies_data(slice),
         None => &slice[first.start..first.end] == "(",
         _ => false,
     };
@@ -3711,7 +3733,7 @@ fn toggle_set_op_all_at(
 ///
 /// Ignores nested `UNION` operators inside parenthesized subqueries, CTEs, strings,
 /// and comments. Refuses `UNION DISTINCT`, mixed `UNION` / `UNION ALL` chains, or
-/// comments situated directly between `UNION` and `ALL`.
+/// comments situated directly between `UNION` and `ALL`. A `WITH` must be read-only.
 ///
 /// # Errors
 ///
@@ -3728,7 +3750,7 @@ pub fn toggle_statement_union_all_at(
 ///
 /// Ignores nested `INTERSECT` operators inside parenthesized subqueries, CTEs, strings,
 /// and comments. Refuses `INTERSECT DISTINCT`, mixed `INTERSECT` / `INTERSECT ALL` chains, or
-/// comments situated directly between `INTERSECT` and `ALL`.
+/// comments situated directly between `INTERSECT` and `ALL`. A `WITH` must be read-only.
 ///
 /// # Errors
 ///
@@ -3745,7 +3767,7 @@ pub fn toggle_statement_intersect_all_at(
 ///
 /// Ignores nested `EXCEPT` operators inside parenthesized subqueries, CTEs, strings,
 /// and comments. Refuses `EXCEPT DISTINCT`, mixed `EXCEPT` / `EXCEPT ALL` chains, or
-/// comments situated directly between `EXCEPT` and `ALL`.
+/// comments situated directly between `EXCEPT` and `ALL`. A `WITH` must be read-only.
 ///
 /// # Errors
 ///
@@ -3786,15 +3808,9 @@ fn toggle_row_lock_suffix_at(
 
     let top_tokens = scan_depth_zero_tokens(&stmt.text);
     let first_word = top_tokens.first().and_then(|t| t.word.as_deref());
-    let has_dml_head = top_tokens.iter().any(|t| {
-        matches!(
-            t.word.as_deref(),
-            Some("INSERT" | "UPDATE" | "DELETE" | "MERGE")
-        )
-    });
     let is_supported_query = match first_word {
         Some("SELECT" | "TABLE") => true,
-        Some("WITH") => !has_dml_head,
+        Some("WITH") => !with_modifies_data(&stmt.text),
         _ => false,
     };
     if !is_supported_query {
