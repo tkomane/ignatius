@@ -2215,6 +2215,11 @@ impl Session {
     ) -> Result<u64, tokio_postgres::Error> {
         use futures_util::SinkExt;
 
+        let data = if options.format == crate::transfer::TransferFormat::Tsv && options.has_header {
+            crate::transfer::without_text_header(data)
+        } else {
+            data
+        };
         let copy_sql = crate::transfer::build_copy_from_sql(options);
         let sink = self.client.copy_in(&copy_sql).await?;
         let mut sink = std::pin::pin!(sink.with_completion());
@@ -2249,6 +2254,11 @@ impl Session {
         options: &crate::transfer::ExportOptions,
         mut write: impl FnMut(&[u8]) -> Result<(), Diagnostic>,
     ) -> Result<u64, Diagnostic> {
+        if let Some(refusal) =
+            crate::transfer::text_header_refusal(options, &self.info.server_version)
+        {
+            return Err(refusal);
+        }
         let _guard = self.user_sql_gate.lock().await;
         let copy_sql = crate::transfer::build_copy_to_sql(options)?;
         let stream = self

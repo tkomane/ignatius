@@ -2953,7 +2953,8 @@ pub struct ImportArgs {
     /// Field delimiter character.
     #[arg(long, value_name = "CHAR")]
     pub delimiter: Option<String>,
-    /// The input file does not contain a header row.
+    /// The input file does not contain a header row. Without this, the first
+    /// line of a CSV or TSV file is skipped.
     #[arg(long)]
     pub no_header: bool,
     /// Text representing NULL values.
@@ -2986,7 +2987,7 @@ pub struct ExportArgs {
     /// Field delimiter character.
     #[arg(long, value_name = "CHAR")]
     pub delimiter: Option<String>,
-    /// Omit header row from output.
+    /// Omit header row from output. A TSV header needs PostgreSQL 15 or later.
     #[arg(long)]
     pub no_header: bool,
     /// Text representing NULL values.
@@ -3115,7 +3116,7 @@ fn run_import(
     paths: &Paths,
     _presentation: &Presentation,
     out: &mut impl Write,
-    _err: &mut impl Write,
+    err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
     let Some(format) = args.format.to_domain() else {
         return Err(unsupported_transfer_format(
@@ -3197,6 +3198,16 @@ fn run_import(
         res
     })?;
 
+    if options.format == crate::transfer::TransferFormat::Tsv
+        && options.has_header
+        && !data.is_empty()
+    {
+        writeln!(
+            err,
+            "The first line was skipped as a header. Pass --no-header for a file without one."
+        )
+        .map_err(io_diagnostic)?;
+    }
     writeln!(out, "Import completed: {}", result.status).map_err(io_diagnostic)?;
     writeln!(
         out,

@@ -4389,6 +4389,38 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn a_tsv_import_says_when_it_skips_the_first_line() {
+        let uri = uri_or_skip!();
+        let directory = tempfile::tempdir().expect("temp dir");
+        let file = directory.path().join("orders.tsv");
+        let row = "990001\t1\t1.00\tZAR\tsynthetic\t2026-01-01 00:00:00+00\n";
+        let header = "order_id\tcustomer_id\ttotal\tcurrency\tnote\tcreated_at\n";
+        let import = |contents: &str, no_header: bool| {
+            std::fs::write(&file, contents).expect("source");
+            let mut command = binary();
+            command
+                .args(["import", &uri, "--table", "orders", "--format", "tsv"])
+                .arg("--file")
+                .arg(&file)
+                .arg("--dry-run");
+            if no_header {
+                command.arg("--no-header");
+            }
+            command.output().expect("run")
+        };
+
+        let skipped = import(&format!("{header}{row}"), false);
+        assert_eq!(code(&skipped), 0, "{}", stderr(&skipped));
+        assert!(stdout(&skipped).contains("verified 1 rows"));
+        assert!(stderr(&skipped).contains("skipped as a header"));
+
+        let kept = import(row, true);
+        assert_eq!(code(&kept), 0, "{}", stderr(&kept));
+        assert!(stdout(&kept).contains("verified 1 rows"));
+        assert!(!stderr(&kept).contains("header"));
+    }
+
+    #[test]
     fn import_export_backup_restore_subcommands_contract() {
         let uri = uri_or_skip!();
 

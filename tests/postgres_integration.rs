@@ -4051,6 +4051,77 @@ fn an_export_reads_queries_and_table_names_as_postgresql_does() {
 }
 
 #[test]
+fn a_tsv_header_is_written_on_export_and_skipped_on_import() {
+    use ignatius::diagnostics::DiagnosticKind;
+    use ignatius::transfer::{ExportOptions, ImportOptions, TransferFormat};
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str, job| {
+        let result = fx.block_on(fx.session.execute(sql, 10, JobId(job)));
+        assert_eq!(result.status, ExecutionStatus::Succeeded, "{result:?}");
+        result
+    };
+    // Text columns, so a header stored as data would not raise an error.
+    run(
+        "CREATE TEMP TABLE tsv_from (\"a\tb\" text, note text); \
+         INSERT INTO tsv_from VALUES ('1', E'two\nlines'), ('2', NULL); \
+         CREATE TEMP TABLE tsv_to (LIKE tsv_from)",
+        9514,
+    );
+    let mut export = ExportOptions {
+        query: "TABLE tsv_from".to_owned(),
+        format: TransferFormat::Tsv,
+        null_string: "\\N".to_owned(),
+        ..ExportOptions::default()
+    };
+    let import = |has_header| ImportOptions {
+        schema: "pg_temp".to_owned(),
+        table: "tsv_to".to_owned(),
+        format: TransferFormat::Tsv,
+        has_header,
+        null_string: "\\N".to_owned(),
+        ..ImportOptions::default()
+    };
+
+    export.has_header = false;
+    let rows = fx
+        .block_on(fx.session.execute_export(&export))
+        .expect("headerless TSV");
+    assert_eq!(rows, b"1\ttwo\\nlines\n2\t\\N\n");
+
+    export.has_header = true;
+    let with_header = fx.block_on(fx.session.execute_export(&export));
+    let major: u32 = fx.session.info().server_version[..2]
+        .parse()
+        .expect("major");
+    if major < 15 {
+        let refused = with_header.expect_err("COPY has no TSV header before 15");
+        assert_eq!(refused.kind, DiagnosticKind::Usage);
+    } else {
+        let expected = [b"a\\tb\tnote\n".as_slice(), &rows].concat();
+        assert_eq!(with_header.expect("TSV with a header"), expected);
+    }
+
+    let file = [b"a\\tb\tnote\n".as_slice(), &rows].concat();
+    for (data, has_header) in [(file.as_slice(), true), (rows.as_slice(), false)] {
+        run("TRUNCATE tsv_to", 9515);
+        let loaded = fx
+            .block_on(fx.session.execute_import(&import(has_header), data))
+            .expect("TSV import");
+        assert_eq!(loaded.rows_imported, 2, "has_header: {has_header}");
+        let same = run(
+            "SELECT count(*) FROM (TABLE tsv_from INTERSECT TABLE tsv_to) AS same",
+            9516,
+        );
+        assert_eq!(
+            same.statements[0].result_set.as_ref().unwrap().rows[0][0],
+            Cell::Text("2".into())
+        );
+    }
+}
+
+#[test]
 fn execute_export_missing_column_is_private_query_error() {
     use ignatius::transfer::ExportOptions;
 
