@@ -2852,7 +2852,10 @@ fn run_diff(
     }
 }
 
-/// Supported formats for the import and export CLI subcommands.
+/// Formats the import and export CLI subcommands accept.
+///
+/// `Jsonl` and `Sql` are not implemented. They stay here, hidden from help, so
+/// that asking for one is refused with the command that does the job.
 #[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq, Default)]
 pub enum CliTransferFormat {
     /// Comma-separated values (RFC 4180).
@@ -2860,26 +2863,47 @@ pub enum CliTransferFormat {
     Csv,
     /// Tab-separated values.
     Tsv,
-    /// Newline-delimited JSON.
-    Jsonl,
-    /// SQL INSERT statements.
-    Sql,
     /// PostgreSQL binary COPY protocol format.
     Binary,
+    /// Newline-delimited JSON. Refused.
+    #[value(hide = true)]
+    Jsonl,
+    /// SQL INSERT statements. Refused.
+    #[value(hide = true)]
+    Sql,
 }
 
 impl CliTransferFormat {
-    /// Converts to domain TransferFormat.
+    /// The `COPY` format behind this choice, or `None` when there is none.
     #[must_use]
-    pub const fn to_domain(self) -> crate::transfer::TransferFormat {
+    pub const fn to_domain(self) -> Option<crate::transfer::TransferFormat> {
         match self {
-            Self::Csv => crate::transfer::TransferFormat::Csv,
-            Self::Tsv => crate::transfer::TransferFormat::Tsv,
-            Self::Jsonl => crate::transfer::TransferFormat::Jsonl,
-            Self::Sql => crate::transfer::TransferFormat::SqlInsert,
-            Self::Binary => crate::transfer::TransferFormat::Binary,
+            Self::Csv => Some(crate::transfer::TransferFormat::Csv),
+            Self::Tsv => Some(crate::transfer::TransferFormat::Tsv),
+            Self::Binary => Some(crate::transfer::TransferFormat::Binary),
+            Self::Jsonl | Self::Sql => None,
         }
     }
+}
+
+/// Refuses a format `COPY` cannot read or write, naming the route that works.
+fn unsupported_transfer_format(
+    command: &str,
+    format: CliTransferFormat,
+    operation: &'static str,
+    next_action: &'static str,
+) -> Diagnostic {
+    let name = if format == CliTransferFormat::Sql {
+        "sql"
+    } else {
+        "jsonl"
+    };
+    Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!("{command} does not support --format {name}; nothing was sent"),
+        operation,
+    )
+    .next_action(next_action)
 }
 
 /// Supported formats for the backup CLI subcommand.
@@ -3093,6 +3117,19 @@ fn run_import(
     out: &mut impl Write,
     _err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
+    let Some(format) = args.format.to_domain() else {
+        return Err(unsupported_transfer_format(
+            "import",
+            args.format,
+            "importing data with ignatius import",
+            if args.format == CliTransferFormat::Sql {
+                "run the file with `ignatius query --file PATH`"
+            } else {
+                "convert the file to CSV and import that"
+            },
+        ));
+    };
+
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
@@ -3137,7 +3174,7 @@ fn run_import(
         schema: args.schema.clone(),
         table: args.table.clone(),
         file_path: args.file.display().to_string(),
-        format: args.format.to_domain(),
+        format,
         delimiter,
         has_header: !args.no_header,
         null_string: args.null.clone(),
@@ -3179,6 +3216,19 @@ fn run_export(
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
     use crate::query::export::{Export, PartialFlush};
+
+    let Some(format) = args.format.to_domain() else {
+        return Err(unsupported_transfer_format(
+            "export",
+            args.format,
+            "exporting data with ignatius export",
+            if args.format == CliTransferFormat::Sql {
+                "use `ignatius query --format insert --insert-table TABLE`"
+            } else {
+                "use `ignatius query --format ndjson`"
+            },
+        ));
+    };
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -3225,7 +3275,7 @@ fn run_export(
     let options = crate::transfer::ExportOptions {
         query: query_or_table,
         output_path: args.output.as_ref().map(|p| p.display().to_string()),
-        format: args.format.to_domain(),
+        format,
         delimiter,
         has_header: !args.no_header,
         null_string: args.null.clone(),

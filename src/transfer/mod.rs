@@ -18,10 +18,6 @@ pub enum TransferFormat {
     Csv,
     /// Tab-separated values.
     Tsv,
-    /// Newline-delimited JSON (one JSON object per row).
-    Jsonl,
-    /// Standard SQL INSERT statements.
-    SqlInsert,
     /// PostgreSQL binary COPY protocol format.
     Binary,
 }
@@ -33,8 +29,6 @@ impl TransferFormat {
         match s.trim().to_ascii_lowercase().as_str() {
             "csv" => Some(Self::Csv),
             "tsv" => Some(Self::Tsv),
-            "jsonl" | "ndjson" => Some(Self::Jsonl),
-            "sql" | "insert" | "sql-insert" => Some(Self::SqlInsert),
             "bin" | "binary" => Some(Self::Binary),
             _ => None,
         }
@@ -46,8 +40,6 @@ impl TransferFormat {
         match self {
             Self::Csv => "csv",
             Self::Tsv => "tsv",
-            Self::Jsonl => "jsonl",
-            Self::SqlInsert => "sql",
             Self::Binary => "binary",
         }
     }
@@ -348,16 +340,6 @@ pub fn build_copy_from_sql(options: &ImportOptions) -> String {
                 quote_literal(&options.null_string)
             )
         }
-        TransferFormat::Jsonl | TransferFormat::SqlInsert => {
-            // For JSONL or SQL insert, intermediate row streaming or COPY text staging is used
-            let delim_char = options.delimiter as char;
-            format!(
-                "COPY {target}{cols} FROM STDIN WITH (FORMAT csv, DELIMITER {}, HEADER {}, NULL {})",
-                quote_literal(&delim_char.to_string()),
-                options.has_header,
-                quote_literal(&options.null_string)
-            )
-        }
     }
 }
 
@@ -400,15 +382,6 @@ pub fn build_copy_to_sql(options: &ExportOptions) -> String {
         TransferFormat::Tsv => {
             format!(
                 "COPY {source} TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL {})",
-                quote_literal(&options.null_string)
-            )
-        }
-        TransferFormat::Jsonl | TransferFormat::SqlInsert => {
-            let delim_char = options.delimiter as char;
-            format!(
-                "COPY {source} TO STDOUT WITH (FORMAT csv, DELIMITER {}, HEADER {}, NULL {})",
-                quote_literal(&delim_char.to_string()),
-                options.has_header,
                 quote_literal(&options.null_string)
             )
         }

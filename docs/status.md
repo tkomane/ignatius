@@ -4,6 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Import and export refuse formats they never supported - 21 December 2026
+
+- **What was wrong**: `ignatius import` and `ignatius export` listed `jsonl` and `sql` as formats, but both were sent to PostgreSQL as CSV `COPY`. Nothing tested them. On PostgreSQL 18.7, a JSON lines import into a one-column table dropped the first row, stored the second as `{note:y}` and reported success. A file of `INSERT` statements imported `0` rows with exit `0`. Both export formats wrote CSV.
+- **What changed**: both formats are refused with exit `2` before the file is read, a connection is made or an output file is created, and the message names the command to use instead. They are gone from `--help` and from `TransferFormat`, so no `COPY` builder can produce them. The import wizard only ever used CSV and is unaffected.
+- **Limits**: there is no JSON lines import. `docs/architecture/pgadmin-parity-plan.md` lists both formats as open; implementing them is an owner decision. Data already imported this way is not detected or repaired.
+- **Known gaps found on the way**: `import --format tsv` stores the header line as a data row unless it is removed first, and `export --format tsv` never writes a header, though `--no-header` implies both do otherwise. `ignatius export` also reads its argument by prefix, so `Select ...`, `(SELECT ...)`, `TABLE t`, `VALUES ...` and an unqualified table named like `withdrawals` fail with a syntax or missing-relation error.
+- **Verification**:
+  - Focused: `import_and_export_refuse_formats_copy_cannot_carry` in `tests/cli_contract.rs` checks the refusals against an address nothing listens on, that no output file is created, that an existing one is kept under `--force`, and that `--help` no longer offers either format.
+  - Live PostgreSQL 18.7: the old and new binaries were run side by side. The old one gave the results above and the new one refused all four. CSV import and export and binary export still work.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+  - Unverified: nothing here touches the terminal client, so it was not opened.
+
 ## Copy refusals give their real reason - 21 December 2026
 
 - **What changed**: copying from a column whose visible values are all NULL now says there are no non-NULL values, where it told the user to focus a text cell. A copy whose generated text is over the limit now says so without a size, where it reported the limit plus one as if measured. `copy_refusal` in `src/app/update.rs` is the one place a builder's reason becomes a notice.
@@ -6977,8 +6990,8 @@ has completed implementation and verification:
     streaming 64KB chunks through `tokio_postgres::CopyInSink` and `tokio_postgres::CopyOutStream`
     with transactional safety (`BEGIN; ... COMMIT;`), dry-run preview, and rollback on error.
   - Headless scriptable CLI subcommands:
-    - `ignatius import`: streams delimiter-delimited files or JSONL into PostgreSQL with transactional safety and production confirmation guards (`--confirm-production`).
-    - `ignatius export`: streams queries or tables into CSV, TSV, JSONL, or SQL INSERT format to stdout or output files with overwrite protection (`--force`).
+    - `ignatius import`: streams delimiter-delimited files or JSONL into PostgreSQL with transactional safety and production confirmation guards (`--confirm-production`). JSONL never worked (see the 21 December entry on transfer formats).
+    - `ignatius export`: streams queries or tables into CSV, TSV, JSONL, or SQL INSERT format to stdout or output files with overwrite protection (`--force`). JSONL and SQL output was CSV (see the 21 December entry on transfer formats).
     - `ignatius backup`: builds and executes `pg_dump` jobs with `--dry-run` inspection and credential redaction.
     - `ignatius restore`: builds and executes `pg_restore` jobs with `--dry-run` inspection and credential redaction.
   - Interactive TUI Data Import Wizard overlay on `Ctrl+K <` (`import-data`):
