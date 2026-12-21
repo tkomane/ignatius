@@ -4,6 +4,16 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Copy refusals give their real reason - 21 December 2026
+
+- **What changed**: copying from a column whose visible values are all NULL now says there are no non-NULL values, where it told the user to focus a text cell. A copy whose generated text is over the limit now says so without a size, where it reported the limit plus one as if measured. `copy_refusal` in `src/app/update.rs` is the one place a builder's reason becomes a notice.
+- **Limits**: a builder's size refusal is recognised by its wording, which must end in "the 1 MiB limit".
+- **Verification**:
+  - Focused: one test over four all-NULL column copies and five oversized copies. It failed before the fix with the old message.
+  - No database behaviour changes, so there is no new live test.
+  - Full suite (`cargo xtask verify`, pre-push hook, on `4eea78c7`): `3,466` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Unverified: the notices in a real terminal.
+
 ## Row-lock and set-operation toggles read `WITH` by position - 21 December 2026
 
 The row-lock, `NOWAIT`, `SKIP LOCKED` and `UNION`, `INTERSECT` and `EXCEPT` `ALL` toggles now decide whether a `WITH` is read-only with `with_modifies_data`, the check the query wraps use. Their own check, which looked for a write keyword anywhere at the top level, is gone.
@@ -164,7 +174,7 @@ Known gaps left open:
 - Row-lock and set-operation toggles accepted a statement whose CTE body modifies data; fixed on 21 December 2026 (above).
 - An unquoted keyword alias such as `AS group` makes column mapping refuse (addressed by the 21 December entry on keyword names).
 - A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.
-- Existing table exports report every builder refusal as "too large".
+- Existing table exports report every builder refusal as "too large" (addressed by the 21 December entry on copy refusals).
 - The editor line-comment toggle still treats only line feed as a line break.
 - The live COPY test replays the data rows but checks the column header as text.
 

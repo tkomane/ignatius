@@ -3121,9 +3121,7 @@ fn begin_copy_statement_sql(model: &mut Model) -> Vec<Effect> {
     ) {
         Ok(stmt) => stmt,
         Err(crate::query::statement_ops::StatementOpError::TooLarge) => {
-            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-                bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-            });
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
             return Vec::new();
         }
         Err(err) => {
@@ -3136,9 +3134,7 @@ fn begin_copy_statement_sql(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(extracted.text) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     let bytes = payload.len();
@@ -10471,17 +10467,14 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
             model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Refused { reason });
             return Vec::new();
         }
-        Err(CopyBuildError::TooLarge(estimated)) => {
-            model.clipboard_notice =
-                Some(crate::app::model::ClipboardNotice::TooLarge { bytes: estimated });
+        Err(CopyBuildError::OverLimit) => {
+            model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
             return Vec::new();
         }
     };
 
     let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(text) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     let bytes = payload.len();
@@ -10504,7 +10497,7 @@ fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> 
 enum CopyBuildError {
     Unavailable,
     Refused(String),
-    TooLarge(usize),
+    OverLimit,
 }
 
 fn project_visible_table(
@@ -10561,9 +10554,11 @@ fn visible_column_types<'a>(
         .collect()
 }
 
-fn table_export_refusal(reason: &'static str) -> CopyBuildError {
-    if reason == crate::query::copy_sql::TABLE_EXPORT_TOO_LARGE {
-        CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1)
+/// Reports a builder's refusal in its own words. Every builder ends a size
+/// refusal by naming the limit; anything else is a reason of its own.
+fn copy_refusal(reason: &'static str) -> CopyBuildError {
+    if reason.ends_with("the 1 MiB limit") {
+        CopyBuildError::OverLimit
     } else {
         CopyBuildError::Refused(reason.to_owned())
     }
@@ -10720,8 +10715,6 @@ fn build_retained_copy_text(
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
             }
-            // These three report a builder refusal in its own words, not as a
-            // size limit, so they return before the shared error mapping.
             crate::app::model::CopyKind::TableUpsertSql => {
                 let visible = model.result_grid.visible_columns(set.columns.len());
                 let key = visible
@@ -10747,7 +10740,7 @@ fn build_retained_copy_text(
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
                 .map(|(text, _, _)| text)
-                .map_err(table_export_refusal);
+                .map_err(copy_refusal);
             }
             crate::app::model::CopyKind::TableTypedValuesCte => {
                 return crate::query::copy_sql::build_typed_values_cte(
@@ -10757,7 +10750,7 @@ fn build_retained_copy_text(
                     crate::query::copy_sql::MAX_TABLE_COPY_ROWS,
                 )
                 .map(|(text, _, _)| text)
-                .map_err(table_export_refusal);
+                .map_err(copy_refusal);
             }
             crate::app::model::CopyKind::TableCreateTableSql => {
                 let visible = model.result_grid.visible_columns(set.columns.len());
@@ -10773,13 +10766,11 @@ fn build_retained_copy_text(
                     &names,
                     &visible_column_types(model, set),
                 )
-                .map_err(table_export_refusal);
+                .map_err(copy_refusal);
             }
             _ => unreachable!("table copy kind checked above"),
         };
-        return built
-            .map(|(text, _, _)| text)
-            .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
+        return built.map(|(text, _, _)| text).map_err(copy_refusal);
     }
     if matches!(
         kind,
@@ -10847,13 +10838,7 @@ fn build_retained_copy_text(
                 )
             }
         };
-        return built.map(|(text, _, _)| text).map_err(|reason| {
-            if reason.contains("1 MiB") {
-                CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1)
-            } else {
-                CopyBuildError::Unavailable
-            }
-        });
+        return built.map(|(text, _, _)| text).map_err(copy_refusal);
     }
     if kind == crate::app::model::CopyKind::ColumnStats {
         let col = model.selected_column;
@@ -10874,18 +10859,13 @@ fn build_retained_copy_text(
         let filtered = !model.result_filter.trim().is_empty();
         return stats
             .render_summary(col_name, set.rows.len(), filtered)
-            .map_err(|_| CopyBuildError::TooLarge(crate::clipboard::MAX_OSC52_BYTES + 1));
+            .map_err(copy_refusal);
     }
 
     let row = set
         .rows
         .get(source_row)
         .ok_or(CopyBuildError::Unavailable)?;
-    let estimated = row
-        .iter()
-        .map(|cell| cell.raw().map_or(4, str::len))
-        .sum::<usize>()
-        .max(crate::clipboard::MAX_OSC52_BYTES + 1);
     let result = match kind {
         crate::app::model::CopyKind::RowJson => {
             crate::query::copy_sql::build_row_json(&set.columns, row)
@@ -10995,7 +10975,7 @@ fn build_retained_copy_text(
             unreachable!("handled before row serializer")
         }
     };
-    result.map_err(|_| CopyBuildError::TooLarge(estimated))
+    result.map_err(copy_refusal)
 }
 
 /// Applies a structured equality/null filter in Results matching the selected
@@ -13211,9 +13191,7 @@ fn begin_copy_object_qualified_name(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(qualified) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     let bytes = payload.len();
@@ -13996,9 +13974,7 @@ fn queue_plan_copy_review(
         return Vec::new();
     }
     let Ok(payload) = crate::clipboard::ClipboardPayload::try_new(text) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     let bytes = payload.len();
@@ -14030,9 +14006,7 @@ fn begin_copy_plan_summary(model: &mut Model) -> Vec<Effect> {
     let node_count = doc.node_count;
     let analyzed = usize::from(doc.analyzed);
     let Ok(summary) = doc.render_summary() else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     queue_plan_copy_review(
@@ -14059,9 +14033,7 @@ fn begin_copy_plan_node(model: &mut Model) -> Vec<Effect> {
     };
     let node_count = doc.node_count;
     let Ok(detail) = doc.render_node_detail(&model.plan.selected_path) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     queue_plan_copy_review(
@@ -14085,9 +14057,7 @@ fn begin_copy_plan_markdown(model: &mut Model) -> Vec<Effect> {
     let node_count = doc.node_count;
     let analyzed = usize::from(doc.analyzed);
     let Ok(markdown) = doc.render_markdown() else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     queue_plan_copy_review(
@@ -14111,9 +14081,7 @@ fn begin_copy_plan_json(model: &mut Model) -> Vec<Effect> {
     let node_count = doc.node_count;
     let analyzed = usize::from(doc.analyzed);
     let Ok(json) = doc.render_json() else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     queue_plan_copy_review(
@@ -14141,9 +14109,7 @@ fn begin_copy_plan_document(
     let node_count = doc.node_count;
     let analyzed = usize::from(doc.analyzed);
     let Ok(payload) = render(doc) else {
-        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::TooLarge {
-            bytes: crate::clipboard::MAX_OSC52_BYTES + 1,
-        });
+        model.clipboard_notice = Some(crate::app::model::ClipboardNotice::OverLimit);
         return Vec::new();
     };
     queue_plan_copy_review(model, kind, payload, node_count, analyzed)

@@ -1182,6 +1182,10 @@ fn clipboard_outcomes_are_visible_without_claiming_acceptance() {
             "over the 1 MiB copy limit",
         ),
         (
+            crate::app::model::ClipboardNotice::OverLimit,
+            "This copy is over the 1 MiB copy limit",
+        ),
+        (
             crate::app::model::ClipboardNotice::Stale,
             "selected result changed",
         ),

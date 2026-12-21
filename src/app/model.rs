@@ -4233,8 +4233,10 @@ pub enum ClipboardNotice {
     Disabled,
     /// The selected cell is SQL NULL.
     Null,
-    /// The selected text exceeded the client-side bound.
+    /// The selected cell, measured at `bytes`, exceeded the client-side bound.
     TooLarge { bytes: usize },
+    /// Generated text passed the client-side bound, so its full size is unknown.
+    OverLimit,
     /// The retained result or selection changed while confirmation was open.
     Stale,
     /// The requested text could not be generated truthfully.
@@ -4257,6 +4259,10 @@ impl ClipboardNotice {
             Self::TooLarge { bytes } => format!(
                 "Value is {bytes} bytes, over the 1 MiB copy limit; nothing was sent. Use explicit export."
             ),
+            Self::OverLimit => {
+                "This copy is over the 1 MiB copy limit; nothing was sent. Use explicit export."
+                    .into()
+            }
             Self::Stale => {
                 "The selected result changed before confirmation; nothing was sent. Select the current cell and try again."
                     .into()
