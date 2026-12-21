@@ -2250,7 +2250,7 @@ impl Session {
         mut write: impl FnMut(&[u8]) -> Result<(), Diagnostic>,
     ) -> Result<u64, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
-        let copy_sql = crate::transfer::build_copy_to_sql(options);
+        let copy_sql = crate::transfer::build_copy_to_sql(options)?;
         let stream = self
             .client
             .copy_out(&copy_sql)
