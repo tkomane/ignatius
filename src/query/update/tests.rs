@@ -546,3 +546,80 @@ fn a_source_that_reads_differently_with_the_setting_off_is_not_mapped() {
         assert!(may_update_source(portable), "{portable}");
     }
 }
+
+#[test]
+fn a_keyword_used_as_a_name_is_read_as_that_name() {
+    // PostgreSQL takes any keyword after a dot, and after `AS` in a select list.
+    for (sql, labels, relation, columns) in [
+        (
+            "SELECT a AS group, b FROM t",
+            ["group", "b"],
+            "t",
+            ["a", "b"],
+        ),
+        ("SELECT a AS from, b FROM t", ["from", "b"], "t", ["a", "b"]),
+        ("SELECT b, a AS from FROM t", ["b", "from"], "t", ["b", "a"]),
+        (
+            "SELECT a AS UNION, b FROM t",
+            ["union", "b"],
+            "t",
+            ["a", "b"],
+        ),
+        ("SELECT a AS as, b FROM t", ["as", "b"], "t", ["a", "b"]),
+        (
+            "SELECT o.from, o.group FROM s.t AS o",
+            ["from", "group"],
+            "t",
+            ["from", "group"],
+        ),
+        ("SELECT * FROM s.order", ["a", "b"], "order", ["a", "b"]),
+        (
+            "SELECT o.a, o.b FROM s.Union o WHERE o.a > 0",
+            ["a", "b"],
+            "union",
+            ["a", "b"],
+        ),
+    ] {
+        let labels = labels.map(str::to_owned);
+        let mapped = map_insert_columns(sql, &labels, &[0, 1])
+            .unwrap_or_else(|refusal| panic!("{sql}: {refusal}"))
+            .unwrap_or_else(|| panic!("{sql}: no relation"));
+        assert_eq!(mapped.relation.relation, relation, "{sql}");
+        assert_eq!(mapped.columns, columns, "{sql}");
+
+        let edited = parse_source(sql, &labels, 0).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert_eq!(edited.relation.relation, relation, "{sql}");
+        assert_eq!(edited.target_column, columns[0], "{sql}");
+    }
+
+    // The cell editor does not take a schema-qualified column, whatever its name.
+    let labels = ["id".to_owned(), "limit".to_owned()];
+    let mapped = map_insert_columns(
+        "SELECT s.order.id, s.order.limit FROM s.order",
+        &labels,
+        &[0, 1],
+    )
+    .expect("maps")
+    .expect("one relation");
+    assert_eq!(mapped.relation.relation, "order");
+    assert_eq!(mapped.columns, labels);
+
+    // `1.` ends at its dot, so what follows is not a name.
+    let labels = ["a".to_owned(), "n".to_owned()];
+    let mapped = map_insert_columns("SELECT a, 1.FROM t", &labels, &[0])
+        .expect("maps")
+        .expect("one relation");
+    assert_eq!(mapped.relation.relation, "t");
+
+    // The same words are still clauses everywhere else.
+    let labels = ["a".to_owned(), "b".to_owned()];
+    for sql in [
+        "SELECT a, b FROM t UNION SELECT a, b FROM u",
+        "SELECT a, b FROM t AS x JOIN u ON true",
+        "SELECT a, b FROM t LEFT JOIN u ON true",
+        "SELECT a, b FROM t, u",
+    ] {
+        assert_eq!(map_insert_columns(sql, &labels, &[0, 1]), Ok(None), "{sql}");
+        assert!(parse_source(sql, &labels, 0).is_err(), "{sql}");
+    }
+}

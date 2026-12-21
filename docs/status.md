@@ -1,8 +1,18 @@
 # Status
 
-**Updated: 2026-12-19.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-21.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Tables and columns named by keywords - 21 December 2026
+
+- **What changed**: `src/query/update.rs`, which finds the table and columns behind a result, read every clause word as a clause. PostgreSQL reads a word after a dot, or after `AS` in a select list, as a name. `SELECT * FROM public.order`, `o.group` and `AS from` now map to their table and columns, so the result can be edited and exported. Before, each was refused or fell back to a placeholder table; no wrong table was named in the cases checked.
+- **Limits**: a keyword alias written without `AS` is still refused, and the cell editor still refuses `schema.table.column` in the select list.
+- **Verification**:
+  - Focused: a mapper test over nine keyword shapes and four real clauses.
+  - Live PostgreSQL 18.7: `a_table_and_columns_named_by_keywords_can_be_edited_and_replayed` edits a cell and replays a generated `INSERT` through a table named `order` with swapped keyword labels.
+  - Full suite: not yet recorded for this branch.
+  - Unverified: PostgreSQL 14-17, MSRV 1.90, Windows and Linux (hosted CI), and use in a real terminal.
 
 ## TLS key exchange group shown on the connection report - 19 December 2026
 
@@ -124,7 +134,7 @@ Known gaps left open:
 
 - The `standard_conforming_strings = off` disagreement noted here is addressed by the security entry above. Classification stays advisory; database privileges remain the control.
 - Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
-- An unquoted keyword alias such as `AS group` makes column mapping refuse.
+- An unquoted keyword alias such as `AS group` makes column mapping refuse (addressed by the 21 December entry on keyword names).
 - A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.
 - Existing table exports report every builder refusal as "too large".
 - The editor line-comment toggle still treats only line feed as a line break.
