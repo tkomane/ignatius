@@ -11,7 +11,7 @@ before trusting anything else.
 - **Limits**: `partition plan` and `browse` keep their own name parsers, and a typed `COPY` source containing a dot is still passed through as typed.
 - **Verification**:
   - Live PostgreSQL 18.7: the old and new binaries were run side by side on names holding dots. The old one failed on every quoted form and the new one reached the right object. New tests in `tests/cli_contract.rs` cover this, the refusals, and a rebuilt index after `reindex --database --concurrently` in a scratch database. The plain form was run by hand only.
-  - Full suite in the sandbox, run as `cargo test --workspace` because `xtask verify` needs Docker: `3,401` passed, `70` failed. Of those, `69` are real-PTY tests (`openpty: Operation not permitted`) and `1` reads `client.key`, which the sandbox hides. They are not evidence either way. Formatting, lints and API documentation pass.
+  - Full suite (`cargo xtask verify`, pre-push hook, on `f56c033d`): `3,471` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
   - Security (`cargo xtask security`): `4` gates passed. `actionlint` failed on `.github/workflows/release.yml`, as on 19 December; this change does not touch it. `zizmor`, `gitleaks` and `cargo-deny` were skipped.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
   - Unverified: PostgreSQL 14-17, MSRV 1.90, Windows and Linux builds (hosted CI), and the maintenance overlay in a real terminal.
