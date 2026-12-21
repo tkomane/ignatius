@@ -1,8 +1,18 @@
 # Status
 
-**Updated: 2026-12-19.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-21.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Copy refusals give their real reason - 21 December 2026
+
+- **What changed**: copying from a column whose visible values are all NULL now says there are no non-NULL values, where it told the user to focus a text cell. A copy whose generated text is over the limit now says so without a size, where it reported the limit plus one as if measured. `copy_refusal` in `src/app/update.rs` is the one place a builder's reason becomes a notice.
+- **Limits**: a builder's size refusal is recognised by its wording, which must end in "the 1 MiB limit".
+- **Verification**:
+  - Focused: one test over four all-NULL column copies and five oversized copies. It failed before the fix with the old message.
+  - No database behaviour changes, so there is no new live test.
+  - Full suite: not yet recorded for this branch.
+  - Unverified: the notices in a real terminal.
 
 ## TLS key exchange group shown on the connection report - 19 December 2026
 
@@ -126,7 +136,7 @@ Known gaps left open:
 - Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
 - An unquoted keyword alias such as `AS group` makes column mapping refuse.
 - A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.
-- Existing table exports report every builder refusal as "too large".
+- Existing table exports report every builder refusal as "too large" (addressed by the 21 December entry on copy refusals).
 - The editor line-comment toggle still treats only line feed as a line break.
 - The live COPY test replays the data rows but checks the column header as text.
 

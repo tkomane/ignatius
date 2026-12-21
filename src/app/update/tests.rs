@@ -19382,7 +19382,7 @@ fn copy_row_as_json_respects_osc52_opt_in_confirmation_and_size_bound() {
     assert!(big_model.pending_copy.is_none());
     assert!(matches!(
         big_model.clipboard_notice,
-        Some(crate::app::model::ClipboardNotice::TooLarge { .. })
+        Some(crate::app::model::ClipboardNotice::OverLimit)
     ));
 }
 
@@ -30689,7 +30689,7 @@ fn table_exports_report_size_and_key_refusals_differently() {
         assert!(
             matches!(
                 model.clipboard_notice,
-                Some(crate::app::model::ClipboardNotice::TooLarge { .. })
+                Some(crate::app::model::ClipboardNotice::OverLimit)
             ),
             "{action:?}: {:?}",
             model.clipboard_notice
@@ -31032,4 +31032,52 @@ fn production_review_plan_and_bench_read_sql_with_the_string_setting_off_too() {
 
     let mut model = refresh_model(hidden);
     assert!(update(&mut model, Message::Action(Action::RefreshResult)).is_empty());
+}
+
+#[test]
+fn a_refused_copy_gives_its_real_reason_and_no_invented_size() {
+    // Every value is NULL, so there is nothing to join or list.
+    for action in [
+        Action::CopyColumnValues,
+        Action::CopyColumnDistinctValues,
+        Action::CopyColumnInList,
+        Action::CopyColumnMarkdownList,
+    ] {
+        let mut model = copy_model(vec![vec![Cell::Text("1".into()), Cell::Null]]);
+        model.clipboard_osc52 = true;
+        model.selected_column = 1;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(model.pending_copy.is_none(), "{action:?}");
+        let message = model.clipboard_notice.expect("a notice").message();
+        assert!(
+            message.contains("no non-NULL values"),
+            "{action:?}: {message}"
+        );
+        assert!(
+            message.ends_with("nothing was sent."),
+            "{action:?}: {message}"
+        );
+    }
+
+    // Two cells of this size are far over the limit, by an amount nobody measured.
+    let half = "x".repeat(crate::clipboard::MAX_OSC52_BYTES);
+    for action in [
+        Action::CopyTableAsCsv,
+        Action::CopyTableAsJson,
+        Action::CopyRowAsJson,
+        Action::CopyRowAsCsv,
+        Action::CopyColumnValues,
+    ] {
+        let row = || vec![Cell::Text(half.clone()), Cell::Text(half.clone())];
+        let mut model = copy_model(vec![row(), row()]);
+        model.clipboard_osc52 = true;
+        assert!(update(&mut model, Message::Action(action.clone())).is_empty());
+        assert!(model.pending_copy.is_none(), "{action:?}");
+        let message = model.clipboard_notice.expect("a notice").message();
+        assert!(
+            message.contains("over the 1 MiB copy limit"),
+            "{action:?}: {message}"
+        );
+        assert!(!message.contains("bytes"), "{action:?}: {message}");
+    }
 }
