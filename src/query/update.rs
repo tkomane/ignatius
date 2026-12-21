@@ -248,6 +248,7 @@ fn source_relation(sql: &str) -> Result<(Vec<Token>, usize, ParsedRelation), Upd
         ));
     }
     let mut tokens = lex(sql);
+    read_names(&mut tokens);
     if let Some(index) = tokens
         .iter()
         .position(|token| matches!(token, Token::Symbol(';')))
@@ -984,6 +985,26 @@ fn is_clause_word(word: &str) -> bool {
             | "all"
             | "into"
     )
+}
+
+/// Turns a word into a name where PostgreSQL reads it as one whatever it spells:
+/// after the dot in `s.order` or `o.group`, and after `AS` in `AS from`. Left as
+/// a word it would pass for a clause, or for the `FROM` that names the relation.
+fn read_names(tokens: &mut [Token]) {
+    for index in 1..tokens.len() {
+        let names = match (&tokens[index - 1], index.checked_sub(2).map(|i| &tokens[i])) {
+            (Token::Word(word), _) => word.eq_ignore_ascii_case("as"),
+            // Not the decimal point of `1.`, whose digits are not a name.
+            (Token::Symbol('.'), Some(before)) => matches!(
+                before,
+                Token::Word(_) | Token::Ident(_) | Token::Symbol(')' | ']')
+            ),
+            _ => false,
+        };
+        if names && let Token::Word(word) = &tokens[index] {
+            tokens[index] = Token::Ident(word.to_ascii_lowercase());
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
