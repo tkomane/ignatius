@@ -4758,6 +4758,60 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         let progress_str = stdout(&progress_out);
         assert!(progress_str.starts_with('[') || progress_str.contains("[]"));
     }
+
+    #[test]
+    fn a_quoted_name_holding_a_dot_reaches_its_own_object() {
+        let uri = uri_or_skip!();
+        let schema = format!("Dot.{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                r#"CREATE SCHEMA "{schema}";
+CREATE TABLE "{schema}"."odd.name" (id int PRIMARY KEY);
+INSERT INTO "{schema}"."odd.name" VALUES (1), (2), (3);
+CREATE FUNCTION "{schema}"."add.one"(a int) RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN a + 41; END';"#
+            ),
+            format!(r#"DROP SCHEMA "{schema}" CASCADE;"#),
+        );
+        let table = format!(r#""{schema}"."odd.name""#);
+        let routine = format!(r#""{schema}"."add.one""#);
+        let succeeds = |args: &[&str]| {
+            let output = binary().args(args).output().expect("run");
+            assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+            stdout(&output)
+        };
+
+        succeeds(&["maintain", &uri, "analyze", &table]);
+        // -1 until this exact table is analyzed.
+        let analyzed = succeeds(&[
+            "query",
+            &uri,
+            "--format",
+            "csv",
+            "-c",
+            &format!("SELECT reltuples::int AS n FROM pg_class WHERE oid = '{table}'::regclass"),
+        ]);
+        assert_eq!(analyzed.lines().last(), Some("3"), "{analyzed}");
+        succeeds(&["maintain", &uri, "vacuum", &table]);
+        succeeds(&["maintain", &uri, "reindex", &table]);
+
+        let qualified = succeeds(&["ddl", &uri, "--object", &table]);
+        assert!(qualified.contains("CREATE TABLE"), "{qualified}");
+        assert!(qualified.contains(&table), "{qualified}");
+        let by_flag = succeeds(&[
+            "ddl",
+            &uri,
+            "--schema",
+            &schema,
+            "--object",
+            r#""odd.name""#,
+        ]);
+        assert_eq!(by_flag, qualified);
+
+        let run = succeeds(&["run-routine", &uri, &routine, "-a", "1"]);
+        assert!(run.contains("42"), "{run}");
+        succeeds(&["profile-routine", &uri, &routine]);
+    }
 }
 
 #[test]
@@ -4953,4 +5007,29 @@ fn a_production_write_hidden_behind_the_string_setting_is_refused_before_connect
         message.contains("only if standard_conforming_strings is off"),
         "{message}"
     );
+}
+
+#[test]
+fn a_malformed_object_name_is_refused_before_connecting() {
+    // Nothing listens on port 1, so exit 4 would mean a connection was tried.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic";
+    for name in [r#""open.t"#, r#""s"."t"x"#, r#""a"."b"."c""#, "s."] {
+        for args in [
+            vec!["ddl", uri, "--object", name],
+            vec!["maintain", uri, "vacuum", name],
+            vec!["maintain", uri, "analyze", name],
+            vec!["maintain", uri, "reindex", name],
+            vec!["run-routine", uri, name],
+            vec!["profile-routine", uri, name],
+        ] {
+            let output = binary().args(&args).output().expect("run");
+            assert_eq!(code(&output), 2, "{args:?}: {}", stderr(&output));
+            assert!(stdout(&output).is_empty(), "{args:?}");
+            assert!(
+                stderr(&output).contains("cannot read the name"),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+        }
+    }
 }

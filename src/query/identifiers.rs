@@ -50,5 +50,88 @@ pub fn quote_identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// Why a typed object name was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectNameError {
+    /// The name, or the schema before the dot, is empty.
+    Empty,
+    /// A part opens with `"` and never closes it.
+    Unterminated,
+    /// Something other than one dot and one name follows a closing quote.
+    TrailingText,
+}
+
+impl std::fmt::Display for ObjectNameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "the name or its schema is empty",
+            Self::Unterminated => "a quoted name is not closed",
+            Self::TrailingText => "only name or schema.name is accepted after a closing quote",
+        })
+    }
+}
+
+/// Reads `name` or `schema.name` as an operator types it, returning the bare
+/// parts for [`quote_identifier`] or a catalog lookup.
+///
+/// A part that opens with `"` is a quoted identifier: dots inside it belong to
+/// the name and `""` is one quote. Any other part is taken as typed, without case
+/// folding, and an unquoted name runs to the end, so `s.odd.name` is `odd.name`
+/// in schema `s`. Spaces around the separating dot are ignored.
+///
+/// # Errors
+///
+/// Returns [`ObjectNameError`] when a quoted part is malformed or a part is
+/// empty. The name is refused rather than guessed at, because a guess could
+/// reach a different object.
+pub fn parse_object_name(raw: &str) -> Result<(Option<String>, String), ObjectNameError> {
+    let raw = raw.trim();
+    let (first, rest) = if raw.starts_with('"') {
+        let (first, rest) = take_quoted_part(raw)?;
+        match rest.trim_start().strip_prefix('.') {
+            Some(rest) => (first, Some(rest.trim_start())),
+            None if rest.is_empty() => (first, None),
+            None => return Err(ObjectNameError::TrailingText),
+        }
+    } else {
+        match raw.split_once('.') {
+            Some((first, rest)) => (first.trim_end().to_owned(), Some(rest.trim_start())),
+            None => (raw.to_owned(), None),
+        }
+    };
+    let (schema, name) = match rest {
+        None => (None, first),
+        Some(rest) if rest.starts_with('"') => {
+            let (name, trailing) = take_quoted_part(rest)?;
+            if !trailing.is_empty() {
+                return Err(ObjectNameError::TrailingText);
+            }
+            (Some(first), name)
+        }
+        Some(rest) => (Some(first), rest.to_owned()),
+    };
+    if name.is_empty() || schema.as_deref() == Some("") {
+        return Err(ObjectNameError::Empty);
+    }
+    Ok((schema, name))
+}
+
+/// Takes the quoted identifier `text` opens with, and what follows it.
+fn take_quoted_part(text: &str) -> Result<(String, &str), ObjectNameError> {
+    let body = &text[1..];
+    let mut name = String::new();
+    let mut characters = body.char_indices().peekable();
+    while let Some((index, character)) = characters.next() {
+        if character != '"' {
+            name.push(character);
+        } else if characters.next_if(|&(_, next)| next == '"').is_some() {
+            name.push('"');
+        } else {
+            return Ok((name, &body[index + 1..]));
+        }
+    }
+    Err(ObjectNameError::Unterminated)
+}
+
 #[cfg(test)]
 mod tests;
