@@ -1,8 +1,20 @@
 # Status
 
-**Updated: 2026-12-19.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-21.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## Quoted object names and REINDEX DATABASE - 21 December 2026
+
+- **Quoted names**: `maintain`, `ddl`, `run-routine` and `profile-routine` split a typed name at the first dot and ignored quotes. `"my.schema".t` could not be reached, and `ddl` and the routine commands rejected every quoted name. They now share `parse_object_name` in `src/query/identifiers.rs`. A malformed quoted name or an empty part is refused with exit `2` before connecting. Names typed without quotes mean what they did before.
+- **`maintain reindex --database`** always failed: it sent `REINDEX DATABASE current_database();`, which is a syntax error. The session now asks the server for the database name and quotes it. PostgreSQL 14 and 15 require the name; it is optional from 16 (PostgreSQL documentation, checked 21 December 2026).
+- **Limits**: `partition plan` and `browse` keep their own name parsers, and a typed `COPY` source containing a dot is still passed through as typed.
+- **Verification**:
+  - Live PostgreSQL 18.7: the old and new binaries were run side by side on names holding dots. The old one failed on every quoted form and the new one reached the right object. New tests in `tests/cli_contract.rs` cover this, the refusals, and a rebuilt index after `reindex --database --concurrently` in a scratch database. The plain form was run by hand only.
+  - Full suite (`cargo xtask verify`, pre-push hook, on `f56c033d`): `3,471` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo xtask security`): `4` gates passed. `actionlint` failed on `.github/workflows/release.yml`, as on 19 December; this change does not touch it. `zizmor`, `gitleaks` and `cargo-deny` were skipped.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+  - Unverified: PostgreSQL 14-17, MSRV 1.90, Windows and Linux builds (hosted CI), and the maintenance overlay in a real terminal.
 
 ## TLS key exchange group shown on the connection report - 19 December 2026
 
@@ -37,7 +49,7 @@ Three defects found while reviewing the M117-M121 audit fixes. All predate M117.
 - **Injection through stored data with `standard_conforming_strings = off`.** Client-built literals holding a backslash are now written as `E'...'`, so a stored value cannot close its own literal. Confirmed live before the fix: a stored key emptied a temporary table through the data browser.
 - **Writes read as reads with the setting off.** SQL is now also read the legacy way, and the more dangerous reading wins.
 - **Unquoted names (any setting).** `NOTIFY`, `LISTEN`, `COPY`, maintenance, routine, mask, seed, sync and partition paths now quote identifiers through one helper.
-- **Limits**: a maintenance target such as `"my.schema".t` still splits at the first dot and fails; a typed `COPY` source containing a dot is passed through as typed; the data browser can refuse a backslash filter with a multi-column page cursor even with the setting on.
+- **Limits**: a maintenance target such as `"my.schema".t` still splits at the first dot and fails (addressed by the 21 December entry above); a typed `COPY` source containing a dot is passed through as typed; the data browser can refuse a backslash filter with a multi-column page cursor even with the setting on.
 - **Verification**:
   - Live PostgreSQL 18.7: hostile values and names on temporary tables, with the setting on and off.
   - Full suite (`cargo --locked xtask verify`): `3,443` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
