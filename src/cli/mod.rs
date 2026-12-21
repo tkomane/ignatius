@@ -2547,14 +2547,11 @@ fn ddl_command(
     let object_ident = args.object.as_deref().or(object_raw);
     let (schema_name, object_name) = match object_ident {
         Some(ident) => {
-            if let Some((s, obj)) = ident.split_once('.') {
-                (s.to_owned(), Some(obj.to_owned()))
-            } else {
-                (
-                    args.schema.clone().unwrap_or_else(|| "public".to_owned()),
-                    Some(ident.to_owned()),
-                )
-            }
+            let (schema, name) = parse_typed_object_name(ident, "generating object DDL")?;
+            let schema = schema
+                .or_else(|| args.schema.clone())
+                .unwrap_or_else(|| "public".to_owned());
+            (schema, Some(name))
         }
         None => (
             args.schema.clone().unwrap_or_else(|| "public".to_owned()),
@@ -3965,12 +3962,22 @@ pub struct ProfileRoutineArgs {
     pub connection: ConnectionOptions,
 }
 
-fn parse_routine_identifier(raw: &str) -> (String, String) {
-    if let Some((schema, name)) = raw.split_once('.') {
-        (schema.trim().to_string(), name.trim().to_string())
-    } else {
-        ("public".to_string(), raw.trim().to_string())
-    }
+/// Reads a typed `name` or `schema.name`, refusing a malformed one before any
+/// connection is made.
+fn parse_typed_object_name(
+    raw: &str,
+    operation: &'static str,
+) -> Result<(Option<String>, String), Diagnostic> {
+    crate::query::identifiers::parse_object_name(raw).map_err(|error| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("cannot read the name {raw}: {error}"),
+            operation,
+        )
+        .next_action(
+            "pass name or schema.name, and quote a part that contains a dot, for example '\"my.schema\".orders'",
+        )
+    })
 }
 
 fn parse_cli_routine_args(param_entries: &[String]) -> std::collections::BTreeMap<String, String> {
@@ -4008,6 +4015,9 @@ fn run_routine_command(
             .next_action("pass a routine name, e.g. ignatius run-routine calculate_tax"));
         }
     };
+    let (schema, name) =
+        parse_typed_object_name(routine_raw, "executing routine with ignatius run-routine")?;
+    let schema = schema.unwrap_or_else(|| "public".to_owned());
 
     if args
         .output
@@ -4049,7 +4059,6 @@ fn run_routine_command(
         .next_action("pass --confirm-production or keep rollback enabled"));
     }
 
-    let (schema, name) = parse_routine_identifier(routine_raw);
     let parsed_args = parse_cli_routine_args(&args.params);
 
     let rt = runtime()?;
@@ -4115,6 +4124,11 @@ fn profile_routine_command(
             .next_action("pass a routine name, e.g. ignatius profile-routine calculate_tax"));
         }
     };
+    let (schema, name) = parse_typed_object_name(
+        routine_raw,
+        "profiling routine with ignatius profile-routine",
+    )?;
+    let schema = schema.unwrap_or_else(|| "public".to_owned());
 
     if args
         .output
@@ -4145,8 +4159,6 @@ fn profile_routine_command(
         &loaded.config.connection,
     )?;
     let target = authenticate_target(target, &loaded.config)?;
-
-    let (schema, name) = parse_routine_identifier(routine_raw);
 
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
@@ -4468,6 +4480,22 @@ fn run_maintain(
         )
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
+    }
+
+    let relation = match &args.action {
+        MaintainAction::Vacuum { table, .. } | MaintainAction::Analyze { table, .. } => {
+            table.as_deref()
+        }
+        MaintainAction::Reindex {
+            target,
+            schema: false,
+            database: false,
+            ..
+        } => target.as_deref(),
+        MaintainAction::Reindex { .. } | MaintainAction::Progress => None,
+    };
+    if let Some(relation) = relation {
+        parse_typed_object_name(relation, "executing maintenance command")?;
     }
 
     let loaded = config::load(paths)?;

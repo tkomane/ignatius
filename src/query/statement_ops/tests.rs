@@ -1824,6 +1824,156 @@ fn read_query_wraps_refuse_a_data_modifying_with() {
     }
 }
 
+/// `SEARCH` and `CYCLE` sit between a CTE body and the statement after the list,
+/// and may name columns after the keywords that start a write.
+const RECURSIVE: &str =
+    "WITH RECURSIVE r AS (SELECT 1 AS id UNION ALL SELECT id + 1 FROM r WHERE id < 3)";
+
+#[test]
+fn a_search_or_cycle_clause_cannot_hide_a_write_from_a_wrap() {
+    for tail in [
+        "SEARCH DEPTH FIRST BY id SET ord DELETE FROM t USING r WHERE t.id = r.id",
+        "SEARCH BREADTH FIRST BY id, \"n\" SET ord INSERT INTO t SELECT id FROM r",
+        "CYCLE id SET seen USING path DELETE FROM t USING r WHERE t.id = r.id",
+        "CYCLE id, n SET seen TO 'Y' DEFAULT 'N' USING path UPDATE t SET id = 1 FROM r",
+        "SEARCH DEPTH FIRST BY id SET ord CYCLE id SET seen USING path /* c */ DELETE FROM t",
+        "SEARCH DEPTH FIRST BY id SET ord, d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "SEARCH DEPTH FIRST BY id SET ord, b AS (SELECT 1) DELETE FROM t",
+    ] {
+        let sql = format!("{RECURSIVE} {tail}");
+        assert_eq!(
+            wrap_statement_in_count_at(&sql, 0),
+            Err(StatementOpError::NotWrappableInCount),
+            "{sql}"
+        );
+    }
+    for tail in [
+        "SEARCH DEPTH FIRST BY id SET ord SELECT * FROM r ORDER BY ord",
+        "SEARCH DEPTH FIRST BY update, set SET delete SELECT * FROM r",
+        "CYCLE merge SET insert TO 'Y' DEFAULT 'N' USING update SELECT * FROM r",
+        "SEARCH BREADTH FIRST BY id SET delete CYCLE id SET merge USING insert SELECT * FROM r",
+    ] {
+        let sql = format!("{RECURSIVE} {tail}");
+        assert!(wrap_statement_in_count_at(&sql, 0).is_ok(), "{sql}");
+    }
+}
+
+#[test]
+fn row_lock_and_set_op_toggles_refuse_a_data_modifying_with() {
+    use StatementOpError as E;
+
+    let toggles: [(Wrap, &str, E); 9] = [
+        (
+            toggle_statement_for_update_at,
+            "",
+            E::NotForUpdateToggleable,
+        ),
+        (toggle_statement_for_share_at, "", E::NotForShareToggleable),
+        (
+            toggle_statement_for_no_key_update_at,
+            "",
+            E::NotForNoKeyUpdateToggleable,
+        ),
+        (
+            toggle_statement_for_key_share_at,
+            "",
+            E::NotForKeyShareToggleable,
+        ),
+        // FOR SHARE, because FOR UPDATE holds a keyword that also starts a write.
+        (
+            toggle_statement_nowait_at,
+            " FOR SHARE",
+            E::NotNowaitToggleable,
+        ),
+        (
+            toggle_statement_skip_locked_at,
+            " FOR SHARE",
+            E::NotSkipLockedToggleable,
+        ),
+        (
+            toggle_statement_union_all_at,
+            " UNION SELECT 1",
+            E::NotUnionAllToggleable,
+        ),
+        (
+            toggle_statement_intersect_all_at,
+            " INTERSECT SELECT 1",
+            E::NotIntersectAllToggleable,
+        ),
+        (
+            toggle_statement_except_all_at,
+            " EXCEPT SELECT 1",
+            E::NotExceptAllToggleable,
+        ),
+    ];
+    let writes = [
+        "WITH w AS (DELETE FROM t RETURNING id) SELECT id FROM w".to_owned(),
+        "with a as (select 1), w(id) as materialized (/* c */ update t set id = 2 returning id) select id from w".to_owned(),
+        "WITH a AS (SELECT 1 AS id) INSERT INTO t SELECT id FROM a".to_owned(),
+        format!("{RECURSIVE} SEARCH DEPTH FIRST BY id SET ord INSERT INTO t SELECT id FROM r"),
+        format!("{RECURSIVE} CYCLE id SET seen USING path INSERT INTO t SELECT id FROM r"),
+    ];
+    for (index, (toggle, suffix, refusal)) in toggles.into_iter().enumerate() {
+        for write in &writes {
+            let sql = format!("{write}{suffix};");
+            assert_eq!(
+                toggle(&sql, 0),
+                Err(refusal.clone()),
+                "toggle {index}: {sql}"
+            );
+        }
+    }
+}
+
+#[test]
+fn row_lock_toggles_work_on_a_read_only_with_that_already_locks_for_update() {
+    let with = "WITH a AS (SELECT 1 AS id) SELECT * FROM a";
+    let apply = |toggle: Wrap, sql: &str| {
+        let edit = toggle(sql, 0).unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+        let mut out = sql.to_owned();
+        out.replace_range(edit.range, &edit.replacement);
+        out
+    };
+
+    let locks: [(Wrap, &str); 2] = [
+        (toggle_statement_for_update_at, "FOR UPDATE"),
+        (toggle_statement_for_no_key_update_at, "FOR NO KEY UPDATE"),
+    ];
+    let suffixes: [(Wrap, &str); 2] = [
+        (toggle_statement_nowait_at, "NOWAIT"),
+        (toggle_statement_skip_locked_at, "SKIP LOCKED"),
+    ];
+    for (toggle, lock) in locks {
+        let locked = format!("{with} {lock};");
+        assert_eq!(apply(toggle, &locked), format!("{with};"));
+        for (toggle_suffix, suffix) in suffixes {
+            let suffixed = format!("{with} {lock} {suffix};");
+            assert_eq!(apply(toggle_suffix, &locked), suffixed);
+            assert_eq!(apply(toggle_suffix, &suffixed), locked);
+            assert_eq!(apply(toggle, &suffixed), format!("{with};"));
+        }
+        // A different lock is refused as a lock conflict, not as a write.
+        assert_eq!(
+            toggle_statement_for_share_at(&locked, 0),
+            Err(StatementOpError::ComplexLockClause),
+            "{locked}"
+        );
+    }
+
+    let added = apply(toggle_statement_for_update_at, with);
+    assert_eq!(added, format!("{with} FOR UPDATE SKIP LOCKED"));
+    assert_eq!(apply(toggle_statement_for_update_at, &added), with);
+}
+
+#[test]
+fn set_op_toggles_read_past_names_that_match_write_keywords() {
+    let sql = "WITH a AS (SELECT 1 AS id) SELECT id AS update FROM a UNION SELECT 2;";
+    let edit = toggle_statement_union_all_at(sql, 0).expect("add ALL");
+    let mut out = sql.to_owned();
+    out.replace_range(edit.range, &edit.replacement);
+    assert_eq!(out, sql.replace("UNION", "UNION ALL"));
+}
+
 #[test]
 fn a_mis_read_string_cannot_hide_a_data_modifying_with_from_a_wrap() {
     for sql in [

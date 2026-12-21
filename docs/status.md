@@ -14,6 +14,44 @@ before trusting anything else.
   - Full suite (`cargo xtask verify`, pre-push hook, on `4eea78c7`): `3,466` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
   - Unverified: the notices in a real terminal.
 
+## Row-lock and set-operation toggles read `WITH` by position - 21 December 2026
+
+The row-lock, `NOWAIT`, `SKIP LOCKED` and `UNION`, `INTERSECT` and `EXCEPT` `ALL` toggles now decide whether a `WITH` is read-only with `with_modifies_data`, the check the query wraps use. Their own check, which looked for a write keyword anywhere at the top level, is gone.
+
+- **Now refused**: a `WITH` whose CTE body modifies data. PostgreSQL accepts such a statement with a lock clause or a set operation, so this is the documented read-only contract, not a server limit.
+- **Now accepted**: a read-only `WITH` that already ends in `FOR UPDATE` or `FOR NO KEY UPDATE`, or that uses a name such as `update`. The old check counted those words as a write, so the clause could not be removed and `NOWAIT` and `SKIP LOCKED` could not be toggled.
+- **Also fixed**: `with_modifies_data` did not look past a `SEARCH` or `CYCLE` clause, so the wraps that read rows accepted `WITH RECURSIVE ... SEARCH ... DELETE`. The old toggle check did refuse that shape, so reuse alone would have been a regression. The `UNION ALL` and `FOR UPDATE` refusals now say read-only `WITH`.
+- **Limits**: a column definition list that starts with a write keyword, such as `AS (delete integer)`, makes a `WITH` look like a write and is refused. Names written as `U&"..."` in a `SEARCH` or `CYCLE` clause are not read, so a write after one is missed. The toggles assume `standard_conforming_strings` is on.
+- **Verification**:
+  - Focused: `query::statement_ops` unit tests. Four new tests failed before the fix and pass after it.
+  - Live PostgreSQL 18.7: `row_lock_and_set_op_toggles_read_with_statements_as_live_postgresql_does` passed. It runs each edited statement, and shows the server deleting rows for the refused `SEARCH` and `CYCLE` shapes.
+  - Full suite (`cargo xtask verify`, pre-push hook, before these numbers were added here): `3,470` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo xtask security`): `4` gates passed. `actionlint` failed on `.github/workflows/release.yml`, as on 19 December; this change does not touch it. `zizmor`, `gitleaks` and `cargo-deny` were skipped (no Docker daemon from the sandbox, tools not on PATH).
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+  - Unverified: PostgreSQL 14-17, MSRV 1.90, Windows and Linux builds (hosted CI), and use in a real terminal.
+
+## Tables and columns named by keywords - 21 December 2026
+
+- **What changed**: `src/query/update.rs`, which finds the table and columns behind a result, read every clause word as a clause. PostgreSQL reads a word after a dot, or after `AS` in a select list, as a name. `SELECT * FROM public.order`, `o.group` and `AS from` now map to their table and columns, so the result can be edited and exported. Before, each was refused or fell back to a placeholder table; no wrong table was named in the cases checked.
+- **Limits**: a keyword alias written without `AS` is still refused, and the cell editor still refuses `schema.table.column` in the select list.
+- **Verification**:
+  - Focused: a mapper test over nine keyword shapes and four real clauses.
+  - Live PostgreSQL 18.7: `a_table_and_columns_named_by_keywords_can_be_edited_and_replayed` edits a cell and replays a generated `INSERT` through a table named `order` with swapped keyword labels.
+  - Full suite (`cargo xtask verify`, pre-push hook, on `a692b091`): `3,467` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Unverified: PostgreSQL 14-17, MSRV 1.90, Windows and Linux (hosted CI), and use in a real terminal.
+
+## Quoted object names and REINDEX DATABASE - 21 December 2026
+
+- **Quoted names**: `maintain`, `ddl`, `run-routine` and `profile-routine` split a typed name at the first dot and ignored quotes. `"my.schema".t` could not be reached, and `ddl` and the routine commands rejected every quoted name. They now share `parse_object_name` in `src/query/identifiers.rs`. A malformed quoted name or an empty part is refused with exit `2` before connecting. Names typed without quotes mean what they did before.
+- **`maintain reindex --database`** always failed: it sent `REINDEX DATABASE current_database();`, which is a syntax error. The session now asks the server for the database name and quotes it. PostgreSQL 14 and 15 require the name; it is optional from 16 (PostgreSQL documentation, checked 21 December 2026).
+- **Limits**: `partition plan` and `browse` keep their own name parsers, and a typed `COPY` source containing a dot is still passed through as typed.
+- **Verification**:
+  - Live PostgreSQL 18.7: the old and new binaries were run side by side on names holding dots. The old one failed on every quoted form and the new one reached the right object. New tests in `tests/cli_contract.rs` cover this, the refusals, and a rebuilt index after `reindex --database --concurrently` in a scratch database. The plain form was run by hand only.
+  - Full suite (`cargo xtask verify`, pre-push hook, on `f56c033d`): `3,471` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
+  - Security (`cargo xtask security`): `4` gates passed. `actionlint` failed on `.github/workflows/release.yml`, as on 19 December; this change does not touch it. `zizmor`, `gitleaks` and `cargo-deny` were skipped.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+  - Unverified: PostgreSQL 14-17, MSRV 1.90, Windows and Linux builds (hosted CI), and the maintenance overlay in a real terminal.
+
 ## TLS key exchange group shown on the connection report - 19 December 2026
 
 The connection details, the plain connection summary and the `connect --check` report now name the key exchange group a session negotiated, for example `TLS TLSv1.3 verify-full X25519MLKEM768`, and call it post-quantum only when that group was read back and is one. Otherwise they say it was not read back.
@@ -47,7 +85,7 @@ Three defects found while reviewing the M117-M121 audit fixes. All predate M117.
 - **Injection through stored data with `standard_conforming_strings = off`.** Client-built literals holding a backslash are now written as `E'...'`, so a stored value cannot close its own literal. Confirmed live before the fix: a stored key emptied a temporary table through the data browser.
 - **Writes read as reads with the setting off.** SQL is now also read the legacy way, and the more dangerous reading wins.
 - **Unquoted names (any setting).** `NOTIFY`, `LISTEN`, `COPY`, maintenance, routine, mask, seed, sync and partition paths now quote identifiers through one helper.
-- **Limits**: a maintenance target such as `"my.schema".t` still splits at the first dot and fails; a typed `COPY` source containing a dot is passed through as typed; the data browser can refuse a backslash filter with a multi-column page cursor even with the setting on.
+- **Limits**: a maintenance target such as `"my.schema".t` still splits at the first dot and fails (addressed by the 21 December entry above); a typed `COPY` source containing a dot is passed through as typed; the data browser can refuse a backslash filter with a multi-column page cursor even with the setting on.
 - **Verification**:
   - Live PostgreSQL 18.7: hostile values and names on temporary tables, with the setting on and off.
   - Full suite (`cargo --locked xtask verify`): `3,443` tests passed, `0` failed, `0` ignored; Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
@@ -133,8 +171,8 @@ Verification on the committed source tree:
 Known gaps left open:
 
 - The `standard_conforming_strings = off` disagreement noted here is addressed by the security entry above. Classification stays advisory; database privileges remain the control.
-- Row-lock and set-operation toggles accept a statement whose CTE body modifies data.
-- An unquoted keyword alias such as `AS group` makes column mapping refuse.
+- Row-lock and set-operation toggles accepted a statement whose CTE body modifies data; fixed on 21 December 2026 (above).
+- An unquoted keyword alias such as `AS group` makes column mapping refuse (addressed by the 21 December entry on keyword names).
 - A session setting applied inside a transaction could still show after `ROLLBACK`; M123 (above) now refuses such changes.
 - Existing table exports report every builder refusal as "too large" (addressed by the 21 December entry on copy refusals).
 - The editor line-comment toggle still treats only line feed as a line break.
