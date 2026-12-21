@@ -14214,6 +14214,58 @@ fn m126_export(
 }
 
 #[test]
+fn a_table_and_columns_named_by_keywords_can_be_edited_and_replayed() {
+    use ignatius::query::copy_sql::build_table_insert_sql;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    m126_result(
+        &fx,
+        r#"CREATE TEMP TABLE "order" (id integer PRIMARY KEY, "from" text, "group" text);
+           INSERT INTO "order" VALUES (1, 'f1', 'g1'), (2, 'f2', 'g2')"#,
+        10400,
+    );
+    let stored = r#"SELECT id, "from", "group" FROM pg_temp.order ORDER BY id"#;
+    let row = |id: &str, from: &str, group: &str| {
+        [id, from, group]
+            .map(|value| Cell::Text(value.to_owned()))
+            .to_vec()
+    };
+
+    // Unquoted keywords throughout, with the two labels swapped.
+    let sql = "SELECT o.id AS union, o.from AS group, o.group AS from \
+               FROM pg_temp.order AS o ORDER BY o.id";
+    let (_, plan) = plan_live_cell_update(&fx, sql, "order", 1, 0, "edited");
+    let applied = fx.block_on(fx.session.execute_with_parameters(
+        &plan.sql_template,
+        &plan.parameters,
+        10,
+        JobId(10401),
+    ));
+    assert_eq!(applied.status, ExecutionStatus::Succeeded, "{applied:?}");
+    assert_eq!(applied.statements[0].rows_affected, Some(1));
+    let edited = [row("1", "edited", "g1"), row("2", "f2", "g2")];
+    assert_eq!(m126_rows(&fx, stored, 10402).1, edited);
+
+    let (execution, columns) = m126_result(&fx, sql, 10403);
+    assert_eq!(columns, ["union", "group", "from"]);
+    let target = ignatius::query::map_insert_columns(sql, &columns, &[0, 1, 2])
+        .expect("plain columns")
+        .expect("one relation");
+    let set = execution.statements[0].result_set.as_ref().expect("rows");
+    let rows: Vec<&[Cell]> = set.rows.iter().map(Vec::as_slice).collect();
+    let relation = (
+        target.relation.schema.as_deref(),
+        target.relation.relation.as_str(),
+    );
+    let (insert, _, _) =
+        build_table_insert_sql(Some(relation), &target.columns, &rows, 10).expect("INSERT");
+    m126_result(&fx, "TRUNCATE pg_temp.order", 10404);
+    m126_result(&fx, &insert, 10405);
+    assert_eq!(m126_rows(&fx, stored, 10406).1, edited);
+}
+
+#[test]
 fn results_table_upsert_typed_values_cte_and_create_table_exports_work_against_live_postgresql() {
     use ignatius::app::message::Action;
     use ignatius::query::copy_sql::{

@@ -335,11 +335,12 @@ fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
         ),
         (
             "relation target",
-            crate::ops::quote_relation_target(HOSTILE_NAME),
+            crate::ops::quote_relation_target(HOSTILE_NAME).expect("relation target"),
         ),
         (
             "qualified target",
-            crate::ops::quote_relation_target(&format!("s.{HOSTILE_NAME}")),
+            crate::ops::quote_relation_target(&format!("s.{HOSTILE_NAME}"))
+                .expect("relation target"),
         ),
         ("reindex schema", reindex(ReindexScope::Schema)),
         ("reindex database", reindex(ReindexScope::Database)),
@@ -390,7 +391,67 @@ fn a_name_already_written_as_a_quoted_identifier_keeps_its_meaning() {
         r#"LISTEN "My ""own"" channel";"#
     );
     assert_eq!(
-        crate::ops::quote_relation_target(r#""public"."Orders""#),
+        crate::ops::quote_relation_target(r#""public"."Orders""#).expect("relation target"),
         r#""public"."Orders""#
     );
+}
+
+#[test]
+fn a_typed_object_name_splits_only_at_a_dot_outside_quotes() {
+    let read = |raw| parse_object_name(raw).expect("readable name");
+    let bare = |name: &str| (None, name.to_owned());
+    let qualified = |schema: &str, name: &str| (Some(schema.to_owned()), name.to_owned());
+
+    assert_eq!(read("orders"), bare("orders"));
+    assert_eq!(read(r#""odd.name""#), bare("odd.name"));
+    assert_eq!(read("sales.orders"), qualified("sales", "orders"));
+    assert_eq!(read(r#""my.schema".t"#), qualified("my.schema", "t"));
+    assert_eq!(read(r#"s."odd.name""#), qualified("s", "odd.name"));
+    assert_eq!(read(r#""a.b"."c.d""#), qualified("a.b", "c.d"));
+    assert_eq!(read(r#""we""ird"."t""#), qualified(r#"we"ird"#, "t"));
+    assert_eq!(read(r#""naïve.é".t"#), qualified("naïve.é", "t"));
+    assert_eq!(read(r#"  "a" . "b"  "#), qualified("a", "b"));
+    // Without quotes the text keeps its case, any stray quote, and later dots.
+    assert_eq!(read("Sales.Orders"), qualified("Sales", "Orders"));
+    assert_eq!(read("s.odd.name"), qualified("s", "odd.name"));
+    assert_eq!(read(r#"we"ird"#), bare(r#"we"ird"#));
+}
+
+#[test]
+fn a_malformed_object_name_is_refused_not_guessed() {
+    for (raw, expected) in [
+        ("", ObjectNameError::Empty),
+        ("  ", ObjectNameError::Empty),
+        (r#""""#, ObjectNameError::Empty),
+        (".t", ObjectNameError::Empty),
+        ("s.", ObjectNameError::Empty),
+        (r#"""."t""#, ObjectNameError::Empty),
+        (r#""open"#, ObjectNameError::Unterminated),
+        (r#"s."open"#, ObjectNameError::Unterminated),
+        (r#""a"b"#, ObjectNameError::TrailingText),
+        (r#"s."a"b"#, ObjectNameError::TrailingText),
+        (r#""a"."b"."c""#, ObjectNameError::TrailingText),
+    ] {
+        assert_eq!(parse_object_name(raw), Err(expected), "{raw}");
+        assert!(crate::ops::quote_relation_target(raw).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn a_quoted_name_survives_being_parsed_and_quoted_again() {
+    for name in [
+        "orders",
+        "odd.name",
+        r#"we"ird"#,
+        r#"".""#,
+        " spaced ",
+        HOSTILE_NAME,
+    ] {
+        let typed = format!("{0}.{0}", quote_identifier(name));
+        assert_eq!(
+            parse_object_name(&typed),
+            Ok((Some(name.to_owned()), name.to_owned()))
+        );
+        assert_eq!(crate::ops::quote_relation_target(&typed), Ok(typed));
+    }
 }
