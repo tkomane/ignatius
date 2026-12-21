@@ -14,6 +14,12 @@ IGNATIUS_MONTH=2026-11 ignatius query "$DATABASE_URL" -f monthly.sql --param-env
 ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --output audit.csv
 ```
 
+`maintain`, `ddl --object`, `run-routine` and `profile-routine` take `name` or `schema.name`. Text without quotes is used exactly as typed, with no case folding, and is split at the first dot. Double-quote a part whose name contains a dot, and keep the quotes from the shell:
+
+```bash
+ignatius maintain "$DATABASE_URL" analyze '"my.schema".orders'
+```
+
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
 ## Exit Codes

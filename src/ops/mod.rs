@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::query::identifiers::quote_identifier;
+use crate::query::identifiers::{parse_object_name, quote_identifier};
 use serde::{Deserialize, Serialize};
 
 /// An asynchronous pub/sub event received from PostgreSQL via `LISTEN`/`NOTIFY`.
@@ -234,7 +234,8 @@ pub fn estimate_maintenance_lock_level(kind: &MaintenanceKind) -> &'static str {
 /// Builds the SQL statement for a database maintenance task.
 ///
 /// # Errors
-/// Returns an error string if mandatory target relation is omitted for table-scoped operations.
+/// Returns an error string if a mandatory target is omitted, or a relation target
+/// is not a readable `name` or `schema.name`.
 pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String> {
     match &opts.kind {
         MaintenanceKind::Vacuum {
@@ -264,7 +265,7 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
             };
 
             if let Some(target) = &opts.target {
-                let quoted_target = quote_relation_target(target);
+                let quoted_target = quote_relation_target(target)?;
                 Ok(format!("VACUUM{opt_clause} {quoted_target};"))
             } else {
                 Ok(format!("VACUUM{opt_clause};"))
@@ -273,7 +274,7 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
         MaintenanceKind::Analyze { verbose } => {
             let opt_clause = if *verbose { " (VERBOSE)" } else { "" };
             if let Some(target) = &opts.target {
-                let quoted_target = quote_relation_target(target);
+                let quoted_target = quote_relation_target(target)?;
                 Ok(format!("ANALYZE{opt_clause} {quoted_target};"))
             } else {
                 Ok(format!("ANALYZE{opt_clause};"))
@@ -292,7 +293,7 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
                         .ok_or_else(|| "reindex table requires a target table name".to_string())?;
                     Ok(format!(
                         "REINDEX TABLE{conc_clause} {};",
-                        quote_relation_target(target)
+                        quote_relation_target(target)?
                     ))
                 }
                 ReindexScope::Index => {
@@ -302,7 +303,7 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
                         .ok_or_else(|| "reindex index requires a target index name".to_string())?;
                     Ok(format!(
                         "REINDEX INDEX{conc_clause} {};",
-                        quote_relation_target(target)
+                        quote_relation_target(target)?
                     ))
                 }
                 ReindexScope::Schema => {
@@ -314,15 +315,16 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
                         quote_name(target)
                     ))
                 }
+                // PostgreSQL 14 and 15 require the name, and no version takes an
+                // expression there, so the session fills it in from the server.
                 ReindexScope::Database => {
-                    if let Some(target) = &opts.target {
-                        Ok(format!(
-                            "REINDEX DATABASE{conc_clause} {};",
-                            quote_name(target)
-                        ))
-                    } else {
-                        Ok(format!("REINDEX DATABASE{conc_clause} current_database();"))
-                    }
+                    let target = opts.target.as_ref().ok_or_else(|| {
+                        "reindex database requires the connected database name".to_string()
+                    })?;
+                    Ok(format!(
+                        "REINDEX DATABASE{conc_clause} {};",
+                        quote_name(target)
+                    ))
                 }
             }
         }
@@ -331,7 +333,7 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
             if let Some(target) = &opts.target {
                 Ok(format!(
                     "CLUSTER{opt_clause} {};",
-                    quote_relation_target(target)
+                    quote_relation_target(target)?
                 ))
             } else {
                 Ok(format!("CLUSTER{opt_clause};"))
@@ -341,14 +343,16 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
 }
 
 /// Safely quotes a relation name (e.g. `public.orders` -> `"public"."orders"`).
-#[must_use]
-pub fn quote_relation_target(raw: &str) -> String {
-    let raw = raw.trim();
-    if let Some((schema, table)) = raw.split_once('.') {
-        format!("{}.{}", quote_name(schema), quote_name(table))
-    } else {
-        quote_name(raw)
-    }
+///
+/// # Errors
+/// Returns an error string when a quoted part is malformed or a part is empty.
+pub fn quote_relation_target(raw: &str) -> Result<String, String> {
+    let (schema, name) =
+        parse_object_name(raw).map_err(|e| format!("cannot read the relation name {raw}: {e}"))?;
+    Ok(match schema {
+        Some(schema) => format!("{}.{}", quote_identifier(&schema), quote_identifier(&name)),
+        None => quote_identifier(&name),
+    })
 }
 
 /// Quotes `raw`, which may already be written as a quoted identifier. Anything

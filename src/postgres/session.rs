@@ -2022,11 +2022,31 @@ impl Session {
         &self,
         options: &crate::ops::MaintenanceOptions,
     ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
-        let sql = crate::ops::build_maintenance_sql(options).map_err(|e| {
+        let _gate = self.user_sql_gate.lock().await;
+        let mut options = options.clone();
+        if options.target.is_none()
+            && matches!(
+                options.kind,
+                crate::ops::MaintenanceKind::Reindex {
+                    scope: crate::ops::ReindexScope::Database,
+                    ..
+                }
+            )
+        {
+            // The server's answer, because a pooler can map the requested name
+            // to another database.
+            let row = single_row(&self.client, "SELECT pg_catalog.current_database()")
+                .await
+                .map_err(|e| from_query_error(&e, 1))?;
+            options.target = row
+                .as_ref()
+                .and_then(|row| row.get(0))
+                .map(crate::query::identifiers::quote_identifier);
+        }
+        let sql = crate::ops::build_maintenance_sql(&options).map_err(|e| {
             Diagnostic::new(DiagnosticKind::Usage, e, "validating maintenance options")
         })?;
 
-        let _gate = self.user_sql_gate.lock().await;
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
         let start = std::time::Instant::now();
