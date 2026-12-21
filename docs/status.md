@@ -11,7 +11,7 @@ before trusting anything else.
 - **Verification**:
   - Focused: one test over four all-NULL column copies and five oversized copies. It failed before the fix with the old message.
   - No database behaviour changes, so there is no new live test.
-  - Full suite: not yet recorded for this branch.
+  - Full suite (`cargo xtask verify`, pre-push hook, on `4eea78c7`): `3,466` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).
   - Unverified: the notices in a real terminal.
 
 ## TLS key exchange group shown on the connection report - 19 December 2026
