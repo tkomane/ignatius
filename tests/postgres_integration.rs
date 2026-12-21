@@ -8321,6 +8321,103 @@ fn statement_exists_temp_view_materialized_cte_and_for_update_work_against_live_
 }
 
 #[test]
+fn row_lock_and_set_op_toggles_read_with_statements_as_live_postgresql_does() {
+    use ignatius::query::statement_ops::{
+        StatementEdit, StatementOpError, toggle_statement_for_no_key_update_at,
+        toggle_statement_for_update_at, toggle_statement_nowait_at,
+        toggle_statement_skip_locked_at, toggle_statement_union_all_at, wrap_statement_in_count_at,
+    };
+    type Toggle = fn(&str, usize) -> Result<StatementEdit, StatementOpError>;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let run = |sql: &str| {
+        let result = fx.block_on(fx.session.execute(sql, 100, JobId(10190)));
+        assert_eq!(
+            result.status,
+            ExecutionStatus::Succeeded,
+            "{sql}: {result:?}"
+        );
+        result
+            .statements
+            .last()
+            .and_then(|statement| statement.result_set.as_ref())
+            .map(|set| set.rows.clone())
+            .unwrap_or_default()
+    };
+    let one = vec![vec![Cell::Text("1".into())]];
+    run("CREATE TEMP TABLE with_probe (id integer);
+         INSERT INTO with_probe VALUES (1), (2), (3);");
+
+    // A read-only WITH that already locks FOR UPDATE: every edit still runs.
+    let base = "WITH a AS (SELECT 1 AS id) SELECT * FROM a";
+    let steps: [(Toggle, &str, &str); 6] = [
+        (
+            toggle_statement_nowait_at,
+            " FOR UPDATE",
+            " FOR UPDATE NOWAIT",
+        ),
+        (
+            toggle_statement_skip_locked_at,
+            " FOR UPDATE",
+            " FOR UPDATE SKIP LOCKED",
+        ),
+        (toggle_statement_for_update_at, " FOR UPDATE", ""),
+        (
+            toggle_statement_nowait_at,
+            " FOR NO KEY UPDATE",
+            " FOR NO KEY UPDATE NOWAIT",
+        ),
+        (
+            toggle_statement_skip_locked_at,
+            " FOR NO KEY UPDATE",
+            " FOR NO KEY UPDATE SKIP LOCKED",
+        ),
+        (
+            toggle_statement_for_no_key_update_at,
+            " FOR NO KEY UPDATE",
+            "",
+        ),
+    ];
+    for (toggle, before, after) in steps {
+        let mut sql = format!("{base}{before}");
+        assert_eq!(run(&sql), one, "{sql}");
+        let edit = toggle(&sql, 0).expect("read-only WITH");
+        sql.replace_range(edit.range, &edit.replacement);
+        assert_eq!(sql, format!("{base}{after}"));
+        assert_eq!(run(&sql), one, "{sql}");
+    }
+
+    // Keywords as column names in SEARCH and CYCLE still leave a read.
+    let read = "WITH RECURSIVE r(update) AS (SELECT 1 UNION ALL SELECT update + 1 FROM r \
+                WHERE update < 3) SEARCH DEPTH FIRST BY update SET delete \
+                CYCLE update SET merge USING insert SELECT 1 FROM r UNION SELECT 1";
+    assert_eq!(run(read), one);
+    let edit = toggle_statement_union_all_at(read, 0).expect("read-only WITH");
+    assert_eq!(run(&edit.replacement).len(), 4);
+
+    // PostgreSQL runs a write after either clause, so the edits are refused.
+    let walk = "WITH RECURSIVE r AS (SELECT 1 AS id UNION ALL SELECT id + 1 FROM r WHERE id < 2)";
+    for (clause, left) in [
+        ("SEARCH DEPTH FIRST BY id SET ord", 1),
+        ("CYCLE id SET seen USING path", 0),
+    ] {
+        let write = format!("{walk} {clause} DELETE FROM with_probe p USING r WHERE p.id = r.id");
+        assert_eq!(
+            toggle_statement_for_update_at(&write, 0),
+            Err(StatementOpError::NotForUpdateToggleable)
+        );
+        assert_eq!(
+            wrap_statement_in_count_at(&write, 0),
+            Err(StatementOpError::NotWrappableInCount)
+        );
+        run(&write);
+        assert_eq!(run("SELECT id FROM with_probe").len(), left, "{write}");
+        run("UPDATE with_probe SET id = 1");
+    }
+}
+
+#[test]
 fn session_material_memoize_incremental_sort_and_join_collapse_controls_work_against_live_postgresql()
  {
     use ignatius::connection::SessionPlannerGuc;

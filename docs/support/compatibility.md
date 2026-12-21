@@ -725,7 +725,9 @@ literal search/replace with zero disk I/O and zero database calls:
   through the opt-in `[clipboard] osc52 = true` value-free confirmation review.
   Wraps that read a query (count, subquery, temporary table and view, CTE,
   cursor and the rest of that family) refuse a data-modifying `WITH`;
-  `PREPARE` and `EXPLAIN` wraps accept it.
+  `PREPARE` and `EXPLAIN` wraps accept it. The row-lock, `NOWAIT`,
+  `SKIP LOCKED` and `UNION`, `INTERSECT` and `EXCEPT` `ALL` toggles refuse it
+  too.
 
 ## Prompted named parameters
 
