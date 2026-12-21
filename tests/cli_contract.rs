@@ -4812,6 +4812,51 @@ CREATE FUNCTION "{schema}"."add.one"(a int) RETURNS int LANGUAGE plpgsql AS 'BEG
         assert!(run.contains("42"), "{run}");
         succeeds(&["profile-routine", &uri, &routine]);
     }
+
+    #[test]
+    fn reindex_database_names_the_connected_database() {
+        let uri = uri_or_skip!();
+        let run = |uri: &str, sql: &str| {
+            let output = binary()
+                .args(["query", uri, "--format", "csv", "-c", sql])
+                .output()
+                .expect("run");
+            assert_eq!(code(&output), 0, "{sql}: {}", stderr(&output));
+            stdout(&output)
+        };
+        // Its own database, so no other test waits on these locks. The mixed
+        // case and hyphens need quoting.
+        let name = format!("Ign-Reindex-{}", std::process::id());
+        run(&uri, &format!(r#"CREATE DATABASE "{name}""#));
+        let _fixture = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!(r#"DROP DATABASE "{name}" WITH (FORCE)"#),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let scratch = format!("{server}/{name}");
+        run(&scratch, "CREATE TABLE t (id int PRIMARY KEY)");
+        let filenode = || {
+            run(
+                &scratch,
+                "SELECT pg_relation_filenode('t_pkey'::regclass) AS n",
+            )
+        };
+        let before = filenode();
+
+        // CONCURRENTLY leaves the system catalogs alone on every major version.
+        let output = binary()
+            .args([
+                "maintain",
+                &scratch,
+                "reindex",
+                "--database",
+                "--concurrently",
+            ])
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        assert_ne!(filenode(), before, "the index was not rebuilt");
+    }
 }
 
 #[test]

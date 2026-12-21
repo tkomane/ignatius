@@ -315,15 +315,16 @@ pub fn build_maintenance_sql(opts: &MaintenanceOptions) -> Result<String, String
                         quote_name(target)
                     ))
                 }
+                // PostgreSQL 14 and 15 require the name, and no version takes an
+                // expression there, so the session fills it in from the server.
                 ReindexScope::Database => {
-                    if let Some(target) = &opts.target {
-                        Ok(format!(
-                            "REINDEX DATABASE{conc_clause} {};",
-                            quote_name(target)
-                        ))
-                    } else {
-                        Ok(format!("REINDEX DATABASE{conc_clause} current_database();"))
-                    }
+                    let target = opts.target.as_ref().ok_or_else(|| {
+                        "reindex database requires the connected database name".to_string()
+                    })?;
+                    Ok(format!(
+                        "REINDEX DATABASE{conc_clause} {};",
+                        quote_name(target)
+                    ))
                 }
             }
         }

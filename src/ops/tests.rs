@@ -89,13 +89,18 @@ fn build_maintenance_sql_reindex_scopes() {
             concurrently: false,
             scope: ReindexScope::Database,
         },
-        target: None,
+        target: Some("My-Db".to_string()),
         confirm_production: false,
     };
     assert_eq!(
         build_maintenance_sql(&db_reindex).unwrap(),
-        "REINDEX DATABASE current_database();"
+        "REINDEX DATABASE \"My-Db\";"
     );
+    let unnamed = MaintenanceOptions {
+        target: None,
+        ..db_reindex
+    };
+    assert!(build_maintenance_sql(&unnamed).is_err());
 }
 
 #[test]
