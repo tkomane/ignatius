@@ -5233,7 +5233,7 @@ fn plpgsql_routine_runner_and_profiler_integration() {
     assert!(res.rolled_back);
     assert_eq!(res.rows.len(), 1);
     assert_eq!(res.rows[0].len(), 1);
-    assert_eq!(res.rows[0][0], "20.000");
+    assert_eq!(res.rows[0][0], Cell::Text("20.000".into()));
     assert_eq!(res.notices.len(), 1);
     assert_eq!(res.notices[0].severity, "NOTICE");
     assert!(
@@ -5335,7 +5335,7 @@ fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
     let out = call("add_one", Some("41"), true).expect("OUT parameter");
     assert_eq!(
         (out.columns, out.rows),
-        (vec!["b".into()], vec![vec!["42".into()]])
+        (vec!["b".into()], vec![vec![Cell::Text("42".into())]])
     );
 
     // A failed call leaves the session usable, outside any transaction.
@@ -5364,6 +5364,743 @@ fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
     assert_eq!(rows(), count("2"), "the caller's own work is untouched");
 
     run(&format!("DROP SCHEMA {schema} CASCADE"));
+}
+
+/// A schema in the shared fixture that is dropped even when its test fails.
+struct ScratchSchema<'a> {
+    fx: &'a Fixture,
+    name: String,
+}
+
+impl<'a> ScratchSchema<'a> {
+    fn create(fx: &'a Fixture, prefix: &str) -> Self {
+        let schema = Self {
+            fx,
+            name: format!("{prefix}_{}", std::process::id()),
+        };
+        schema.run(&format!("CREATE SCHEMA {}", schema.name));
+        schema
+    }
+
+    fn run(&self, sql: &str) {
+        let done = self
+            .fx
+            .block_on(self.fx.session.execute(sql, 100, JobId(9620)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+    }
+}
+
+impl Drop for ScratchSchema<'_> {
+    fn drop(&mut self) {
+        let sql = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name);
+        let _ = self
+            .fx
+            .block_on(self.fx.session.execute(&sql, 100, JobId(9621)));
+    }
+}
+
+/// Calls a routine with rollback on, giving its inputs values by position.
+fn call_by_position(
+    fx: &Fixture,
+    schema: &str,
+    name: &str,
+    values: &[&str],
+) -> Result<ignatius::routine::RoutineExecutionResult, ignatius::diagnostics::Diagnostic> {
+    let args = values
+        .iter()
+        .enumerate()
+        .map(|(position, value)| {
+            (
+                ignatius::routine::argument_key(position),
+                ignatius::routine::RoutineArgument::Text((*value).to_owned()),
+            )
+        })
+        .collect();
+    let mut found = fx.block_on(fx.session.discover_routines(Some(schema), Some(name)))?;
+    assert_eq!(found.len(), 1, "{name} has no overloads");
+    let call = ignatius::routine::RoutineCall {
+        routine: found.remove(0),
+        options: ignatius::routine::RoutineExecutionOptions {
+            args,
+            rollback_savepoint: true,
+            timeout_ms: None,
+        },
+    };
+    fx.block_on(
+        fx.session
+            .call_routine(&call, &StatementCancellation::new()),
+    )
+}
+
+/// The rows a routine returned, as text. A `NULL` among them fails the test.
+fn text_rows(result: &ignatius::routine::RoutineExecutionResult) -> Vec<Vec<&str>> {
+    let text = |cell| Cell::raw(cell).expect("a value, not NULL");
+    result
+        .rows
+        .iter()
+        .map(|row| row.iter().map(text).collect())
+        .collect()
+}
+
+#[test]
+fn routine_parameters_are_read_and_called_whatever_their_names_and_types_hold() {
+    use ignatius::routine::ParamMode::{In, InOut, Out, Table, Variadic};
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let scratch = ScratchSchema::create(&fx, "routine_params");
+    let schema = &scratch.name;
+    scratch.run(&format!(
+        r#"CREATE TYPE {schema}."odd, (type" AS ENUM ('x', 'y');
+         CREATE FUNCTION {schema}.a_unnamed(double precision, timestamp with time zone,
+                 character varying, bit varying, {schema}."odd, (type") RETURNS text LANGUAGE sql
+             AS $$ SELECT concat_ws('|', $1, $2 AT TIME ZONE 'UTC', $3, $4, $5) $$;
+         CREATE FUNCTION {schema}.b_quoted("my arg" int, "a, b" text, "c (d" numeric, "MyArg" int,
+                 "say ""hi""" text) RETURNS text LANGUAGE sql
+             AS $$ SELECT concat_ws('|', $1, $2, $3, $4, $5) $$;
+         CREATE FUNCTION {schema}.c_defaults("x DEFAULT y" int, "t, u" text DEFAULT 'a, '' DEFAULT (',
+                 double precision DEFAULT 1.5) RETURNS text LANGUAGE sql
+             AS $$ SELECT concat_ws('|', $1, $2, $3) $$;
+         CREATE PROCEDURE {schema}.d_modes(IN "in" int, OUT "the out" double precision,
+                 INOUT twice double precision, IN last text DEFAULT 'z') LANGUAGE plpgsql
+             AS $$ BEGIN "the out" := "in" + 0.5; twice := twice * 2; END $$;
+         CREATE FUNCTION {schema}.e_outs(n int, OUT "a b" int, OUT double precision) LANGUAGE sql
+             AS $$ SELECT $1 + 1, $1 / 2.0::float8 $$;
+         CREATE FUNCTION {schema}.f_variadic(character varying, VARIADIC double precision[])
+             RETURNS text LANGUAGE sql AS $$ SELECT concat_ws('|', $1, $2[2], cardinality($2)) $$;
+         CREATE FUNCTION {schema}.g_table(double precision) RETURNS TABLE("my col" int,
+                 y double precision) LANGUAGE sql
+             AS $$ SELECT n, $1 * n FROM generate_series(1, 2) AS n $$;
+         CREATE FUNCTION {schema}.h_none() RETURNS int LANGUAGE sql AS 'SELECT 7';"#
+    ));
+
+    let routines = fx
+        .block_on(fx.session.discover_routines(Some(schema), None))
+        .expect("every routine is listed");
+    let odd = format!(r#"{schema}."odd, (type""#);
+    let expected = [
+        (
+            "a_unnamed",
+            vec![
+                ("arg1", In, "double precision", None),
+                ("arg2", In, "timestamp with time zone", None),
+                ("arg3", In, "character varying", None),
+                ("arg4", In, "bit varying", None),
+                ("arg5", In, odd.as_str(), None),
+            ],
+        ),
+        (
+            "b_quoted",
+            vec![
+                ("my arg", In, "integer", None),
+                ("a, b", In, "text", None),
+                ("c (d", In, "numeric", None),
+                ("MyArg", In, "integer", None),
+                (r#"say "hi""#, In, "text", None),
+            ],
+        ),
+        (
+            "c_defaults",
+            vec![
+                ("x DEFAULT y", In, "integer", None),
+                ("t, u", In, "text", Some("'a, '' DEFAULT ('::text")),
+                ("arg3", In, "double precision", Some("1.5")),
+            ],
+        ),
+        (
+            "d_modes",
+            vec![
+                ("in", In, "integer", None),
+                ("the out", Out, "double precision", None),
+                ("twice", InOut, "double precision", None),
+                ("last", In, "text", Some("'z'::text")),
+            ],
+        ),
+        (
+            "e_outs",
+            vec![
+                ("n", In, "integer", None),
+                ("a b", Out, "integer", None),
+                ("arg3", Out, "double precision", None),
+            ],
+        ),
+        (
+            "f_variadic",
+            vec![
+                ("arg1", In, "character varying", None),
+                ("arg2", Variadic, "double precision[]", None),
+            ],
+        ),
+        (
+            "g_table",
+            vec![
+                ("arg1", In, "double precision", None),
+                ("my col", Table, "integer", None),
+                ("y", Table, "double precision", None),
+            ],
+        ),
+        ("h_none", vec![]),
+    ];
+    let listed: Vec<_> = routines
+        .iter()
+        .map(|routine| {
+            let params: Vec<_> = routine
+                .params
+                .iter()
+                .map(|p| {
+                    assert_eq!(p.has_default, p.default_value.is_some());
+                    (
+                        p.name.as_str(),
+                        p.mode,
+                        p.data_type.as_str(),
+                        p.default_value.as_deref(),
+                    )
+                })
+                .collect();
+            (routine.name.as_str(), params)
+        })
+        .collect();
+    assert_eq!(listed, expected);
+
+    for (name, values, columns, rows) in [
+        (
+            "a_unnamed",
+            &["1.5", "2026-12-22 10:00+02", "two words", "101", "y"][..],
+            &["a_unnamed"][..],
+            &[&["1.5|2026-12-22 08:00:00|two words|101|y"][..]][..],
+        ),
+        (
+            "b_quoted",
+            &["1", "b", "2.50", "4", "it's"],
+            &["b_quoted"],
+            &[&["1|b|2.50|4|it's"]],
+        ),
+        (
+            "c_defaults",
+            &["3"],
+            &["c_defaults"],
+            &[&["3|a, ' DEFAULT (|1.5"]],
+        ),
+        (
+            "d_modes",
+            &["1", "2.25"],
+            &["the out", "twice"],
+            &[&["1.5", "4.5"]],
+        ),
+        ("e_outs", &["5"], &["a b", "column2"], &[&["6", "2.5"]]),
+        (
+            "f_variadic",
+            &["v", "{1.5,2.5,3}"],
+            &["f_variadic"],
+            &[&["v|2.5|3"]],
+        ),
+        (
+            "g_table",
+            &["1.5"],
+            &["my col", "y"],
+            &[&["1", "1.5"], &["2", "3"]],
+        ),
+        ("h_none", &[], &["h_none"], &[&["7"]]),
+    ] {
+        let result = call_by_position(&fx, schema, name, values)
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert_eq!(result.columns, columns, "{name}");
+        assert_eq!(text_rows(&result), rows, "{name}");
+    }
+}
+
+/// The refusal has to agree with the server: a call it refuses must be one
+/// PostgreSQL refuses, and a call it sends must be one PostgreSQL resolves.
+#[test]
+fn a_polymorphic_call_is_refused_exactly_when_postgres_cannot_resolve_it() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let scratch = ScratchSchema::create(&fx, "routine_poly");
+    let schema = &scratch.name;
+    scratch.run(&format!("CREATE TYPE {schema}.mood AS ENUM ('ok', 'sad')"));
+
+    let mood = format!("d anyelement DEFAULT 'ok'::{schema}.mood");
+    let sad = format!("sad {schema}.mood");
+    // The first parameter's type, the rest, its value, and what comes back.
+    let cases = [
+        ("anyelement", "", "5", None),
+        ("anyarray", "", "{5}", None),
+        ("anynonarray", "", "5", None),
+        ("anyenum", "", "ok", None),
+        ("anyrange", "", "[1,2)", None),
+        ("anymultirange", "", "{[1,2)}", None),
+        ("anycompatible", "", "5", Some("5 text")),
+        ("anycompatiblearray", "", "{5}", Some("{5} text[]")),
+        ("anycompatiblenonarray", "", "5", Some("5 text")),
+        ("anycompatiblerange", "", "[1,2)", None),
+        ("anycompatiblemultirange", "", "{[1,2)}", None),
+        (
+            "anyelement",
+            "d anyelement DEFAULT 5",
+            "7",
+            Some("7 integer"),
+        ),
+        (
+            "anyarray",
+            "d anyelement DEFAULT 5",
+            "{7}",
+            Some("{7} integer[]"),
+        ),
+        (
+            "anyelement",
+            "d anyarray DEFAULT ARRAY[5]",
+            "7",
+            Some("7 integer"),
+        ),
+        ("anyenum", mood.as_str(), "sad", Some(sad.as_str())),
+        ("anyrange", "d anyelement DEFAULT 5", "[1,2)", None),
+        (
+            "anyelement",
+            "d anyrange DEFAULT int4range(1, 2)",
+            "7",
+            Some("7 integer"),
+        ),
+        (
+            "anyrange",
+            "d anymultirange DEFAULT int4multirange(int4range(1, 2))",
+            "[3,4)",
+            Some("[3,4) int4range"),
+        ),
+        (
+            "anymultirange",
+            "d anyrange DEFAULT int4range(1, 2)",
+            "{[3,4)}",
+            Some("{[3,4)} int4multirange"),
+        ),
+        ("anyelement", "d anycompatible DEFAULT 5", "7", None),
+        ("anyelement", "d integer DEFAULT 5", "7", None),
+        (
+            "anycompatiblerange",
+            "d anycompatible DEFAULT 5",
+            "[1,2)",
+            None,
+        ),
+        (
+            "anycompatible",
+            "d anycompatiblerange DEFAULT int4range(1, 2)",
+            "7",
+            Some("7 integer"),
+        ),
+    ];
+    for (index, (first, rest, value, answer)) in cases.iter().enumerate() {
+        let separator = if rest.is_empty() { "" } else { ", " };
+        let declared = format!("v {first}{separator}{rest}");
+        let function = format!("f{index:02}");
+        scratch.run(&format!(
+            "CREATE FUNCTION {schema}.{function}({declared}) RETURNS text LANGUAGE sql
+                 AS $$ SELECT $1::text || ' ' || pg_typeof($1)::text $$"
+        ));
+        let routine = fx
+            .block_on(fx.session.discover_routines(Some(schema), Some(&function)))
+            .expect("listed")
+            .remove(0);
+        for null in [false, true] {
+            let argument = if null {
+                ignatius::routine::RoutineArgument::Null
+            } else {
+                ignatius::routine::RoutineArgument::Text((*value).to_owned())
+            };
+            let args = [("v".to_owned(), argument)].into();
+            let refusal = ignatius::routine::call_refusal(&routine, &args);
+            let sql = ignatius::routine::build_routine_call_sql(&routine, &args);
+            let sent = fx.block_on(fx.session.execute(&sql, 10, JobId(9630)));
+            assert_eq!(
+                refusal.is_none(),
+                sent.status == ExecutionStatus::Succeeded,
+                "({declared}) null={null}: {refusal:?}, {sql}: {sent:?}"
+            );
+        }
+
+        let called = call_by_position(&fx, schema, &function, &[value]);
+        match answer {
+            Some(answer) => {
+                let result = called.expect(&declared);
+                assert_eq!(text_rows(&result), [[*answer]], "{declared}");
+            }
+            None => {
+                let error = called.expect_err(&declared);
+                assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
+                assert!(
+                    error.headline.contains(&format!("parameter v is {first}")),
+                    "{}",
+                    error.headline
+                );
+            }
+        }
+    }
+
+    // A default is enough by itself, and an OUT needs no type of its own.
+    scratch.run(&format!(
+        "CREATE FUNCTION {schema}.settled(v anyarray DEFAULT ARRAY['x'::text]) RETURNS text
+             LANGUAGE sql AS 'SELECT $1::text';
+         CREATE PROCEDURE {schema}.settled_out(OUT o anyelement, INOUT v anyelement DEFAULT 5)
+             LANGUAGE plpgsql AS 'BEGIN o := v; END';
+         CREATE FUNCTION {schema}.each(VARIADIC \"any\") RETURNS text LANGUAGE internal STABLE
+             AS 'text_concat';"
+    ));
+    let settled = call_by_position(&fx, schema, "settled", &[]).expect("the default's type");
+    assert_eq!(text_rows(&settled), [["{x}"]]);
+    let settled = call_by_position(&fx, schema, "settled_out", &[]).expect("the default's type");
+    assert_eq!(text_rows(&settled), [["5", "5"]]);
+    let error = call_by_position(&fx, schema, "each", &["{a,b}"]).unwrap_err();
+    assert!(
+        error.headline.contains("parameter arg1 is \"any\""),
+        "{}",
+        error.headline
+    );
+}
+
+/// Two routines can share a name, and PostgreSQL picks one from the SQL. Each
+/// one here records that it ran, with rollback off, so what ran is known.
+#[test]
+fn a_call_that_would_run_another_routine_is_refused_and_runs_neither() {
+    use ignatius::routine::{RoutineArgument, RoutineCall, RoutineExecutionOptions};
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let scratch = ScratchSchema::create(&fx, "routine_rivals");
+    let schema = &scratch.name;
+    scratch.run(&format!(
+        "CREATE TABLE {schema}.log (ran text);
+         CREATE TYPE {schema}.mood AS ENUM ('ok')"
+    ));
+    let define = |routine: &str, label: &str| {
+        scratch.run(&format!(
+            "CREATE FUNCTION {schema}.{routine} RETURNS text LANGUAGE sql
+                 AS $$ INSERT INTO {schema}.log VALUES ('{label}') RETURNING ran $$"
+        ));
+    };
+    define("pick(anycompatible)", "pick poly");
+    define("pick(text)", "pick text");
+    define("elem(v anyelement, d anyelement DEFAULT 5)", "elem poly");
+    define("elem(integer, integer)", "elem integer");
+    define("tail(anycompatible)", "tail poly");
+    define("tail(text, integer DEFAULT 1)", "tail text");
+    define("near(anycompatible)", "near poly");
+    define("near(integer)", "near integer");
+    define("many(VARIADIC anycompatiblearray)", "many poly");
+    define("many(VARIADIC text[])", "many text");
+    define("each(VARIADIC integer[])", "each array");
+    define("each(integer)", "each integer");
+    define("less(integer)", "less one");
+    define("less(integer, text DEFAULT 'x')", "less two");
+    define("far(anycompatible, integer)", "far poly");
+    define("far(text, boolean)", "far text");
+    define("mood(anycompatible)", "mood poly");
+    for name in ["out_first", "out_last"] {
+        let mut modes = ["OUT", "INOUT"];
+        if name == "out_last" {
+            modes.reverse();
+        }
+        for mode in modes {
+            scratch.run(&format!(
+                "CREATE PROCEDURE {schema}.{name}(a integer, {mode} b text) LANGUAGE plpgsql
+                     AS $$ BEGIN INSERT INTO {schema}.log VALUES ('{name} {mode}'); END $$"
+            ));
+        }
+    }
+
+    for (params, label) in [
+        ("n integer, OUT b text", "integer"),
+        ("n text, OUT b integer", "text"),
+        ("", "none"),
+    ] {
+        scratch.run(&format!(
+            "CREATE PROCEDURE {schema}.plain({params}) LANGUAGE plpgsql
+                 AS $$ BEGIN INSERT INTO {schema}.log VALUES ('plain {label}'); END $$"
+        ));
+    }
+
+    let listed = |identity: &str| {
+        fx.block_on(fx.session.discover_routines(Some(schema), None))
+            .expect("listed")
+            .into_iter()
+            .find(|routine| routine.identity == format!("{schema}.{identity}"))
+            .unwrap_or_else(|| panic!("{identity} is listed"))
+    };
+    let call = |routine: &ignatius::routine::RoutineSignature, values: &[&str], rollback: bool| {
+        let args = values
+            .iter()
+            .enumerate()
+            .map(|(position, value)| {
+                let value = RoutineArgument::Text((*value).to_owned());
+                (ignatius::routine::argument_key(position), value)
+            })
+            .collect();
+        let call = RoutineCall {
+            routine: routine.clone(),
+            options: RoutineExecutionOptions {
+                args,
+                rollback_savepoint: rollback,
+                timeout_ms: None,
+            },
+        };
+        fx.block_on(
+            fx.session
+                .call_routine(&call, &StatementCancellation::new()),
+        )
+    };
+    // What ran since the last look.
+    let ran = || {
+        let sql = format!("DELETE FROM {schema}.log RETURNING ran");
+        let done = fx.block_on(fx.session.execute(&sql, 100, JobId(9640)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{done:?}");
+        assert_eq!(
+            done.transaction,
+            ignatius::query::result::TransactionState::Autocommit
+        );
+        let rows = &done.statements[0].result_set.as_ref().unwrap().rows;
+        rows.iter()
+            .map(|row| match &row[0] {
+                Cell::Text(label) => label.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let refused = |identity: &str, values: &[&str], expected: &str| {
+        for rollback in [false, true] {
+            let error = call(&listed(identity), values, rollback).expect_err(identity);
+            assert_eq!(
+                error.kind,
+                ignatius::diagnostics::DiagnosticKind::Usage,
+                "{identity}: {error:?}"
+            );
+            let expected = expected.replace("s.", &format!("{schema}."));
+            assert!(
+                error.headline.starts_with("the routine was not called: ")
+                    && error.headline.contains(&expected),
+                "{identity}: {}",
+                error.headline
+            );
+            assert!(
+                ran().is_empty(),
+                "{identity} was refused, but something ran"
+            );
+        }
+    };
+
+    // Sent as text, each of these ran the other routine and succeeded.
+    refused(
+        "pick(anycompatible)",
+        &["x"],
+        "would run s.pick(text) instead of s.pick(anycompatible)",
+    );
+    refused("pick(anycompatible)", &[], "would run s.pick(text)");
+    refused(
+        "elem(anyelement, anyelement)",
+        &["7"],
+        "would run s.elem(integer, integer)",
+    );
+    refused(
+        "tail(anycompatible)",
+        &["x"],
+        "would run s.tail(text, integer)",
+    );
+    refused("mood(anycompatible)", &["ok"], "a cast to the type");
+    // PostgreSQL would refuse these by itself.
+    refused(
+        "near(anycompatible)",
+        &["7"],
+        "cannot tell s.near(anycompatible) from s.near(integer)",
+    );
+    refused(
+        "many(anycompatiblearray)",
+        &["{a}"],
+        "cannot tell s.many(anycompatiblearray) from s.many(text[])",
+    );
+    refused(
+        "less(integer)",
+        &["1"],
+        "cannot tell s.less(integer) from s.less(integer, text)",
+    );
+
+    for (identity, values, label) in [
+        ("pick(text)", &["x"][..], "pick text"),
+        ("elem(integer, integer)", &["7", "8"], "elem integer"),
+        ("tail(text, integer)", &["x"], "tail text"),
+        ("near(integer)", &["7"], "near integer"),
+        ("many(text[])", &["{a}"], "many text"),
+        ("each(integer[])", &["{1}"], "each array"),
+        ("each(integer)", &["1"], "each integer"),
+        ("less(integer, text)", &["1"], "less two"),
+        // The other one cannot take an integer second.
+        ("far(anycompatible, integer)", &["x", "1"], "far poly"),
+        ("far(text, boolean)", &["x", "t"], "far text"),
+    ] {
+        let kept = call(&listed(identity), values, false)
+            .unwrap_or_else(|error| panic!("{identity}: {error:?}"));
+        assert!(
+            kept.notices.is_empty(),
+            "the question is not a notice: {:?}",
+            kept.notices
+        );
+        assert_eq!(ran(), [label], "{identity}");
+        call(&listed(identity), values, true).expect(identity);
+        assert!(ran().is_empty(), "{identity} was rolled back");
+    }
+
+    // `OUT` and `INOUT` have the same place in a `CALL`, so one of the two
+    // cannot be reached. Which one is the server's choice, and before
+    // PostgreSQL 16 it does not say, so neither is called.
+    let version = &fx.session.info().server_version;
+    let major: u32 = version.split('.').next().unwrap().parse().expect(version);
+    let reachable = usize::from(major >= 16);
+    for name in ["out_first", "out_last"] {
+        let outcomes: Vec<_> = [("integer", "OUT"), ("integer, text", "INOUT")]
+            .into_iter()
+            .map(|(types, mode)| {
+                let called = call(&listed(&format!("{name}({types})")), &["1"], false);
+                match called {
+                    Ok(_) => assert_eq!(ran(), [format!("{name} {mode}")]),
+                    Err(error) => {
+                        assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
+                        let reason = if major >= 16 {
+                            "rename one of them"
+                        } else {
+                            "did not say which one"
+                        };
+                        assert!(error.headline.contains(reason), "{}", error.headline);
+                        assert!(ran().is_empty(), "{name} {mode} was refused");
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        let reached = outcomes.iter().filter(|ran| **ran).count();
+        assert_eq!(reached, reachable, "{name}");
+    }
+    // Procedures whose types differ are told apart on every version.
+    for (identity, values, label) in [
+        ("plain(integer)", &["1"][..], "plain integer"),
+        ("plain(text)", &["1"], "plain text"),
+        ("plain()", &[], "plain none"),
+    ] {
+        call(&listed(identity), values, false)
+            .unwrap_or_else(|error| panic!("{identity}: {error:?}"));
+        assert_eq!(ran(), [label], "{identity}");
+    }
+
+    // A profile makes its sample call the same way, and says why it could not.
+    let poly = listed("pick(anycompatible)");
+    let report = fx
+        .block_on(fx.session.profile_routine(&poly))
+        .expect("the rest of the report stands");
+    let error = report
+        .sample_call_error
+        .expect("the sample call was refused");
+    assert!(
+        error
+            .message
+            .contains(&format!("would run {schema}.pick(text)")),
+        "{}",
+        error.message
+    );
+    assert!(ran().is_empty());
+
+    // The settings that made the server answer are gone.
+    for (setting, expected) in [
+        ("debug_print_parse", "off"),
+        ("client_min_messages", "notice"),
+    ] {
+        let sql = format!("SHOW {setting}");
+        let done = fx.block_on(fx.session.execute(&sql, 10, JobId(9641)));
+        let rows = &done.statements[0].result_set.as_ref().unwrap().rows;
+        assert_eq!(rows[0][0], Cell::Text(expected.to_owned()), "{setting}");
+    }
+
+    // A routine listed before it was dropped and created again is still the
+    // one that was chosen. Once it is gone, the other is not called for it.
+    let text = listed("pick(text)");
+    scratch.run(&format!("DROP FUNCTION {schema}.pick(text)"));
+    define("pick(text)", "pick text again");
+    call(&text, &["x"], false).expect("created again");
+    assert_eq!(ran(), ["pick text again"]);
+    scratch.run(&format!("DROP FUNCTION {schema}.pick(anycompatible)"));
+    let error = call(&poly, &["x"], false).unwrap_err();
+    assert!(
+        error
+            .headline
+            .contains(&format!("would run {schema}.pick(text)")),
+        "{}",
+        error.headline
+    );
+    assert!(ran().is_empty());
+}
+
+/// The workbench lists routines on one connection and calls them on another,
+/// where a type's bare name can mean a type in another schema.
+#[test]
+fn a_type_name_the_session_reads_differently_does_not_run_another_overload() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let scratch = ScratchSchema::create(&fx, "routine_path");
+    let schema = &scratch.name;
+    let (left, right) = (format!("{schema}_left"), format!("{schema}_right"));
+    // Dropped even when the test fails, as `scratch` is.
+    let others = [&left, &right].map(|name| {
+        let other = ScratchSchema {
+            fx: &fx,
+            name: name.clone(),
+        };
+        other.run(&format!(
+            "CREATE SCHEMA {name}; CREATE TYPE {name}.mood AS ENUM ('ok')"
+        ));
+        other
+    });
+    scratch.run(&format!("CREATE TABLE {schema}.log (ran text)"));
+    for name in [&left, &right] {
+        scratch.run(&format!(
+            "CREATE FUNCTION {schema}.feel({name}.mood) RETURNS text LANGUAGE sql
+                 AS $$ INSERT INTO {schema}.log VALUES ('{name}') RETURNING ran $$"
+        ));
+    }
+    let call_with = |path: &str| {
+        scratch.run(&format!("SET search_path = {left}"));
+        let routine = fx
+            .block_on(fx.session.discover_routines(Some(schema), Some("feel")))
+            .expect("listed")
+            .into_iter()
+            .find(|routine| routine.identity == format!("{schema}.feel(mood)"))
+            .expect("the bare name is the left one");
+        scratch.run(&format!("SET search_path = {path}"));
+        let call = ignatius::routine::RoutineCall {
+            routine,
+            options: ignatius::routine::RoutineExecutionOptions {
+                args: [(
+                    "$1".to_owned(),
+                    ignatius::routine::RoutineArgument::Text("ok".to_owned()),
+                )]
+                .into(),
+                rollback_savepoint: false,
+                timeout_ms: None,
+            },
+        };
+        let called = fx.block_on(
+            fx.session
+                .call_routine(&call, &StatementCancellation::new()),
+        );
+        let sql = format!("SELECT ran FROM {schema}.log");
+        let done = fx.block_on(fx.session.execute(&sql, 10, JobId(9642)));
+        let rows = done.statements[0].result_set.as_ref().unwrap().rows.clone();
+        (called, rows)
+    };
+
+    let (called, rows) = call_with(&right);
+    let error = called.expect_err("the bare name is the right one here");
+    assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
+    assert!(rows.is_empty(), "{rows:?}");
+    let (called, rows) = call_with(&left);
+    called.expect("the same path");
+    assert_eq!(rows, [[Cell::Text(left.clone())]]);
+
+    scratch.run("RESET search_path");
+    drop(others);
 }
 
 #[test]

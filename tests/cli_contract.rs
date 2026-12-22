@@ -4687,6 +4687,62 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn run_routine_tells_null_an_empty_text_and_the_text_null_apart() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_null_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.three() RETURNS TABLE (a text, b text, c text)
+                         LANGUAGE sql AS $$ VALUES (NULL, '', 'NULL'), ('NULL', NULL, '') $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let run = |format: &str| {
+            let output = binary()
+                .args([
+                    "run-routine",
+                    &uri,
+                    &format!("{schema}.three"),
+                    "--format",
+                    format,
+                ])
+                .output()
+                .expect("run-routine");
+            assert_eq!(code(&output), 0, "{format}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let table = run("table");
+        assert!(
+            table.contains("\n[null] |  | NULL\nNULL | [null] | \n(2 rows)\n"),
+            "{table}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&run("json")).expect("valid JSON");
+        assert_eq!(
+            json["rows"],
+            serde_json::json!([[null, "", "NULL"], ["NULL", null, ""]])
+        );
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()
@@ -5129,7 +5185,7 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
         let _fixture = SqlFixture::seed(
             &uri,
             &format!(
-                "CREATE SCHEMA {schema};\nCREATE TABLE {schema}.log (ran text);\n{}{}{}{}{}{}{}{}",
+                "CREATE SCHEMA {schema};\nCREATE TABLE {schema}.log (ran text);\n{}{}{}{}{}{}{}{}{}{}",
                 function("pick", "v integer", "integer"),
                 function("pick", "v text", "text"),
                 function("pick", "timestamp with time zone, double precision", "two"),
@@ -5137,6 +5193,8 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
                 function("many", "v anyarray", "anyarray"),
                 function("many", "VARIADIC v integer[]", "variadic"),
                 function("odd", "v integer", "signature"),
+                function("open", "v anycompatible", "polymorphic"),
+                function("open", "v text", "exact"),
                 function(r#""odd(integer)""#, "", "whole name"),
             ),
             format!("DROP SCHEMA {schema} CASCADE;"),
@@ -5192,6 +5250,7 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
             ("many(integer[])", &["-a", "{1,2}"], "variadic"),
             (r#""odd(integer)""#, &[], "whole name"),
             (r#""odd"(integer)"#, &[], "signature"),
+            ("open(text)", &["-a", "x"], "exact"),
         ] {
             let mut extra = extra.to_vec();
             extra.extend(["--rollback", "false"]);
@@ -5218,6 +5277,19 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
                 &format!(r#""{schema}"."odd(integer)" is the whole name"#),
             ],
         );
+        // PostgreSQL would run the exact overload for the one that was chosen.
+        let instead = format!("would run {schema}.open(text) instead of {schema}.open(any");
+        refused(
+            "run-routine",
+            "open(anycompatible)",
+            &["-a", "x", "--rollback", "false"],
+            &[&instead, "as in 5::integer"],
+        );
+        let output = run("profile-routine", "open(anycompatible)", &[]);
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        assert!(stdout(&output).contains(&instead), "{}", stdout(&output));
+        assert!(ran().is_empty(), "a refused call ran a routine");
+
         // No such overload, and no such type.
         refused("run-routine", "pick(bigint)", &[], &candidates);
         refused(
@@ -5279,6 +5351,350 @@ CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1
         let worked = json("works");
         assert!(worked["sample_call_error"].is_null(), "{worked}");
         assert!(worked["elapsed_ms"].as_f64().is_some_and(|ms| ms > 0.0));
+    }
+
+    /// Profiles one routine for each thing `plpgsql_check` can answer, in a
+    /// database of its own that `extension` prepares, with the extension outside
+    /// the search path in a schema whose name needs quotes.
+    fn profiles_say_which_analyzer_answered(uri: &str, name: &str, extension: &str) {
+        let name = format!("{name}_{}", std::process::id());
+        let output = binary()
+            .args(["query", uri, "-c", &format!("CREATE DATABASE {name}")])
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let _database = SqlFixture {
+            uri: uri.to_owned(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let uri = format!("{server}/{name}");
+        let routines = r#"CREATE TABLE t (a int);
+CREATE TABLE "U" (b int);
+CREATE TABLE parted (a int) PARTITION BY RANGE (a);
+CREATE TABLE part PARTITION OF parted FOR VALUES FROM (0) TO (10);
+CREATE FUNCTION wrong() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  SELECT missing INTO STRICT n FROM t;
+  RETURN n;
+END';
+CREATE FUNCTION unused() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  RETURN 1;
+END';
+CREATE FUNCTION param(p int) RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+CREATE FUNCTION loose() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  SELECT a INTO n FROM t;
+  RETURN n;
+END';
+CREATE FUNCTION clean() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+CREATE FUNCTION advised() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  SELECT 1, 2 INTO n;
+  RETURN n;
+END';
+CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION shared() RETURNS trigger LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  NEW.a := 1;
+  RETURN NEW;
+END';
+CREATE TRIGGER ins BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE TRIGGER upd BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE TRIGGER ins BEFORE INSERT ON "U" FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE TRIGGER ins BEFORE INSERT ON parted FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN
+  IF TG_OP = ''INSERT'' THEN
+    PERFORM a FROM added;
+  ELSE
+    PERFORM a FROM gone;
+  END IF;
+  RETURN NULL;
+END';
+CREATE TRIGGER audit_ins AFTER INSERT ON t REFERENCING NEW TABLE AS added
+  FOR EACH STATEMENT EXECUTE FUNCTION audit();
+CREATE TRIGGER audit_upd AFTER UPDATE ON t REFERENCING OLD TABLE AS gone NEW TABLE AS added
+  FOR EACH STATEMENT EXECUTE FUNCTION audit();
+CREATE FUNCTION commented() RETURNS trigger LANGUAGE plpgsql AS '-- @plpgsql_check_options: relid = "U"
+BEGIN
+  NEW.a := 1;
+  RETURN NEW;
+END';
+CREATE TRIGGER com BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION commented();
+CREATE FUNCTION stamped() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.a := 1; RETURN NEW; END';
+CREATE TRIGGER stamp BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION stamped();
+CREATE FUNCTION evt() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN
+  PERFORM missing;
+END';
+CREATE EVENT TRIGGER evt ON ddl_command_end WHEN TAG IN ('CREATE CAST') EXECUTE FUNCTION evt();"#;
+        let setup = format!("{routines} {extension}");
+        let output = binary()
+            .args(["query", &uri, "-c", &setup])
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+
+        let profile = |routine: &str, format: &str| {
+            let output = binary()
+                .args(["profile-routine", &uri, routine, "--format", format])
+                .output()
+                .expect("run");
+            assert_eq!(code(&output), 0, "{routine}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let json = |routine: &str| -> serde_json::Value {
+            serde_json::from_str(&profile(routine, "json")).expect("json")
+        };
+
+        // Its own findings, with what it said about each. A trigger function is
+        // checked once for each table and set of transition tables, and the
+        // finding names them. A partition repeats its parent's trigger, so it
+        // is not one of them.
+        let finding =
+            |severity: &str, line: Option<u32>, message: &str, statement: Option<&str>| {
+                serde_json::json!({
+                    "code": "plpgsql_check", "severity": severity, "line": line,
+                    "message": message, "statement": statement,
+                    "detail": null, "hint": null, "tables": [],
+                })
+            };
+        let on = |mut finding: serde_json::Value, tables: serde_json::Value| {
+            finding["tables"] = tables;
+            finding
+        };
+        let no_field = || {
+            let message = "record \"new\" has no field \"a\"";
+            finding("error", Some(3), message, Some("assignment"))
+        };
+        let mut advice = finding(
+            "warning",
+            Some(3),
+            "too many attributes for target variables",
+            Some("SQL statement"),
+        );
+        advice["detail"] = "There are less target variables than output columns in query.".into();
+        advice["hint"] = "Check target variables in SELECT INTO statement".into();
+        for (routine, table, findings) in [
+            (
+                "wrong",
+                "[ERROR] plpgsql_check [line 3]: column \"missing\" does not exist\n  \
+                 Statement: SQL statement\n",
+                vec![finding(
+                    "error",
+                    Some(3),
+                    "column \"missing\" does not exist",
+                    Some("SQL statement"),
+                )],
+            ),
+            (
+                "unused",
+                "[WARNING] plpgsql_check [line 1]: unused variable \"n\"\n  Statement: DECLARE\n",
+                vec![finding(
+                    "warning",
+                    Some(1),
+                    "unused variable \"n\"",
+                    Some("DECLARE"),
+                )],
+            ),
+            (
+                "param",
+                "[WARNING] plpgsql_check: unused parameter \"p\"\n",
+                vec![finding("warning", None, "unused parameter \"p\"", None)],
+            ),
+            (
+                "advised",
+                "[WARNING] plpgsql_check [line 3]: too many attributes for target variables\n  \
+                 Statement: SQL statement\n  \
+                 Detail: There are less target variables than output columns in query.\n  \
+                 Hint: Check target variables in SELECT INTO statement\n",
+                vec![advice],
+            ),
+            (
+                "shared",
+                "[ERROR] plpgsql_check [line 3]: record \"new\" has no field \"a\"\n  \
+                 Statement: assignment\n  \
+                 Table: public.\"U\" (trigger ins)\n\
+                 [WARNING] plpgsql_check [line 1]: unused variable \"n\"\n  \
+                 Statement: DECLARE\n  \
+                 Tables: public.parted (trigger ins), public.t (triggers ins, upd)\n",
+                vec![
+                    on(
+                        no_field(),
+                        serde_json::json!([{"name": "public.\"U\"", "triggers": ["ins"]}]),
+                    ),
+                    on(
+                        finding("warning", Some(1), "unused variable \"n\"", Some("DECLARE")),
+                        serde_json::json!([
+                            {"name": "public.parted", "triggers": ["ins"]},
+                            {"name": "public.t", "triggers": ["ins", "upd"]},
+                        ]),
+                    ),
+                ],
+            ),
+            (
+                // Only the insert trigger has no old rows to read.
+                "audit",
+                "[ERROR] plpgsql_check [line 5]: relation \"gone\" does not exist\n  \
+                 Statement: PERFORM\n  \
+                 Table: public.t (trigger audit_ins)\n",
+                vec![on(
+                    finding(
+                        "error",
+                        Some(5),
+                        "relation \"gone\" does not exist",
+                        Some("PERFORM"),
+                    ),
+                    serde_json::json!([{"name": "public.t", "triggers": ["audit_ins"]}]),
+                )],
+            ),
+            (
+                // Its comment names the table, so its trigger's is not the one checked.
+                "commented",
+                "[ERROR] plpgsql_check [line 3]: record \"new\" has no field \"a\"\n  \
+                 Statement: assignment\n",
+                vec![no_field()],
+            ),
+            (
+                "evt",
+                "[ERROR] plpgsql_check [line 2]: column \"missing\" does not exist\n  \
+                 Statement: PERFORM\n",
+                vec![finding(
+                    "error",
+                    Some(2),
+                    "column \"missing\" does not exist",
+                    Some("PERFORM"),
+                )],
+            ),
+        ] {
+            let report = json(routine);
+            assert!(report["plpgsql_check_error"].is_null(), "{report}");
+            assert_eq!(report["analyzer"], "plpgsql_check", "{report}");
+            assert_eq!(report["findings"], serde_json::json!(findings));
+            let report = profile(routine, "table");
+            assert!(report.contains("Profiler: plpgsql_check | "), "{report}");
+            let count = findings.len();
+            assert!(
+                report.ends_with(&format!("--- Findings ({count} issues) ---\n{table}")),
+                "{report}"
+            );
+        }
+
+        // It found nothing, so what is shown is not its work.
+        for (routine, code) in [
+            ("loose", Some("select_into_missing_strict")),
+            ("clean", None),
+            ("stamped", None),
+        ] {
+            let report = json(routine);
+            assert_eq!(report["analyzer"], "builtin", "{report}");
+            assert_eq!(report["has_plpgsql_check"], true, "{report}");
+            assert!(report["plpgsql_check_error"].is_null(), "{report}");
+            assert_eq!(report["findings"][0]["code"].as_str(), code, "{report}");
+            let report = profile(routine, "table");
+            assert!(
+                report.contains("Profiler: builtin static analyzer | ")
+                    && report.contains("\nplpgsql_check ran and found nothing.\n"),
+                "{report}"
+            );
+        }
+
+        // It refused the routine.
+        for (routine, reason) in [
+            (
+                "trg",
+                "missing trigger relation. No trigger uses this function, so there is no table \
+                 to check it against",
+            ),
+            ("plain", "plain() is not a plpgsql function"),
+        ] {
+            let report = json(routine);
+            assert_eq!(report["analyzer"], "builtin", "{report}");
+            assert_eq!(report["has_plpgsql_check"], true, "{report}");
+            assert_eq!(report["plpgsql_check_error"]["message"], reason);
+            assert_eq!(report["plpgsql_check_error"]["sqlstate"], "22023");
+            let report = profile(routine, "table");
+            assert!(
+                report.contains("Profiler: builtin static analyzer | ")
+                    && report.contains(&format!(
+                        "\nplpgsql_check failed: {reason} (SQLSTATE 22023)\n"
+                    )),
+                "{report}"
+            );
+        }
+    }
+
+    /// The fixture servers do not have the extension, so this answers with the
+    /// rows and refusals that version 2.12.1 gave for the same routines. The
+    /// test below holds the real one to the same assertions.
+    #[test]
+    fn a_profile_says_which_analyzer_answered_with_a_stand_in_for_plpgsql_check() {
+        let uri = uri_or_skip!();
+        profiles_say_which_analyzer_answered(
+            &uri,
+            "ign_check_stand_in",
+            r#"CREATE SCHEMA "Check Tools";
+UPDATE pg_catalog.pg_extension
+SET extname = 'plpgsql_check', extnamespace = '"Check Tools"'::regnamespace WHERE extname = 'plpgsql';
+CREATE FUNCTION "Check Tools".plpgsql_check_function_tb(funcoid regprocedure,
+  relid regclass DEFAULT 0, oldtable name DEFAULT NULL, newtable name DEFAULT NULL)
+RETURNS TABLE(functionid regproc, lineno int, statement text, sqlstate text, message text,
+              detail text, hint text, level text, "position" int, query text, context text)
+LANGUAGE plpgsql AS $$
+DECLARE
+  is_trigger boolean := (SELECT prorettype = 'trigger'::regtype FROM pg_proc WHERE oid = funcoid);
+BEGIN
+  IF funcoid::text = 'plain()' THEN
+    RAISE 'plain() is not a plpgsql function' USING ERRCODE = '22023';
+  ELSIF funcoid::text = 'commented()' THEN
+    relid := '"U"';
+  END IF;
+  IF is_trigger AND relid = 0::oid THEN
+    RAISE 'missing trigger relation'
+      USING ERRCODE = '22023', HINT = 'Trigger relation oid must be valid';
+  ELSIF NOT is_trigger AND relid <> 0::oid THEN
+    RAISE 'function is not trigger' USING ERRCODE = '22023',
+      HINT = 'Trigger relation oid must not be valid for non dml trigger function.';
+  END IF;
+  RETURN QUERY SELECT funcoid::regproc, r.lineno, r.statement, r.sqlstate, r.message, r.detail,
+    r.hint, r.level, NULL::int, NULL, NULL
+  FROM (VALUES
+    ('wrong()', 3, 'SQL statement', '42703', 'column "missing" does not exist', NULL, NULL, 'error'),
+    ('unused()', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('param(integer)', NULL, NULL, '00000', 'unused parameter "p"', NULL, NULL, 'warning extra'),
+    ('advised()', 3, 'SQL statement', '00000', 'too many attributes for target variables',
+     'There are less target variables than output columns in query.',
+     'Check target variables in SELECT INTO statement', 'warning'),
+    ('shared() on t', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('shared() on parted', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('shared() on part', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('shared() on "U"', 3, 'assignment', '42703', 'record "new" has no field "a"', NULL, NULL, 'error'),
+    ('commented() on "U"', 3, 'assignment', '42703', 'record "new" has no field "a"', NULL, NULL, 'error'),
+    ('audit() on t new added', 5, 'PERFORM', '42P01', 'relation "gone" does not exist', NULL, NULL, 'error'),
+    ('audit() on t', 3, 'PERFORM', '42P01', 'relation "added" does not exist', NULL, NULL, 'error'),
+    ('evt()', 2, 'PERFORM', '42703', 'column "missing" does not exist', NULL, NULL, 'error')
+  ) r (checked, lineno, statement, sqlstate, message, detail, hint, level)
+  WHERE r.checked = concat(funcoid::text, ' on ' || nullif(relid, 0::oid)::regclass::text,
+                           ' old ' || oldtable, ' new ' || newtable);
+END $$;"#,
+        );
+    }
+
+    #[test]
+    fn a_profile_says_which_analyzer_answered_with_the_real_plpgsql_check() {
+        let uri = match std::env::var("IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI") {
+            Ok(uri) if !uri.is_empty() => uri,
+            _ => {
+                eprintln!("skipping: IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI is not set");
+                return;
+            }
+        };
+        profiles_say_which_analyzer_answered(
+            &uri,
+            "ign_check_real",
+            r#"CREATE SCHEMA "Check Tools"; CREATE EXTENSION plpgsql_check SCHEMA "Check Tools";"#,
+        );
     }
 
     #[test]
@@ -6002,6 +6418,61 @@ fn an_unreadable_export_argument_is_refused_before_connecting() {
             "{argument}: {}",
             stderr(&output)
         );
+    }
+    assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
+}
+
+#[test]
+fn an_export_that_writes_to_production_is_refused_until_it_is_asked_for() {
+    // Nothing listens on port 1: exit 2 is the refusal, and exit 4 means the
+    // guard let the export through to a connection attempt.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic?connect_timeout=2";
+    let directory = tempfile::tempdir().expect("temp dir");
+    let kept = directory.path().join("kept.csv");
+    std::fs::write(&kept, "kept").expect("existing");
+    let path = kept.to_str().expect("utf-8 path");
+    let export = |argument: &str, extra: &[&str]| {
+        binary()
+            .args(["export", uri, argument, "--output", path, "--force"])
+            .args(extra)
+            .output()
+            .expect("run")
+    };
+    let production = ["--environment", "production"];
+
+    let writes = [
+        "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "/* note */ (with d as (update t set a = 1 returning *) table d)",
+        "WITH d AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM d",
+    ];
+    for argument in writes {
+        let refused = export(argument, &production);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{argument}: {message}");
+        assert!(stdout(&refused).is_empty(), "{argument}");
+        assert!(message.contains("classified as production"), "{message}");
+        assert!(message.contains("--allow-write"), "{message}");
+
+        let allowed = export(argument, &["--environment", "production", "--allow-write"]);
+        assert_eq!(code(&allowed), 4, "{argument}: {}", stderr(&allowed));
+        let elsewhere = export(argument, &["--environment", "staging"]);
+        assert_eq!(code(&elsewhere), 4, "{argument}: {}", stderr(&elsewhere));
+    }
+
+    // Reads and tables are never in the way, whatever they are called.
+    for argument in [
+        "SELECT 1",
+        "((SELECT 1))",
+        "/* note */ (VALUES (1))",
+        "TABLE orders",
+        "WITH d AS (SELECT 1) SELECT * FROM d",
+        "orders",
+        "delete",
+        "public.updates",
+        "\"drop\"",
+    ] {
+        let read = export(argument, &production);
+        assert_eq!(code(&read), 4, "{argument}: {}", stderr(&read));
     }
     assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
 }

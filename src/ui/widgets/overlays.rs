@@ -3578,6 +3578,38 @@ pub(crate) fn render_import_wizard(
     Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
 }
 
+/// The first row to draw so that the selected one is among `room` rows.
+const fn first_row_with_selection(selected: usize, room: usize) -> usize {
+    (selected + 1).saturating_sub(room)
+}
+
+/// One row a routine returned.
+///
+/// It follows the arguments above it on the same screen: a value is quoted and
+/// `NULL` is not, so `NULL`, an empty text and the text `NULL` differ with or
+/// without colour.
+fn routine_result_row(
+    row: &[crate::query::Cell],
+    joiner: &str,
+    presentation: &Presentation,
+) -> Line<'static> {
+    let theme = &presentation.theme;
+    let mut spans = vec![Span::styled("  ROW: ", theme.style(Token::Text))];
+    for (idx, cell) in row.iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::styled(joiner.to_owned(), theme.style(Token::Text)));
+        }
+        spans.push(match cell.raw() {
+            Some(text) => Span::styled(
+                format!("'{}'", sanitize_for_display(text)),
+                theme.style(Token::Text),
+            ),
+            None => Span::styled("NULL", theme.style(Token::NullValue)),
+        });
+    }
+    Line::from(spans)
+}
+
 /// What the routine runner shows for one argument, in at most `room` cells.
 ///
 /// Set text is quoted, so it cannot be mistaken for `NULL`, for a default or
@@ -3622,12 +3654,16 @@ fn routine_argument_value(
 ///
 /// `production` is the connection's classification, which decides whether a
 /// call with rollback off asks first.
+///
+/// `profile_last_page` is set to the first row of the profile's last page. The
+/// reducer reads it to stop scrolling there, so both agree on wrapped rows.
 pub(crate) fn render_routine_runner(
     state: &crate::app::model::RoutineRunnerState,
     production: bool,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
+    profile_last_page: &mut u16,
 ) {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(88) / 100)
@@ -3668,11 +3704,20 @@ pub(crate) fn render_routine_runner(
         return;
     }
 
+    // Said before the call is tried, and gone once it can be sent.
+    let unsendable = state
+        .selected_routine()
+        .filter(|_| state.step == crate::app::model::RoutineRunnerStep::Arguments)
+        .and_then(|routine| crate::routine::call_refusal(routine, &state.args))
+        .map(|reason| format!("This call cannot run: {reason}."));
+
     // A server's reason can be longer than one row, and it must not be cut
     // while the body still has rows to give.
     let status_lines: Vec<Line<'_>> = state
         .status_message
-        .iter()
+        .as_ref()
+        .or(unsendable.as_ref())
+        .into_iter()
         .map(|message| {
             let failed = ["failed:", "Could not", "was lost"]
                 .iter()
@@ -3793,6 +3838,11 @@ pub(crate) fn render_routine_runner(
                     )));
                 }
             } else {
+                let selected = state.selected_routine_idx.min(filtered.len() - 1);
+                lines.push(Line::from(Span::styled(
+                    format!("Routines ({} of {})", selected + 1, filtered.len()),
+                    theme.style(Token::Focus),
+                )));
                 lines.push(Line::from(vec![
                     Span::styled(
                         "   SCHEMA    ",
@@ -3814,13 +3864,10 @@ pub(crate) fn render_routine_runner(
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     ),
                 ]));
-                for (idx, r) in filtered
-                    .iter()
-                    .enumerate()
-                    .skip(usize::from(state.scroll_y))
-                    .take(visible_rows.saturating_sub(lines.len()))
-                {
-                    let is_sel = idx == state.selected_routine_idx;
+                let room = visible_rows.saturating_sub(lines.len()).max(1);
+                let first = first_row_with_selection(selected, room);
+                for (idx, r) in filtered.iter().enumerate().skip(first).take(room) {
+                    let is_sel = idx == selected;
                     let cursor = if is_sel { "> " } else { "  " };
                     let row_style = if is_sel {
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -3958,7 +4005,7 @@ pub(crate) fn render_routine_runner(
                 let room = visible_rows
                     .saturating_sub(lines.len() + 1 + outcome_rows)
                     .max(1);
-                let first = (selected + 1).saturating_sub(room);
+                let first = first_row_with_selection(selected, room);
                 for (idx, p) in input_params.iter().enumerate().skip(first).take(room) {
                     let is_sel = idx == selected;
                     let cursor = if is_sel { "> " } else { "  " };
@@ -4041,11 +4088,7 @@ pub(crate) fn render_routine_runner(
                 }
                 let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
-                    let formatted = sanitize_for_display(&row.join(&joiner));
-                    lines.push(Line::from(Span::styled(
-                        format!("  ROW: {formatted}"),
-                        theme.style(Token::Text),
-                    )));
+                    lines.push(routine_result_row(row, &joiner, presentation));
                 }
                 if res.rows.len() > 5 {
                     lines.push(Line::from(Span::styled(
@@ -4080,14 +4123,9 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Focus),
                 )));
             } else if let Some(prof) = &state.last_profile {
-                let engine_name = if prof.has_plpgsql_check {
-                    "plpgsql_check"
-                } else {
-                    "ignatius-static"
-                };
                 lines.push(Line::from(vec![
                     Span::styled(
-                        format!("Engine: {engine_name}  "),
+                        format!("Engine: {}  ", prof.analyzer.label()),
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
@@ -4099,6 +4137,14 @@ pub(crate) fn render_routine_runner(
                         },
                     ),
                 ]));
+                if let Some(note) = prof.plpgsql_check_note() {
+                    let token = if prof.plpgsql_check_error.is_some() {
+                        Token::Warning
+                    } else {
+                        Token::Muted
+                    };
+                    lines.push(Line::from(Span::styled(note, theme.style(token))));
+                }
                 if let Some(error) = &prof.sample_call_error {
                     lines.push(Line::from(Span::styled(
                         format!("Sample call failed: {error}"),
@@ -4117,7 +4163,9 @@ pub(crate) fn render_routine_runner(
                 )));
                 if prof.findings.is_empty() {
                     let ok_prefix = if unicode { "\u{2713}" } else { "[ok]" };
-                    let clean = if prof.sample_call_error.is_some() {
+                    let clean = if prof.plpgsql_check_error.is_some() {
+                        "The built-in checks found no issues."
+                    } else if prof.sample_call_error.is_some() {
                         "The code checks found no issues."
                     } else {
                         "No issues, warnings, or anti-patterns detected in routine."
@@ -4164,6 +4212,12 @@ pub(crate) fn render_routine_runner(
                                 theme.style(Token::Muted),
                             )));
                         }
+                        for remark in f.remarks() {
+                            lines.push(Line::from(Span::styled(
+                                format!("     {remark}"),
+                                theme.style(Token::Muted),
+                            )));
+                        }
                     }
                 }
                 if !prof.routine.source.is_empty() {
@@ -4188,8 +4242,11 @@ pub(crate) fn render_routine_runner(
                 )));
             }
             // The reason a sample call failed can be longer than one row.
+            *profile_last_page = super::untrimmed_row_count(&lines, body_area.width)
+                .saturating_sub(body_area.height);
             Paragraph::new(lines)
                 .wrap(Wrap { trim: false })
+                .scroll((state.profile_scroll.min(*profile_last_page), 0))
                 .render(body_area, buf);
         }
     }
