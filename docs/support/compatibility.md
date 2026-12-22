@@ -991,8 +991,8 @@ or retry is performed.
 
 A connection is classified only by `--environment`, never inferred from a host
 name. When it is classified as production, anything that is not a read is held
-back: refused in `query` unless `--allow-write` is given, and held for
-confirmation in the client, where a statement that destroys data also needs the
+back: refused in `query` and `export` unless `--allow-write` is given, and held
+for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
 The classification reads leading keywords. It handles comments and writes hidden
@@ -1028,16 +1028,53 @@ Where a routine call runs depends on rollback:
   read-only with a 30 second statement timeout, so PostgreSQL refuses an
   ordinary write even though it would be rolled back, and the screen says so. To
   try a routine that writes, use `ignatius run-routine`, which rolls back by
-  default.
+  default. The profiler's sample call uses the same connection, so it fails the
+  same way, and the profile screen gives the reason.
 
 In both, and in the CLI, the server is asked first whether the session is inside
 a transaction, and the call does not start if it is. A procedure that commits as
 it goes keeps what it committed even if it then fails, and PostgreSQL does not
 let it commit at all with rollback on.
 
-Maintenance runs on the object tree's connection when it is open, whose 30
-second statement timeout cancels a longer `VACUUM FULL`. `ignatius maintain`
-uses the timeout you give it, or none.
+A value given to the runner or to `run-routine` is text that PostgreSQL reads as
+the parameter's type. A polymorphic parameter takes its type from the call, so:
+
+- `anyelement`, `anyarray`, `anynonarray`, `anyenum` and the polymorphic ranges
+  take a value only when another parameter of the same family uses a default
+  that settles the type. Otherwise the call is refused before it is sent.
+- `anycompatible`, `anycompatiblearray` and `anycompatiblenonarray` take the
+  value as `text` when nothing else settles the type, as PostgreSQL does.
+- A `VARIADIC "any"` parameter, and one of type `internal`, take no value.
+
+PostgreSQL prefers an overload with an exact type over a polymorphic one, so a
+call shown for `f(anycompatible)` runs `f(text)` when both exist.
+
+Maintenance works on the table you choose, or on the whole database when you
+choose that. It never takes a missing name to mean the whole database. For the
+whole database, `CLUSTER` covers only tables clustered before. The screen has no
+`REINDEX` for a whole database; use `ignatius maintain reindex --database`.
+
+It runs on the query connection, so an unqualified table name follows that
+session's `search_path` and the command runs as its current role:
+
+- **Time limits.** Ignatius sets none of its own. The connection's
+  `statement_timeout`, `lock_timeout` and, from PostgreSQL 17,
+  `transaction_timeout` apply, wherever they were set. The screen shows what
+  PostgreSQL reports when the tab is opened. With no `lock_timeout`, a command
+  waits for its lock as long as it takes, and new readers of the table queue
+  behind a waiting `VACUUM FULL`, `CLUSTER` or `REINDEX`.
+- **One at a time.** It does not start while a transaction is open there, or while
+  a statement, an import or a routine call with rollback off is running there. No
+  such call starts beside maintenance either. While it runs the screen stays open,
+  and `Ctrl+C` asks PostgreSQL to cancel. The Live Progress tab reads on the
+  object tree's connection, so it answers during a run. If that connection could
+  not be opened, the tab waits for the run instead.
+- **Stopping early.** A cancelled or timed-out `REINDEX CONCURRENTLY` can leave an
+  invalid index behind. PostgreSQL's `REINDEX` page says how to remove it.
+
+`ignatius maintain` applies a 30 second statement timeout unless
+`--statement-timeout`, the profile or `[connection]` in the configuration sets
+one. Use `--statement-timeout 0` for no limit.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run
@@ -1219,7 +1256,9 @@ parentheses, is a query. Anything else names a table. A name that opens with
 `"` or holds a dot is read by PostgreSQL as typed, with its case folding and an
 optional column list. Any other name is matched exactly, including its case. An
 unclosed quote or comment, or a second statement, is refused with exit `2`
-before a connection is made.
+before a connection is made. On a production-classified target, so is a query
+that does not read as a read, unless `--allow-write` is given
+([production safety](#production-safety)). A table is always a read.
 
 For production-classified targets, the wizard shows the database,
 destination and commit or rollback intent. Type the exact database name and

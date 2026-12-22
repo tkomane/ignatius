@@ -304,6 +304,7 @@ fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
     let routine = crate::routine::RoutineSignature {
         schema: "s".to_owned(),
         name: name.clone(),
+        identity: String::new(),
         kind: crate::routine::RoutineKind::Function,
         language: "sql".to_owned(),
         return_type: Some("text".to_owned()),
@@ -380,9 +381,9 @@ fn every_builder_quotes_a_hostile_name_as_one_identifier() {
         .filter(|(_, sql)| !sql.contains(escaped))
         .collect();
     assert!(unsafe_sql.is_empty(), "{unsafe_sql:#?}");
-    let check = crate::routine::plpgsql_check_sql("s", r#"a"'); DELETE FROM t; --"#);
+    let check = crate::routine::plpgsql_check_sql(r#"s."a""'); DELETE FROM t; --"(integer)"#);
     assert!(
-        check.contains(r#"('"s"."a""''); DELETE FROM t; --"')"#),
+        check.contains(r#"('s."a""''); DELETE FROM t; --"(integer)'::pg_catalog.regprocedure)"#),
         "{check}"
     );
 }
@@ -456,5 +457,59 @@ fn a_quoted_name_survives_being_parsed_and_quoted_again() {
             Ok((Some(name.to_owned()), name.to_owned()))
         );
         assert_eq!(crate::ops::quote_relation_target(&typed), Ok(typed));
+    }
+}
+
+#[test]
+fn a_routine_reads_as_a_name_a_signature_or_both() {
+    let read = |raw: &str| {
+        parse_routine_name(raw, "public")
+            .map(|readings| readings.iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    for (raw, expected) in [
+        // Without quotes a name keeps its case and its later dots.
+        ("f", &[r#""public"."f""#][..]),
+        (" App.My.F ", &[r#""App"."My.F""#]),
+        // Parentheses may belong to the name, so the plain reading stays.
+        (
+            "s.F(integer, Text) ",
+            &[r#""s"."F(integer, Text)""#, r#""s"."F"(integer, Text)"#],
+        ),
+        ("f()", &[r#""public"."f()""#, r#""public"."f"()"#]),
+        // The dot in a type is not the dot after the schema.
+        (
+            "f(app.mood)",
+            &[r#""f(app"."mood)""#, r#""public"."f"(app.mood)"#],
+        ),
+        (
+            "s.f(numeric(10,2), text)",
+            &[
+                r#""s"."f(numeric(10,2), text)""#,
+                r#""s"."f"(numeric(10,2), text)"#,
+            ],
+        ),
+        // Quotes settle it: inside them a parenthesis is part of the name.
+        (r#"s."f(integer)""#, &[r#""s"."f(integer)""#]),
+        (r#"s."f(x"(integer)"#, &[r#""s"."f(x"(integer)"#]),
+        (
+            r#""a.b"."c""d"("My Type")"#,
+            &[r#""a.b"."c""d"("My Type")"#],
+        ),
+        // Not a signature: nothing closes it, or no name opens it.
+        ("s.f(integer", &[r#""s"."f(integer""#]),
+        ("s.f(integer) x", &[r#""s"."f(integer) x""#]),
+        ("(integer)", &[r#""public"."(integer)""#]),
+    ] {
+        assert_eq!(read(raw).expect(raw), expected, "{raw}");
+    }
+    for (raw, error) in [
+        ("", ObjectNameError::Empty),
+        ("s.", ObjectNameError::Empty),
+        (r#""s"."f"(integer"#, ObjectNameError::TrailingText),
+        (r#""s"."f" x(integer)"#, ObjectNameError::TrailingText),
+        (r#"""(integer)"#, ObjectNameError::Empty),
+        (r#""f(integer)"#, ObjectNameError::Unterminated),
+    ] {
+        assert_eq!(read(raw), Err(error), "{raw}");
     }
 }

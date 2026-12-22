@@ -2999,6 +2999,11 @@ pub struct ExportArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
+    /// Allow a query that writes when the target is classified as production.
+    ///
+    /// Without it, a production target refuses anything that is not a read.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -3271,6 +3276,21 @@ fn run_export(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+
+    // As for `query`: a `WITH` can change data on its way to the file.
+    if target.environment.is_production()
+        && !args.allow_write
+        && let Some(sql) = crate::transfer::export_query(&query_or_table)
+    {
+        let impact = crate::query::classify_sql(sql);
+        if impact.needs_confirmation() {
+            return Err(production_write_refusal(
+                impact,
+                &target.environment,
+                &[sql],
+            ));
+        }
+    }
     let target = authenticate_target(target, &loaded.config)?;
 
     if let Some(destination) = &args.output {
@@ -3981,7 +4001,8 @@ pub enum CliRoutineFormat {
 pub struct RunRoutineArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name.
     pub target: Option<String>,
-    /// Routine name or qualified name (e.g. public.calculate_tax).
+    /// Routine name or qualified name (e.g. public.calculate_tax). Add the
+    /// argument types to pick an overload (e.g. 'public.calculate_tax(numeric)').
     pub routine: Option<String>,
     /// Argument values in key=value or positional format.
     #[arg(short = 'a', long = "param", value_name = "KEY=VALUE")]
@@ -4010,7 +4031,8 @@ pub struct RunRoutineArgs {
 pub struct ProfileRoutineArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name.
     pub target: Option<String>,
-    /// Routine name or qualified name (e.g. public.calculate_tax).
+    /// Routine name or qualified name (e.g. public.calculate_tax). Add the
+    /// argument types to pick an overload (e.g. 'public.calculate_tax(numeric)').
     pub routine: Option<String>,
     /// Output representation format: table (default) or json.
     #[arg(short = 'f', long, value_enum, default_value_t = CliRoutineFormat::Table)]
@@ -4043,6 +4065,24 @@ fn parse_typed_object_name(
     })
 }
 
+/// Reads a typed routine name or signature, refusing a malformed one before any
+/// connection is made.
+fn parse_typed_routine(
+    raw: &str,
+    operation: &'static str,
+) -> Result<Vec<crate::query::identifiers::RoutineReading>, Diagnostic> {
+    crate::query::identifiers::parse_routine_name(raw, "public").map_err(|error| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("cannot read the name {raw}: {error}"),
+            operation,
+        )
+        .next_action(
+            "pass name, schema.name or a signature such as 'public.f(integer, text)', and quote a part that contains a dot, for example '\"my.schema\".f'",
+        )
+    })
+}
+
 fn parse_cli_routine_args(
     param_entries: &[String],
 ) -> std::collections::BTreeMap<String, crate::routine::RoutineArgument> {
@@ -4050,13 +4090,26 @@ fn parse_cli_routine_args(
         .iter()
         .enumerate()
         .map(|(idx, entry)| match entry.split_once('=') {
-            Some((name, value)) => (name.trim().to_owned(), parse_cli_routine_value(value)),
+            Some((name, value)) => (
+                parse_cli_parameter_name(name),
+                parse_cli_routine_value(value),
+            ),
             None => (
                 crate::routine::argument_key(idx),
                 parse_cli_routine_value(entry),
             ),
         })
         .collect()
+}
+
+/// Reads the name in `--param name=value`. In double quotes it is a quoted
+/// identifier, as in SQL, and anything else is the name itself.
+fn parse_cli_parameter_name(raw: &str) -> String {
+    let name = raw.trim();
+    match crate::query::identifiers::parse_object_name(name) {
+        Ok((None, unquoted)) if name.starts_with('"') => unquoted,
+        _ => name.to_owned(),
+    }
 }
 
 /// Reads one `--param` value: `null` in any case is SQL `NULL`, and a value
@@ -4101,9 +4154,7 @@ fn run_routine_command(
             .next_action("pass a routine name, e.g. ignatius run-routine calculate_tax"));
         }
     };
-    let (schema, name) =
-        parse_typed_object_name(routine_raw, "executing routine with ignatius run-routine")?;
-    let schema = schema.unwrap_or_else(|| "public".to_owned());
+    let readings = parse_typed_routine(routine_raw, "executing routine with ignatius run-routine")?;
 
     if args
         .output
@@ -4153,15 +4204,18 @@ fn run_routine_command(
         std::time::Duration::from_secs(30),
     ))?;
 
-    let options = crate::routine::RoutineExecutionOptions {
-        schema,
-        name,
-        args: parsed_args,
-        rollback_savepoint: args.rollback,
-        timeout_ms: Some(30_000),
+    let call = crate::routine::RoutineCall {
+        routine: rt.block_on(session.find_routine(&readings))?,
+        options: crate::routine::RoutineExecutionOptions {
+            args: parsed_args,
+            rollback_savepoint: args.rollback,
+            timeout_ms: Some(30_000),
+        },
     };
-
-    let result = rt.block_on(session.execute_routine(&options))?;
+    let result = rt.block_on(session.call_routine(
+        &call,
+        &crate::postgres::session::StatementCancellation::new(),
+    ))?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_result_table(&result),
@@ -4210,11 +4264,10 @@ fn profile_routine_command(
             .next_action("pass a routine name, e.g. ignatius profile-routine calculate_tax"));
         }
     };
-    let (schema, name) = parse_typed_object_name(
+    let readings = parse_typed_routine(
         routine_raw,
         "profiling routine with ignatius profile-routine",
     )?;
-    let schema = schema.unwrap_or_else(|| "public".to_owned());
 
     if args
         .output
@@ -4252,7 +4305,8 @@ fn profile_routine_command(
         std::time::Duration::from_secs(30),
     ))?;
 
-    let report = rt.block_on(session.profile_routine(&schema, &name))?;
+    let routine = rt.block_on(session.find_routine(&readings))?;
+    let report = rt.block_on(session.profile_routine(&routine))?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_profile_table(&report),
@@ -4267,13 +4321,12 @@ fn profile_routine_command(
     }
 
     if presentation.verbose {
-        writeln!(
-            err,
-            "Profiled {} findings in {:.2}ms",
-            report.findings.len(),
-            report.elapsed_ms
-        )
-        .map_err(io_diagnostic)?;
+        let sample = report.elapsed_ms.map_or_else(
+            || "the sample call failed".to_owned(),
+            |ms| format!("the sample call took {ms:.2}ms"),
+        );
+        writeln!(err, "Profiled {} findings; {sample}", report.findings.len())
+            .map_err(io_diagnostic)?;
     }
 
     Ok(ExitCode::Success)

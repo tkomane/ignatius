@@ -3,6 +3,9 @@
 # Credentials live in dev.env and are synthetic: they exist only inside this
 # throwaway container. Start it with `cargo xtask db up`, which waits for the
 # server to be ready and prints the connection URI.
+#
+# xtask sets the two IGNATIUS_COMPOSE_ ports, together with a project name, when
+# a checkout asks for its own pair. See docs/operations/local-development.md.
 name: ignatius-dev
 
 services:
@@ -17,7 +20,7 @@ services:
       # integration tests are provably exercising SCRAM.
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${IGNATIUS_COMPOSE_PORT:-55432}:5432"
     volumes:
       - ./init:/docker-entrypoint-initdb.d:ro
     healthcheck:
@@ -36,7 +39,7 @@ services:
     environment:
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
     ports:
-      - "127.0.0.1:55433:5432"
+      - "127.0.0.1:${IGNATIUS_COMPOSE_TLS_PORT:-55433}:5432"
     volumes:
       - ./init:/docker-entrypoint-initdb.d:ro
       - ./tls/generated:/certs-source:ro
