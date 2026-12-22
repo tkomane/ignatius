@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// How long a client has the server session that answers it.
@@ -121,6 +122,8 @@ pub(crate) fn start(server: &str, processes: usize, sessions: usize, lends: Lend
 }
 
 fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<()> {
+    static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+    let own_names = format!("PGBOUNCER_{}_", CLIENTS.fetch_add(1, Ordering::Relaxed));
     let mut read_only = log_in(&mut client, &mut session, pool.lends)?;
     pool.add(session);
     let mut lent: Option<Lent<'_>> = None;
@@ -137,7 +140,7 @@ fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<(
         // The server answers a query or a sync with "ready".
         while !matches!(request[0], b'Q' | b'S') {
             if pool.lends != Lends::Connection {
-                rename_statement(&mut request);
+                rename_statement(&mut request, &own_names);
             }
             current.session().write_all(&request).ok()?;
             request = message(&mut client)?;
@@ -158,8 +161,9 @@ fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<(
 }
 
 /// Gives a prepared statement a name of the pooler's own, as PgBouncer does so that
-/// clients on one server session do not use the same.
-fn rename_statement(request: &mut Vec<u8>) {
+/// clients on one server session do not use the same. A client that exits can leave
+/// its statement behind, so the name has to differ from client to client.
+fn rename_statement(request: &mut Vec<u8>, own_names: &str) {
     let name = match (request[0], request.get(5)) {
         (b'P', _) => 5,
         // After the name of the portal.
@@ -173,7 +177,7 @@ fn rename_statement(request: &mut Vec<u8>) {
         _ => return,
     };
     if request[name] != 0 {
-        request.splice(name..name, *b"PGBOUNCER_");
+        request.splice(name..name, own_names.bytes());
         let length = u32::try_from(request.len() - 1).expect("a short request");
         request[1..5].copy_from_slice(&length.to_be_bytes());
     }
