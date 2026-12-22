@@ -56,7 +56,14 @@ Its findings come from the `plpgsql_check` extension when the database has it, a
 | It failed | `Profiler: builtin static analyzer`, then `plpgsql_check failed:` and the reason | the same, and `plpgsql_check_error` holds the `message` and `sqlstate` |
 | Not installed | `Profiler: builtin static analyzer` | `analyzer` is `builtin`, `has_plpgsql_check` is `false` |
 
-`plpgsql_check` refuses a routine in another language. It also refuses a table trigger function with `missing trigger relation`, because it needs the table and Ignatius does not pass one. You can name the table in a comment inside the function: `@plpgsql_check_options: relid = schema.table`.
+The extension can be installed in any schema. A finding also shows its `Detail` and `Hint` when it gives them. It refuses a routine in another language.
+
+A table trigger function is checked against each table whose trigger uses it, because the same code can be right for one table and wrong for another. A finding names the tables and triggers it came from, in JSON as `tables`. When several tables have the same finding it is shown once, with the first five tables and a count of the rest; JSON lists them all. A trigger on a partitioned table is checked once, not again for each partition.
+
+- When no trigger uses the function there is no table, so the extension refuses it and the report says so. To check it anyway, name a table in a comment inside the function: `@plpgsql_check_options: relid = schema.table`.
+- That comment also wins over the function's triggers. Its findings name no table, because the comment does.
+- The extension does not know which event runs which branch. A function that reads the old rows only for `UPDATE` still gets an error for its `INSERT` trigger, which has none. The finding names that trigger.
+- An event trigger function has no table and is checked without one.
 
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
@@ -77,6 +84,8 @@ Against a production-classified target, `ignatius query` and `ignatius bench` re
 | `70` | Internal error |
 
 Descriptions match each command's `--help`.
+
+`Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running.
 
 ```bash
 # Setup, configuration, history, snippets, saved queries, and offline result diffs

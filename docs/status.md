@@ -4,16 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
-## `run-routine` refuses an argument that no parameter takes - 22 December 2026
+## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
 
-- **What was wrong**: `run-routine f -a typo=5` ignored the name, and the parameter that was meant got its default or `NULL`. With `--rollback false` the routine kept what it wrote with the wrong value, and the command reported success.
-- **What changed**: `unused_argument` in `src/routine/mod.rs` finds an argument that no input parameter takes, and `Session::call_routine` refuses the call before anything is sent. The message names the argument and lists what the routine takes, and the exit code is `2`. The rule and the SQL both read `supplied_argument`, so they cannot disagree about which argument a parameter takes.
-- **Decisions**, each refused with its own reason:
-  - A position past the last input parameter.
-  - The name of an `OUT` parameter or of a `RETURNS TABLE` column. A name shared with an input goes to the input.
-  - Two values for one parameter, by name and by position or twice the same way. The second kind is found before connecting.
-  - A name in the wrong case. The message shows the right spelling, but the call does not run: names are used exactly as typed, and `"MyArg"` and `myarg` can be two parameters of one routine.
-- **Known gap**: a parameter without a name is listed as `arg<N>`, and another parameter can really be called that. In `f(arg2 integer, integer)`, `-a arg2=5` gives both parameters the value. Positions tell them apart.
+- **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.
+- **What changed**: those three commands pass `configured_statement_timeout`, which is `[query] statement-timeout-ms`, as the workbench and plain mode do. It is zero by default, and then nothing is set, so a limit of the server, database or role applies. A flag, connection string, profile or `[connection]` still comes first.
+- **Why `[query]` counts**: `docs/support/compatibility.md` already promised that fallback for every connection.
+- **`Ctrl+C`**: it used to end `maintain` and `run-routine` but not the command on the server, which the 30 second limit then ended. Without that limit, a `VACUUM FULL` could have kept its lock for hours. `cancel_on_ctrl_c` in `src/cli/mod.rs` now asks PostgreSQL to cancel and waits for its answer. Exit `8` means PostgreSQL confirmed the stop. Exit `4` means it did not, and the message says that the command may still be running. The owner asked for this on 22 December 2026.
+- **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
+- **Known gaps, not fixed here**:
+  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
+  - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
+  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
 - **Verification**: recorded in the pull request.
 
 ## A call never runs another overload than the one chosen - 22 December 2026
@@ -44,6 +45,18 @@ before trusting anything else.
   - An overload created between the question and the call is not seen.
   - On production with rollback off, the workbench asks after the review is approved, because the answer needs the server. Nothing has run by then.
   - `e` in the runner puts the call into the editor as it is shown. Run from there, it is ordinary SQL and PostgreSQL picks the overload.
+- **Verification**: recorded in the pull request.
+
+## `run-routine` refuses an argument that no parameter takes - 22 December 2026
+
+- **What was wrong**: `run-routine f -a typo=5` ignored the name, and the parameter that was meant got its default or `NULL`. With `--rollback false` the routine kept what it wrote with the wrong value, and the command reported success.
+- **What changed**: `unused_argument` in `src/routine/mod.rs` finds an argument that no input parameter takes, and `Session::call_routine` refuses the call before anything is sent. The message names the argument and lists what the routine takes, and the exit code is `2`. The rule and the SQL both read `supplied_argument`, so they cannot disagree about which argument a parameter takes.
+- **Decisions**, each refused with its own reason:
+  - A position past the last input parameter.
+  - The name of an `OUT` parameter or of a `RETURNS TABLE` column. A name shared with an input goes to the input.
+  - Two values for one parameter, by name and by position or twice the same way. The second kind is found before connecting.
+  - A name in the wrong case. The message shows the right spelling, but the call does not run: names are used exactly as typed, and `"MyArg"` and `myarg` can be two parameters of one routine.
+- **Known gap**: a parameter without a name is listed as `arg<N>`, and another parameter can really be called that. In `f(arg2 integer, integer)`, `-a arg2=5` gives both parameters the value. Positions tell them apart.
 - **Verification**: recorded in the pull request.
 
 ## Routine parameters are read from the catalog - 22 December 2026
@@ -84,9 +97,27 @@ before trusting anything else.
 - **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
 - **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
 - **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
-- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Known gap found on the way**: `ignatius maintain` had a 30 second statement timeout of its own. The entry above fixed it.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
+
+## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
+
+- **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
+- **What changed**:
+  - A trigger function is checked once for each table and set of transition tables that its triggers in `pg_trigger` give, in one statement. A finding names its tables and triggers. Findings that differ only in the table are joined, and the table and the screen name five tables and count the rest.
+  - A partition's trigger is a copy of its parent's, so it is not checked again.
+  - The call is qualified with the schema in `pg_extension.extnamespace`, through the one identifier quoter.
+  - A finding shows the extension's `detail` and `hint`. They often hold the remedy.
+- **Decisions**:
+  - A function that no trigger uses is still sent to the extension, because a comment in it can name the table. When it is refused, the reason adds that no trigger uses it.
+  - When a comment names the table with `relid`, the extension ignores the one it is given. The function is then checked once and its findings name no table, because naming the trigger's would be false.
+  - Each trigger is checked with only its own transition tables. A function that reads `OLD TABLE` rows only for `UPDATE` therefore gets an error for its `INSERT` trigger. Passing the names of all its triggers would hide that, but also a real mistake.
+  - An event trigger function never gets a table.
+- **Limits**:
+  - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
+  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
+- **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
 
 ## A profile says which analyzer its findings came from - 22 December 2026
 
@@ -98,9 +129,8 @@ before trusting anything else.
   - `level` `error` is an error. The extension's six other levels are kinds of warning and stay warnings.
   - A failed lookup of the extension now fails the profile. It was read as "not installed".
 - **Limits**:
-  - A table trigger function is always refused with `missing trigger relation`, because Ignatius does not pass the table, unless a comment in the function names it. A routine in another language is refused too.
-  - The extension is called without its schema, so one installed outside the search path fails. That was hidden and is now reported.
-  - The extension's `detail`, `hint` and `query` are not shown, nor which kind of warning a finding is.
+  - A routine in another language is refused.
+  - The extension's `query` is not shown, nor which kind of warning a finding is.
 - **Verification**: recorded in the pull request. The fixture servers and CI do not have the extension: they run a stand-in that returns recorded rows. The same tests pass against the real one, 2.12.1 on PostgreSQL 18.7, in a separate container that `docs/operations/verification.md` describes.
 
 ## Overloads are told apart, and a profile says when its call failed - 22 December 2026
