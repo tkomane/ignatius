@@ -54,6 +54,8 @@ Descriptions match each command's `--help`.
 
 `Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running.
 
+`listen` writes what arrived however it ends: exit `0` after the whole `--timeout`, `8` after `Ctrl+C`, and `4` if the connection was lost, when notifications may be missing.
+
 ```bash
 # Setup, configuration, history, snippets, saved queries, and offline result diffs
 ignatius doctor
