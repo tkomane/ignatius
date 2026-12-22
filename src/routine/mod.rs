@@ -198,6 +198,16 @@ impl RoutineSignature {
             .collect()
     }
 
+    /// Why this routine cannot be called on its own, if only a trigger can run it.
+    #[must_use]
+    pub fn trigger_only_reason(&self) -> Option<&'static str> {
+        match self.return_type.as_deref() {
+            Some("trigger") => Some("only a trigger can run this function"),
+            Some("event_trigger") => Some("only an event trigger can run this function"),
+            _ => None,
+        }
+    }
+
     /// Formats a clean routine signature heading, e.g. `public.calc_tax(amount numeric, rate numeric) -> numeric`.
     #[must_use]
     pub fn display_signature(&self) -> String {
@@ -467,15 +477,19 @@ pub struct RoutineProfileReport {
     pub findings: Vec<ProfileFinding>,
     /// Which analyzer the findings came from.
     pub analyzer: RoutineAnalyzer,
-    /// Sample invocation SQL used for profiling.
-    pub invocation_sql: String,
+    /// The SQL of the sample call. `None` when it was not made.
+    pub invocation_sql: Option<String>,
     /// Notices captured during execution.
     pub notices: Vec<RoutineNotice>,
-    /// How long the sample call took in milliseconds. `None` when it failed.
+    /// How long the sample call took in milliseconds, if it worked. One of this,
+    /// `sample_call_error` and `sample_call_skipped` is set, and says which it was.
     pub elapsed_ms: Option<f64>,
     /// Why the sample call failed, if it did.
     pub sample_call_error: Option<RoutineCallError>,
-    /// Whether the sample call was rolled back, which a failed one is too.
+    /// Why the sample call was not made, if it was not.
+    pub sample_call_skipped: Option<String>,
+    /// Whether the sample call was rolled back, which a failed one is too. One
+    /// that was not made had nothing to roll back.
     pub rolled_back: bool,
     /// Whether the database has the `plpgsql_check` extension. It can still have
     /// failed, or found nothing, so `analyzer` says whose findings these are.
@@ -1046,18 +1060,17 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
             report.routine.language, report.routine.volatility, report.routine.security_definer
         ),
     );
+    let rollback = if report.rolled_back { "YES" } else { "NO" };
+    let sample = if report.sample_call_skipped.is_some() {
+        "Sample call: NOT MADE".to_owned()
+    } else if let Some(ms) = report.elapsed_ms {
+        format!("Execution Elapsed: {ms:.2}ms | Rollback: {rollback}")
+    } else {
+        format!("Sample call: FAILED | Rollback: {rollback}")
+    };
     push_line(
         &mut out,
-        &format!(
-            "Profiler: {} | {} | Rollback: {}",
-            report.analyzer.label(),
-            report
-                .elapsed_ms
-                .map_or("Sample call: FAILED".to_owned(), |ms| format!(
-                    "Execution Elapsed: {ms:.2}ms"
-                )),
-            if report.rolled_back { "YES" } else { "NO" }
-        ),
+        &format!("Profiler: {} | {sample}", report.analyzer.label()),
     );
     if let Some(note) = report.plpgsql_check_note() {
         push_line(&mut out, &note);
@@ -1065,15 +1078,20 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     if let Some(error) = &report.sample_call_error {
         push_line(&mut out, &format!("Sample call failed: {error}"));
     }
-    out.push('\n');
-
-    push_line(&mut out, "Invocation SQL:");
-    // The line breaks are the SQL's own. The indent keeps every line of it apart
-    // from the lines of the report.
-    for line in report.invocation_sql.split('\n') {
-        push_line(&mut out, &format!("  {line}"));
+    if let Some(reason) = &report.sample_call_skipped {
+        push_line(&mut out, &format!("Sample call not made: {reason}"));
     }
     out.push('\n');
+
+    if let Some(sql) = &report.invocation_sql {
+        push_line(&mut out, "Invocation SQL:");
+        // The line breaks are the SQL's own. The indent keeps every line of it
+        // apart from the lines of the report.
+        for line in sql.split('\n') {
+            push_line(&mut out, &format!("  {line}"));
+        }
+        out.push('\n');
+    }
 
     if report.findings.is_empty() {
         push_line(
