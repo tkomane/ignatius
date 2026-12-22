@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Export asks before a query changes production - 22 December 2026
+
+- **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
+- **What changed**: `export` uses the same classifier and the same refusal, exit `2` before authenticating or connecting, with `--allow-write` as the way through. `transfer::export_query` skips opening parentheses and comments first, because the classifier would read `(SELECT 1)` as a write. A table name is always a read.
+- **Behaviour change**: a script that exports such a query from production now needs `--allow-write`.
+- **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
+- **Verification**:
+  - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 
 - **What was wrong**: crossterm 0.29.0's default Unix reader waits for keys and resize signals together, edge-triggered. When both were ready and it handled the signal first, it returned without reading the key, which then waited for the next one ([crossterm issue 1126](https://github.com/crossterm-rs/crossterm/issues/1126)). It was found after `a_named_parameter_draft_offers_only_standalone_watch_in_prepare` timed out waiting for Ctrl+Q on hosted Linux. That run fits this cause, but its log cannot prove it.
@@ -32,7 +43,7 @@ before trusting anything else.
 - **What was wrong**: `ignatius export` took text for a query only if it began with `select`, `SELECT`, `with` or `WITH`, with no word boundary. `Select ...`, `(SELECT ...)`, `TABLE t`, `VALUES ...`, a leading or trailing comment, a table named like `withdrawals` and a quoted name without a schema all failed. A trailing `--` comment could also swallow the wrapper's closing parenthesis, so `SELECT 1) TO STDOUT --` ran as typed.
 - **What changed**: `export_source` in `src/transfer/mod.rs` reads the opening word past comments and parentheses, and checks what follows it. It uses the shared statement scanner, so an unclosed quote or a second statement is refused with exit `2` before connecting. The closing parenthesis goes on its own line after a trailing comment.
 - **Kept on purpose**: an unqualified name is matched exactly, and a dotted name is folded by PostgreSQL and may carry a column list, as before.
-- **Limits**: an unquoted table name that reads as a query, such as `table list`, now needs quotes. `INSERT`, `UPDATE` and `DELETE ... RETURNING` are still not accepted. A `WITH` that modifies data still is, as before, with no production confirmation.
+- **Limits**: an unquoted table name that reads as a query, such as `table list`, now needs quotes. `INSERT`, `UPDATE` and `DELETE ... RETURNING` are still not accepted. A `WITH` that modifies data still is; on production it now needs `--allow-write` (see the export entry of 22 December above).
 - **Verification**:
   - Live PostgreSQL 18.7: 39 arguments were run through the old and new binaries. Everything that worked before gives the same result, except `SELECT 1) TO STDOUT --`, which is now a syntax error. `an_export_reads_queries_and_table_names_as_postgresql_does` covers twelve shapes.
   - Focused: unit tests for both readings and the refusals, and `an_unreadable_export_argument_is_refused_before_connecting` in `tests/cli_contract.rs`.
