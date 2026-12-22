@@ -1707,14 +1707,43 @@ mod with_server {
         let look = ["query", &pooled, "--format", "csv", "-c", LEFT_BEHIND];
         let before = stdout(&run(&look));
         assert!(before.contains("\nnothing,"), "{before}");
-        for report in ["activity", "audit", "pool-stats", "index-advisor"] {
-            let read = run(&[report, &pooled, "--read-only"]);
-            assert_eq!(code(&read), 0, "{report}: {}", stderr(&read));
-            let limited = run(&[report, &pooled, "--read-only", "--lock-timeout", "9s"]);
+        let state = tempfile::tempdir().expect("private subprocess state");
+        let state = state.path().to_str().expect("a printable path");
+        // Turns read-only on by itself, and runs SQL of the user's in a read-only
+        // transaction of its own.
+        let capture = [
+            "plan-history",
+            "capture",
+            "--config-dir",
+            state,
+            "--series",
+            "pooled",
+            "--schema",
+            "public",
+            "-c",
+            "SELECT 1",
+        ];
+        for report in [
+            &["activity"][..],
+            &["audit"],
+            &["pool-stats"],
+            &["index-advisor"],
+            &["replication"],
+            &["cluster"],
+            &["snapshot", "capture", "--schema", "public"],
+            &["migrate", "status", "--dir", state],
+            &capture,
+        ] {
+            let read = run(&[report, &[&pooled]].concat());
+            assert_eq!(code(&read), 0, "{report:?}: {}", stderr(&read));
+            let read = run(&[report, &[&pooled, "--read-only"]].concat());
+            assert_eq!(code(&read), 0, "{report:?}: {}", stderr(&read));
+            let limited =
+                run(&[report, &[&pooled, "--read-only", "--lock-timeout", "9s"]].concat());
             let said = stderr(&limited);
-            assert_eq!(code(&limited), 4, "{report}: {said}");
+            assert_eq!(code(&limited), 4, "{report:?}: {said}");
             assert!(said.contains(": lock_timeout cannot be kept"), "{said}");
-            assert_eq!(stdout(&run(&look)), before, "{report}");
+            assert_eq!(stdout(&run(&look)), before, "{report:?}");
         }
     }
 

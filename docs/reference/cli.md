@@ -95,7 +95,7 @@ Against a production-classified target, `ignatius query`, `ignatius export` and 
 
 Descriptions match each command's `--help`.
 
-`Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running.
+`Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running. `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse` and `plan-diff` do the same, and send no further statement. [Compatibility](../support/compatibility.md#connection-parameters) lists which commands limit how long a statement may take.
 
 `Ctrl+C` during `sync` does the same on the source and the destination, and rolls the destination back. Once the commit was sent it can no longer be cancelled: `sync` waits for the answer, and a second `Ctrl+C` exits `4` with the outcome unknown.
 

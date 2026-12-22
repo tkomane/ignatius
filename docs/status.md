@@ -27,7 +27,7 @@ before trusting anything else.
 - **`Ctrl+C`**: it used to end `maintain` and `run-routine` but not the command on the server, which the 30 second limit then ended. Without that limit, a `VACUUM FULL` could have kept its lock for hours. `cancel_on_ctrl_c` in `src/cli/mod.rs` now asks PostgreSQL to cancel and waits for its answer. Exit `8` means PostgreSQL confirmed the stop. Exit `4` means it did not, and the message says that the command may still be running. The owner asked for this on 22 December 2026.
 - **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
 - **Known gaps, not fixed here**:
-  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
+  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10 (fixed by the entry on the connect timeout below).
   - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help` (addressed by "`ignatius listen` works" below).
 - **Verification**: recorded in the pull request.
 
@@ -320,7 +320,7 @@ before trusting anything else.
 ## Nothing is left on a pooler's shared server sessions - 22 December 2026
 
 - **What was wrong**: a session setting outlives the client on a proxy that pools by transaction. Read-only and time limits that Ignatius set reached the next client. Opening the client was enough, because its object tree sets them without being asked.
-- **Reproduced** with PostgreSQL 18.7 and PgBouncer in transaction mode with four server sessions. Left behind by one run of the old binary:
+- **Reproduced** with PostgreSQL 18.7 and PgBouncer in transaction mode with four server sessions. Left behind by one run of the old binary, from before the entry on the connect timeout:
 
   | Run | 1.25.2 | 1.26.2 |
   | --- | --- | --- |
@@ -336,7 +336,7 @@ before trusting anything else.
   - One data statement in `query` and `export` gets its settings through `Session::begin_statement`, with `SET LOCAL`.
   - The object tree and `fleet` set nothing.
   - Anything else finds out what lasts (`what_lasts`). If the proxy keeps a session for each client, all settings are sent. If it keeps only read-only for each client, `--read-only` alone is accepted. Otherwise a setting that was asked for stops the command with exit `4`, and a limit of `[query]` or of the command itself is left out.
-  - A command that only reads the catalogue (`connect_to_read`) goes on without read-only.
+  - A command that only reads the catalogue (`connect_to_read`) goes on without read-only. `ConnectFor` in `src/cli/mod.rs` ties that to the 30 second limit of the entry on the connect timeout. `plan-history capture` goes the same way: it always asks for read-only, and its SQL runs in a `READ ONLY` transaction of its own.
 - **Decision by the owner on 22 December 2026**: refuse, not warn. A warning would come after the setting had been sent. The cost is that a profile with `read_only = true` no longer opens the client through a transaction pool on PgBouncer 1.25 or older.
 - **How it finds out**: PgBouncer renames prepared statements when it pools by transaction, which one connection can see. A second connection is compared as well, because that can be switched off. The comparison alone was not enough: with two PgBouncer processes on one port, each connection had a session that never changed, and 27 of 60 runs took transaction mode for session mode. With the names, 240 of 240 runs were right, two processes and session mode included.
 - **Why the second connection asks for read-only in its startup options**: a proxy that does not keep it for each client refuses or ignores that, so nothing is left behind. Setting it to see what happens would cause the very fault. PgBouncer refuses the time limits there on both versions, so the settings themselves cannot go that way.
@@ -410,6 +410,21 @@ before trusting anything else.
   - Full suite and hosted CI with the fix: recorded in the pull request.
   - Nobody has tried it by hand in a terminal emulator.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## The connect timeout no longer limits statements - 22 December 2026
+
+- **What was wrong**: the callers of `session::connect_reported` in `src/cli/mod.rs` passed `connect_timeout_seconds`, 10 by default, as the statement timeout. A migration, import or export that needed longer could never finish.
+- **What changed**: each caller now names one of two limits, and none of them is the connect timeout.
+  - `configured_statement_timeout`, which is none by default, for the user's own work: `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse`, `plan-diff` and `restore-drill`.
+  - `catalogue_statement_timeout`, 30 seconds as for the object tree, for commands that read the catalogue: `activity`, `audit`, `cluster`, `ddl`, `diagram`, `diff`, `docs`, `growth`, `partition`, `replication`, `snapshot`, the other `migrate` actions and `plan-history capture`, which holds its own statements to 10 seconds.
+- **`migrate apply`**: each lock wait inside a migration stays limited to 5 seconds. A migration that has its locks now keeps them for as long as it runs. The wait for another runner's advisory lock has no limit now. `--lock-timeout` sets one.
+- **`Ctrl+C`**: the commands that lost their limit now go through `cancel_on_ctrl_c`, except `restore-drill`. `Session::run_cancellable` admits one step at a time, so nothing starts after a request. A cancelled runbook writes its report and exits `8`. Printing an export can still be interrupted, which listening for `Ctrl+C` would otherwise have prevented.
+- **With `export --read-only`**: the transaction of its own (the entry on transaction poolers) is part of that work, in `copy_until_answered`. After a request to cancel, `BEGIN READ ONLY` is not followed by the `COPY`. When the `COMMIT` is not confirmed, the export fails: nothing is printed, and only a `.partial` file is left.
+- **Known gaps, not fixed here**:
+  - `Ctrl+C` on `restore-drill` ends the client and `pg_restore`. PostgreSQL finishes a `CREATE DATABASE` or `DROP DATABASE` that is running, and the scratch database can stay behind.
+  - `ignatius growth` fails with exit `70` when the database has a table without a TOAST relation, such as one with only integer columns. `pg_total_relation_size` returns `NULL` for it and `src/postgres/growth.rs` reads a number.
+  - A request that arrives while `import` or `migrate apply` waits in `COMMIT` for a synchronous standby ends only that wait. The change is kept, perhaps not yet replicated, and reported as done. `sync` avoids that with `admit_commit`.
+- **Verification**: recorded in the pull request.
 
 ## `Ctrl+C` stops `sync` on both servers - 22 December 2026
 

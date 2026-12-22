@@ -1371,6 +1371,27 @@ impl Session {
         }
     }
 
+    /// Runs `work`, which uses this session, as one step `cancellation` can stop.
+    ///
+    /// After a request to cancel no further step starts, so a command made of
+    /// several stops between them too. The session must have no other user, as
+    /// in a CLI command: `work` waits for the SQL gate by itself, and a request
+    /// made meanwhile would stop the statement it is waiting for.
+    pub(crate) async fn run_cancellable<T>(
+        &self,
+        cancellation: &StatementCancellation,
+        work: impl Future<Output = Result<T, Diagnostic>>,
+    ) -> Result<T, Diagnostic> {
+        let _executing = cancellation.admit(self.cancel_handle()).ok_or_else(|| {
+            Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "the command was cancelled before its next statement was sent",
+                "running a command",
+            )
+        })?;
+        work.await
+    }
+
     /// Executes warmup and measured iterations of one SQL statement and returns benchmark statistics.
     ///
     /// The run holds the session's SQL gate from start to finish, so no
@@ -3637,11 +3658,15 @@ impl Session {
     /// The ledger is read again after the advisory lock, so a second runner
     /// cannot apply the same version between planning and writing. Drift or a
     /// missing applied file refuses the whole run before the first write.
+    ///
+    /// Cancelling rolls back the migration that is running and starts no other.
+    /// Those already committed stay, as they do when a later one fails.
     pub async fn apply_migrations(
         &self,
         files: Vec<crate::migrate::MigrationFile>,
         up_to: Option<u64>,
         allow_production: bool,
+        cancellation: &StatementCancellation,
     ) -> Result<crate::migrate::MigrationApplyReport, Diagnostic> {
         if self.info.environment.is_production() && !allow_production {
             return Err(Diagnostic::new(
@@ -3661,7 +3686,9 @@ impl Session {
             .await
             .map_err(|error| from_query_error(&error, 1))?;
 
-        let result = self.apply_migrations_locked(files, up_to).await;
+        let result = self
+            .apply_migrations_locked(files, up_to, cancellation)
+            .await;
         let _ = self
             .client
             .execute(
@@ -3676,6 +3703,7 @@ impl Session {
         &self,
         files: Vec<crate::migrate::MigrationFile>,
         up_to: Option<u64>,
+        cancellation: &StatementCancellation,
     ) -> Result<crate::migrate::MigrationApplyReport, Diagnostic> {
         let records = self.migration_records().await?;
         let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -3735,6 +3763,19 @@ impl Session {
                 .next_action(
                     "remove BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE from the file",
                 ));
+            }
+            // A request that arrived between two statements stopped neither.
+            if cancellation.is_cancelled() {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Cancelled,
+                    format!(
+                        "cancelled before migration {} was sent; {} earlier migration(s) were applied",
+                        file.raw_version,
+                        applied.len()
+                    ),
+                    "applying migrations",
+                )
+                .next_action("run `ignatius migrate status` to see what is pending"));
             }
             let started = std::time::Instant::now();
             if let Err(error) = self

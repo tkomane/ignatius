@@ -221,18 +221,26 @@ connections apply their own bounded metadata timeouts (`30s` statement timeout
 and `5s` lock timeout) without inheriting user
 `idle_in_transaction_session_timeout`.
 
-Some commands set a statement limit of their own when the flag, connection string,
-profile and `[connection]` give none. They do not read `[query]`:
+A command that runs your own work sets no statement limit of its own: `query`,
+`import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse`,
+`plan-diff`, `restore-drill`, `maintain`, `run-routine` and `sync`. With nothing
+configured, the limit of the server, database or role applies.
+`connect-timeout-seconds` limits connecting, and never a statement.
 
-- **30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`,
-  `wal-stats`, `pool-stats`, `mask-rules` and `seed` read the catalogue or
-  statistics, or send short statements. `profile-routine` also calls the routine
-  once, and its report says when that call was cut off.
-- **`connect-timeout-seconds`, 10 seconds by default**: this is a known defect.
-  It cuts off long work in `import`, `export`, `migrate apply`, `bench` and
-  `analytics`, among others.
+Other commands set a limit when the flag, connection string, profile and
+`[connection]` give none. They do not read `[query]`:
 
-`--statement-timeout` replaces either limit, and `0` means no limit.
+- **30 seconds, to read the catalogue or statistics**: `activity`, `audit`,
+  `cluster`, `ddl`, `diagram`, `diff`, `docs`, `growth`, `partition`,
+  `replication`, `snapshot`, `migrate status`, `migrate plan`, `migrate verify`,
+  `migrate apply --dry-run`, `profile-queries`, `index-advisor`, `wal-stats`,
+  `pool-stats` and `mask-rules`.
+- **30 seconds, for short statements**: `listen`, `notify` and `seed`.
+  `profile-routine` also calls the routine once, and its report says when that
+  call was cut off.
+
+`--statement-timeout` replaces the 30 seconds, and `0` means no limit.
+`plan-history capture` always holds each of its statements to 10 seconds.
 
 Behind a [connection pooler](#connection-poolers) that shares server sessions, none
 of these limits is set for the session.
@@ -1024,9 +1032,10 @@ as it found it:
   `--read-only`, a time limit or a search path was asked for, by an option, the
   connection string, a profile or `[connection]`, and the proxy cannot keep it,
   Ignatius stops with exit `4` before anything runs.
-- **Reports that only read the catalogue**, such as `activity`, `audit` and
-  `pool-stats`, go on without `--read-only`, because they never write. A time limit
-  or a search path that was asked for stops them as well.
+- **Commands that only read the catalogue**, such as `activity`, `audit`,
+  `replication` and `migrate status`, go on without `--read-only`, because they
+  never write. So does `plan-history capture`, which has a read-only transaction of
+  its own. A time limit or a search path that was asked for stops them as well.
 - **`[query] statement-timeout-ms`** and the limits that Ignatius sets by itself are
   no reason to stop. They are not set, and the client, `query` and
   `connect --check` say so when the first is not in force.
@@ -1187,6 +1196,19 @@ cancel the command, then waits for its answer:
 - **Exit `4`**: the request could not be delivered, or a second `Ctrl+C` ended the
   wait before PostgreSQL confirmed. The message says that the command may still be
   running. `pg_cancel_backend` stops it.
+
+`import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse` and
+`plan-diff` answer `Ctrl+C` in the same way, and send no further statement:
+
+- `migrate apply` rolls back the migration that is running. Those it had already
+  applied stay.
+- `runbook` still writes its report, with the remaining cells as skipped. What
+  earlier cells changed stays.
+- `export --output` leaves the rows it received in the `.partial` file.
+- After `export` starts to print, `Ctrl+C` ends the printing, also with exit `8`.
+
+`Ctrl+C` during `restore-drill` ends the client, and PostgreSQL finishes the
+statement that is running. The scratch database can stay behind.
 
 `ignatius listen` waits for `--timeout` seconds, 10 by default, and then writes
 what arrived. It does that however the wait ended, and the exit code says how:
