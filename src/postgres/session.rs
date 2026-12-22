@@ -1947,6 +1947,8 @@ impl Session {
     ///
     /// A call PostgreSQL could not resolve is refused before anything is sent.
     ///
+    /// One that would run another overload is refused before the call is sent.
+    ///
     /// The call holds the session's SQL gate and refuses to start unless the
     /// server reports the session outside a transaction block. Inside one, the
     /// rollback would end the caller's transaction and discard its work, and a
@@ -1980,6 +1982,10 @@ impl Session {
         let _executing = cancellation
             .admit(self.cancel_handle())
             .ok_or_else(withdrawn)?;
+        super::overload::check(&self.client, &self.notices, routine, &options.args).await?;
+        if cancellation.is_cancelled() {
+            return Err(withdrawn());
+        }
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
         let sql = crate::routine::build_test_harness_sql(
@@ -2062,7 +2068,9 @@ impl Session {
         })
     }
 
-    /// Profiles a PL/pgSQL routine using plpgsql_check if available or built-in static inspection.
+    /// Profiles a PL/pgSQL routine with `plpgsql_check`, or with the built-in
+    /// static inspection when the extension is absent, fails or finds nothing.
+    /// The report says which one its findings came from.
     ///
     /// It also calls the routine once, rolled back, with each default or NULL.
     /// The report says so when that call fails, because the rest still stands.
@@ -2071,31 +2079,27 @@ impl Session {
         routine: &crate::routine::RoutineSignature,
     ) -> Result<crate::routine::RoutineProfileReport, Diagnostic> {
         let ext_check_query = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'plpgsql_check') AS has_check;";
-        let ext_row = self.client.query_one(ext_check_query, &[]).await;
-        let has_plpgsql_check = ext_row.is_ok_and(|r| r.get("has_check"));
+        let has_plpgsql_check = self
+            .client
+            .query_one(ext_check_query, &[])
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .get("has_check");
 
         let mut findings = Vec::new();
+        let mut plpgsql_check_error = None;
         if has_plpgsql_check {
-            let check_query = crate::routine::plpgsql_check_sql(&routine.identity);
-            if let Ok(check_rows) = self.client.query(&check_query, &[]).await {
-                for row in check_rows {
-                    let msg: String = row.get("message");
-                    let lineno: Option<i32> = row.try_get("lineno").ok();
-                    let stmt: Option<String> = row.try_get("stmt").ok();
-                    findings.push(crate::routine::ProfileFinding {
-                        code: "plpgsql_check".to_string(),
-                        severity: crate::routine::ProfileFindingSeverity::Warning,
-                        message: msg,
-                        line: lineno.map(|l| l as usize),
-                        statement: stmt,
-                    });
-                }
+            match self.plpgsql_check(routine).await {
+                Ok(checked) => findings = checked,
+                Err(error) => plpgsql_check_error = Some(from_query_error(&error, 1).into()),
             }
         }
-
-        if findings.is_empty() {
+        let analyzer = if findings.is_empty() {
             findings = crate::routine::static_inspect_routine_source(routine);
-        }
+            crate::routine::RoutineAnalyzer::Builtin
+        } else {
+            crate::routine::RoutineAnalyzer::PlpgsqlCheck
+        };
 
         let sample = crate::routine::RoutineCall {
             routine: routine.clone(),
@@ -2108,12 +2112,14 @@ impl Session {
         let mut report = crate::routine::RoutineProfileReport {
             routine: routine.clone(),
             findings,
+            analyzer,
             invocation_sql: String::new(),
             notices: Vec::new(),
             elapsed_ms: None,
             sample_call_error: None,
             rolled_back: true,
             has_plpgsql_check,
+            plpgsql_check_error,
         };
         match self
             .call_routine(&sample, &StatementCancellation::new())
@@ -2132,6 +2138,27 @@ impl Session {
             }
         }
         Ok(report)
+    }
+
+    /// Asks the `plpgsql_check` extension about one routine.
+    async fn plpgsql_check(
+        &self,
+        routine: &crate::routine::RoutineSignature,
+    ) -> Result<Vec<crate::routine::ProfileFinding>, tokio_postgres::Error> {
+        let sql = crate::routine::plpgsql_check_sql(&routine.identity);
+        self.client
+            .query(&sql, &[])
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(crate::routine::plpgsql_check_finding(
+                    row.try_get("lineno")?,
+                    row.try_get("statement")?,
+                    row.try_get("level")?,
+                    row.try_get("message")?,
+                ))
+            })
+            .collect()
     }
 
     /// Returns the captured asynchronous notifications received since the connection opened (`033-listen-notify-and-maintenance-ops`).
@@ -3929,6 +3956,12 @@ where
         let mut stream = futures_util::stream::poll_fn(move |cx| connection.poll_message(cx));
         while let Some(message) = stream.next().await {
             match message {
+                Ok(AsyncMessage::Notice(notice))
+                    if task_notices.parsed_call.take(
+                        notice.parsed_severity(),
+                        notice.message(),
+                        notice.detail(),
+                    ) => {}
                 Ok(AsyncMessage::Notice(notice)) => {
                     retain_notice(
                         &task_notices,

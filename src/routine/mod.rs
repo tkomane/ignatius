@@ -154,6 +154,9 @@ impl RoutineParam {
 /// Complete metadata and signature of a PostgreSQL routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineSignature {
+    /// The routine's OID, which stays the same whatever the search path is.
+    #[serde(skip)]
+    pub oid: u32,
     /// Database schema containing the routine.
     pub schema: String,
     /// Routine identifier.
@@ -356,7 +359,7 @@ pub struct ProfileFinding {
     pub statement: Option<String>,
 }
 
-/// Why a routine call failed.
+/// Why a routine call, or its `plpgsql_check`, failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineCallError {
     /// The reason, in the server's words when it gave one.
@@ -388,13 +391,36 @@ impl std::fmt::Display for RoutineCallError {
     }
 }
 
+/// Which analyzer the findings of a profile came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineAnalyzer {
+    /// The server's `plpgsql_check` extension.
+    PlpgsqlCheck,
+    /// [`static_inspect_routine_source`], which reads the source text alone.
+    Builtin,
+}
+
+impl RoutineAnalyzer {
+    /// The name shown to people.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PlpgsqlCheck => "plpgsql_check",
+            Self::Builtin => "builtin static analyzer",
+        }
+    }
+}
+
 /// Full diagnostic performance and static analysis profile of a routine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutineProfileReport {
     /// Routine signature analyzed.
     pub routine: RoutineSignature,
-    /// Diagnostic findings detected by plpgsql_check or static inspection.
+    /// What `analyzer` found.
     pub findings: Vec<ProfileFinding>,
+    /// Which analyzer the findings came from.
+    pub analyzer: RoutineAnalyzer,
     /// Sample invocation SQL used for profiling.
     pub invocation_sql: String,
     /// Notices captured during execution.
@@ -405,8 +431,25 @@ pub struct RoutineProfileReport {
     pub sample_call_error: Option<RoutineCallError>,
     /// Whether the sample call was rolled back, which a failed one is too.
     pub rolled_back: bool,
-    /// Whether the server has `plpgsql_check` extension active.
+    /// Whether the database has the `plpgsql_check` extension. It can still have
+    /// failed, or found nothing, so `analyzer` says whose findings these are.
     pub has_plpgsql_check: bool,
+    /// Why `plpgsql_check` could not check this routine, if it could not.
+    pub plpgsql_check_error: Option<RoutineCallError>,
+}
+
+impl RoutineProfileReport {
+    /// What became of `plpgsql_check` when the findings are not its own.
+    #[must_use]
+    pub fn plpgsql_check_note(&self) -> Option<String> {
+        match (&self.plpgsql_check_error, self.analyzer) {
+            (Some(error), _) => Some(format!("plpgsql_check failed: {error}")),
+            (None, RoutineAnalyzer::Builtin) if self.has_plpgsql_check => {
+                Some("plpgsql_check ran and found nothing.".to_owned())
+            }
+            (None, _) => None,
+        }
+    }
 }
 
 /// The key of an input parameter by its position, counting inputs from zero.
@@ -533,12 +576,33 @@ fn cast_argument(value: &str, data_type: &str) -> String {
     match element {
         "character" => format!("{value}::\"bpchar\"{dimensions}"),
         "bit" => format!("{value}::\"bit\"{dimensions}"),
-        ANY_TYPE => value.to_owned(),
-        _ if ELEMENT_FAMILY.contains(&element) || COMPATIBLE_FAMILY.contains(&element) => {
-            value.to_owned()
-        }
+        _ if is_polymorphic(element) => value.to_owned(),
         _ => format!("{value}::{data_type}"),
     }
+}
+
+fn is_polymorphic(data_type: &str) -> bool {
+    data_type == ANY_TYPE
+        || ELEMENT_FAMILY.contains(&data_type)
+        || COMPATIBLE_FAMILY.contains(&data_type)
+}
+
+/// A `NULL` of the type of each value the call sends, in order, or `None` when
+/// the call leaves one of those types open.
+pub(crate) fn typed_nulls(routine: &RoutineSignature) -> Option<Vec<String>> {
+    routine
+        .params
+        .iter()
+        .filter(|param| match param.mode {
+            ParamMode::In | ParamMode::InOut | ParamMode::Variadic => true,
+            ParamMode::Out => routine.kind == RoutineKind::Procedure,
+            ParamMode::Table => false,
+        })
+        .map(|param| {
+            let element = param.data_type.trim_end_matches("[]");
+            (!is_polymorphic(element)).then(|| cast_argument("NULL", &param.data_type))
+        })
+        .collect()
 }
 
 /// Builds the SQL statement required to execute a routine with given argument values.
@@ -551,9 +615,12 @@ fn cast_argument(value: &str, data_type: &str) -> String {
 /// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
 /// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
 ///
-/// The casts, and `VARIADIC` before a variadic array, also make the call match this
-/// routine and not another overload. A polymorphic parameter has no cast, so an
-/// overload that takes `text` there is still preferred to it.
+/// The casts, and `VARIADIC` before a variadic array, also steer the call to this
+/// routine and not another overload. They cannot do so always: a polymorphic
+/// parameter has no cast, so an overload with an exact type there is preferred
+/// to it, and two procedures can differ only in `OUT` against `INOUT`.
+/// `Session::call_routine` therefore asks the server which routine this SQL
+/// would run, and refuses the call when it is another one.
 #[must_use]
 pub fn build_routine_call_sql(
     routine: &RoutineSignature,
@@ -617,9 +684,31 @@ pub fn build_routine_call_sql(
 /// [`identity`](RoutineSignature::identity). A name alone fails with overloads.
 pub(crate) fn plpgsql_check_sql(identity: &str) -> String {
     format!(
-        "SELECT * FROM plpgsql_check_function_tb({}::pg_catalog.regprocedure);",
+        "SELECT lineno, statement, level, message \
+         FROM plpgsql_check_function_tb({}::pg_catalog.regprocedure);",
         crate::query::identifiers::quote_literal(identity)
     )
+}
+
+/// One row of [`plpgsql_check_sql`]. The extension has one level for errors, and
+/// its others, such as `warning extra` and `performance`, are kinds of warning.
+pub(crate) fn plpgsql_check_finding(
+    line: Option<i32>,
+    statement: Option<String>,
+    level: Option<&str>,
+    message: String,
+) -> ProfileFinding {
+    ProfileFinding {
+        code: "plpgsql_check".to_owned(),
+        severity: if level == Some("error") {
+            ProfileFindingSeverity::Error
+        } else {
+            ProfileFindingSeverity::Warning
+        },
+        message,
+        line: line.and_then(|line| usize::try_from(line).ok()),
+        statement,
+    }
 }
 
 /// Builds a test harness execution statement wrapping routine invocation in a savepoint rollback.
@@ -799,11 +888,7 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     ));
     out.push_str(&format!(
         "Profiler: {} | {} | Rollback: {}\n",
-        if report.has_plpgsql_check {
-            "plpgsql_check"
-        } else {
-            "builtin static analyzer"
-        },
+        report.analyzer.label(),
         report
             .elapsed_ms
             .map_or("Sample call: FAILED".to_owned(), |ms| format!(
@@ -811,6 +896,9 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
             )),
         if report.rolled_back { "YES" } else { "NO" }
     ));
+    if let Some(note) = report.plpgsql_check_note() {
+        out.push_str(&format!("{note}\n"));
+    }
     if let Some(error) = &report.sample_call_error {
         out.push_str(&format!("Sample call failed: {error}\n"));
     }
