@@ -288,6 +288,12 @@ before trusting anything else.
   - The message for a lost connection does not repeat the server's reason, such as an administrator's command. The connection task discards it.
 - **Verification**: recorded in the pull request.
 
+## CodeQL blocks a merge to main - 22 December 2026
+
+- **What changed**: the owner asked for CodeQL to be required, and the `main` ruleset (`22835887`) now lists `CodeQL` and the three `Analyze (...)` checks, 17 contexts in all. Before, auto-merge could merge a pull request while CodeQL was running or had failed. [Verification](operations/verification.md) says why all four are needed.
+- **Limits**: a stacked pull request gets no CodeQL result until it targets `main` and has a new push. `PostgreSQL 15`/`16`/`17` and `GitHub Actions security audit` are still not required.
+- **Verification**: recorded in the pull request.
+
 ## TSV files have a header unless told otherwise - 21 December 2026
 
 - **What was wrong**: `--no-header` says a file has a header by default, but TSV ignored it. On PostgreSQL 18.7, `import --format tsv` committed the header line as a row in a table of text columns, and `export --format tsv` wrote no header.
