@@ -1015,10 +1015,23 @@ CLI applies the same rule through `--confirm-production` on `maintain` and
 `run-routine`; it has no `CLUSTER` command. Rollback undoes only what
 PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
 
-The routine runner sends its calls on the object tree's connection when it is
-open. That session is read-only, so PostgreSQL refuses an ordinary write from a
-routine there even after approval, and the routine runner does not show the
-error yet. Use `ignatius run-routine --rollback false` for a call that writes.
+Where a routine call runs depends on rollback:
+
+- **Off**: on your own session, under its timeouts. It is refused while a
+  statement is running there, while a transaction is open or has failed, and
+  when the session is read-only. The screen stays open until the call ends, and
+  `Ctrl+C` asks PostgreSQL to cancel it. If the connection is lost, the screen
+  says that it is unknown whether the changes were kept.
+- **On**: on the object tree's connection when it is open. That session is
+  read-only with a 30 second statement timeout, so PostgreSQL refuses an
+  ordinary write even though it would be rolled back, and the screen says so. To
+  try a routine that writes, use `ignatius run-routine`, which rolls back by
+  default.
+
+In both, and in the CLI, the server is asked first whether the session is inside
+a transaction, and the call does not start if it is. A procedure that commits as
+it goes keeps what it committed even if it then fails, and PostgreSQL does not
+let it commit at all with rollback on.
 
 Maintenance works on the table you choose, or on the whole database when you
 choose that. It never takes a missing name to mean the whole database. For the
@@ -1034,11 +1047,12 @@ session's `search_path` and the command runs as its current role:
   PostgreSQL reports when the tab is opened. With no `lock_timeout`, a command
   waits for its lock as long as it takes, and new readers of the table queue
   behind a waiting `VACUUM FULL`, `CLUSTER` or `REINDEX`.
-- **One at a time.** It does not start while a transaction is open or a statement
-  is running there. While it runs the screen stays open, and `Ctrl+C` asks
-  PostgreSQL to cancel. The Live Progress tab reads on the object tree's
-  connection, so it answers during a run. If that connection could not be opened,
-  the tab waits for the run instead.
+- **One at a time.** It does not start while a transaction is open there, or while
+  a statement, an import or a routine call with rollback off is running there. No
+  such call starts beside maintenance either. While it runs the screen stays open,
+  and `Ctrl+C` asks PostgreSQL to cancel. The Live Progress tab reads on the
+  object tree's connection, so it answers during a run. If that connection could
+  not be opened, the tab waits for the run instead.
 - **Stopping early.** A cancelled or timed-out `REINDEX CONCURRENTLY` can leave an
   invalid index behind. PostgreSQL's `REINDEX` page says how to remove it.
 

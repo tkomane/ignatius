@@ -214,15 +214,12 @@ pub(crate) fn render_footer(
     // The way out of an overlay outranks the search path: on a rail too short
     // for both, the path gives way so the key that closes (or cancels) shows.
     let way_out_width = overlay_hints.as_ref().and_then(|hints| {
-        let is_running_bench = model
-            .query_bench
-            .as_ref()
-            .is_some_and(|bench| bench.loading);
+        let holds_session = model.overlay_holds_session();
         let widths: Vec<usize> = hints
             .iter()
             .filter(|(action, _)| {
                 matches!(action, Action::Dismiss | Action::Quit)
-                    || (is_running_bench && *action == Action::Cancel)
+                    || (holds_session && *action == Action::Cancel)
             })
             .filter_map(|(action, label)| {
                 resolve_overlay_key(action, label, status_width).map(|key| hint_width(&key, label))

@@ -2028,6 +2028,13 @@ pub enum Message {
         /// Execution result, or error.
         result: Box<Result<crate::routine::RoutineExecutionResult, Diagnostic>>,
     },
+    /// Delivering a cancellation request for the running routine call failed.
+    RoutineCancelFailed {
+        /// Which call was being cancelled.
+        request: u64,
+        /// Why the request could not be delivered.
+        detail: String,
+    },
     /// Routine profiling finished.
     RoutineProfiled {
         /// Which request this answers, so a late answer is discarded.
@@ -2542,13 +2549,17 @@ pub enum Effect {
         /// Optional schema filter.
         schema: Option<String>,
     },
-    /// Execute a routine with specified options under safe testing harness.
+    /// Call one routine, rolling its changes back or keeping them.
     ExecuteRoutine {
         /// Identity used to reject a late response.
         request: u64,
-        /// Routine execution options.
-        options: crate::routine::RoutineExecutionOptions,
+        /// Connection generation the call was accepted on.
+        generation: u64,
+        /// The routine as it was shown, and how to call it.
+        call: Box<crate::routine::RoutineCall>,
     },
+    /// Cancel the routine call that is running on the user's session.
+    CancelRoutine,
     /// Profile a routine.
     ProfileRoutine {
         /// Identity used to reject a late response.

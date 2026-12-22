@@ -2152,7 +2152,8 @@ pub async fn discover_routines(
             _ => crate::routine::RoutineKind::Function,
         };
         let language: String = row.get("language_name");
-        let return_type: String = row.get("return_type");
+        // NULL for a procedure.
+        let return_type: Option<String> = row.get("return_type");
         let raw_args: String = row.get("arguments");
         let params = crate::routine::parse_routine_arguments(&raw_args);
         let source: String = row.get("source_code");

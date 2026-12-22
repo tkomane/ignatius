@@ -864,6 +864,7 @@ async fn event_loop(
     let active_bench_cancel: ActiveBenchCancel = Arc::new(std::sync::Mutex::new(None));
     let mut active_workbench_cancel = None;
     let mut active_maintenance_cancel: Option<(u64, StatementCancellation)> = None;
+    let mut active_routine_cancel: Option<(u64, StatementCancellation)> = None;
     let mut namespace_observer: Option<namespace::NamespaceObserver> = None;
 
     loop {
@@ -1299,38 +1300,71 @@ async fn event_loop(
                     );
                 }
                 Effect::LoadRoutines { request, schema } => {
-                    spawn_load_routines(
-                        tx.clone(),
+                    spawn_routine_request(
+                        RoutineAnswer {
+                            tx: Some(tx.clone()),
+                            request,
+                            message: |request, result| Message::RoutinesLoaded { request, result },
+                        },
                         reader(&session, &metadata),
-                        request,
-                        schema,
-                        Arc::clone(&connection_generation),
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        ConnectionScope {
+                            generation: Arc::clone(&connection_generation),
+                            request: connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        },
+                        move |session| async move {
+                            session.discover_routines(schema.as_deref(), None).await
+                        },
                     );
                 }
-                Effect::ExecuteRoutine { request, options } => {
+                Effect::ExecuteRoutine {
+                    request,
+                    generation,
+                    call,
+                } => {
+                    let cancellation = StatementCancellation::new();
+                    active_routine_cancel = Some((request, cancellation.clone()));
                     spawn_execute_routine(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        routine_slot(&call.options, &session, &metadata),
                         request,
-                        options,
-                        Arc::clone(&connection_generation),
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        call,
+                        ConnectionScope {
+                            generation: Arc::clone(&connection_generation),
+                            request: generation,
+                        },
+                        cancellation,
                     );
+                }
+                Effect::CancelRoutine => {
+                    if let Some((request, cancellation)) = active_routine_cancel.clone() {
+                        let tx = tx.clone();
+                        tokio::spawn(async move {
+                            if let Err(diagnostic) = cancellation.request_cancel().await {
+                                let _ = tx.send(Message::RoutineCancelFailed {
+                                    request,
+                                    detail: diagnostic.headline,
+                                });
+                            }
+                        });
+                    }
                 }
                 Effect::ProfileRoutine {
                     request,
                     schema,
                     name,
                 } => {
-                    spawn_profile_routine(
-                        tx.clone(),
+                    spawn_routine_request(
+                        RoutineAnswer {
+                            tx: Some(tx.clone()),
+                            request,
+                            message: |request, result| Message::RoutineProfiled { request, result },
+                        },
                         reader(&session, &metadata),
-                        request,
-                        schema,
-                        name,
-                        Arc::clone(&connection_generation),
-                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        ConnectionScope {
+                            generation: Arc::clone(&connection_generation),
+                            request: connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        },
+                        move |session| async move { session.profile_routine(&schema, &name).await },
                     );
                 }
                 Effect::LoadMaintenanceProgress { request } => {
@@ -3497,94 +3531,110 @@ fn spawn_execute_import(
     });
 }
 
-fn spawn_load_routines(
-    tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
-    request: u64,
-    schema: Option<String>,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
-) {
-    tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.discover_routines(schema.as_deref(), None).await;
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
-        }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::RoutinesLoaded {
-                request,
-                result: Box::new(result),
-            },
-        ));
-    });
+/// Where a routine call runs.
+///
+/// The object tree's session is read-only, so a call whose changes are kept
+/// needs the user's own. A call that is rolled back stays off that session.
+fn routine_slot(
+    options: &crate::routine::RoutineExecutionOptions,
+    session: &SessionSlot,
+    metadata: &SessionSlot,
+) -> SessionSlot {
+    if options.rollback_savepoint {
+        reader(session, metadata)
+    } else {
+        Arc::clone(session)
+    }
 }
 
+/// Answers one routine runner request exactly once.
+///
+/// The runner waits for the answer, and a call with rollback off keeps its
+/// screen open until one arrives. A task that finds no session, or ends
+/// without a result, therefore answers with a failure.
+struct RoutineAnswer<T> {
+    tx: Option<mpsc::UnboundedSender<Message>>,
+    request: u64,
+    message: fn(u64, Box<Result<T, Diagnostic>>) -> Message,
+}
+
+impl<T> RoutineAnswer<T> {
+    fn send(mut self, result: Result<T, Diagnostic>) {
+        self.deliver(result);
+    }
+
+    fn deliver(&mut self, result: Result<T, Diagnostic>) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send((self.message)(self.request, Box::new(result)));
+        }
+    }
+}
+
+impl<T> Drop for RoutineAnswer<T> {
+    fn drop(&mut self) {
+        self.deliver(Err(Diagnostic::new(
+            DiagnosticKind::Internal,
+            "the task ended without an answer, so the outcome is unknown",
+            "running a routine request",
+        )));
+    }
+}
+
+/// Calls one routine on `slot`, reporting the answer once.
 fn spawn_execute_routine(
     tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    slot: SessionSlot,
     request: u64,
-    options: crate::routine::RoutineExecutionOptions,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
+    call: Box<crate::routine::RoutineCall>,
+    scope: ConnectionScope,
+    cancellation: StatementCancellation,
 ) {
-    tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.execute_routine(&options).await;
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
-        }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::RoutineExecuted {
-                request,
-                result: Box::new(result),
-            },
-        ));
-    });
+    spawn_routine_request(
+        RoutineAnswer {
+            tx: Some(tx),
+            request,
+            message: |request, result| Message::RoutineExecuted { request, result },
+        },
+        slot,
+        scope,
+        move |session| async move { session.call_routine(&call, &cancellation).await },
+    );
 }
 
-fn spawn_profile_routine(
-    tx: mpsc::UnboundedSender<Message>,
-    slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
-    request: u64,
-    schema: String,
-    name: String,
-    generation: Arc<std::sync::atomic::AtomicU64>,
-    request_generation: u64,
-) {
+/// Runs one routine runner request on the session its connection installed.
+fn spawn_routine_request<T, F>(
+    answer: RoutineAnswer<T>,
+    slot: SessionSlot,
+    scope: ConnectionScope,
+    run: impl FnOnce(Arc<InstalledSession>) -> F + Send + 'static,
+) where
+    T: Send + 'static,
+    F: Future<Output = Result<T, Diagnostic>> + Send,
+{
     tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
-        };
-        let Some(session) = opened else {
+        let opened = slot.read().await.clone();
+        let Some(session) = opened.filter(|installed| {
+            scope.is_current()
+                && installed.generation == scope.request
+                && !installed.retired.load(std::sync::atomic::Ordering::SeqCst)
+        }) else {
+            answer.send(Err(Diagnostic::new(
+                DiagnosticKind::Connection,
+                "the session this was meant for is no longer open, so nothing was sent",
+                "running a routine request",
+            )));
             return;
         };
-        let result = session.profile_routine(&schema, &name).await;
-        if !connection_generation_is_current(&generation, request_generation) {
-            return;
-        }
-        let _ = tx.send(connection_message(
-            request_generation,
-            Message::RoutineProfiled {
-                request,
-                result: Box::new(result),
-            },
-        ));
+        let result = run(session).await;
+        answer.send(if scope.is_current() {
+            result
+        } else {
+            Err(Diagnostic::new(
+                DiagnosticKind::Connection,
+                "the connection changed before the answer arrived, so the outcome is unknown",
+                "running a routine request",
+            ))
+        });
     });
 }
 

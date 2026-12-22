@@ -8,11 +8,32 @@ before trusting anything else.
 
 - **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
 - **Target**: it starts from the table, partitioned table or materialized view selected in the Object Tree. `t` edits it in the name prompt, through `parse_object_name`. `d` chooses the whole database. `MaintenanceTarget` in `src/ops/mod.rs` keeps "nothing chosen" apart from "whole database", so a cleared name runs nothing.
-- **Behaviour change for the owner to accept**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database. It now needs a table or `d` first.
+- **Behaviour changes, accepted by the owner on 22 December 2026**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database, and now needs a table or `d` first. Maintenance runs on the query connection, so its screen stays open until the run ends or `Ctrl+C` stops it.
 - **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
 - **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
 - **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
 - **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
+- **Verification**: recorded in the pull request.
+
+## The routine runner works with procedures and writes - 22 December 2026
+
+- **What was wrong**:
+  - One stored procedure in the database broke the runner. `pg_get_function_result` is NULL for a procedure and was read as text, so `ignatius run-routine` panicked and the workbench list stayed on "Loading routine signatures from pg_proc...".
+  - A failed list, call or profile showed nothing on the screen.
+  - With rollback off, the workbench sent the call on the object tree's read-only session, so no ordinary write could be kept.
+- **What changed**:
+  - A procedure has no return type, and `CALL` gets a placeholder for each `OUT` parameter, without which PostgreSQL does not find the procedure.
+  - The screen has a status line, and every request is answered once, even when no session is open.
+  - A call with rollback off runs on the user's own session. `routine_refusal` in `src/app/update.rs` refuses it beside a running statement, inside an open or failed transaction, and in a read-only session. The production review still comes first. `Ctrl+C` cancels it, and the screen stays open until it ends.
+  - `Session::call_routine` holds the SQL gate and asks the server whether a transaction is open, for both modes. With no object tree connection, a rolled back call uses the user's session, and its `ROLLBACK` would have ended the user's transaction.
+  - A failed call with rollback on no longer leaves its session in an aborted transaction, which refused everything after it.
+  - The workbench calls the overload it shows. It used to look the name up again and take the first match.
+- **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
+- **Known gaps**:
+  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
+  - A profile does not say when its sample call failed.
+  - The workbench has no way to type an argument. A call uses each default, or NULL.
 - **Verification**: recorded in the pull request.
 
 ## The maintenance screen and routine runner ask on production - 22 December 2026
@@ -21,9 +42,7 @@ before trusting anything else.
 - **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
 - **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
 - **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
-- **Known gaps found on the way, not fixed here**:
-  - The routine runner sends calls on the object tree's read-only session when it is open. With rollback off, PostgreSQL refuses an ordinary write there, and the screen shows nothing, because `Message::RoutineExecuted` drops the error.
-  - One stored procedure in the database stops the routine list from loading, and `ignatius run-routine` panics on it. `pg_get_function_result` is NULL for a procedure, and `discover_routines` in `src/postgres/metadata.rs` reads it as text.
+- **Known gaps found on the way**: two about maintenance and two about the routine runner. The two entries above fixed all four.
 - **Verification**: recorded in the pull request.
 
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026

@@ -306,7 +306,7 @@ fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
         name: name.clone(),
         kind: crate::routine::RoutineKind::Function,
         language: "sql".to_owned(),
-        return_type: "text".to_owned(),
+        return_type: Some("text".to_owned()),
         is_set_returning: false,
         params: Vec::new(),
         source: String::new(),

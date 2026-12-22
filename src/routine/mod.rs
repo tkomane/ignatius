@@ -118,7 +118,8 @@ pub struct RoutineSignature {
     /// Implementation language (e.g. `plpgsql`, `sql`, `c`, `internal`).
     pub language: String,
     /// Declared return data type name (e.g. `void`, `record`, `table`, `trigger`).
-    pub return_type: String,
+    /// `None` for a procedure, which PostgreSQL gives no return type.
+    pub return_type: Option<String>,
     /// Indicates whether the routine returns multiple rows (`SETOF`).
     pub is_set_returning: bool,
     /// List of formal parameters.
@@ -166,13 +167,13 @@ impl RoutineSignature {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let ret = if self.is_set_returning {
-            format!("SETOF {}", self.return_type)
-        } else {
-            self.return_type.clone()
+        let ret = match &self.return_type {
+            Some(ty) if self.is_set_returning => format!(" -> SETOF {ty}"),
+            Some(ty) => format!(" -> {ty}"),
+            None => String::new(),
         };
 
-        format!("{}.{}({}) -> {}", self.schema, self.name, args, ret)
+        format!("{}.{}({args}){ret}", self.schema, self.name)
     }
 }
 
@@ -189,6 +190,18 @@ pub struct RoutineExecutionOptions {
     pub rollback_savepoint: bool,
     /// Optional execution timeout in milliseconds.
     pub timeout_ms: Option<u64>,
+}
+
+/// One routine and how to call it.
+///
+/// It carries the signature rather than a name, because a name can have several
+/// overloads: what runs is the routine the SQL was shown for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutineCall {
+    /// The routine to call.
+    pub routine: RoutineSignature,
+    /// Its arguments, and whether its changes are kept.
+    pub options: RoutineExecutionOptions,
 }
 
 /// A captured asynchronous `RAISE NOTICE`, `RAISE WARNING`, or `RAISE INFO` diagnostic.
@@ -386,15 +399,28 @@ pub fn parse_routine_arguments(args_str: &str) -> Vec<RoutineParam> {
 }
 
 /// Builds the SQL statement required to execute a routine with given argument values.
+///
+/// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
+/// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
 #[must_use]
 pub fn build_routine_call_sql(
     routine: &RoutineSignature,
     args: &BTreeMap<String, String>,
 ) -> String {
-    let input_params = routine.input_params();
+    let is_procedure = routine.kind == RoutineKind::Procedure;
 
     let mut formatted_args = Vec::new();
-    for (idx, param) in input_params.iter().enumerate() {
+    // Counts inputs only, so `$1` is the first value the caller supplies.
+    let mut idx = 0;
+    for param in &routine.params {
+        match param.mode {
+            ParamMode::In | ParamMode::InOut | ParamMode::Variadic => {}
+            ParamMode::Out if is_procedure => {
+                formatted_args.push(format!("NULL::{}", param.data_type));
+                continue;
+            }
+            ParamMode::Out | ParamMode::Table => continue,
+        }
         let val = args
             .get(&param.name)
             .or_else(|| args.get(&format!("${}", idx + 1)))
@@ -425,6 +451,7 @@ pub fn build_routine_call_sql(
                 }
             }
         }
+        idx += 1;
     }
 
     let joined_args = formatted_args.join(", ");
@@ -437,7 +464,11 @@ pub fn build_routine_call_sql(
     match routine.kind {
         RoutineKind::Procedure => format!("CALL {qualified_name}({joined_args});"),
         RoutineKind::Function | RoutineKind::Aggregate | RoutineKind::Window => {
-            if routine.is_set_returning || routine.return_type.eq_ignore_ascii_case("record") {
+            let returns_record = routine
+                .return_type
+                .as_deref()
+                .is_some_and(|ty| ty.eq_ignore_ascii_case("record"));
+            if routine.is_set_returning || returns_record {
                 format!("SELECT * FROM {qualified_name}({joined_args});")
             } else {
                 format!("SELECT {qualified_name}({joined_args});")
