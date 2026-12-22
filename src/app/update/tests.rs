@@ -14779,6 +14779,7 @@ fn routine_review_model(environment: Environment, rollback: bool) -> Model {
         Message::RoutinesLoaded {
             request,
             result: Box::new(Ok(vec![crate::routine::RoutineSignature {
+                oid: 0,
                 schema: "public".into(),
                 name: "close_month".into(),
                 identity: "public.close_month()".into(),
@@ -16582,6 +16583,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
     // 2. Deliver loaded routines
     let sample_routines = vec![
         crate::routine::RoutineSignature {
+            oid: 0,
             schema: "public".to_string(),
             name: "calculate_tax".to_string(),
             identity: "public.calculate_tax(numeric, numeric)".to_string(),
@@ -16610,6 +16612,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
             security_definer: false,
         },
         crate::routine::RoutineSignature {
+            oid: 0,
             schema: "public".to_string(),
             name: "log_event".to_string(),
             identity: "public.log_event(text)".to_string(),

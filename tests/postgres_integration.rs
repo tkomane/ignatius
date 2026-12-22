@@ -5742,6 +5742,354 @@ fn a_polymorphic_call_is_refused_exactly_when_postgres_cannot_resolve_it() {
     );
 }
 
+/// Two routines can share a name, and PostgreSQL picks one from the SQL. Each
+/// one here records that it ran, with rollback off, so what ran is known.
+#[test]
+fn a_call_that_would_run_another_routine_is_refused_and_runs_neither() {
+    use ignatius::routine::{RoutineArgument, RoutineCall, RoutineExecutionOptions};
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let scratch = ScratchSchema::create(&fx, "routine_rivals");
+    let schema = &scratch.name;
+    scratch.run(&format!(
+        "CREATE TABLE {schema}.log (ran text);
+         CREATE TYPE {schema}.mood AS ENUM ('ok')"
+    ));
+    let define = |routine: &str, label: &str| {
+        scratch.run(&format!(
+            "CREATE FUNCTION {schema}.{routine} RETURNS text LANGUAGE sql
+                 AS $$ INSERT INTO {schema}.log VALUES ('{label}') RETURNING ran $$"
+        ));
+    };
+    define("pick(anycompatible)", "pick poly");
+    define("pick(text)", "pick text");
+    define("elem(v anyelement, d anyelement DEFAULT 5)", "elem poly");
+    define("elem(integer, integer)", "elem integer");
+    define("tail(anycompatible)", "tail poly");
+    define("tail(text, integer DEFAULT 1)", "tail text");
+    define("near(anycompatible)", "near poly");
+    define("near(integer)", "near integer");
+    define("many(VARIADIC anycompatiblearray)", "many poly");
+    define("many(VARIADIC text[])", "many text");
+    define("each(VARIADIC integer[])", "each array");
+    define("each(integer)", "each integer");
+    define("less(integer)", "less one");
+    define("less(integer, text DEFAULT 'x')", "less two");
+    define("far(anycompatible, integer)", "far poly");
+    define("far(text, boolean)", "far text");
+    define("mood(anycompatible)", "mood poly");
+    for name in ["out_first", "out_last"] {
+        let mut modes = ["OUT", "INOUT"];
+        if name == "out_last" {
+            modes.reverse();
+        }
+        for mode in modes {
+            scratch.run(&format!(
+                "CREATE PROCEDURE {schema}.{name}(a integer, {mode} b text) LANGUAGE plpgsql
+                     AS $$ BEGIN INSERT INTO {schema}.log VALUES ('{name} {mode}'); END $$"
+            ));
+        }
+    }
+
+    for (params, label) in [
+        ("n integer, OUT b text", "integer"),
+        ("n text, OUT b integer", "text"),
+        ("", "none"),
+    ] {
+        scratch.run(&format!(
+            "CREATE PROCEDURE {schema}.plain({params}) LANGUAGE plpgsql
+                 AS $$ BEGIN INSERT INTO {schema}.log VALUES ('plain {label}'); END $$"
+        ));
+    }
+
+    let listed = |identity: &str| {
+        fx.block_on(fx.session.discover_routines(Some(schema), None))
+            .expect("listed")
+            .into_iter()
+            .find(|routine| routine.identity == format!("{schema}.{identity}"))
+            .unwrap_or_else(|| panic!("{identity} is listed"))
+    };
+    let call = |routine: &ignatius::routine::RoutineSignature, values: &[&str], rollback: bool| {
+        let args = values
+            .iter()
+            .enumerate()
+            .map(|(position, value)| {
+                let value = RoutineArgument::Text((*value).to_owned());
+                (ignatius::routine::argument_key(position), value)
+            })
+            .collect();
+        let call = RoutineCall {
+            routine: routine.clone(),
+            options: RoutineExecutionOptions {
+                args,
+                rollback_savepoint: rollback,
+                timeout_ms: None,
+            },
+        };
+        fx.block_on(
+            fx.session
+                .call_routine(&call, &StatementCancellation::new()),
+        )
+    };
+    // What ran since the last look.
+    let ran = || {
+        let sql = format!("DELETE FROM {schema}.log RETURNING ran");
+        let done = fx.block_on(fx.session.execute(&sql, 100, JobId(9640)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{done:?}");
+        assert_eq!(
+            done.transaction,
+            ignatius::query::result::TransactionState::Autocommit
+        );
+        let rows = &done.statements[0].result_set.as_ref().unwrap().rows;
+        rows.iter()
+            .map(|row| match &row[0] {
+                Cell::Text(label) => label.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let refused = |identity: &str, values: &[&str], expected: &str| {
+        for rollback in [false, true] {
+            let error = call(&listed(identity), values, rollback).expect_err(identity);
+            assert_eq!(
+                error.kind,
+                ignatius::diagnostics::DiagnosticKind::Usage,
+                "{identity}: {error:?}"
+            );
+            let expected = expected.replace("s.", &format!("{schema}."));
+            assert!(
+                error.headline.starts_with("the routine was not called: ")
+                    && error.headline.contains(&expected),
+                "{identity}: {}",
+                error.headline
+            );
+            assert!(
+                ran().is_empty(),
+                "{identity} was refused, but something ran"
+            );
+        }
+    };
+
+    // Sent as text, each of these ran the other routine and succeeded.
+    refused(
+        "pick(anycompatible)",
+        &["x"],
+        "would run s.pick(text) instead of s.pick(anycompatible)",
+    );
+    refused("pick(anycompatible)", &[], "would run s.pick(text)");
+    refused(
+        "elem(anyelement, anyelement)",
+        &["7"],
+        "would run s.elem(integer, integer)",
+    );
+    refused(
+        "tail(anycompatible)",
+        &["x"],
+        "would run s.tail(text, integer)",
+    );
+    refused("mood(anycompatible)", &["ok"], "a cast to the type");
+    // PostgreSQL would refuse these by itself.
+    refused(
+        "near(anycompatible)",
+        &["7"],
+        "cannot tell s.near(anycompatible) from s.near(integer)",
+    );
+    refused(
+        "many(anycompatiblearray)",
+        &["{a}"],
+        "cannot tell s.many(anycompatiblearray) from s.many(text[])",
+    );
+    refused(
+        "less(integer)",
+        &["1"],
+        "cannot tell s.less(integer) from s.less(integer, text)",
+    );
+
+    for (identity, values, label) in [
+        ("pick(text)", &["x"][..], "pick text"),
+        ("elem(integer, integer)", &["7", "8"], "elem integer"),
+        ("tail(text, integer)", &["x"], "tail text"),
+        ("near(integer)", &["7"], "near integer"),
+        ("many(text[])", &["{a}"], "many text"),
+        ("each(integer[])", &["{1}"], "each array"),
+        ("each(integer)", &["1"], "each integer"),
+        ("less(integer, text)", &["1"], "less two"),
+        // The other one cannot take an integer second.
+        ("far(anycompatible, integer)", &["x", "1"], "far poly"),
+        ("far(text, boolean)", &["x", "t"], "far text"),
+    ] {
+        let kept = call(&listed(identity), values, false)
+            .unwrap_or_else(|error| panic!("{identity}: {error:?}"));
+        assert!(
+            kept.notices.is_empty(),
+            "the question is not a notice: {:?}",
+            kept.notices
+        );
+        assert_eq!(ran(), [label], "{identity}");
+        call(&listed(identity), values, true).expect(identity);
+        assert!(ran().is_empty(), "{identity} was rolled back");
+    }
+
+    // `OUT` and `INOUT` have the same place in a `CALL`, so one of the two
+    // cannot be reached. Which one is the server's choice, and before
+    // PostgreSQL 16 it does not say, so neither is called.
+    let version = &fx.session.info().server_version;
+    let major: u32 = version.split('.').next().unwrap().parse().expect(version);
+    let reachable = usize::from(major >= 16);
+    for name in ["out_first", "out_last"] {
+        let outcomes: Vec<_> = [("integer", "OUT"), ("integer, text", "INOUT")]
+            .into_iter()
+            .map(|(types, mode)| {
+                let called = call(&listed(&format!("{name}({types})")), &["1"], false);
+                match called {
+                    Ok(_) => assert_eq!(ran(), [format!("{name} {mode}")]),
+                    Err(error) => {
+                        assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
+                        let reason = if major >= 16 {
+                            "rename one of them"
+                        } else {
+                            "did not say which one"
+                        };
+                        assert!(error.headline.contains(reason), "{}", error.headline);
+                        assert!(ran().is_empty(), "{name} {mode} was refused");
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        let reached = outcomes.iter().filter(|ran| **ran).count();
+        assert_eq!(reached, reachable, "{name}");
+    }
+    // Procedures whose types differ are told apart on every version.
+    for (identity, values, label) in [
+        ("plain(integer)", &["1"][..], "plain integer"),
+        ("plain(text)", &["1"], "plain text"),
+        ("plain()", &[], "plain none"),
+    ] {
+        call(&listed(identity), values, false)
+            .unwrap_or_else(|error| panic!("{identity}: {error:?}"));
+        assert_eq!(ran(), [label], "{identity}");
+    }
+
+    // A profile makes its sample call the same way, and says why it could not.
+    let poly = listed("pick(anycompatible)");
+    let report = fx
+        .block_on(fx.session.profile_routine(&poly))
+        .expect("the rest of the report stands");
+    let error = report
+        .sample_call_error
+        .expect("the sample call was refused");
+    assert!(
+        error
+            .message
+            .contains(&format!("would run {schema}.pick(text)")),
+        "{}",
+        error.message
+    );
+    assert!(ran().is_empty());
+
+    // The settings that made the server answer are gone.
+    for (setting, expected) in [
+        ("debug_print_parse", "off"),
+        ("client_min_messages", "notice"),
+    ] {
+        let sql = format!("SHOW {setting}");
+        let done = fx.block_on(fx.session.execute(&sql, 10, JobId(9641)));
+        let rows = &done.statements[0].result_set.as_ref().unwrap().rows;
+        assert_eq!(rows[0][0], Cell::Text(expected.to_owned()), "{setting}");
+    }
+
+    // A routine listed before it was dropped and created again is still the
+    // one that was chosen. Once it is gone, the other is not called for it.
+    let text = listed("pick(text)");
+    scratch.run(&format!("DROP FUNCTION {schema}.pick(text)"));
+    define("pick(text)", "pick text again");
+    call(&text, &["x"], false).expect("created again");
+    assert_eq!(ran(), ["pick text again"]);
+    scratch.run(&format!("DROP FUNCTION {schema}.pick(anycompatible)"));
+    let error = call(&poly, &["x"], false).unwrap_err();
+    assert!(
+        error
+            .headline
+            .contains(&format!("would run {schema}.pick(text)")),
+        "{}",
+        error.headline
+    );
+    assert!(ran().is_empty());
+}
+
+/// The workbench lists routines on one connection and calls them on another,
+/// where a type's bare name can mean a type in another schema.
+#[test]
+fn a_type_name_the_session_reads_differently_does_not_run_another_overload() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let scratch = ScratchSchema::create(&fx, "routine_path");
+    let schema = &scratch.name;
+    let (left, right) = (format!("{schema}_left"), format!("{schema}_right"));
+    // Dropped even when the test fails, as `scratch` is.
+    let others = [&left, &right].map(|name| {
+        let other = ScratchSchema {
+            fx: &fx,
+            name: name.clone(),
+        };
+        other.run(&format!(
+            "CREATE SCHEMA {name}; CREATE TYPE {name}.mood AS ENUM ('ok')"
+        ));
+        other
+    });
+    scratch.run(&format!("CREATE TABLE {schema}.log (ran text)"));
+    for name in [&left, &right] {
+        scratch.run(&format!(
+            "CREATE FUNCTION {schema}.feel({name}.mood) RETURNS text LANGUAGE sql
+                 AS $$ INSERT INTO {schema}.log VALUES ('{name}') RETURNING ran $$"
+        ));
+    }
+    let call_with = |path: &str| {
+        scratch.run(&format!("SET search_path = {left}"));
+        let routine = fx
+            .block_on(fx.session.discover_routines(Some(schema), Some("feel")))
+            .expect("listed")
+            .into_iter()
+            .find(|routine| routine.identity == format!("{schema}.feel(mood)"))
+            .expect("the bare name is the left one");
+        scratch.run(&format!("SET search_path = {path}"));
+        let call = ignatius::routine::RoutineCall {
+            routine,
+            options: ignatius::routine::RoutineExecutionOptions {
+                args: [(
+                    "$1".to_owned(),
+                    ignatius::routine::RoutineArgument::Text("ok".to_owned()),
+                )]
+                .into(),
+                rollback_savepoint: false,
+                timeout_ms: None,
+            },
+        };
+        let called = fx.block_on(
+            fx.session
+                .call_routine(&call, &StatementCancellation::new()),
+        );
+        let sql = format!("SELECT ran FROM {schema}.log");
+        let done = fx.block_on(fx.session.execute(&sql, 10, JobId(9642)));
+        let rows = done.statements[0].result_set.as_ref().unwrap().rows.clone();
+        (called, rows)
+    };
+
+    let (called, rows) = call_with(&right);
+    let error = called.expect_err("the bare name is the right one here");
+    assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
+    assert!(rows.is_empty(), "{rows:?}");
+    let (called, rows) = call_with(&left);
+    called.expect("the same path");
+    assert_eq!(rows, [[Cell::Text(left.clone())]]);
+
+    scratch.run("RESET search_path");
+    drop(others);
+}
+
 #[test]
 fn postgres_listen_notify_and_maintenance_operations() {
     let uri = target_or_skip!();

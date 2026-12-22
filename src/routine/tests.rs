@@ -27,6 +27,7 @@ fn params(declared: &[Declared<'_>]) -> Vec<RoutineParam> {
 
 fn sample_function() -> RoutineSignature {
     RoutineSignature {
+        oid: 0,
         schema: "public".to_string(),
         name: "calculate_tax".to_string(),
         identity: "public.calculate_tax(numeric, numeric)".to_string(),
@@ -58,6 +59,7 @@ fn sample_function() -> RoutineSignature {
 
 fn sample_procedure() -> RoutineSignature {
     RoutineSignature {
+        oid: 0,
         schema: "billing".to_string(),
         name: "archive_invoices".to_string(),
         identity: "billing.archive_invoices(date)".to_string(),
@@ -338,6 +340,7 @@ fn render_routine_result_table_and_json() {
 #[test]
 fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
     let routine = RoutineSignature {
+        oid: 0,
         schema: "public".to_owned(),
         name: "f".to_owned(),
         identity: "public.f(text)".to_owned(),
@@ -582,6 +585,37 @@ fn a_default_says_which_type_its_own_family_means() {
     let arguments = &[("i", "v", "anyelement", Some("5"))];
     assert_eq!(refusal(arguments, &[]), None);
     assert!(refusal(arguments, &[("v", text("5"))]).is_some());
+}
+
+#[test]
+fn the_types_a_call_sends_are_known_unless_a_parameter_is_polymorphic() {
+    let param = |mode: &str, data_type: &str| {
+        RoutineParam::from_catalog(1, String::new(), mode, data_type.to_owned(), None)
+    };
+    let mut routine = sample_function();
+    routine.params = vec![
+        param("i", "character"),
+        param("o", "integer"),
+        param("v", "text[]"),
+        param("t", "integer"),
+    ];
+    let typed = |nulls: &[&str]| Some(nulls.iter().map(|null| (*null).to_owned()).collect());
+    assert_eq!(
+        typed_nulls(&routine),
+        typed(&["NULL::\"bpchar\"", "NULL::text[]"])
+    );
+    // `CALL` has a place for an `OUT` parameter as well.
+    routine.kind = RoutineKind::Procedure;
+    assert_eq!(
+        typed_nulls(&routine),
+        typed(&["NULL::\"bpchar\"", "NULL::integer", "NULL::text[]"])
+    );
+    for open in ["anyelement", "anycompatiblearray", "\"any\""] {
+        routine.params[0] = param("i", open);
+        assert_eq!(typed_nulls(&routine), None, "{open}");
+    }
+    routine.params.clear();
+    assert_eq!(typed_nulls(&routine), typed(&[]));
 }
 
 #[test]

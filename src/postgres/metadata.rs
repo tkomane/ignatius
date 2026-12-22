@@ -2151,6 +2151,7 @@ async fn routines_matching(
 ) -> Result<Vec<crate::routine::RoutineSignature>, Diagnostic> {
     let query = "\
         SELECT \
+            p.oid AS oid, \
             n.nspname::text AS schema_name, \
             p.proname::text AS routine_name, \
             pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(p.proname) \
@@ -2238,6 +2239,7 @@ async fn routines_matching(
         };
 
         routines.push(crate::routine::RoutineSignature {
+            oid: row.get("oid"),
             schema,
             name,
             identity: row.get("identity"),
