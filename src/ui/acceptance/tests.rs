@@ -31,6 +31,17 @@ use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::time::Duration;
 
+#[path = "tour/tests.rs"]
+mod tour;
+#[path = "tour_diagnose/tests.rs"]
+mod tour_diagnose;
+#[path = "tour_operate/tests.rs"]
+mod tour_operate;
+#[path = "tour_query/tests.rs"]
+mod tour_query;
+#[path = "tour_themes/tests.rs"]
+mod tour_themes;
+
 const AREA: Rect = Rect::new(0, 0, 120, 40);
 const SCENES: [&str; 7] = [
     "prod-grid",
@@ -2771,14 +2782,18 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
 /// One animated showcase sequence: real buffers in order, each with how long
 /// it stays on screen. Consecutive identical buffers merge into one longer
 /// frame, which is the same picture held for the same time.
+#[derive(Clone)]
 struct MotionSequence {
     name: &'static str,
     studio: &'static str,
     title: &'static str,
     subtitle: &'static str,
+    area: Rect,
+    budget: Duration,
     frames: Vec<MotionFrameCapture>,
 }
 
+#[derive(Clone)]
 struct MotionFrameCapture {
     buf: Buffer,
     delay_ms: u32,
@@ -2787,6 +2802,8 @@ struct MotionFrameCapture {
     /// incoming theme, and the incoming and outgoing surface colours, so the
     /// renderer pads the window the way the curtain paints the panes.
     curtain: Option<CurtainPadding>,
+    /// The key just pressed, which a tour shows in the title bar.
+    keys: Option<String>,
 }
 
 /// How the renderer pads the window during one theme curtain frame.
@@ -2809,8 +2826,23 @@ impl MotionSequence {
             studio,
             title,
             subtitle,
+            area: SHOWCASE_AREA,
+            budget: Duration::from_secs(6),
             frames: Vec::new(),
         }
+    }
+
+    /// A scripted tour: a smaller screen and a longer budget.
+    const fn for_tour(
+        name: &'static str,
+        studio: &'static str,
+        title: &'static str,
+        subtitle: &'static str,
+    ) -> Self {
+        let mut sequence = Self::new(name, studio, title, subtitle);
+        sequence.area = tour::TOUR_AREA;
+        sequence.budget = tour::TOUR_BUDGET;
+        sequence
     }
 
     /// Renders `model` as it is now and shows it for `delay_ms`.
@@ -2825,18 +2857,29 @@ impl MotionSequence {
         curtain: Option<CurtainPadding>,
     ) -> Buffer {
         let buf = render_showcase(model);
+        self.push_buffer(buf.clone(), delay_ms, curtain, None);
+        buf
+    }
+
+    fn push_buffer(
+        &mut self,
+        buf: Buffer,
+        delay_ms: u32,
+        curtain: Option<CurtainPadding>,
+        keys: Option<String>,
+    ) {
         match self.frames.last_mut() {
-            Some(last) if last.buf == buf && last.curtain == curtain => {
+            Some(last) if last.buf == buf && last.curtain == curtain && last.keys == keys => {
                 last.delay_ms += delay_ms;
             }
             _ => self.frames.push(MotionFrameCapture {
-                buf: buf.clone(),
+                buf,
                 delay_ms,
                 poster: false,
                 curtain,
+                keys,
             }),
         }
-        buf
     }
 
     /// Marks the latest frame as the still a reduced-motion reader sees.
@@ -2868,10 +2911,11 @@ impl MotionSequence {
             );
         }
         assert!(
-            self.duration() <= Duration::from_millis(6_000),
-            "{} lasts {:?}, longer than the six-second budget",
+            self.duration() <= self.budget,
+            "{} lasts {:?}, longer than its {:?} budget",
             self.name,
-            self.duration()
+            self.duration(),
+            self.budget
         );
     }
 
@@ -2885,10 +2929,13 @@ impl MotionSequence {
                 "scene": format!("{}-{index:03}", self.name),
                 "title": self.title,
                 "subtitle": self.subtitle,
-                "width": SHOWCASE_AREA.width,
-                "height": SHOWCASE_AREA.height,
-                "runs": buffer_runs(&frame.buf, SHOWCASE_AREA),
+                "width": self.area.width,
+                "height": self.area.height,
+                "runs": buffer_runs(&frame.buf, self.area),
             });
+            if let Some(keys) = &frame.keys {
+                line["keys"] = json!(keys);
+            }
             if frame.poster {
                 line["poster"] = json!(true);
             }
@@ -2899,13 +2946,18 @@ impl MotionSequence {
                     "column": curtain.column,
                     "incoming": format!("{:?}", curtain.incoming),
                     "outgoing": format!("{:?}", curtain.outgoing),
-                    "body_rows": [1, SHOWCASE_AREA.height - 1],
+                    "body_rows": [1, self.area.height - 1],
                 });
             }
             serde_json::to_writer(&mut *writer, &line).unwrap();
             writeln!(writer).unwrap();
         }
     }
+}
+
+/// The pane surface colour of a rendered workbench.
+fn surface(buf: &Buffer) -> Color {
+    buf[(0, 1)].bg
 }
 
 /// The first cell where `needle` starts in the showcase buffer.
@@ -3496,137 +3548,6 @@ fn motion_format_and_plan() -> MotionSequence {
     sequence
 }
 
-/// Browsing Theme entries in the floating Spotlight palette previews each palette live before switching.
-fn motion_palette_themes() -> MotionSequence {
-    use crate::app::message::Direction;
-
-    let mut sequence = MotionSequence::new(
-        "palette-themes",
-        "atelier",
-        "Theme previews",
-        "Browsing Theme entries in the Spotlight palette previews each palette live before switching",
-    );
-    let mut model = showcase_base_model(ThemeChoice::Atelier);
-    enable_showcase_tabs(&mut model);
-    model.motion.enable();
-    let surface = |buf: &Buffer| buf[(0, 1)].bg;
-
-    let first = sequence.push(&model, 450);
-
-    // Open the Spotlight palette and filter to "Theme: ".
-    assert!(update(&mut model, Message::Action(Action::OpenPalette)).is_empty());
-    for ch in "Theme: ".chars() {
-        assert!(update(&mut model, Message::Action(Action::Insert(ch))).is_empty());
-        sequence.push(&model, 60);
-    }
-
-    let move_to_theme = |model: &mut Model, target: &str| {
-        let palette = model.palette.as_ref().expect("palette open");
-        let target_idx = palette
-            .matches()
-            .iter()
-            .position(|entry| entry.label == target)
-            .unwrap_or_else(|| panic!("theme entry {target:?} not found in palette"));
-        let current = palette.selected;
-        if target_idx > current {
-            for _ in 0..(target_idx - current) {
-                update(model, Message::Action(Action::Move(Direction::Down)));
-            }
-        } else {
-            for _ in 0..(current - target_idx) {
-                update(model, Message::Action(Action::Move(Direction::Up)));
-            }
-        }
-    };
-
-    // Browse field-industrial -> material -> atelier -> paper live previews.
-    move_to_theme(&mut model, "Theme: field-industrial");
-    let field_preview = sequence.push(&model, 420);
-    assert!(buffer_to_string(&field_preview).contains("Theme: field-industrial"));
-
-    move_to_theme(&mut model, "Theme: material");
-    let material_preview = sequence.push(&model, 420);
-    assert!(buffer_to_string(&material_preview).contains("Theme: material"));
-
-    move_to_theme(&mut model, "Theme: atelier");
-    let atelier_preview = sequence.push(&model, 420);
-    assert!(buffer_to_string(&atelier_preview).contains("Theme: atelier"));
-
-    move_to_theme(&mut model, "Theme: paper");
-    let paper_preview = sequence.push(&model, 650);
-    sequence.mark_poster();
-    let paper_preview_text = buffer_to_string(&paper_preview);
-    assert!(
-        paper_preview_text.contains("Theme: paper") && paper_preview_text.contains("Swatches:"),
-        "palette shows live mini-workbench preview for paper:\n{paper_preview_text}"
-    );
-
-    // Confirm Theme: paper to trigger a live ThemeCurtain transition.
-    let outgoing_buf = render_showcase(&model);
-    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
-    let mut settled_paper = model.clone();
-    settled_paper.motion.settle();
-    let incoming_paper_buf = render_showcase(&settled_paper);
-    let mut curtain_frames = 0;
-    while let Some((_, progress)) = model.motion().theme_curtain() {
-        let column = (0..SHOWCASE_AREA.width)
-            .filter(|col| {
-                crate::ui::motion::curtain_shows_incoming(*col, SHOWCASE_AREA.width, progress)
-            })
-            .count() as u16;
-        let curtain = (column < SHOWCASE_AREA.width).then(|| CurtainPadding {
-            column,
-            incoming: surface(&incoming_paper_buf),
-            outgoing: surface(&outgoing_buf),
-        });
-        sequence.push_curtain(&model, 33, curtain);
-        curtain_frames += 1;
-        update(
-            &mut model,
-            Message::MotionFrame {
-                elapsed: crate::ui::motion::FRAME_INTERVAL,
-            },
-        );
-    }
-    assert!(curtain_frames >= 8, "curtain has {curtain_frames} frames");
-    sequence.push(&model, 800);
-
-    // Switch back to atelier via palette + ThemeCurtain so the loop closes cleanly.
-    assert!(update(&mut model, Message::Action(Action::OpenPalette)).is_empty());
-    for ch in "Theme: atelier".chars() {
-        assert!(update(&mut model, Message::Action(Action::Insert(ch))).is_empty());
-    }
-    let outgoing_paper = render_showcase(&model);
-    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
-    while let Some((_, progress)) = model.motion().theme_curtain() {
-        let column = (0..SHOWCASE_AREA.width)
-            .filter(|col| {
-                crate::ui::motion::curtain_shows_incoming(*col, SHOWCASE_AREA.width, progress)
-            })
-            .count() as u16;
-        let curtain = (column < SHOWCASE_AREA.width).then(|| CurtainPadding {
-            column,
-            incoming: surface(&first),
-            outgoing: surface(&outgoing_paper),
-        });
-        sequence.push_curtain(&model, 33, curtain);
-        update(
-            &mut model,
-            Message::MotionFrame {
-                elapsed: crate::ui::motion::FRAME_INTERVAL,
-            },
-        );
-    }
-    assert_eq!(
-        render_showcase(&model),
-        first,
-        "palette-themes loop closes cleanly"
-    );
-    sequence.push(&model, 450);
-
-    sequence
-}
-
 #[test]
 fn motion_showcase_sequences_are_real_buffers_at_fixed_motion_times() {
     let sequences = [
@@ -3635,7 +3556,6 @@ fn motion_showcase_sequences_are_real_buffers_at_fixed_motion_times() {
         motion_cancel_honestly(),
         motion_theme_curtain(),
         motion_format_and_plan(),
-        motion_palette_themes(),
     ];
     for sequence in &sequences {
         sequence.check_bounds();
@@ -3654,6 +3574,33 @@ fn motion_showcase_sequences_are_real_buffers_at_fixed_motion_times() {
         for sequence in &sequences {
             sequence.write(&mut writer);
         }
+        writer.flush().unwrap();
+    }
+}
+
+/// The recordings the README plays. Each scripted tour writes one JSON Lines
+/// file, `tours/<name>.jsonl`, so one recording can be rendered on its own.
+#[test]
+fn tour_showcase_presses_real_keys_and_draws_real_buffers() {
+    let sequences = [
+        tour_themes::sequences(),
+        tour_query::sequences(),
+        tour_diagnose::sequences(),
+        tour_operate::sequences(),
+    ]
+    .concat();
+    for sequence in &sequences {
+        sequence.check_bounds();
+    }
+    let Some(path) = std::env::var_os("IGNATIUS_SHOWCASE_CAPTURE_DIR") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path).join("tours");
+    std::fs::create_dir_all(&path).unwrap();
+    for sequence in &sequences {
+        let file = std::fs::File::create(path.join(format!("{}.jsonl", sequence.name))).unwrap();
+        let mut writer = BufWriter::new(file);
+        sequence.write(&mut writer);
         writer.flush().unwrap();
     }
 }

@@ -1,8 +1,21 @@
 # Status
 
-**Updated: 2026-12-21.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-22.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## README rebuilt around recordings - 22 December 2026
+
+- **What changed**: the README leads with what Ignatius is, plays eight recordings, corrects claims the source does not support, and says where the product is going. The banner drops its feature matrix.
+- **Recordings**: `tour_showcase` in `src/ui/acceptance/tests.rs` presses real keys through `Keymap::resolve` and the reducer, and captures the drawn buffers. `scripts/render-showcase.py --gif-output` turns them into GIFs. Server answers are scripted, timings included, and the README says so.
+- **Contract**: `readme_showcase_and_workflow_guide_matches_the_build` requires each recording, its reduced-motion still, alt text and a size limit. The stills may now be on the workbench tour page.
+- **Product problems found on the way, not fixed here**:
+  - The maintenance screen shows a `Production Guard`, but nothing reads it: `Enter` runs `VACUUM FULL` or `REINDEX` on a production profile without asking. The README says the screen does not ask yet.
+  - The workbench schema diff always compares `public` with `public`.
+  - ER diagram cards lose the last character of their widest row, because `src/diagram/mod.rs` counts the three-character separator as two.
+  - After a failed run, the Results pane still says `Failed` while the next statement runs.
+  - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks.
+- **Verification**: recorded in the pull request.
 
 ## Export reads its argument as a query or a table - 21 December 2026
 
