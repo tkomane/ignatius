@@ -162,7 +162,7 @@ fn render_notifications_table_and_jsonl() {
     let empty: Vec<PubSubNotification> = Vec::new();
     assert_eq!(
         render_notifications_table(&empty),
-        "No pub/sub notifications received."
+        "No pub/sub notifications received.\n"
     );
 
     let sample = vec![PubSubNotification {
@@ -180,6 +180,29 @@ fn render_notifications_table_and_jsonl() {
     let jsonl = render_notifications_jsonl(&sample);
     assert!(jsonl.contains("\"channel\":\"order_events\""));
     assert!(jsonl.contains("\"sender_pid\":14205"));
+}
+
+#[test]
+fn a_payload_cannot_control_the_terminal_from_the_table() {
+    let payload = "\u{1b}[2J first\nsecond \u{202e}";
+    let events = [PubSubNotification {
+        timestamp: "2026-12-22 12:00:00 UTC".to_owned(),
+        channel: "orders".to_owned(),
+        sender_pid: 1,
+        payload: payload.to_owned(),
+    }];
+
+    let table = render_notifications_table(&events);
+    assert!(
+        table.ends_with("\\x1B[2J first\\nsecond \\u{202E}\n"),
+        "{table:?}"
+    );
+    assert_eq!(table.lines().count(), 3, "one line for each notification");
+
+    // A program reads this one, so it keeps the exact value.
+    let line = render_notifications_jsonl(&events);
+    let read: PubSubNotification = serde_json::from_str(&line).expect("a JSON line");
+    assert_eq!(read.payload, payload);
 }
 
 #[test]

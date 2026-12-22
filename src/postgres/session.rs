@@ -2234,7 +2234,8 @@ impl Session {
     /// The report says which one its findings came from.
     ///
     /// It also calls the routine once, rolled back, with each default or NULL.
-    /// The report says so when that call fails, because the rest still stands.
+    /// The report says so when that call fails, because the rest still stands,
+    /// and when it is not made, because only a trigger can run the routine.
     pub async fn profile_routine(
         &self,
         routine: &crate::routine::RoutineSignature,
@@ -2274,18 +2275,23 @@ impl Session {
                 timeout_ms: Some(10000),
             },
         };
+        let skipped = routine.trigger_only_reason();
         let mut report = crate::routine::RoutineProfileReport {
             routine: routine.clone(),
             findings,
             analyzer,
-            invocation_sql: String::new(),
+            invocation_sql: None,
             notices: Vec::new(),
             elapsed_ms: None,
             sample_call_error: None,
-            rolled_back: true,
+            sample_call_skipped: skipped.map(str::to_owned),
+            rolled_back: skipped.is_none(),
             has_plpgsql_check: extension_schema.is_some(),
             plpgsql_check_error,
         };
+        if skipped.is_some() {
+            return Ok(report);
+        }
         match self
             .call_routine(&sample, &StatementCancellation::new())
             .await
@@ -2293,12 +2299,14 @@ impl Session {
             Ok(result) => {
                 report.elapsed_ms = Some(result.elapsed_ms);
                 report.notices = result.notices;
-                report.invocation_sql = result.executed_sql;
+                report.invocation_sql = Some(result.executed_sql);
                 report.rolled_back = result.rolled_back;
             }
             Err(diagnostic) => {
-                report.invocation_sql =
-                    crate::routine::build_routine_call_sql(routine, &sample.options.args);
+                report.invocation_sql = Some(crate::routine::build_routine_call_sql(
+                    routine,
+                    &sample.options.args,
+                ));
                 report.sample_call_error = Some(diagnostic.into());
             }
         }

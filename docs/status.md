@@ -13,7 +13,7 @@ before trusting anything else.
 - **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
 - **Known gaps, not fixed here**:
   - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
-  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
+  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help` (addressed by "`ignatius listen` works" below).
 - **Verification**: recorded in the pull request.
 
 ## A call never runs another overload than the one chosen - 22 December 2026
@@ -88,6 +88,21 @@ before trusting anything else.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
 
+## A profile does not call a function that only a trigger can run - 22 December 2026
+
+- **What was wrong**: a profile calls the routine once. PostgreSQL never allows that for a function that returns `trigger` or `event_trigger`, so every such profile said `Sample call: FAILED` and showed a call that cannot run.
+- **What changed**:
+  - The call is not made for those two return types. The table, the JSON, the workbench profile screen and `--verbose` say so and why. `RoutineSignature::trigger_only_reason` is the one rule.
+  - JSON has a new `sample_call_skipped`. Exactly one of `elapsed_ms`, `sample_call_error` and `sample_call_skipped` is set, and says whether the call worked, failed or was not made.
+  - `invocation_sql` is `null` when no call was made, and the table leaves that section out.
+- **Decisions**:
+  - `rolled_back` is `false` when no call was made, because nothing was rolled back. The table then shows no `Rollback`, where `NO` would read as changes that were kept.
+  - The workbench shows the line as a plain remark, not as a warning, because there is nothing to fix.
+- **Limits**:
+  - A function that returns `SETOF trigger` is still called and reported as failed, with the server's reason. PostgreSQL lets one be created, but not called.
+  - `ignatius run-routine` still sends a call to a trigger function, and shows the server's refusal.
+- **Verification**: recorded in the pull request.
+
 ## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
 
 - **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
@@ -103,7 +118,6 @@ before trusting anything else.
   - An event trigger function never gets a table.
 - **Limits**:
   - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
-  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
 - **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
 
 ## A profile says which analyzer its findings came from - 22 December 2026
@@ -148,6 +162,22 @@ before trusting anything else.
   - Full suite and hosted CI: recorded in the pull request.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
+
+- **What was wrong**:
+  - The keys of the routine runner stood on one row and were cut where it ended. At 80x24 `[e] Editor` and `[Esc] Close` could not be read, and at 100x30 `[Esc] Close` could not. The third step tab was cut at 80x24.
+  - The arrow keys were drawn as `↑/↓` in ASCII mode, on this screen, the security audit, the schema diff and the import wizard.
+  - The heading of the routine list was one cell wider than its rows, so the column bars did not line up.
+- **What changed**:
+  - `hint_rows` in `src/ui/widgets/overlays.rs` puts the keys on as many rows as they need and never parts a key from its label. All four screens use it, because `Up/Down` is wider than the arrows and would have pushed other keys off their single row.
+  - The step tabs use shorter labels where the long ones do not fit, down to 40 columns.
+- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, the body keeps its rows and the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Six more screens draw `[↑/↓/j/k]` in ASCII mode: index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed. All but WAL observability and connection pool also cut their keys at 80x24.
+  - The import wizard draws its border with box characters in ASCII mode.
+  - On the arguments tab at 80x24, the end of the rollback mode is cut, which on production is the `[PROD]` in `asks first on [PROD]`.
+- **Verification**: recorded in the pull request.
 
 ## The routine list follows the selection, and returned `NULL` is told apart - 22 December 2026
 
@@ -282,6 +312,23 @@ before trusting anything else.
 
 - **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## `ignatius listen` works - 22 December 2026
+
+- **What was wrong**: `ignatius listen` subscribed and then panicked with exit `101`, on every run since it was added. `run_listen` in `src/cli/mod.rs` made its timer before entering the async runtime. The only test ran `--help`.
+- **What changed**: the connection, the subscription and the wait run in one async block. The other `block_on` calls in `src/cli/` were read for the same mistake: each takes an `async` block or an `async fn`, so none has it.
+- **Found by running it, and fixed too**:
+  - `Ctrl+C` ended the process and lost everything captured, `--output` included. It now writes what arrived and exits `8`, as an interrupted `ignatius query` does.
+  - A connection closed by the server waited out the timeout and exited `0`. It now ends at once with exit `4`, writes what arrived and says that notifications may be missing.
+  - A connection that stopped answering without closing hung for good, past `--timeout`. When the wait ends the server is now asked once more, for at most the connect timeout, 10 seconds by default. No answer is exit `4`.
+  - A very large `--timeout` panicked.
+  - The table wrote payloads to the terminal as they came. Any role that can connect can send one, so control characters are now escaped. `jsonl` and `plain` stay exact.
+- **Known gaps, not fixed here**:
+  - Only the newest 500 notifications are kept, and nothing says that older ones were dropped. 600 sent at once gave the last 500 and exit `0`. The limit is in `establish` in `src/postgres/session.rs`, which the workbench shares.
+  - Nothing is shown until the wait ends.
+  - An `--output` path that cannot be written is only noticed at the end, and what was captured is lost with it.
+  - The message for a lost connection does not repeat the server's reason, such as an administrator's command. The connection task discards it.
 - **Verification**: recorded in the pull request.
 
 ## CodeQL blocks a merge to main - 22 December 2026

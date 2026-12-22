@@ -2663,9 +2663,26 @@ pub(crate) fn render_security_audit(
         return;
     }
 
-    let body_height = inner.height.saturating_sub(1);
+    let keys = hint_rows(
+        &[
+            (arrow_keys(presentation), "Select"),
+            ("s/1/2/3", "Section (Roles/RLS/Grants)"),
+            ("r", "Refresh"),
+            ("e/Enter", "Draft Reviewed SQL"),
+            ("Esc", "Close"),
+        ],
+        inner.width - 1,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 4);
+    let body_height = inner.height.saturating_sub(keys_height);
     let body_area = Rect::new(inner.x, inner.y, inner.width, body_height);
-    let footer_area = Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1);
+    let footer_area = Rect::new(
+        inner.x + 1,
+        inner.y + body_height,
+        inner.width - 1,
+        keys_height,
+    );
 
     let left_width = 28u16.min(body_area.width.saturating_sub(4)).max(16);
     let right_width = body_area.width.saturating_sub(left_width).saturating_sub(1);
@@ -2817,34 +2834,7 @@ pub(crate) fn render_security_audit(
     }
     Paragraph::new(report_lines).render(right_area, buf);
 
-    let footer_hints = vec![
-        Span::styled(
-            " [↑/↓] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Select  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[s/1/2/3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Section (Roles/RLS/Grants)  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[e/Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Draft Reviewed SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Shows an interactive Schema Diff, Table Designer, and Migration Generator overlay (`030-visual-schema-designer-and-migrations`).
@@ -2893,14 +2883,34 @@ pub(crate) fn render_schema_diff(
         return;
     }
 
+    let keys = hint_rows(
+        &[
+            ("Tab/1/2/3", "Tab"),
+            (arrow_keys(presentation), "Navigate"),
+            ("a", "Source"),
+            ("b", "Target"),
+            ("x", "Swap"),
+            ("r", "Refresh"),
+            ("e/Enter", "Load in Editor"),
+            ("Esc", "Close"),
+        ],
+        inner.width - 1,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 5);
     let tab_area = Rect::new(inner.x, inner.y, inner.width, 1);
     let body_area = Rect::new(
         inner.x,
         inner.y.saturating_add(1),
         inner.width,
-        inner.height.saturating_sub(2),
+        inner.height.saturating_sub(1 + keys_height),
     );
-    let footer_area = Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1);
+    let footer_area = Rect::new(
+        inner.x + 1,
+        inner.bottom().saturating_sub(keys_height),
+        inner.width - 1,
+        keys_height,
+    );
 
     // Render tab bar
     let tab_spans = vec![
@@ -3141,49 +3151,7 @@ pub(crate) fn render_schema_diff(
         }
     }
 
-    let footer_hints = vec![
-        Span::styled(
-            " [Tab/1/2/3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tab  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[a] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Source  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[b] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Target  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[x] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Swap  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[e/Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Load in Editor  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Renders the interactive Bulk Data Import Wizard overlay (`028-data-import-export-and-backup`).
@@ -3240,19 +3208,44 @@ pub(crate) fn render_import_wizard(
         return;
     }
 
+    let mut hints = Vec::new();
+    if !executing {
+        hints.extend([
+            ("Tab/1/2/3", "Step"),
+            (arrow_keys(presentation), "Navigate"),
+            ("Space", "Toggle Skip"),
+            ("d", "Dry-run"),
+            ("r", "Preview"),
+        ]);
+    }
+    if state.can_run() {
+        hints.push(("e", "Load in Editor"));
+        if state.step == crate::app::model::ImportWizardStep::Execute {
+            hints.push(("Enter", "Run"));
+        }
+    }
+    hints.push(("Esc", "Close"));
+    let keys = hint_rows(&hints, inner.width - 1, presentation);
+    let keys_height = hint_rows_height(&keys, inner.height, 5);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Step pills
-            Constraint::Length(1), // Spacer
-            Constraint::Min(4),    // Body
-            Constraint::Length(1), // Footer hints
+            Constraint::Length(1),           // Step pills
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(4),              // Body
+            Constraint::Length(keys_height), // Footer hints
         ])
         .split(inner);
 
     let step_area = chunks[0];
     let body_area = chunks[2];
-    let footer_area = chunks[3];
+    let footer_area = Rect::new(
+        chunks[3].x + 1,
+        chunks[3].y,
+        chunks[3].width - 1,
+        chunks[3].height,
+    );
 
     let step_spans = vec![
         Span::styled(" Step: ", theme.style(Token::Muted)),
@@ -3520,62 +3513,7 @@ pub(crate) fn render_import_wizard(
         }
     }
 
-    let mut footer_hints = Vec::new();
-    if !executing {
-        footer_hints.extend([
-            Span::styled(
-                " [Tab/1/2/3] ",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Step  ", theme.style(Token::Muted)),
-            Span::styled(
-                "[↑/↓] ",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Navigate  ", theme.style(Token::Muted)),
-            Span::styled(
-                "[Space] ",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Toggle Skip  ", theme.style(Token::Muted)),
-            Span::styled(
-                "[d] ",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Dry-run  ", theme.style(Token::Muted)),
-            Span::styled(
-                "[r] ",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Preview  ", theme.style(Token::Muted)),
-        ]);
-    }
-    if state.can_run() {
-        footer_hints.extend([
-            Span::styled(
-                "[e] ",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Load in Editor  ", theme.style(Token::Muted)),
-        ]);
-        if state.step == crate::app::model::ImportWizardStep::Execute {
-            footer_hints.extend([
-                Span::styled(
-                    "[Enter] ",
-                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled("Run  ", theme.style(Token::Muted)),
-            ]);
-        }
-    }
-    footer_hints.extend([
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ]);
-    Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// The first row to draw so that the selected one is among `room` rows.
@@ -3737,81 +3675,121 @@ pub(crate) fn render_routine_runner(
             ])
         })
         .collect();
+
+    let keys = if state.arg_input.is_some() {
+        hint_rows(
+            &[
+                ("Enter", "Keep value"),
+                ("Esc", "Discard"),
+                ("", "(empty is text, not NULL)"),
+            ],
+            inner.width,
+            presentation,
+        )
+    } else {
+        hint_rows(
+            &[
+                ("Tab/1-3", "Step"),
+                (arrow_keys(presentation), "Select"),
+                ("r/Enter", "Run"),
+                ("p", "Profile"),
+                ("s", "Rollback"),
+                ("e", "Editor"),
+                ("Esc", "Close"),
+            ],
+            inner.width,
+            presentation,
+        )
+    };
+    // The step tabs and four rows of body come before a second row of keys,
+    // and the spacer goes first.
+    let keys_height = hint_rows_height(&keys, inner.height, 5);
+    let spacer_height = u16::from(inner.height > 5 + keys_height);
+
     let status_height = super::wrapped_line_count(&status_lines, inner.width)
-        .min(inner.height.saturating_sub(7).max(1))
+        .min(inner.height.saturating_sub(6 + keys_height).max(1))
         .min(if status_lines.is_empty() { 0 } else { 5 });
 
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
             Constraint::Length(1),             // Step tabs
-            Constraint::Length(1),             // Spacer
+            Constraint::Length(spacer_height), // Spacer
             Constraint::Min(4),                // Body
             Constraint::Length(status_height), // Status
-            Constraint::Length(1),             // Footer hints
+            Constraint::Length(keys_height),   // Footer hints
         ])
         .split(inner);
 
     let step_area = chunks[0];
     let body_area = chunks[2];
-    let footer_area = chunks[4];
     Paragraph::new(status_lines)
         .wrap(Wrap { trim: true })
         .render(chunks[3], buf);
+    Paragraph::new(keys).render(chunks[4], buf);
 
-    // 1. Step Tab bar
+    // 1. Step Tab bar, with the longest labels its one row can hold
     let unicode = !presentation.glyphs.is_ascii();
     let vbar = if unicode { "\u{2502}" } else { "|" };
-    let padded_vbar = format!(" {vbar} ");
     let col_vbar = format!("{vbar} ");
     let rule_line = |width: usize| hairline_rule(presentation).repeat(width);
-    let tab_spans = vec![
-        Span::styled(
-            if state.step == crate::app::model::RoutineRunnerStep::Routines {
-                " [1] Select Routine "
+    let step_tabs = |short: bool, pad: &str| {
+        let mut tabs = Line::default();
+        for (step, number, label, short_label) in [
+            (
+                crate::app::model::RoutineRunnerStep::Routines,
+                1,
+                "Select Routine",
+                "Routine",
+            ),
+            (
+                crate::app::model::RoutineRunnerStep::Arguments,
+                2,
+                "Arguments & Test Harness",
+                "Arguments",
+            ),
+            (
+                crate::app::model::RoutineRunnerStep::Profile,
+                3,
+                "Profiler & Findings",
+                "Profiler",
+            ),
+        ] {
+            if number > 1 {
+                tabs.push_span(Span::styled(
+                    format!("{pad}{vbar}{pad}"),
+                    theme.style(Token::Border),
+                ));
+            }
+            let label = if short { short_label } else { label };
+            let (text, style) = if state.step == step {
+                (
+                    format!("{pad}[{number}] {label}{pad}"),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                )
             } else {
-                "  1  Select Routine "
-            },
-            if state.step == crate::app::model::RoutineRunnerStep::Routines {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(padded_vbar.clone(), theme.style(Token::Border)),
-        Span::styled(
-            if state.step == crate::app::model::RoutineRunnerStep::Arguments {
-                " [2] Arguments & Test Harness "
-            } else {
-                "  2  Arguments & Test Harness "
-            },
-            if state.step == crate::app::model::RoutineRunnerStep::Arguments {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(padded_vbar, theme.style(Token::Border)),
-        Span::styled(
-            if state.step == crate::app::model::RoutineRunnerStep::Profile {
-                " [3] Profiler & Findings "
-            } else {
-                "  3  Profiler & Findings "
-            },
-            if state.step == crate::app::model::RoutineRunnerStep::Profile {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-    ];
-    Paragraph::new(Line::from(tab_spans)).render(step_area, buf);
+                (
+                    format!("{pad} {number}  {label}{pad}"),
+                    theme.style(Token::Muted),
+                )
+            };
+            tabs.push_span(Span::styled(text, style));
+        }
+        tabs
+    };
+    let tabs = [step_tabs(false, " "), step_tabs(true, " ")]
+        .into_iter()
+        .find(|tabs| tabs.width() <= usize::from(step_area.width))
+        .unwrap_or_else(|| step_tabs(true, ""));
+    Paragraph::new(tabs).render(step_area, buf);
 
     // 2. Body Area
     let visible_rows = usize::from(body_area.height);
 
     match state.step {
         crate::app::model::RoutineRunnerStep::Routines => {
+            // One width for the heading and the rows, so their bars line up.
+            const NAME_WIDTH: usize = 30;
             let mut lines = Vec::new();
             if !state.filter.is_empty() {
                 lines.push(Line::from(vec![
@@ -3850,7 +3828,7 @@ pub(crate) fn render_routine_runner(
                     ),
                     Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                     Span::styled(
-                        "ROUTINE NAME                   ",
+                        pad_to_width("ROUTINE NAME", NAME_WIDTH),
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(col_vbar.clone(), theme.style(Token::Border)),
@@ -3892,8 +3870,12 @@ pub(crate) fn render_routine_runner(
                         Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                         Span::styled(
                             pad_to_width(
-                                &truncate_to_width(&sanitize_for_display(&r.name), 30, unicode),
-                                30,
+                                &truncate_to_width(
+                                    &sanitize_for_display(&r.name),
+                                    NAME_WIDTH,
+                                    unicode,
+                                ),
+                                NAME_WIDTH,
                             ),
                             row_style,
                         ),
@@ -4157,6 +4139,12 @@ pub(crate) fn render_routine_runner(
                         )));
                     }
                 }
+                if let Some(reason) = &prof.sample_call_skipped {
+                    lines.push(Line::from(Span::styled(
+                        format!("Sample call not made: {reason}"),
+                        theme.style(Token::Muted),
+                    )));
+                }
                 lines.push(Line::from(Span::styled(
                     rule_line(usize::from(body_area.width).min(65)),
                     theme.style(Token::Border),
@@ -4165,7 +4153,7 @@ pub(crate) fn render_routine_runner(
                     let ok_prefix = if unicode { "\u{2713}" } else { "[ok]" };
                     let clean = if prof.plpgsql_check_error.is_some() {
                         "The built-in checks found no issues."
-                    } else if prof.sample_call_error.is_some() {
+                    } else if prof.elapsed_ms.is_none() {
                         "The code checks found no issues."
                     } else {
                         "No issues, warnings, or anti-patterns detected in routine."
@@ -4250,58 +4238,6 @@ pub(crate) fn render_routine_runner(
                 .render(body_area, buf);
         }
     }
-
-    // 3. Footer hints
-    if state.arg_input.is_some() {
-        let key = theme.style(Token::Focus).add_modifier(Modifier::BOLD);
-        let label = theme.style(Token::Muted);
-        Paragraph::new(Line::from(vec![
-            Span::styled("[Enter] ", key),
-            Span::styled("Keep value  ", label),
-            Span::styled("[Esc] ", key),
-            Span::styled("Discard  (empty is text, not NULL)", label),
-        ]))
-        .render(footer_area, buf);
-        return;
-    }
-    let footer_spans = vec![
-        Span::styled(
-            "[Tab/1-3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Step  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Select  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r/Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Run  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[p] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Profile  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[s] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Rollback  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[e] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Editor  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
 }
 
 /// Renders the Maintenance Operations & Pub/Sub Monitor overlay (`033-listen-notify-and-maintenance-ops`).
@@ -11701,6 +11637,55 @@ fn render_footer_hints(
         None,
     ))
     .render(area, buf);
+}
+
+/// The arrow keys for a `[key]` hint, in words where the glyph tier is ASCII.
+const fn arrow_keys(presentation: &Presentation) -> &'static str {
+    if presentation.glyphs.is_ascii() {
+        "Up/Down"
+    } else {
+        "\u{2191}/\u{2193}"
+    }
+}
+
+/// Lays `[key] label` hints out in as many rows as `width` needs.
+///
+/// A key is never cut or parted from its label, so a narrow screen shows every
+/// key a wide one does. A hint with an empty key is a note without brackets.
+fn hint_rows(
+    hints: &[(&str, &str)],
+    width: u16,
+    presentation: &Presentation,
+) -> Vec<Line<'static>> {
+    let theme = &presentation.theme;
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for (key, label) in hints {
+        let mut hint = Line::default();
+        if !key.is_empty() {
+            hint.push_span(Span::styled(
+                format!("[{key}] "),
+                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+            ));
+        }
+        hint.push_span(Span::styled((*label).to_owned(), theme.style(Token::Muted)));
+        match rows.last_mut() {
+            Some(row) if row.width() + 2 + hint.width() <= usize::from(width) => {
+                row.push_span("  ");
+                row.spans.extend(hint.spans);
+            }
+            _ => rows.push(hint),
+        }
+    }
+    rows
+}
+
+/// How many of `keys` to draw in `height` rows when the rest of the screen
+/// needs `rest` of them. The first row of keys always shows.
+fn hint_rows_height(keys: &[Line<'_>], height: u16, rest: u16) -> u16 {
+    u16::try_from(keys.len())
+        .unwrap_or(u16::MAX)
+        .min(height.saturating_sub(rest))
+        .max(1)
 }
 
 fn render_overlay_status_styled(
