@@ -716,6 +716,8 @@ pub struct SchemaDiffState {
     pub source_schema: String,
     /// Target schema name (e.g. "staging" or "public").
     pub target_schema: String,
+    /// Available schemas discovered from the connected object tree.
+    pub available_schemas: Vec<String>,
     /// Loaded structural difference between the two schemas.
     pub diff: Option<crate::migration::SchemaDiff>,
     /// Active tab in the overlay.
@@ -746,6 +748,13 @@ impl SchemaDiffState {
         unicode: bool,
     ) -> Self {
         let mut state = Self {
+            available_schemas: {
+                let mut schemas = vec![source_schema.clone()];
+                if target_schema != source_schema {
+                    schemas.push(target_schema.clone());
+                }
+                schemas
+            },
             source_schema,
             target_schema,
             diff,
@@ -832,12 +841,58 @@ impl SchemaDiffState {
         }
     }
 
+    /// Replaces the selectable schema list used by source/target cycling.
+    #[must_use]
+    pub fn with_available_schemas(mut self, schemas: Vec<String>) -> Self {
+        if !schemas.is_empty() {
+            self.available_schemas = schemas;
+        }
+        self
+    }
+
+    /// Advances the source schema through `available_schemas`.
+    pub fn cycle_source_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.source_schema, &self.available_schemas)
+    }
+
+    /// Advances the target schema through `available_schemas`.
+    pub fn cycle_target_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.target_schema, &self.available_schemas)
+    }
+
+    /// Swaps the selected source and target schemas.
+    pub fn swap_schemas(&mut self) -> bool {
+        if self.source_schema == self.target_schema {
+            return false;
+        }
+        std::mem::swap(&mut self.source_schema, &mut self.target_schema);
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+        true
+    }
+
     /// Moves focus to previous column in Table Designer.
     pub fn prev_column(&mut self) {
         if self.blueprint.focused_column > 0 {
             self.blueprint.focused_column -= 1;
         }
     }
+}
+
+fn cycle_schema_name(current: &mut String, available: &[String]) -> bool {
+    if available.len() < 2 {
+        return false;
+    }
+    let next_idx = available
+        .iter()
+        .position(|name| name == current)
+        .map_or(0, |idx| (idx + 1) % available.len());
+    let next = &available[next_idx];
+    if next == current {
+        return false;
+    }
+    current.clone_from(next);
+    true
 }
 
 /// Active step in the bulk data import wizard.
@@ -1119,12 +1174,12 @@ pub struct RoutineRunnerState {
     pub routines: Vec<crate::routine::RoutineSignature>,
     /// Selected index in the routine list.
     pub selected_routine_idx: usize,
-    /// Arguments mapped by parameter name.
-    pub args: std::collections::BTreeMap<String, String>,
+    /// Values set for the selected routine, by [`crate::routine::argument_key`].
+    pub args: std::collections::BTreeMap<String, crate::routine::RoutineArgument>,
     /// Selected argument index when editing arguments.
     pub selected_arg_idx: usize,
-    /// Text buffer when typing an argument value.
-    pub arg_input: String,
+    /// The value being typed for the selected argument, while one is.
+    pub arg_input: Option<String>,
     /// Whether to wrap execution in an automatic savepoint rollback.
     pub rollback_savepoint: bool,
     /// Last execution result.
@@ -1194,6 +1249,9 @@ impl RoutineRunnerState {
     }
 
     /// Moves selection in the filtered routine list.
+    ///
+    /// Values, results and findings belong to one routine, so none of them
+    /// stays when another one is selected.
     pub fn move_routine_selection(&mut self, delta: isize) {
         let total = self.filtered_routines().len();
         if total == 0 {
@@ -1202,7 +1260,51 @@ impl RoutineRunnerState {
         }
         let current = self.selected_routine_idx as isize;
         let new_idx = (current + delta).clamp(0, total as isize - 1);
+        if new_idx != current {
+            self.args.clear();
+            self.arg_input = None;
+            self.selected_arg_idx = 0;
+            self.last_result = None;
+            self.last_profile = None;
+            self.status_message = None;
+        }
         self.selected_routine_idx = new_idx as usize;
+    }
+
+    /// Starts typing a value for the selected argument, from the text it has.
+    pub(crate) fn start_argument_input(&mut self) {
+        use crate::routine::RoutineArgument;
+
+        if self.has_selected_argument() {
+            let key = crate::routine::argument_key(self.selected_arg_idx);
+            self.arg_input = Some(match self.args.get(&key) {
+                Some(RoutineArgument::Text(text)) => text.clone(),
+                Some(RoutineArgument::Null) | None => String::new(),
+            });
+        }
+    }
+
+    /// Sets the selected argument, or returns it to its default with `None`.
+    ///
+    /// The last result and status came from other values, so they go.
+    pub(crate) fn set_selected_argument(&mut self, value: Option<crate::routine::RoutineArgument>) {
+        if !self.has_selected_argument() {
+            return;
+        }
+        let key = crate::routine::argument_key(self.selected_arg_idx);
+        let previous = match value.clone() {
+            Some(value) => self.args.insert(key, value),
+            None => self.args.remove(&key),
+        };
+        if previous != value {
+            self.last_result = None;
+            self.status_message = None;
+        }
+    }
+
+    fn has_selected_argument(&self) -> bool {
+        self.selected_routine()
+            .is_some_and(|routine| self.selected_arg_idx < routine.input_params().len())
     }
 
     /// Moves selection in the argument list.
@@ -1388,6 +1490,7 @@ impl MaintenanceOpsState {
                 analyze: true,
             },
         };
+        self.status_message = None;
     }
 }
 
@@ -5472,7 +5575,12 @@ impl Model {
     /// the boot reveal and the mouse clock depend on.
     #[must_use]
     pub const fn is_busy_animating(&self) -> bool {
-        self.phase.is_busy() || matches!(self.connection, ConnectionState::Connecting { .. })
+        self.phase.is_busy()
+            || matches!(self.connection, ConnectionState::Connecting { .. })
+            || matches!(
+                self.query_bench,
+                Some(QueryBenchState { loading: true, .. })
+            )
     }
 
     /// Whether a statement, plan, or explicit transaction-control round trip is in flight.

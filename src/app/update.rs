@@ -6075,6 +6075,21 @@ fn security_audit_action(model: &mut Model, action: Action) -> Vec<Effect> {
     Vec::new()
 }
 
+fn available_diff_schemas(model: &Model) -> Vec<String> {
+    let mut schemas = Vec::new();
+    for root in &model.tree.roots {
+        if let crate::app::tree::NodeKind::Schema(summary) = &root.kind
+            && !schemas.contains(&summary.name)
+        {
+            schemas.push(summary.name.clone());
+        }
+    }
+    if schemas.is_empty() {
+        schemas.push("public".to_owned());
+    }
+    schemas
+}
+
 fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
     if model.schema_diff.is_some() {
         model.schema_diff = None;
@@ -6084,20 +6099,45 @@ fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let unicode = !model.presentation.glyphs.is_ascii();
+    let schemas = available_diff_schemas(model);
+    let selected_schema = model
+        .tree
+        .selected_row()
+        .and_then(|row| row.path.first().copied())
+        .and_then(|idx| model.tree.roots.get(idx))
+        .and_then(|node| match &node.kind {
+            crate::app::tree::NodeKind::Schema(summary) => Some(summary.name.as_str()),
+            _ => None,
+        });
+    let source_schema = selected_schema
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            schemas
+                .iter()
+                .find(|name| name.as_str() == "public")
+                .cloned()
+        })
+        .unwrap_or_else(|| schemas[0].clone());
+    let target_schema = schemas
+        .iter()
+        .find(|name| name.as_str() != source_schema.as_str())
+        .cloned()
+        .unwrap_or_else(|| source_schema.clone());
     model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
     let request = model.schema_diff_request;
     let mut state = crate::app::model::SchemaDiffState::new(
         None,
-        "public".to_owned(),
-        "public".to_owned(),
+        source_schema.clone(),
+        target_schema.clone(),
         unicode,
-    );
+    )
+    .with_available_schemas(schemas);
     state.loading = true;
     model.schema_diff = Some(state);
     vec![Effect::LoadSchemaDiff {
         request,
-        source_schema: "public".to_owned(),
-        target_schema: "public".to_owned(),
+        source_schema,
+        target_schema,
     }]
 }
 
@@ -6168,6 +6208,59 @@ fn schema_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('3') => {
             if let Some(diff) = &mut model.schema_diff {
                 diff.set_tab(crate::app::model::SchemaDiffTab::MigrationSql, unicode);
+            }
+        }
+        Action::Insert('a' | 'A') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.cycle_source_schema()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                diff.scroll_y = 0;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
+            }
+        }
+        Action::Insert('b' | 'B') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.cycle_target_schema()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                diff.scroll_y = 0;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
+            }
+        }
+        Action::Insert('x' | 'X') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.swap_schemas()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
             }
         }
         Action::Insert('r' | 'R') | Action::ReloadObjects | Action::RefreshResult => {
@@ -6684,8 +6777,65 @@ fn routine_runner_open(model: &mut Model) -> Vec<Effect> {
     }]
 }
 
+/// Handles input while a value is being typed for a routine argument.
+///
+/// Every printable key belongs to the value, including the letters and digits
+/// that act on the screen, and nothing here can run the routine.
+fn routine_value_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    let Some(runner) = &mut model.routine_runner else {
+        return Vec::new();
+    };
+    match action {
+        Action::Insert(character) => {
+            if let Some(typed) = &mut runner.arg_input {
+                typed.push(character);
+            }
+        }
+        Action::Backspace => {
+            if let Some(typed) = &mut runner.arg_input {
+                typed.pop();
+            }
+        }
+        Action::Activate => {
+            let typed = runner.arg_input.take();
+            runner.set_selected_argument(typed.map(crate::routine::RoutineArgument::Text));
+        }
+        Action::Dismiss | Action::Cancel => runner.arg_input = None,
+        Action::Quit => {
+            model.should_quit = true;
+            return vec![Effect::Quit];
+        }
+        _ => {}
+    }
+    Vec::new()
+}
+
+/// Whether the routine and its values must stay as they are, saying so.
+///
+/// The answer to a running request is shown beside them, so it has to be
+/// theirs.
+fn routine_values_are_held(runner: &mut crate::app::model::RoutineRunnerState) -> bool {
+    let held = runner.executing && !runner.routines.is_empty();
+    if held && !runner.cancelling {
+        runner.status_message = Some(
+            "The last request is still running. The routine and its values can change once it ends."
+                .to_owned(),
+        );
+    }
+    held
+}
+
 /// Handles input while the PL/pgSQL routine runner and profiler overlay is on screen.
 fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    use crate::routine::RoutineArgument;
+
+    if model
+        .routine_runner
+        .as_ref()
+        .is_some_and(|runner| runner.arg_input.is_some())
+    {
+        return routine_value_action(model, action);
+    }
     if let Some(runner) = &mut model.routine_runner
         && runner.live_call
     {
@@ -6726,7 +6876,9 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if let Some(runner) = &mut model.routine_runner {
                 match runner.step {
                     crate::app::model::RoutineRunnerStep::Routines => {
-                        runner.move_routine_selection(-1);
+                        if !routine_values_are_held(runner) {
+                            runner.move_routine_selection(-1);
+                        }
                     }
                     crate::app::model::RoutineRunnerStep::Arguments => {
                         runner.move_arg_selection(-1);
@@ -6741,7 +6893,9 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if let Some(runner) = &mut model.routine_runner {
                 match runner.step {
                     crate::app::model::RoutineRunnerStep::Routines => {
-                        runner.move_routine_selection(1);
+                        if !routine_values_are_held(runner) {
+                            runner.move_routine_selection(1);
+                        }
                     }
                     crate::app::model::RoutineRunnerStep::Arguments => {
                         runner.move_arg_selection(1);
@@ -6755,6 +6909,18 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('s' | 'S') => {
             if let Some(runner) = &mut model.routine_runner {
                 runner.rollback_savepoint = !runner.rollback_savepoint;
+            }
+        }
+        Action::Insert(key @ ('v' | 'V' | 'n' | 'N' | 'u' | 'U')) => {
+            if let Some(runner) = &mut model.routine_runner
+                && runner.step == crate::app::model::RoutineRunnerStep::Arguments
+                && !routine_values_are_held(runner)
+            {
+                match key {
+                    'v' | 'V' => runner.start_argument_input(),
+                    'n' | 'N' => runner.set_selected_argument(Some(RoutineArgument::Null)),
+                    _ => runner.set_selected_argument(None),
+                }
             }
         }
         Action::FocusNext | Action::Insert('\t') => {
@@ -16925,6 +17091,17 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
     if model.result_filtering {
         model.result_filter.push_str(&text);
         model.selected_row = 0;
+        model.paste_notice = None;
+        return Vec::new();
+    }
+    if model.inspector.is_none()
+        && model.definition.is_none()
+        && let Some(typed) = model
+            .routine_runner
+            .as_mut()
+            .and_then(|runner| runner.arg_input.as_mut())
+    {
+        typed.push_str(&text);
         model.paste_notice = None;
         return Vec::new();
     }
