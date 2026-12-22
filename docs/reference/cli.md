@@ -36,7 +36,15 @@ A signature chooses the routine, but PostgreSQL still picks what the SQL runs. I
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
-`profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
+`profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
+
+| Sample call | Table | JSON |
+| --- | --- | --- |
+| Worked | `Execution Elapsed:` and the time | `elapsed_ms` is the time |
+| Failed | `Sample call: FAILED`, then the reason | `sample_call_error` holds the `message` and `sqlstate` |
+| Not made | `Sample call: NOT MADE`, then the reason | `sample_call_skipped` is the reason |
+
+When the call was not made, the table has no `Rollback` and no `Invocation SQL`. In JSON, `rolled_back` is then `false`, because there was nothing to roll back, and `invocation_sql` is `null`. The exit status is `0` in all three cases, because the rest of the report stands.
 
 Its findings come from the `plpgsql_check` extension when the database has it, and otherwise from built-in checks of the source text. The built-in checks also stand in when the extension finds nothing or cannot check the routine. The report says which one you are reading:
 
@@ -77,6 +85,8 @@ Against a production-classified target, `ignatius query` and `ignatius bench` re
 Descriptions match each command's `--help`.
 
 `Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running. `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse` and `plan-diff` do the same, and send no further statement. [Compatibility](../support/compatibility.md#connection-parameters) lists which commands limit how long a statement may take.
+
+`listen` writes what arrived however it ends: exit `0` after the whole `--timeout`, `8` after `Ctrl+C`, and `4` if the connection was lost, when notifications may be missing.
 
 ```bash
 # Setup, configuration, history, snippets, saved queries, and offline result diffs

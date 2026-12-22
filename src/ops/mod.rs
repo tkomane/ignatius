@@ -462,7 +462,7 @@ pub fn build_notify_sql(channel: &str, payload: Option<&str>) -> String {
 #[must_use]
 pub fn render_notifications_table(events: &[PubSubNotification]) -> String {
     if events.is_empty() {
-        return "No pub/sub notifications received.".to_string();
+        return "No pub/sub notifications received.\n".to_string();
     }
     let mut out = String::new();
     out.push_str("TIME                     │ CHANNEL        │ PID    │ PAYLOAD\n");
@@ -472,7 +472,11 @@ pub fn render_notifications_table(events: &[PubSubNotification]) -> String {
     for ev in events {
         out.push_str(&format!(
             "{:<24} │ {:<14} │ {:<6} │ {}\n",
-            ev.timestamp, ev.channel, ev.sender_pid, ev.payload
+            ev.timestamp,
+            ev.channel,
+            ev.sender_pid,
+            // Whoever may connect may send one, so it is not trusted.
+            crate::query::sanitize_for_display(&ev.payload)
         ));
     }
     out

@@ -1050,7 +1050,8 @@ Where a routine call runs depends on rollback:
   ordinary write even though it would be rolled back, and the screen says so. To
   try a routine that writes, use `ignatius run-routine`, which rolls back by
   default. The profiler's sample call uses the same connection, so it fails the
-  same way, and the profile screen gives the reason.
+  same way, and the profile screen gives the reason. It does not call a function
+  that returns `trigger` or `event_trigger`, and says so.
 
 In both, and in the CLI, the server is asked first whether the session is inside
 a transaction, and the call does not start if it is. A procedure that commits as
@@ -1140,6 +1141,19 @@ cancel the command, then waits for its answer:
 
 `Ctrl+C` during `restore-drill` ends the client, and PostgreSQL finishes the
 statement that is running. The scratch database can stay behind.
+
+`ignatius listen` waits for `--timeout` seconds, 10 by default, and then writes
+what arrived. It does that however the wait ended, and the exit code says how:
+
+- **Exit `0`**: it listened for the whole time.
+- **Exit `8`**: `Ctrl+C` ended the wait early.
+- **Exit `4`**: the server closed the connection, or did not answer within the
+  connect timeout when the wait ended. Notifications may be missing, and
+  PostgreSQL does not repeat them.
+
+It keeps only the newest 500 notifications and does not say when it dropped older
+ones. The table escapes control characters in a payload. `jsonl` and `plain` give
+the payload exactly, so read them with a program rather than in a terminal.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run

@@ -16204,13 +16204,17 @@ fn a_routine_value_can_be_corrected_discarded_and_unset() {
     }
 }
 
-fn show_ascii_without_colour(model: &mut Model, size: (u16, u16)) {
+fn show_without_colour(model: &mut Model, tier: crate::ui::GlyphTier, size: (u16, u16)) {
     model.presentation = crate::ui::Presentation::new(
         crate::ui::Theme::new(crate::config::ThemeChoice::Dark, false),
-        crate::ui::Glyphs::new(crate::ui::GlyphTier::Ascii),
+        crate::ui::Glyphs::new(tier),
         true,
     );
     update(model, Message::Resized(size.0, size.1));
+}
+
+fn show_ascii_without_colour(model: &mut Model, size: (u16, u16)) {
+    show_without_colour(model, crate::ui::GlyphTier::Ascii, size);
 }
 
 /// The runner on its list, with `count` routines named `r01`, `r02` and so on.
@@ -16290,6 +16294,228 @@ fn a_list_that_fits_shows_every_routine() {
     assert_eq!(listed, ["r01", "r02", "r03"], "{frame}");
     assert_eq!(selected, "r03");
     assert!(frame.contains("Routines (3 of 3)"), "{frame}");
+}
+
+const GLYPH_TIERS: [crate::ui::GlyphTier; 2] =
+    [crate::ui::GlyphTier::Unicode, crate::ui::GlyphTier::Ascii];
+
+/// Checks that each hint is drawn whole, with the arrow keys in words where the
+/// glyph tier is ASCII.
+fn assert_hints(model: &Model, hints: &[&str]) {
+    let frame = split_frame(model);
+    let ascii = model.presentation.glyphs.is_ascii();
+    for hint in hints {
+        let hint = if ascii {
+            hint.replace("\u{2191}/\u{2193}", "Up/Down")
+        } else {
+            (*hint).to_owned()
+        };
+        assert!(frame.contains(&hint), "{:?} {hint}\n{frame}", model.size);
+    }
+    assert!(
+        !ascii || !frame.contains(['\u{2191}', '\u{2193}']),
+        "{frame}"
+    );
+}
+
+/// Checks that an ASCII frame holds nothing but ASCII.
+fn assert_ascii_frame(model: &Model) {
+    let frame = split_frame(model);
+    let other: String = frame.chars().filter(|c| !c.is_ascii()).collect();
+    assert!(
+        other.is_empty() || !model.presentation.glyphs.is_ascii(),
+        "{:?} {other}\n{frame}",
+        model.size
+    );
+}
+
+#[test]
+fn the_routine_runner_shows_every_key_and_step_at_each_size() {
+    for tier in GLYPH_TIERS {
+        // 40 columns is the narrowest terminal the workbench draws in.
+        for size in [(100, 30), (80, 24), (40, 24)] {
+            let mut model =
+                routine_arguments_model(Environment::Local, true, "note text, n int DEFAULT 1");
+            show_without_colour(&mut model, tier, size);
+            let steps = if size.0 == 100 {
+                [
+                    "Select Routine",
+                    "Arguments & Test Harness",
+                    "Profiler & Findings",
+                ]
+            } else {
+                ["Routine", "Arguments", "Profiler"]
+            };
+            for active in 0..steps.len() {
+                let key = char::from(b"123"[active]);
+                press_quietly(&mut model, [Action::Insert(key)]);
+                let mut hints: Vec<String> = [
+                    "[Tab/1-3] Step",
+                    "[\u{2191}/\u{2193}] Select",
+                    "[r/Enter] Run",
+                    "[p] Profile",
+                    "[s] Rollback",
+                    "[e] Editor",
+                    "[Esc] Close",
+                ]
+                .map(str::to_owned)
+                .into();
+                // The active step is marked by its brackets, not by colour.
+                hints.extend(steps.iter().zip(1..).map(|(label, number)| {
+                    if number == active + 1 {
+                        format!("[{number}] {label}")
+                    } else {
+                        format!(" {number}  {label}")
+                    }
+                }));
+                let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
+                assert_hints(&model, &hints);
+                assert_ascii_frame(&model);
+            }
+
+            press_quietly(&mut model, [Action::Insert('2'), Action::Insert('v')]);
+            assert_hints(
+                &model,
+                &[
+                    "[Enter] Keep value",
+                    "[Esc] Discard",
+                    "(empty is text, not NULL)",
+                ],
+            );
+            assert_ascii_frame(&model);
+        }
+    }
+}
+
+#[test]
+fn the_routine_runner_shows_its_keys_when_no_routine_is_selected() {
+    let mut model = routine_list_model(0);
+    show_ascii_without_colour(&mut model, (80, 24));
+    for key in ['1', '2', '3'] {
+        press_quietly(&mut model, [Action::Insert(key)]);
+        assert_hints(&model, &["[Tab/1-3] Step", "[r/Enter] Run", "[Esc] Close"]);
+    }
+}
+
+#[test]
+fn the_routine_list_keeps_its_rows_when_the_keys_need_more() {
+    // The second row of keys comes off the list, never off the selection or
+    // a server's reason.
+    let mut model = routine_list_model(40);
+    show_ascii_without_colour(&mut model, (80, 24));
+    press_quietly(&mut model, [const { Action::Move(Direction::Down) }; 39]);
+    model.routine_runner.as_mut().unwrap().status_message =
+        Some(format!("{}end", "why ".repeat(60)));
+    let frame = split_frame(&model);
+    assert_eq!(listed_routines(&frame).1, "r40", "{frame}");
+    for part in ["why end", "[r/Enter] Run", "[Esc] Close"] {
+        assert!(frame.contains(part), "{part}\n{frame}");
+    }
+}
+
+#[test]
+fn the_routine_list_columns_line_up_with_their_heading() {
+    for tier in GLYPH_TIERS {
+        for size in [(100, 30), (80, 24)] {
+            let mut model = routine_list_model(4);
+            let routines = &mut model.routine_runner.as_mut().unwrap().routines;
+            routines[1].name = "a_name_that_is_longer_than_its_column".into();
+            routines[2].name = "\u{6708}\u{6b21}\u{7de0}\u{3081}".into();
+            routines[3].kind = crate::routine::RoutineKind::Function;
+            routines[3].return_type = Some("integer".into());
+            show_without_colour(&mut model, tier, size);
+
+            // Drawn cells, since a wide character fills two of them.
+            let area = ratatui::layout::Rect::new(0, 0, size.0, size.1);
+            let mut buffer = ratatui::buffer::Buffer::empty(area);
+            crate::ui::layout::render(&model, &crate::ui::Keymap::new(), area, &mut buffer);
+            let margin = (size.0 - size.0 * 88 / 100) / 2;
+            let cells = |y: u16| (margin + 1..size.0 - margin - 1).map(move |x| (x, y));
+            let text = |y| cells(y).map(|at| buffer[at].symbol()).collect::<String>();
+            let bars = |y| {
+                cells(y)
+                    .filter(|at| ["|", "\u{2502}"].contains(&buffer[*at].symbol()))
+                    .map(|(x, _)| x)
+                    .collect::<Vec<_>>()
+            };
+            let heading = (0..size.1)
+                .find(|y| text(*y).contains("ROUTINE NAME"))
+                .expect("the list has a heading");
+            assert_eq!(bars(heading).len(), 3, "{}", text(heading));
+            for y in heading + 1..=heading + 4 {
+                assert!(text(y).contains("public"), "{}", text(y));
+                assert_eq!(
+                    bars(y),
+                    bars(heading),
+                    "{size:?}\n{}\n{}",
+                    text(heading),
+                    text(y)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
+    use crate::app::model::{
+        ImportWizardState, ImportWizardStep, SchemaDiffState, SecurityAuditState,
+    };
+
+    type Screen = (fn(&mut Model), &'static [&'static str]);
+    let screens: [Screen; 3] = [
+        (
+            |model| model.security_audit = Some(SecurityAuditState::default()),
+            &[
+                "[\u{2191}/\u{2193}] Select",
+                "[s/1/2/3] Section (Roles/RLS/Grants)",
+                "[r] Refresh",
+                "[e/Enter] Draft Reviewed SQL",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.schema_diff = Some(SchemaDiffState::default()),
+            &[
+                "[Tab/1/2/3] Tab",
+                "[\u{2191}/\u{2193}] Navigate",
+                "[a] Source",
+                "[b] Target",
+                "[x] Swap",
+                "[r] Refresh",
+                "[e/Enter] Load in Editor",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| {
+                let mut wizard = ImportWizardState::new("public".into(), "orders".into());
+                wizard.step = ImportWizardStep::Execute;
+                wizard.preview = Some(crate::transfer::ImportPreview::default());
+                model.import_wizard = Some(wizard);
+            },
+            &[
+                "[Tab/1/2/3] Step",
+                "[\u{2191}/\u{2193}] Navigate",
+                "[Space] Toggle Skip",
+                "[d] Dry-run",
+                "[r] Preview",
+                "[e] Load in Editor",
+                "[Enter] Run",
+                "[Esc] Close",
+            ],
+        ),
+    ];
+    for (open, hints) in screens {
+        for tier in GLYPH_TIERS {
+            for size in [(100, 30), (80, 24)] {
+                let mut model = operation_review_model(Environment::Local);
+                show_without_colour(&mut model, tier, size);
+                open(&mut model);
+                assert_hints(&model, hints);
+            }
+        }
+    }
 }
 
 /// Answers the profile that is running, with `findings` findings.
@@ -16756,10 +16982,11 @@ fn routine_profile(
         routine,
         findings: Vec::new(),
         analyzer: crate::routine::RoutineAnalyzer::Builtin,
-        invocation_sql: "CALL \"public\".\"close_month\"();".into(),
+        invocation_sql: Some("CALL \"public\".\"close_month\"();".into()),
         notices: Vec::new(),
         elapsed_ms: error.is_none().then_some(1.5),
         sample_call_error: error,
+        sample_call_skipped: None,
         rolled_back: true,
         has_plpgsql_check: false,
         plpgsql_check_error: None,
@@ -16885,6 +17112,48 @@ fn the_profile_screen_says_that_the_sample_call_failed_and_why() {
             "The code checks found no issues.",
         ] {
             assert!(frame.contains(part), "{size:?} {part}\n{frame}");
+        }
+    }
+}
+
+#[test]
+fn the_profile_screen_says_that_a_trigger_function_was_not_called_and_why() {
+    for (return_type, reason) in [
+        ("trigger", "only a trigger can run this function"),
+        (
+            "event_trigger",
+            "only an event trigger can run this function",
+        ),
+    ] {
+        for size in [(100, 30), (80, 24)] {
+            let mut model = routine_review_model(Environment::Local, true);
+            update(&mut model, Message::Resized(size.0, size.1));
+            let runner = model.routine_runner.as_mut().unwrap();
+            runner.routines[0].kind = crate::routine::RoutineKind::Function;
+            runner.routines[0].return_type = Some(return_type.into());
+            let routine = runner.routines[0].clone();
+            update(&mut model, Message::Action(Action::Insert('p')));
+            let request = model.routine_runner_request;
+            let skipped = routine.trigger_only_reason().map(str::to_owned);
+            let report = crate::routine::RoutineProfileReport {
+                invocation_sql: None,
+                elapsed_ms: None,
+                sample_call_skipped: skipped,
+                rolled_back: false,
+                ..routine_profile(routine, None)
+            };
+            let result = Box::new(Ok(report));
+            update(&mut model, Message::RoutineProfiled { request, result });
+
+            // It is a plain remark, not a failure, and no call was checked.
+            let frame = split_frame(&model);
+            for part in [
+                format!("Sample call not made: {reason}"),
+                "The code checks found no issues.".into(),
+            ] {
+                assert!(frame.contains(&part), "{size:?} {part}\n{frame}");
+            }
+            assert!(!frame.contains("failed"), "{frame}");
         }
     }
 }
