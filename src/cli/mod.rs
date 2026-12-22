@@ -4098,6 +4098,15 @@ fn parse_cli_routine_value(raw: &str) -> crate::routine::RoutineArgument {
     RoutineArgument::Text(unquoted.unwrap_or_else(|| value.to_owned()))
 }
 
+/// The statement limit for a command that runs the user's own work, for as long
+/// as that takes: maintenance, a routine call, a copy between databases.
+///
+/// It applies when the target names no `statement_timeout`, as it does in the
+/// workbench. Zero, the default, sets nothing, so the server's own limit holds.
+fn configured_statement_timeout(config: &config::Config) -> std::time::Duration {
+    std::time::Duration::from_millis(config.query.statement_timeout_ms)
+}
+
 fn run_routine_command(
     args: &RunRoutineArgs,
     paths: &Paths,
@@ -4168,7 +4177,7 @@ fn run_routine_command(
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
         &target,
-        std::time::Duration::from_secs(30),
+        configured_statement_timeout(&loaded.config),
     ))?;
 
     let call = crate::routine::RoutineCall {
@@ -4176,7 +4185,7 @@ fn run_routine_command(
         options: crate::routine::RoutineExecutionOptions {
             args: parsed_args,
             rollback_savepoint: args.rollback,
-            timeout_ms: Some(30_000),
+            timeout_ms: None,
         },
     };
     let result = rt.block_on(session.call_routine(
@@ -4618,7 +4627,7 @@ fn run_maintain(
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
         &target,
-        std::time::Duration::from_secs(30),
+        configured_statement_timeout(&loaded.config),
     ))?;
 
     match &args.action {
@@ -5529,16 +5538,17 @@ fn run_sync(
 
     let src_target = authenticate_target(src_target, &loaded.config)?;
     let rt = runtime()?;
+    let statement_timeout = configured_statement_timeout(&loaded.config);
     let src_session = rt.block_on(crate::postgres::session::connect(
         &src_target,
-        std::time::Duration::from_secs(30),
+        statement_timeout,
     ))?;
 
     let report = if let Some(tgt_target) = tgt_target {
         let tgt_target = authenticate_target(tgt_target, &loaded.config)?;
         let mut tgt_session = rt.block_on(crate::postgres::session::connect(
             &tgt_target,
-            std::time::Duration::from_secs(30),
+            statement_timeout,
         ))?;
         rt.block_on(src_session.execute_sync_pipeline(
             Some(&mut tgt_session),

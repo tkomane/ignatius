@@ -5118,6 +5118,178 @@ CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1
         assert_eq!(code(&output), 0, "{}", stderr(&output));
         assert_ne!(filenode(), before, "the index was not rebuilt");
     }
+
+    /// Settings that end with a statement limit of one minute, for a live test
+    /// that reads the limit from inside the command it runs.
+    const ONE_MINUTE_FROM_QUERY: &str = "[query]\nstatement-timeout-ms = 60000\n";
+
+    /// Runs a command that has to succeed, with `config` as its configuration.
+    fn succeeds_with_config(config: &str, password: &str, args: &[&str]) -> Output {
+        let root = tempfile::tempdir().expect("private configuration");
+        std::fs::write(root.path().join("config.toml"), config).expect("write configuration");
+        let output = binary()
+            .env("IGNATIUS_CONFIG_DIR", root.path())
+            .env("PGPASSWORD", password)
+            .args(args)
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+        output
+    }
+
+    #[test]
+    fn maintain_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_maintain_limit_{}", std::process::id());
+        // Rebuilding or analyzing the index calls the function, which says what
+        // the limit is there. Nothing has to run for as long as a limit.
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {schema}.t (id int);
+INSERT INTO {schema}.t VALUES (1);
+CREATE FUNCTION {schema}.say_limit(id int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); RETURN id; END $$;
+CREATE INDEX ON {schema}.t ({schema}.say_limit(id));"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let table = format!("{schema}.t");
+        let (_, rest) = uri.split_once("://").expect("a URI");
+        let (userinfo, server) = rest.split_once('@').expect("userinfo");
+        let (user, password) = userinfo.split_once(':').expect("a password");
+        let (host_port, database) = server.split_once('/').expect("a database");
+        let (host, port) = host_port.split_once(':').expect("a port");
+
+        let limit = |config: &str, options: &[&str], action: &[&str]| {
+            let mut args = vec!["maintain"];
+            args.extend(options);
+            args.extend(action);
+            let output = succeeds_with_config(config, password, &args);
+            let said = stderr(&output);
+            let mut limits: Vec<_> = said
+                .lines()
+                .filter_map(|line| Some(line.split_once("limit=")?.1.to_owned()))
+                .collect();
+            limits.dedup();
+            assert_eq!(limits.len(), 1, "{args:?} says one limit: {said}");
+            limits.remove(0)
+        };
+
+        for action in [
+            &["vacuum", "--full", &table][..],
+            &["reindex", &table],
+            &["analyze", &table],
+        ] {
+            assert_eq!(limit("", &[&uri], action), "0", "{action:?}");
+        }
+
+        // Each layer is added to the ones before it and wins over them.
+        let vacuum = ["vacuum", "--full", &table];
+        let mut config = ONE_MINUTE_FROM_QUERY.to_owned();
+        assert_eq!(limit(&config, &[&uri], &vacuum), "1min", "[query]");
+        config.push_str("[connection]\nstatement-timeout-seconds = 120\n");
+        assert_eq!(limit(&config, &[&uri], &vacuum), "2min", "[connection]");
+        config.push_str(&format!(
+            "[profiles.limited]\nhost = \"{host}\"\nport = {port}\ndbname = \"{database}\"\n\
+             user = \"{user}\"\nstatement-timeout = \"3m\"\n"
+        ));
+        assert_eq!(limit(&config, &["@limited"], &vacuum), "3min", "profile");
+        for (flag, expected) in [("4m", "4min"), ("0", "0")] {
+            let options = ["@limited", "--statement-timeout", flag];
+            assert_eq!(limit(&config, &options, &vacuum), expected, "flag {flag}");
+        }
+    }
+
+    #[test]
+    fn run_routine_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_routine_limit_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE FUNCTION {schema}.say_limit() RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); END $$;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let routine = format!("{schema}.say_limit");
+        let notice = |config: &str, command: &str| {
+            let args = [command, &uri, &routine, "--format", "json"];
+            let output = succeeds_with_config(config, "", &args);
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+            report["notices"][0]["message"].clone()
+        };
+
+        assert_eq!(notice("", "run-routine"), "limit=0");
+        assert_eq!(notice(ONE_MINUTE_FROM_QUERY, "run-routine"), "limit=1min");
+        // Nobody chose the arguments of a profile's sample call, so it stays
+        // bounded, and the report says when it was cut off.
+        assert_eq!(notice("", "profile-routine"), "limit=30s");
+    }
+
+    #[test]
+    fn sync_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_sync_limit_{}", std::process::id());
+        let table = format!("{schema}.t");
+        let _source = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {table} (id int, written_under text);
+INSERT INTO {table} VALUES (1, 'source');"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let run = |uri: &str, sql: &str| {
+            stdout(&succeeds_with_config(
+                "",
+                "",
+                &["query", uri, "--format", "csv", "-c", sql],
+            ))
+        };
+        run(&uri, &format!("CREATE DATABASE {schema}"));
+        let _destination = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {schema} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let destination = format!("{server}/{schema}");
+        // The trigger runs inside the destination COPY and keeps what it reads.
+        run(
+            &destination,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {table} (id int, written_under text);
+CREATE FUNCTION {schema}.keep_limit() RETURNS trigger LANGUAGE plpgsql AS
+$$ BEGIN NEW.written_under := current_setting('statement_timeout'); RETURN NEW; END $$;
+CREATE TRIGGER keep_limit BEFORE INSERT ON {table}
+FOR EACH ROW EXECUTE FUNCTION {schema}.keep_limit();"
+            ),
+        );
+
+        for (config, expected) in [("", "0"), (ONE_MINUTE_FROM_QUERY, "1min")] {
+            succeeds_with_config(
+                config,
+                "",
+                &[
+                    "sync",
+                    "--source",
+                    &uri,
+                    "--target",
+                    &destination,
+                    "--schema",
+                    &schema,
+                    "--truncate",
+                ],
+            );
+            let copied = run(&destination, &format!("SELECT written_under FROM {table}"));
+            assert_eq!(copied.lines().last(), Some(expected), "{copied}");
+        }
+    }
 }
 
 #[test]

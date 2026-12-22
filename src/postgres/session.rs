@@ -3569,6 +3569,10 @@ fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Dia
 
 /// Opens a session, applying the resolved target's policy.
 /// Payload-only compatibility adapter. Use [`connect_reported`] for accounting.
+///
+/// `statement_timeout` limits every later statement on the session when the
+/// target sets no limit of its own. Zero sets none. How long connecting may take
+/// is [`ConnectionTarget::connect_timeout`], not this.
 pub async fn connect(
     target: &ConnectionTarget,
     statement_timeout: Duration,
