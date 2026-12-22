@@ -2776,7 +2776,7 @@ fn release_workflow_uses_the_required_actions_and_pinned_build_inputs() {
         "fetch-depth: 0",
         "persist-credentials: false",
         "archive_script=\"$PWD/scripts/create-release-archive.py\"",
-        "python --version 2>&1 | grep -Eq '^Python 3(\\.|$)'",
+        "grep -Eq '^Python 3(\\.|$)' < <(python --version 2>&1)",
         "if [[ \"${RUNNER_OS:-}\" == \"Windows\" ]]",
         "cygpath is required on Windows for the shared release path",
         "--format \"$FORMAT\"",

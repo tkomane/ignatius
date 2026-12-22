@@ -1,162 +1,426 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 196" width="760" height="169" role="img" aria-labelledby="ignatius-dark-title ignatius-dark-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 296" width="1200" height="296" role="img" aria-labelledby="ignatius-dark-title ignatius-dark-desc">
   <title id="ignatius-dark-title">Ignatius, the PostgreSQL workbench for your terminal (dark)</title>
-  <desc id="ignatius-dark-desc">Ignatius studio wordmark on warm espresso: the PostgreSQL workbench for your terminal. 16 split SQL tabs, EXPLAIN and A/B benchmarks, 56 chorded tools, 7 adaptive themes. PostgreSQL 14 to 18, no telemetry.</desc>
+  <desc id="ignatius-dark-desc">Sculptural isometric emblem of a forged terracotta-ember keystone piercing three matte obsidian stratigraphic plinths, beside the Ignatius serif wordmark on warm obsidian-espresso. PostgreSQL 14-18, local-first, zero telemetry.</desc>
+  <style>
+    .horizon-rule { transform-origin: 454px 186px; animation: rule-in 1.0s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both; }
+    .ember-glow { animation: ember-breathe 4.6s ease-in-out infinite; }
+    .ember-core { animation: core-sheen 4.6s ease-in-out infinite; }
+    @keyframes rule-in { from { transform: scaleX(0); opacity: 0.25; } to { transform: scaleX(1); opacity: 1; } }
+    @keyframes ember-breathe { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
+    @keyframes core-sheen { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.08); } }
+    @media (prefers-reduced-motion: reduce) {
+      .horizon-rule, .ember-glow, .ember-core { animation: none; }
+    }
+  </style>
   <defs>
-    <linearGradient id="card-bg-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1E1B18" />
-      <stop offset="55%" stop-color="#161411" />
-      <stop offset="100%" stop-color="#100E0C" />
+    <clipPath id="plaque-clip-dark">
+      <rect x="6" y="6" width="1188" height="284" rx="20" />
+    </clipPath>
+
+    <linearGradient id="bg-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#201C18" />
+      <stop offset="52%" stop-color="#151310" />
+      <stop offset="100%" stop-color="#0E0C0A" />
     </linearGradient>
-    <radialGradient id="amber-glow-dark" cx="12%" cy="50%" r="45%">
-      <stop offset="0%" stop-color="#E6825C" stop-opacity="0.16" />
-      <stop offset="55%" stop-color="#E6BD6A" stop-opacity="0.05" />
-      <stop offset="100%" stop-color="#141210" stop-opacity="0" />
+
+    <radialGradient id="emblem-aura-dark" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E6825C" stop-opacity="0.22" />
+      <stop offset="58%" stop-color="#E6BD6A" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#151310" stop-opacity="0" />
     </radialGradient>
-    <radialGradient id="sage-glow-dark" cx="90%" cy="22%" r="40%">
-      <stop offset="0%" stop-color="#8EC5BC" stop-opacity="0.09" />
-      <stop offset="100%" stop-color="#141210" stop-opacity="0" />
+
+    <radialGradient id="crown-glow-dark" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#F6BA84" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#E6825C" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#151310" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="seal-fill-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#28231E" />
-      <stop offset="100%" stop-color="#181512" />
+
+    <radialGradient id="cool-mist-dark" cx="86%" cy="20%" r="46%">
+      <stop offset="0%" stop-color="#8EC5BC" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#151310" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="rim-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6B5E52" stop-opacity="0.92" />
+      <stop offset="48%" stop-color="#36302A" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#544A40" stop-opacity="0.90" />
     </linearGradient>
-    <linearGradient id="border-rim-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#584E44" stop-opacity="0.92" />
-      <stop offset="50%" stop-color="#38312B" stop-opacity="0.72" />
-      <stop offset="100%" stop-color="#4A423A" stop-opacity="0.88" />
-    </linearGradient>
-    <linearGradient id="accent-rule-dark" x1="0%" y1="0%" x2="100%" y2="0%">
+
+    <linearGradient id="rule-grad-dark" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#E6825C" />
-      <stop offset="55%" stop-color="#E6BD6A" />
-      <stop offset="100%" stop-color="#4A433C" stop-opacity="0.25" />
+      <stop offset="42%" stop-color="#E6BD6A" />
+      <stop offset="78%" stop-color="#8EC5BC" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#8EC5BC" stop-opacity="0" />
+    </linearGradient>
+
+    <radialGradient id="shadow-dark" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#040303" stop-opacity="0.62" />
+      <stop offset="68%" stop-color="#040303" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#040303" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="slab-t-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#322D28" />
+      <stop offset="100%" stop-color="#231F1B" />
+    </linearGradient>
+
+    <linearGradient id="slab-l-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#26221E" />
+      <stop offset="100%" stop-color="#171411" />
+    </linearGradient>
+
+    <linearGradient id="slab-r-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#171411" />
+      <stop offset="100%" stop-color="#0D0B09" />
+    </linearGradient>
+
+    <linearGradient id="key-l-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#EE956D" />
+      <stop offset="100%" stop-color="#C45D3A" />
+    </linearGradient>
+
+    <linearGradient id="key-r-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#B24F30" />
+      <stop offset="100%" stop-color="#7C3019" />
+    </linearGradient>
+
+    <linearGradient id="key-t-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F9CFA3" />
+      <stop offset="100%" stop-color="#E6825C" />
+    </linearGradient>
+
+    <linearGradient id="spark-grad-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F4BC86" />
+      <stop offset="100%" stop-color="#E6825C" />
     </linearGradient>
   </defs>
 
-  <!-- Atelier obsidian-espresso gallery plaque -->
-  <rect x="4" y="4" width="872" height="188" rx="18" fill="url(#card-bg-dark)" />
-  <rect x="4" y="4" width="872" height="188" rx="18" fill="url(#amber-glow-dark)" />
-  <rect x="4" y="4" width="872" height="188" rx="18" fill="url(#sage-glow-dark)" />
-  <rect x="4.5" y="4.5" width="871" height="187" rx="17.5" fill="none" stroke="url(#border-rim-dark)" stroke-width="1" />
-  <line x1="28" y1="5.5" x2="852" y2="5.5" stroke="#FAF5EC" stroke-opacity="0.09" stroke-width="1" />
+  <!-- Gallery plaque shell -->
+  <rect x="6" y="6" width="1188" height="284" rx="20" fill="url(#bg-dark)" />
+  <g clip-path="url(#plaque-clip-dark)">
+    <rect x="6" y="6" width="1188" height="284" fill="url(#cool-mist-dark)" />
+    <ellipse cx="278" cy="148" rx="165" ry="126" fill="url(#emblem-aura-dark)" />
+    <circle cx="278" cy="106" r="82" fill="url(#crown-glow-dark)" class="ember-glow" />
 
-  <!-- Architectural crop marks -->
-  <path d="M 24 20 H 33 M 24 20 V 29" fill="none" stroke="#5A5147" stroke-width="1" stroke-linecap="round" />
-  <path d="M 856 176 H 847 M 856 176 V 167" fill="none" stroke="#5A5147" stroke-width="1" stroke-linecap="round" />
+    <!-- Generative stratigraphic contours -->
+    <path d="M 285 168.0 C 460.0 148.0, 810.0 240.0, 1210 72.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.046" />
+    <path d="M 285 184.0 C 486.0 177.4, 792.0 235.1, 1210 96.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.071" />
+    <path d="M 285 200.0 C 512.0 198.8, 774.0 237.3, 1210 120.0" fill="none" stroke="#C8A88A" stroke-width="1.0" stroke-opacity="0.091" />
+    <path d="M 285 216.0 C 538.0 207.7, 756.0 243.2, 1210 144.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.105" />
+    <path d="M 285 232.0 C 564.0 204.5, 738.0 248.5, 1210 168.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.110" />
+    <path d="M 285 248.0 C 590.0 194.5, 720.0 248.9, 1210 192.0" fill="none" stroke="#C8A88A" stroke-width="1.0" stroke-opacity="0.105" />
+    <path d="M 285 264.0 C 616.0 186.0, 702.0 241.6, 1210 216.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.091" />
+    <path d="M 285 280.0 C 642.0 186.4, 684.0 226.3, 1210 240.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.071" />
+    <path d="M 285 296.0 C 668.0 199.7, 666.0 204.6, 1210 264.0" fill="none" stroke="#C8A88A" stroke-width="0.7" stroke-opacity="0.046" />
 
-  <!-- Balanced Geometric Seal: Architectural Portal + PG Database Strata + Monogram 'I' -->
-  <g transform="translate(46, 48)">
-    <rect x="0" y="0" width="100" height="100" rx="22" fill="url(#seal-fill-dark)" stroke="#4A433C" stroke-width="1.25" />
-    <rect x="6" y="6" width="88" height="88" rx="17" fill="none" stroke="#E6825C" stroke-opacity="0.26" stroke-width="1" />
+    <!-- Radially faded precision drafting dot matrix -->
+    <circle cx="122" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.029" />
+    <circle cx="122" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.038" />
+    <circle cx="122" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.038" />
+    <circle cx="122" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.030" />
+    <circle cx="148" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.034" />
+    <circle cx="148" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.053" />
+    <circle cx="148" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.065" />
+    <circle cx="148" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.066" />
+    <circle cx="148" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.055" />
+    <circle cx="148" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.035" />
+    <circle cx="174" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.026" />
+    <circle cx="174" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.054" />
+    <circle cx="174" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.081" />
+    <circle cx="174" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.097" />
+    <circle cx="174" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.098" />
+    <circle cx="174" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.082" />
+    <circle cx="174" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.057" />
+    <circle cx="174" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.028" />
+    <circle cx="200" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.040" />
+    <circle cx="200" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.075" />
+    <circle cx="200" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.109" />
+    <circle cx="200" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.132" />
+    <circle cx="200" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.133" />
+    <circle cx="200" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.111" />
+    <circle cx="200" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.078" />
+    <circle cx="200" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.043" />
+    <circle cx="226" cy="30" r="0.95" fill="#E8DCC8" fill-opacity="0.018" />
+    <circle cx="226" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.052" />
+    <circle cx="226" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.094" />
+    <circle cx="226" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.136" />
+    <circle cx="226" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.169" />
+    <circle cx="226" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.170" />
+    <circle cx="226" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.139" />
+    <circle cx="226" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.097" />
+    <circle cx="226" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.055" />
+    <circle cx="226" cy="264" r="0.95" fill="#E8DCC8" fill-opacity="0.020" />
+    <circle cx="252" cy="30" r="0.95" fill="#E8DCC8" fill-opacity="0.023" />
+    <circle cx="252" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.061" />
+    <circle cx="252" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.106" />
+    <circle cx="252" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.157" />
+    <circle cx="252" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.205" />
+    <circle cx="252" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.207" />
+    <circle cx="252" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.161" />
+    <circle cx="252" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.110" />
+    <circle cx="252" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.064" />
+    <circle cx="252" cy="264" r="0.95" fill="#E8DCC8" fill-opacity="0.026" />
+    <circle cx="278" cy="30" r="0.95" fill="#E8DCC8" fill-opacity="0.025" />
+    <circle cx="278" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.064" />
+    <circle cx="278" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.111" />
+    <circle cx="278" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.165" />
+    <circle cx="278" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.226" />
+    <circle cx="278" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.230" />
+    <circle cx="278" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.170" />
+    <circle cx="278" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.115" />
+    <circle cx="278" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.067" />
+    <circle cx="278" cy="264" r="0.95" fill="#E8DCC8" fill-opacity="0.027" />
+    <circle cx="304" cy="30" r="0.95" fill="#E8DCC8" fill-opacity="0.023" />
+    <circle cx="304" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.061" />
+    <circle cx="304" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.106" />
+    <circle cx="304" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.157" />
+    <circle cx="304" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.205" />
+    <circle cx="304" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.207" />
+    <circle cx="304" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.161" />
+    <circle cx="304" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.110" />
+    <circle cx="304" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.064" />
+    <circle cx="304" cy="264" r="0.95" fill="#E8DCC8" fill-opacity="0.026" />
+    <circle cx="330" cy="30" r="0.95" fill="#E8DCC8" fill-opacity="0.018" />
+    <circle cx="330" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.052" />
+    <circle cx="330" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.094" />
+    <circle cx="330" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.136" />
+    <circle cx="330" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.169" />
+    <circle cx="330" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.170" />
+    <circle cx="330" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.139" />
+    <circle cx="330" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.097" />
+    <circle cx="330" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.055" />
+    <circle cx="330" cy="264" r="0.95" fill="#E8DCC8" fill-opacity="0.020" />
+    <circle cx="356" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.040" />
+    <circle cx="356" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.075" />
+    <circle cx="356" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.109" />
+    <circle cx="356" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.132" />
+    <circle cx="356" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.133" />
+    <circle cx="356" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.111" />
+    <circle cx="356" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.078" />
+    <circle cx="356" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.043" />
+    <circle cx="382" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.026" />
+    <circle cx="382" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.054" />
+    <circle cx="382" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.081" />
+    <circle cx="382" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.097" />
+    <circle cx="382" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.098" />
+    <circle cx="382" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.082" />
+    <circle cx="382" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.057" />
+    <circle cx="382" cy="238" r="0.95" fill="#E8DCC8" fill-opacity="0.028" />
+    <circle cx="408" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.034" />
+    <circle cx="408" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.053" />
+    <circle cx="408" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.065" />
+    <circle cx="408" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.066" />
+    <circle cx="408" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.055" />
+    <circle cx="408" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.035" />
+    <circle cx="434" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.029" />
+    <circle cx="434" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.038" />
+    <circle cx="434" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.038" />
+    <circle cx="434" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.030" />
+    <circle cx="928" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.025" />
+    <circle cx="928" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.034" />
+    <circle cx="928" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.030" />
+    <circle cx="954" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.024" />
+    <circle cx="954" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.047" />
+    <circle cx="954" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.061" />
+    <circle cx="954" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.056" />
+    <circle cx="954" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.035" />
+    <circle cx="980" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.038" />
+    <circle cx="980" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.071" />
+    <circle cx="980" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.093" />
+    <circle cx="980" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.084" />
+    <circle cx="980" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.054" />
+    <circle cx="980" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.022" />
+    <circle cx="1006" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.049" />
+    <circle cx="1006" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.091" />
+    <circle cx="1006" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.127" />
+    <circle cx="1006" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.110" />
+    <circle cx="1006" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.068" />
+    <circle cx="1006" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.029" />
+    <circle cx="1032" cy="56" r="0.95" fill="#E8DCC8" fill-opacity="0.017" />
+    <circle cx="1032" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.053" />
+    <circle cx="1032" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.098" />
+    <circle cx="1032" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.151" />
+    <circle cx="1032" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.122" />
+    <circle cx="1032" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.073" />
+    <circle cx="1032" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.032" />
+    <circle cx="1058" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.048" />
+    <circle cx="1058" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.088" />
+    <circle cx="1058" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.121" />
+    <circle cx="1058" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.106" />
+    <circle cx="1058" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.066" />
+    <circle cx="1058" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.028" />
+    <circle cx="1084" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.036" />
+    <circle cx="1084" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.067" />
+    <circle cx="1084" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.088" />
+    <circle cx="1084" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.079" />
+    <circle cx="1084" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.051" />
+    <circle cx="1084" cy="212" r="0.95" fill="#E8DCC8" fill-opacity="0.020" />
+    <circle cx="1110" cy="82" r="0.95" fill="#E8DCC8" fill-opacity="0.021" />
+    <circle cx="1110" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.044" />
+    <circle cx="1110" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.057" />
+    <circle cx="1110" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.052" />
+    <circle cx="1110" cy="186" r="0.95" fill="#E8DCC8" fill-opacity="0.032" />
+    <circle cx="1136" cy="108" r="0.95" fill="#E8DCC8" fill-opacity="0.022" />
+    <circle cx="1136" cy="134" r="0.95" fill="#E8DCC8" fill-opacity="0.030" />
+    <circle cx="1136" cy="160" r="0.95" fill="#E8DCC8" fill-opacity="0.027" />
 
-    <!-- Subtle orbital calibration ring -->
-    <circle cx="50" cy="50" r="33" fill="none" stroke="#3D362F" stroke-width="1" />
+    <!-- Fine outer architectural inner frame (Swiss gallery print rule) -->
+    <rect x="19" y="19" width="1162" height="258" rx="12" fill="none" stroke="#6E6357" stroke-width="0.6" stroke-opacity="0.24" />
 
-    <!-- PostgreSQL stacked cylinder strata -->
-    <ellipse cx="50" cy="33" rx="21" ry="6" fill="none" stroke="#8EC5BC" stroke-width="1.6" stroke-opacity="0.85" />
-    <path d="M 29 45 C 29 49.5, 71 49.5, 71 45" fill="none" stroke="#ADA396" stroke-width="1.4" stroke-opacity="0.6" stroke-linecap="round" />
-    <path d="M 29 57 C 29 61.5, 71 61.5, 71 57" fill="none" stroke="#ADA396" stroke-width="1.4" stroke-opacity="0.6" stroke-linecap="round" />
-    <path d="M 29 33 V 67 C 29 71.5, 71 71.5, 71 67 V 33" fill="none" stroke="#564E46" stroke-width="1.4" />
+    <!-- Top specular catch-light -->
+    <line x1="36" y1="7" x2="1164" y2="7" stroke="#FAF5EC" stroke-opacity="0.14" stroke-width="1" />
 
-    <!-- Bold central terracotta architectural 'I' monolith + warm ivory serif terminals -->
-    <line x1="42" y1="41" x2="58" y2="41" stroke="#FAF5EC" stroke-width="2.2" stroke-linecap="round" />
-    <line x1="50" y1="41" x2="50" y2="66" stroke="#E6825C" stroke-width="3.2" stroke-linecap="round" />
-    <line x1="42" y1="66" x2="58" y2="66" stroke="#FAF5EC" stroke-width="2.2" stroke-linecap="round" />
+    <!-- Corner registration marks -->
+    <path d="M 32 24 H 46 M 32 24 V 38" fill="none" stroke="#6E6357" stroke-width="1" stroke-linecap="round" stroke-opacity="0.72" />
+    <path d="M 1168 24 H 1154 M 1168 24 V 38" fill="none" stroke="#6E6357" stroke-width="1" stroke-linecap="round" stroke-opacity="0.72" />
+    <path d="M 32 272 H 46 M 32 272 V 258" fill="none" stroke="#6E6357" stroke-width="1" stroke-linecap="round" stroke-opacity="0.72" />
+    <path d="M 1168 272 H 1154 M 1168 272 V 258" fill="none" stroke="#6E6357" stroke-width="1" stroke-linecap="round" stroke-opacity="0.72" />
 
-    <!-- Live amber cursor diamond -->
-    <polygon points="73,67 77,71 73,75 69,71" fill="#E6BD6A" />
-  </g>
-
-  <!-- Central Editorial Typography -->
-  <g transform="translate(172, 48)">
-    <text x="2" y="13"
-          font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif"
-          font-size="10.2" font-weight="600" letter-spacing="2.5" fill="#E6825C">
-      POSTGRESQL  &#183;  IN THE TERMINAL
-    </text>
-
-    <text x="0" y="67"
-          font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif"
-          font-size="54" font-weight="500" letter-spacing="-0.8" fill="#FAF5EC">
-      Ignatius<tspan fill="#E6825C">.</tspan>
-    </text>
-
-    <rect x="2" y="83" width="308" height="1.5" rx="0.75" fill="url(#accent-rule-dark)" />
-
-    <text x="2" y="105"
-          font-family="'New York', 'Iowan Old Style', Baskerville, Georgia, 'Times New Roman', serif"
-          font-style="italic" font-size="16" letter-spacing="0.2" fill="#ADA396">
-      The PostgreSQL workbench for your terminal.
-    </text>
-  </g>
-
-  <!-- Right-Side Studio Specification Matrix -->
-  <g transform="translate(540, 48)">
-    <line x1="-22" y1="2" x2="-22" y2="106" stroke="#36302A" stroke-width="1" />
-
-    <!-- Studio spec header aligned with left eyebrow -->
-    <text x="1" y="13"
-          font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-          font-size="9.5" letter-spacing="1.4" fill="#ADA396">
-      PG 14-18  &#183;  NO TELEMETRY
-    </text>
-
-    <!-- 2x2 Recessed Studio Specification Matrix (143x25 tiles, 8px column gap) -->
-    <g transform="translate(0, 24)">
-      <rect x="0" y="0" width="143" height="25" rx="6" fill="#211D19" stroke="#3B342E" stroke-width="1" />
-      <circle cx="12" cy="12.5" r="2.8" fill="#84C59F" />
-      <text x="21" y="15.6"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="8.4" letter-spacing="0.35" fill="#F2ECE1">
-        16 SPLIT SQL TABS
-      </text>
-
-      <rect x="151" y="0" width="143" height="25" rx="6" fill="#211D19" stroke="#3B342E" stroke-width="1" />
-      <circle cx="163" cy="12.5" r="2.8" fill="#E6825C" />
-      <text x="172" y="15.6"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="8.4" letter-spacing="0.35" fill="#F2ECE1">
-        EXPLAIN + A/B BENCH
-      </text>
-
-      <rect x="0" y="31" width="143" height="25" rx="6" fill="#211D19" stroke="#3B342E" stroke-width="1" />
-      <circle cx="12" cy="43.5" r="2.8" fill="#E6BD6A" />
-      <text x="21" y="46.6"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="8.4" letter-spacing="0.35" fill="#F2ECE1">
-        56 CHORDED TOOLS
-      </text>
-
-      <rect x="151" y="31" width="143" height="25" rx="6" fill="#211D19" stroke="#3B342E" stroke-width="1" />
-      <circle cx="163" cy="43.5" r="2.8" fill="#8EC5BC" />
-      <text x="172" y="46.6"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="8.4" letter-spacing="0.35" fill="#F2ECE1">
-        7 ADAPTIVE THEMES
-      </text>
+    <!-- Right-edge precision calibration ticks -->
+    <g stroke="#6E6357" stroke-opacity="0.34" stroke-width="0.85">
+      <line x1="1166" y1="108" x2="1176" y2="108" />
+      <line x1="1170" y1="128" x2="1176" y2="128" />
+      <line x1="1166" y1="148" x2="1176" y2="148" />
+      <line x1="1170" y1="168" x2="1176" y2="168" />
+      <line x1="1166" y1="188" x2="1176" y2="188" />
     </g>
 
-    <!-- Aligned Keycap Rail (94px pills, 6px gap -> 294px total) -->
-    <g transform="translate(0, 88)">
-      <rect x="0" y="0" width="94" height="22" rx="5" fill="#2B2520" stroke="#E6825C" stroke-opacity="0.52" stroke-width="1" />
-      <text x="47" y="14.2" text-anchor="middle"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="9.2" fill="#E6825C">
-        <tspan font-weight="600">Ctrl+R</tspan><tspan fill="#ADA396"> Run</tspan>
-      </text>
+    <!-- Quiet vertical separation rule -->
+    <line x1="406" y1="60" x2="406" y2="236" stroke="#4A4239" stroke-width="0.85" stroke-opacity="0.52" />
 
-      <rect x="100" y="0" width="94" height="22" rx="5" fill="#2B2520" stroke="#4D453D" stroke-width="1" />
-      <text x="147" y="14.2" text-anchor="middle"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="9.2" fill="#D8BE9A">
-        <tspan font-weight="600">Ctrl+K</tspan><tspan fill="#ADA396"> Chord</tspan>
-      </text>
+    <!-- The Forged Keystone: isometric PostgreSQL stratigraphic monolith -->
+    <g>
+      <ellipse cx="282.0" cy="236.0" rx="92" ry="26" fill="url(#shadow-dark)" />
+      <polygon points="249.22,195.63 249.22,198.37 249.22,225.37 249.22,222.63" fill="#F4AE82" opacity="0.86" />
+      <polygon points="249.22,198.37 275.00,210.16 275.00,237.16 249.22,225.37" fill="url(#key-l-dark)" />
+      <polygon points="275.00,210.16 281.00,210.16 281.00,237.16 275.00,237.16" fill="#F4AE82" />
+      <polygon points="281.00,210.16 306.78,198.37 306.78,225.37 281.00,237.16" fill="url(#key-r-dark)" />
+      <polygon points="306.78,198.37 306.78,195.63 306.78,222.63 306.78,225.37" fill="url(#key-r-dark)" opacity="0.92" />
+      <polygon points="249.22,195.63 275.00,210.16 275.00,219.16 249.22,204.63" fill="#000000" fill-opacity="0.28" />
+      <polygon points="275.00,210.16 306.78,198.37 306.78,207.37 275.00,219.16" fill="#000000" fill-opacity="0.34" />
+      <line x1="275.00" y1="237.16" x2="275.00" y2="210.16" stroke="#FFF1DC" stroke-width="0.95" stroke-opacity="0.65" />
+      <line x1="249.22" y1="225.37" x2="249.22" y2="198.37" stroke="#6A2613" stroke-width="0.7" stroke-opacity="0.55" />
+      <line x1="306.78" y1="225.37" x2="306.78" y2="198.37" stroke="#6A2613" stroke-width="0.7" stroke-opacity="0.55" />
+      <polygon points="186.88,188.39 284.36,232.97 284.36,242.27 186.88,197.69" fill="url(#slab-l-dark)" />
+      <polygon points="289.30,232.97 369.12,196.47 369.12,205.77 289.30,242.27" fill="url(#slab-r-dark)" />
+      <polygon points="284.36,232.97 289.30,232.97 289.30,242.27 284.36,242.27" fill="#3D362F" />
+      <polygon points="186.88,197.69 284.36,242.27 285.22,242.93 188.49,198.70" fill="url(#slab-r-dark)" opacity="0.88" />
+      <polygon points="289.30,242.27 369.12,205.77 367.51,206.77 288.44,242.93" fill="url(#slab-r-dark)" />
+      <polygon points="186.88,186.13 186.88,188.39 186.88,197.69 186.88,195.43" fill="#3D362F" />
+      <polygon points="369.12,196.47 369.12,194.21 369.12,203.51 369.12,205.77" fill="#201C18" />
+      <polygon points="189.35,184.46 286.83,229.04 284.36,232.97 186.88,188.39" fill="#3D362F" />
+      <polygon points="286.83,229.04 366.65,192.54 369.12,196.47 289.30,232.97" fill="#201C18" />
+      <polygon points="286.83,229.04 289.30,232.97 284.36,232.97" fill="#F2E6D6" opacity="0.28" />
+      <polygon points="269.17,147.96 366.65,192.54 286.83,229.04 189.35,184.46" fill="url(#slab-t-dark)" stroke="#0A0908" stroke-width="0.7" />
+      <polyline points="269.17,147.96 366.65,192.54" fill="none" stroke="#F2E6D6" stroke-width="0.85" stroke-opacity="0.35" stroke-linecap="round" />
+      <polyline points="189.35,184.46 286.83,229.04 366.65,192.54" fill="none" stroke="#F2E6D6" stroke-width="1.05" stroke-opacity="0.72" stroke-linejoin="round" stroke-linecap="round" />
+      <line x1="284.36" y1="232.97" x2="284.36" y2="242.27" stroke="#F2E6D6" stroke-width="0.6" stroke-opacity="0.24" />
+      <polygon points="278.00,169.93 318.62,188.50 278.00,207.07 237.38,188.50" fill="#090807" stroke="#51473E" stroke-width="0.75" />
+      <polygon points="266.70,149.63 271.64,149.63 369.12,194.21 369.12,196.47 369.12,205.77 367.51,206.77 288.44,242.93 285.22,242.93 188.49,198.70 186.88,197.69 186.88,195.43" fill="none" stroke="#0A0908" stroke-width="0.85" stroke-linejoin="round" stroke-opacity="0.78" />
+      <polygon points="249.22,147.13 249.22,149.87 249.22,191.07 249.22,188.33" fill="#F4AE82" opacity="0.86" />
+      <polygon points="249.22,149.87 275.00,161.66 275.00,202.86 249.22,191.07" fill="url(#key-l-dark)" />
+      <polygon points="275.00,161.66 281.00,161.66 281.00,202.86 275.00,202.86" fill="#F4AE82" />
+      <polygon points="281.00,161.66 306.78,149.87 306.78,191.07 281.00,202.86" fill="url(#key-r-dark)" />
+      <polygon points="306.78,149.87 306.78,147.13 306.78,188.33 306.78,191.07" fill="url(#key-r-dark)" opacity="0.92" />
+      <polygon points="249.22,147.13 275.00,161.66 275.00,173.66 249.22,159.13" fill="#000000" fill-opacity="0.28" />
+      <polygon points="275.00,161.66 306.78,149.87 306.78,161.87 275.00,173.66" fill="#000000" fill-opacity="0.34" />
+      <line x1="275.00" y1="202.86" x2="275.00" y2="161.66" stroke="#FFF1DC" stroke-width="0.95" stroke-opacity="0.65" />
+      <line x1="249.22" y1="191.07" x2="249.22" y2="149.87" stroke="#6A2613" stroke-width="0.7" stroke-opacity="0.55" />
+      <line x1="306.78" y1="191.07" x2="306.78" y2="149.87" stroke="#6A2613" stroke-width="0.7" stroke-opacity="0.55" />
+      <polygon points="186.88,140.89 284.36,185.47 284.36,194.77 186.88,150.19" fill="url(#slab-l-dark)" />
+      <polygon points="289.30,185.47 369.12,148.97 369.12,158.27 289.30,194.77" fill="url(#slab-r-dark)" />
+      <polygon points="284.36,185.47 289.30,185.47 289.30,194.77 284.36,194.77" fill="#3D362F" />
+      <polygon points="186.88,150.19 284.36,194.77 285.22,195.43 188.49,151.20" fill="url(#slab-r-dark)" opacity="0.88" />
+      <polygon points="289.30,194.77 369.12,158.27 367.51,159.27 288.44,195.43" fill="url(#slab-r-dark)" />
+      <polygon points="186.88,138.63 186.88,140.89 186.88,150.19 186.88,147.93" fill="#3D362F" />
+      <polygon points="369.12,148.97 369.12,146.71 369.12,156.01 369.12,158.27" fill="#201C18" />
+      <polygon points="189.35,136.96 286.83,181.54 284.36,185.47 186.88,140.89" fill="#3D362F" />
+      <polygon points="286.83,181.54 366.65,145.04 369.12,148.97 289.30,185.47" fill="#201C18" />
+      <polygon points="286.83,181.54 289.30,185.47 284.36,185.47" fill="#F2E6D6" opacity="0.28" />
+      <polygon points="269.17,100.46 366.65,145.04 286.83,181.54 189.35,136.96" fill="url(#slab-t-dark)" stroke="#0A0908" stroke-width="0.7" />
+      <polyline points="269.17,100.46 366.65,145.04" fill="none" stroke="#F2E6D6" stroke-width="0.85" stroke-opacity="0.35" stroke-linecap="round" />
+      <polyline points="189.35,136.96 286.83,181.54 366.65,145.04" fill="none" stroke="#F2E6D6" stroke-width="1.05" stroke-opacity="0.72" stroke-linejoin="round" stroke-linecap="round" />
+      <line x1="284.36" y1="185.47" x2="284.36" y2="194.77" stroke="#F2E6D6" stroke-width="0.6" stroke-opacity="0.24" />
+      <polygon points="278.00,122.43 318.62,141.00 278.00,159.57 237.38,141.00" fill="#090807" stroke="#51473E" stroke-width="0.75" />
+      <polygon points="266.70,102.13 271.64,102.13 369.12,146.71 369.12,148.97 369.12,158.27 367.51,159.27 288.44,195.43 285.22,195.43 188.49,151.20 186.88,150.19 186.88,147.93" fill="none" stroke="#0A0908" stroke-width="0.85" stroke-linejoin="round" stroke-opacity="0.78" />
+      <polygon points="249.22,99.63 249.22,102.37 249.22,143.57 249.22,140.83" fill="#F4AE82" opacity="0.86" />
+      <polygon points="249.22,102.37 275.00,114.16 275.00,155.36 249.22,143.57" fill="url(#key-l-dark)" />
+      <polygon points="275.00,114.16 281.00,114.16 281.00,155.36 275.00,155.36" fill="#F4AE82" />
+      <polygon points="281.00,114.16 306.78,102.37 306.78,143.57 281.00,155.36" fill="url(#key-r-dark)" />
+      <polygon points="306.78,102.37 306.78,99.63 306.78,140.83 306.78,143.57" fill="url(#key-r-dark)" opacity="0.92" />
+      <polygon points="249.22,99.63 275.00,114.16 275.00,126.16 249.22,111.63" fill="#000000" fill-opacity="0.28" />
+      <polygon points="275.00,114.16 306.78,102.37 306.78,114.37 275.00,126.16" fill="#000000" fill-opacity="0.34" />
+      <line x1="275.00" y1="155.36" x2="275.00" y2="114.16" stroke="#FFF1DC" stroke-width="0.95" stroke-opacity="0.65" />
+      <line x1="249.22" y1="143.57" x2="249.22" y2="102.37" stroke="#6A2613" stroke-width="0.7" stroke-opacity="0.55" />
+      <line x1="306.78" y1="143.57" x2="306.78" y2="102.37" stroke="#6A2613" stroke-width="0.7" stroke-opacity="0.55" />
+      <polygon points="186.88,93.39 284.36,137.97 284.36,147.27 186.88,102.69" fill="url(#slab-l-dark)" />
+      <polygon points="289.30,137.97 369.12,101.47 369.12,110.77 289.30,147.27" fill="url(#slab-r-dark)" />
+      <polygon points="284.36,137.97 289.30,137.97 289.30,147.27 284.36,147.27" fill="#3D362F" />
+      <polygon points="186.88,102.69 284.36,147.27 285.22,147.93 188.49,103.70" fill="url(#slab-r-dark)" opacity="0.88" />
+      <polygon points="289.30,147.27 369.12,110.77 367.51,111.77 288.44,147.93" fill="url(#slab-r-dark)" />
+      <polygon points="186.88,91.13 186.88,93.39 186.88,102.69 186.88,100.43" fill="#3D362F" />
+      <polygon points="369.12,101.47 369.12,99.21 369.12,108.51 369.12,110.77" fill="#201C18" />
+      <polygon points="189.35,89.46 286.83,134.04 284.36,137.97 186.88,93.39" fill="#3D362F" />
+      <polygon points="286.83,134.04 366.65,97.54 369.12,101.47 289.30,137.97" fill="#201C18" />
+      <polygon points="286.83,134.04 289.30,137.97 284.36,137.97" fill="#F2E6D6" opacity="0.28" />
+      <polygon points="269.17,52.96 366.65,97.54 286.83,134.04 189.35,89.46" fill="url(#slab-t-dark)" stroke="#0A0908" stroke-width="0.7" />
+      <polyline points="269.17,52.96 366.65,97.54" fill="none" stroke="#F2E6D6" stroke-width="0.85" stroke-opacity="0.35" stroke-linecap="round" />
+      <polyline points="189.35,89.46 286.83,134.04 366.65,97.54" fill="none" stroke="#F2E6D6" stroke-width="1.05" stroke-opacity="0.72" stroke-linejoin="round" stroke-linecap="round" />
+      <line x1="284.36" y1="137.97" x2="284.36" y2="147.27" stroke="#F2E6D6" stroke-width="0.6" stroke-opacity="0.24" />
+      <polygon points="278.00,74.93 318.62,93.50 278.00,112.07 237.38,93.50" fill="#090807" stroke="#51473E" stroke-width="0.75" />
+      <polygon points="266.70,54.63 271.64,54.63 369.12,99.21 369.12,101.47 369.12,110.77 367.51,111.77 288.44,147.93 285.22,147.93 188.49,103.70 186.88,102.69 186.88,100.43" fill="none" stroke="#0A0908" stroke-width="0.85" stroke-linejoin="round" stroke-opacity="0.78" />
+      <polygon points="249.22,58.13 249.22,60.87 249.22,96.07 249.22,93.33" fill="url(#key-t-dark)" opacity="0.86" />
+      <polygon points="249.22,60.87 275.00,72.66 275.00,107.86 249.22,96.07" fill="url(#key-l-dark)" />
+      <polygon points="275.00,72.66 281.00,72.66 281.00,107.86 275.00,107.86" fill="#F4AE82" />
+      <polygon points="281.00,72.66 306.78,60.87 306.78,96.07 281.00,107.86" fill="url(#key-r-dark)" />
+      <polygon points="306.78,60.87 306.78,58.13 306.78,93.33 306.78,96.07" fill="url(#key-r-dark)" opacity="0.92" />
+      <line x1="275.00" y1="107.86" x2="275.00" y2="72.66" stroke="#FFF1DC" stroke-width="0.95" stroke-opacity="0.65" />
+      <polygon points="278.00,45.06 253.12,56.44 249.22,58.13 275.00,46.34" fill="url(#key-t-dark)" opacity="0.92" />
+      <polygon points="278.00,45.06 302.88,56.44 306.78,58.13 281.00,46.34" fill="url(#key-l-dark)" opacity="0.95" />
+      <polygon points="253.12,56.44 278.00,67.82 275.00,72.66 249.22,60.87" fill="#F4AE82" />
+      <polygon points="278.00,67.82 302.88,56.44 306.78,60.87 281.00,72.66" fill="url(#key-r-dark)" opacity="0.96" />
+      <polygon points="278.00,67.82 281.00,72.66 275.00,72.66" fill="#FFF1DC" opacity="0.55" />
+      <polygon class="ember-core" points="278.00,45.06 302.88,56.44 278.00,67.82 253.12,56.44" fill="url(#key-t-dark)" stroke="#FFF1DC" stroke-width="0.9" stroke-opacity="0.82" stroke-linejoin="round" />
+      <polyline points="253.12,56.44 278.00,67.82 302.88,56.44" fill="none" stroke="#FFF1DC" stroke-width="1.2" stroke-opacity="0.9" stroke-linecap="round" stroke-linejoin="round" />
+      <polygon points="275.00,46.34 281.00,46.34 306.78,58.13 306.78,60.87 281.00,72.66 275.00,72.66 249.22,60.87 249.22,58.13" fill="none" stroke="#6A2613" stroke-width="0.5" stroke-opacity="0.4" />
+    </g>
 
-      <rect x="200" y="0" width="94" height="22" rx="5" fill="#2B2520" stroke="#4D453D" stroke-width="1" />
-      <text x="247" y="14.2" text-anchor="middle"
-            font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
-            font-size="9.2" fill="#8EC5BC">
-        <tspan font-weight="600">Ctrl+P</tspan><tspan fill="#ADA396"> Menu</tspan>
-      </text>
+    <!-- Editorial Wordmark & Colophon -->
+    <g>
+      <text x="456" y="76"
+            font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif"
+            font-size="11.5" font-weight="600" letter-spacing="3.6" fill="#E6825C">POSTGRESQL</text>
+      <circle cx="595" cy="72" r="1.8" fill="#E6825C" fill-opacity="0.78" />
+      <text x="610" y="76"
+            font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif"
+            font-size="11.5" font-weight="600" letter-spacing="3.6" fill="#E6825C">TERMINAL WORKBENCH</text>
+
+      <text x="452" y="152"
+            font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif"
+            font-size="84" font-weight="500" letter-spacing="-1.6" fill="#FAF5EC">Ignatius<tspan fill="#E6825C">.</tspan></text>
+
+      <!-- Sculpted ember diamond anchor + tapered luminous horizon rule -->
+      <polygon points="456,182 461,187 456,192 451,187" fill="url(#spark-grad-dark)" />
+      <rect class="horizon-rule" x="469" y="186.2" width="560" height="1.5" rx="0.75" fill="url(#rule-grad-dark)" />
+
+      <!-- Serene editorial subtitle -->
+      <text x="456" y="218"
+            font-family="'New York', 'Iowan Old Style', Baskerville, Georgia, 'Times New Roman', serif"
+            font-style="italic" font-size="22.5" letter-spacing="0.2" fill="#BDB3A6">The PostgreSQL workbench for your terminal.</text>
+
+      <!-- Minimal Swiss colophon line with explicit optical coordinates -->
+      <g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="500" letter-spacing="1.8" fill="#9E9487">
+        <text x="456" y="248">PG 14-18</text>
+        <circle cx="543" cy="244.5" r="1.6" fill="#E6825C" fill-opacity="0.88" />
+        <text x="560" y="248">LOCAL-FIRST</text>
+        <circle cx="677" cy="244.5" r="1.6" fill="#E6825C" fill-opacity="0.88" />
+        <text x="694" y="248">ZERO TELEMETRY</text>
+        <circle cx="841" cy="244.5" r="1.6" fill="#E6825C" fill-opacity="0.88" />
+        <text x="858" y="248">APACHE-2.0</text>
+      </g>
     </g>
   </g>
+
+  <!-- Crisp outer architectural bevel border -->
+  <rect x="6.5" y="6.5" width="1187" height="283" rx="19.5" fill="none" stroke="url(#rim-dark)" stroke-width="1" />
 </svg>
