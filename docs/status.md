@@ -4,6 +4,18 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
+
+- **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
+- **Target**: it starts from the table, partitioned table or materialized view selected in the Object Tree. `t` edits it in the name prompt, through `parse_object_name`. `d` chooses the whole database. `MaintenanceTarget` in `src/ops/mod.rs` keeps "nothing chosen" apart from "whole database", so a cleared name runs nothing.
+- **Behaviour changes, accepted by the owner on 22 December 2026**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database, and now needs a table or `d` first. Maintenance runs on the query connection, so its screen stays open until the run ends or `Ctrl+C` stops it.
+- **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
+- **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
+- **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
+- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
+- **Verification**: recorded in the pull request.
+
 ## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
 
 - **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
@@ -63,9 +75,7 @@ before trusting anything else.
 - **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
 - **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
 - **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
-- **Known gaps found on the way, not fixed here**:
-  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
-  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
+- **Known gaps found on the way**: two about maintenance and two about the routine runner. The two entries above fixed all four.
 - **Verification**: recorded in the pull request.
 
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026
