@@ -3642,11 +3642,20 @@ pub(crate) fn render_routine_runner(
         return;
     }
 
+    // Said before the call is tried, and gone once it can be sent.
+    let unsendable = state
+        .selected_routine()
+        .filter(|_| state.step == crate::app::model::RoutineRunnerStep::Arguments)
+        .and_then(|routine| crate::routine::call_refusal(routine, &state.args))
+        .map(|reason| format!("This call cannot run: {reason}."));
+
     // A server's reason can be longer than one row, and it must not be cut
     // while the body still has rows to give.
     let status_lines: Vec<Line<'_>> = state
         .status_message
-        .iter()
+        .as_ref()
+        .or(unsendable.as_ref())
+        .into_iter()
         .map(|message| {
             let failed = ["failed:", "Could not", "was lost"]
                 .iter()

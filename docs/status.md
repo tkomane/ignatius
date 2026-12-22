@@ -4,20 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
-## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
+## Routine parameters are read from the catalog - 22 December 2026
 
-- **What was wrong**:
-  - The keys of the routine runner stood on one row and were cut where it ended. At 80x24 `[e] Editor` and `[Esc] Close` could not be read, and at 100x30 `[Esc] Close` could not. The third step tab was cut at 80x24.
-  - The arrow keys were drawn as `↑/↓` in ASCII mode, on this screen, the security audit, the schema diff and the import wizard.
-  - The heading of the routine list was one cell wider than its rows, so the column bars did not line up.
+- **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
 - **What changed**:
-  - `hint_rows` in `src/ui/widgets/overlays.rs` puts the keys on as many rows as they need and never parts a key from its label. All four screens use it, because `Up/Down` is wider than the arrows and would have pushed other keys off their single row.
-  - The step tabs use shorter labels where the long ones do not fit, down to 40 columns.
-- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, the body keeps its rows and the last keys are not shown.
-- **Known gaps found on the way, not fixed here**:
-  - Six more screens draw `[↑/↓/j/k]` in ASCII mode: index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed. All but WAL observability and connection pool also cut their keys at 80x24.
-  - The import wizard draws its border with box characters in ASCII mode.
-  - On the arguments tab at 80x24, the end of the rollback mode is cut, which on production is the `[PROD]` in `asks first on [PROD]`.
+  - `discover_routines` in `src/postgres/metadata.rs` reads each parameter's name, mode, type and default from `pg_proc`, still in one query for the whole list. The columns of a `RETURNS TABLE` are listed too, with mode `table`.
+  - Names arrive without their quotes, so `-a MyArg=5` reaches a parameter declared `"MyArg"`. The quoted form, which was the only one that worked before, still does. A signature on screen quotes a name that would not read as one.
+  - A name such as `"$2"` can only be given its value by position. Matched by name, it would take the value meant for the second parameter.
+- **Decision on polymorphic parameters**: a value given to the runner is text without a type, and PostgreSQL cannot work out `anyelement` from one. `call_refusal` in `src/routine/mod.rs` finds that before the call, for the screen and the CLI alike. The arguments tab says so as soon as the routine is shown, and nothing is sent. `e` still loads the call into the editor, where the value can be given a type.
+  - It refuses only what PostgreSQL refuses. A default in the same family settles the type, and `anycompatible` falls back to `text`. A live test compares the rule with the server for 23 parameter lists.
+  - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
+  - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
+- **Known gaps**:
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first runs the second. A cast to a polymorphic type does not change that.
+  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
 - **Verification**: recorded in the pull request.
 
 ## Each worktree can have its own test servers - 22 December 2026
@@ -102,7 +102,7 @@ before trusting anything else.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
 - **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
-  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
+  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant (the entry on routine parameters above says so before the call).
   - `p` profiles with defaults or `NULL`, not with the values set.
   - The routine list does not scroll, so a routine below the last row can be selected but not seen (addressed by the entry above).
   - A returned `NULL` and a returned empty text look the same in the result rows (addressed by the entry above).
@@ -194,6 +194,22 @@ before trusting anything else.
 
 - **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
+
+- **What was wrong**:
+  - The keys of the routine runner stood on one row and were cut where it ended. At 80x24 `[e] Editor` and `[Esc] Close` could not be read, and at 100x30 `[Esc] Close` could not. The third step tab was cut at 80x24.
+  - The arrow keys were drawn as `↑/↓` in ASCII mode, on this screen, the security audit, the schema diff and the import wizard.
+  - The heading of the routine list was one cell wider than its rows, so the column bars did not line up.
+- **What changed**:
+  - `hint_rows` in `src/ui/widgets/overlays.rs` puts the keys on as many rows as they need and never parts a key from its label. All four screens use it, because `Up/Down` is wider than the arrows and would have pushed other keys off their single row.
+  - The step tabs use shorter labels where the long ones do not fit, down to 40 columns.
+- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, the body keeps its rows and the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Six more screens draw `[↑/↓/j/k]` in ASCII mode: index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed. All but WAL observability and connection pool also cut their keys at 80x24.
+  - The import wizard draws its border with box characters in ASCII mode.
+  - On the arguments tab at 80x24, the end of the rollback mode is cut, which on production is the `[PROD]` in `asks first on [PROD]`.
 - **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
