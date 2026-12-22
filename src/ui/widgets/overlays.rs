@@ -2959,6 +2959,37 @@ pub(crate) fn render_schema_diff(
     match state.active_tab {
         crate::app::model::SchemaDiffTab::DiffTree => {
             let mut lines = Vec::new();
+            let arrow = if presentation.glyphs.is_ascii() {
+                "->"
+            } else {
+                "→"
+            };
+            let mut compare_spans = vec![
+                Span::styled("Compare: ", theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(&state.source_schema),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!(" {arrow} "), theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(&state.target_schema),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+            ];
+            if state.source_schema == state.target_schema {
+                let note = if state.available_schemas.len() < 2 {
+                    "  (same schema; only one schema loaded)"
+                } else {
+                    "  (same schema; press [a]/[b] to choose another)"
+                };
+                compare_spans.push(Span::styled(note, theme.style(Token::Warning)));
+            }
+            lines.push(Line::from(compare_spans));
+            lines.push(Line::from(Span::styled(
+                hairline_rule(presentation).repeat(usize::from(body_area.width)),
+                theme.style(Token::Border),
+            )));
+            let content_rows = visible_rows.saturating_sub(2);
             if let Some(error) = &state.error {
                 lines.push(Line::from(Span::styled(
                     format!("Error reading schema diff: {error}"),
@@ -2974,7 +3005,7 @@ pub(crate) fn render_schema_diff(
                     .tree_lines
                     .iter()
                     .skip(state.scroll_y)
-                    .take(visible_rows)
+                    .take(content_rows)
                 {
                     let scrolled: String = raw_line.chars().skip(state.scroll_x).collect();
                     let trimmed = scrolled.trim_start();
@@ -3116,6 +3147,21 @@ pub(crate) fn render_schema_diff(
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
         ),
         Span::styled("Navigate  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[a] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Source  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[b] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Target  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[x] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Swap  ", theme.style(Token::Muted)),
         Span::styled(
             "[r] ",
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
@@ -4342,10 +4388,9 @@ pub(crate) fn render_maintenance_ops(
                     if state.confirm_production {
                         theme.style(Token::Warning).add_modifier(Modifier::BOLD)
                     } else {
-                        theme.style(Token::Muted)
+                        theme.style(Token::Danger).add_modifier(Modifier::BOLD)
                     },
                 ),
-                Span::styled("  (Press [p] to toggle)", theme.style(Token::Muted)),
             ]));
             lines.push(Line::from(Span::styled(
                 hairline_rule(presentation).repeat(usize::from(body_area.width)),

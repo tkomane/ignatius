@@ -98,25 +98,39 @@ retention, and exact publication authorization remain open.
    for the exact tag and clean commit on `main` before tagging. Pushing the
    approved tag triggers the non-publishing candidate build and its source
    preflight.
-2. **Signing and provenance identities.** Record the owner-approved Sigstore
-   workflow certificate identity, including its exact workflow reference, for
-   `--certificate-identity`. The GitHub Actions OIDC issuer for
-   `--certificate-oidc-issuer` is `https://token.actions.githubusercontent.com`.
-   Record the approved provenance signer workflow or builder identity for the
-   chosen verifier, and the rotation, expiry, revocation and outage policies.
-3. **Canonical evidence and retention.** Obtain the owner's decision on how
-   to promote or map the allowlisted bundle to
-   `release-evidence/runs/<run>/<target>/` and where to retain it for the
-   support life of the release. The Actions upload expires after seven days.
-4. **Sign, attest and verify.** Obtain explicit owner authorization to sign
-   and attest the exact candidate archives before generating the sidecars.
-   Independently verify each archive's signature and SLSA provenance against
-   the approved identities and exact candidate. Retain the verified evidence
-   at the approved location. [Verifier commands](#independent-cryptographic-verification)
+2. **Signing and provenance identities (configured 2026-12-22).** Under the
+   owner-delegated ADR-0008 trust configuration:
+   - Signing workflow: `.github/workflows/release-sign.yml`
+     (`workflow_dispatch`-only, non-publishing, no `contents: write`).
+   - Sigstore keyless certificate identity:
+     `https://github.com/tkomane/ignatius/.github/workflows/release-sign.yml@refs/tags/v<product_version>`
+     for tagged releases (`@refs/heads/main` for non-publishing dry signing
+     rehearsals only).
+   - OIDC issuer: `https://token.actions.githubusercontent.com`.
+   - SLSA v1 provenance signer workflow:
+     `tkomane/ignatius/.github/workflows/release-sign.yml`
+     (predicate `https://slsa.dev/provenance/v1`).
+   - Lifecycle, rotation, expiry, revocation and outage policies are recorded
+     in [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#owner-delegated-trust-configuration---2026-12-22).
+3. **Canonical evidence and retention (configured 2026-12-22).** Lightweight
+   metadata and trust sidecars (`release-record.json`, `release-manifest.json`,
+   `SHA256SUMS`, `*.cdx.json`, `*.sigstore.json`, `*.intoto.jsonl`,
+   `trust-verification-summary.json`, `runtime/*.json`) are promoted into
+   git under `release-evidence/runs/<product_version>/<run_id>-<attempt>/`.
+   Binary archives remain permanently hosted on the immutable GitHub Release
+   for `v<product_version>` alongside `THIRD_PARTY_NOTICES.md`.
+4. **Sign, attest and verify.** Dispatch `.github/workflows/release-sign.yml`
+   against the completed `release.yml` run ID, attempt, and exact frozen
+   `source_revision`. It re-verifies `manifest verify` and `sbom candidate bind`,
+   signs with `cosign sign-blob`, attests with `actions/attest-build-provenance`,
+   runs `xtask release trust verify`, and independently verifies with
+   `cosign verify-blob` and `gh attestation verify` before uploading the trust
+   bundle artifact. [Verifier commands](#independent-cryptographic-verification)
 5. **Remaining platform and governance closures.** Complete human hand use in
    installed Warp (`macOS`), Windows 11 Terminal (`001 T051`), Linux desktop
    (`001 T052`), and human VoiceOver/NVDA auditory review (`007 T032`/`T033`),
-   plus trademark/domain confirmation and `SECURITY.md` reporting test.
+   plus registrar/trademark legal clearance and live `SECURITY.md` submission
+   receipt testing.
 6. **Readiness and publication.** Validate the aggregate with
    `cargo --locked xtask release validate <record-path>` and run
    `cargo --locked xtask release check <record-path>` for readiness. Present
@@ -1222,21 +1236,32 @@ ensure compromised identities cannot publish or validate releases:
 
 ## Before any public release
 
-- Finish the naming work in `docs/product/landscape.md`: the name is confirmed,
-  but the dated research does not establish trademark clearance or registrar
-  availability. Obtain the owner's domain/distribution decision before acting.
-- GitHub's repository API confirmed private vulnerability reporting was enabled
-  on 20 November 2026. Submission, notification and response handling remain
+- Finish the naming work in `docs/product/landscape.md`: the name is confirmed
+  and the 2026-12-22 technical re-check confirmed `crates.io`, Homebrew core
+  and DNS records remain clear, but formal trademark clearance and registrar
+  confirmation remain owner-only actions.
+- GitHub's repository API confirmed private vulnerability reporting,
+  Dependabot security updates, secret scanning and push protection were enabled
+  on 22 December 2026. Submission, notification and response handling remain
   untested. [Security policy](../../SECURITY.md)
-- Use ADR-0008's selected CycloneDX, Sigstore keyless and GitHub OIDC/SLSA
-  mechanisms. Complete the outstanding verification identity, failure/revocation
-  handling, retention and independent-verification details, then generate and
-  validate the actual candidate evidence. Provider selection is not proof that
-  an artifact is signed or provenance is verified; live actions still require
-  the owner's explicit authority.
+- ADR-0008's CycloneDX, Sigstore keyless and GitHub OIDC/SLSA trust pipeline
+  is configured in `.github/workflows/release-sign.yml` (non-publishing) with
+  root `THIRD_PARTY_NOTICES.md` covering `aws-lc-rs` 1.20.0 / `aws-lc-sys`
+  0.48.0, the bundled font and vendored `tokio-postgres`. Attach
+  `THIRD_PARTY_NOTICES.md` alongside release sidecars on GitHub Releases to
+  preserve the single-binary archive contract. Live public tagging and
+  publication still require explicit owner authorization after human acceptance
+  gates pass.
 
 ## Support and deprecation
 
-To be defined with the first release. A breaking change to the exit codes, the
-machine output formats, or the configuration schema requires a major version and
-a migration note, because scripts depend on all three.
+`v0.1.0` supports **PostgreSQL 14 through 18** across macOS arm64, Linux x64
+GNU, and Windows x64 MSVC (all 5 PostgreSQL majors digest-pinned and tested in
+CI). PostgreSQL 14 reached upstream end of support on 12 November 2026 and is
+carried best-effort through `0.1.x` only; it is scheduled to be dropped in
+`0.2.0`. PostgreSQL 19.0 (released 19 November 2026) is scheduled for `0.2.0`
+once digest-pinned CI fixtures and matrix verification pass.
+
+A breaking change to the exit codes, the machine output formats, or the
+configuration schema requires a major version and a migration note, because
+scripts depend on all three.
