@@ -4876,6 +4876,213 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         assert!(progress_str.starts_with('[') || progress_str.contains("[]"));
     }
 
+    /// An `ignatius listen` that is running in the background.
+    struct Listener {
+        child: std::process::Child,
+        said: std::io::BufReader<std::process::ChildStderr>,
+        first_line: String,
+    }
+
+    impl Listener {
+        fn start(uri: &str, channel: &str, options: &[&str]) -> Self {
+            use std::process::Stdio;
+
+            let mut child = binary()
+                .args(["listen", uri, channel])
+                .args(options)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run ignatius listen");
+            let said = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+            Self {
+                child,
+                said,
+                first_line: String::new(),
+            }
+        }
+
+        /// Returns once PostgreSQL has accepted the subscription.
+        fn wait_until_subscribed(&mut self) {
+            use std::io::BufRead as _;
+
+            self.said
+                .read_line(&mut self.first_line)
+                .expect("the first line");
+            assert!(
+                self.first_line.contains("Listening on channel"),
+                "{}",
+                self.first_line
+            );
+        }
+
+        /// The exit code, stdout and stderr, once it has ended by itself.
+        fn finish(mut self) -> (Option<i32>, String, String) {
+            use std::io::Read as _;
+
+            let mut said = self.first_line;
+            self.said.read_to_string(&mut said).expect("stderr");
+            let output = self.child.wait_with_output().expect("wait");
+            (output.status.code(), stdout(&output), said)
+        }
+    }
+
+    fn notify(uri: &str, channel: &str, payload: &str) {
+        let sent = binary()
+            .args(["notify", uri, channel, payload])
+            .output()
+            .expect("run ignatius notify");
+        assert_eq!(code(&sent), 0, "{}", stderr(&sent));
+    }
+
+    #[test]
+    fn listen_reports_what_another_command_sends_in_every_format() {
+        let uri = uri_or_skip!();
+        let channel = format!("cli_listen_{}", std::process::id());
+        let payload = r#"{"order": 1042, "note": "it's placed"}"#;
+        let directory = tempfile::tempdir().expect("temp dir");
+
+        let mut listeners = Vec::new();
+        for format in ["table", "jsonl", "plain"] {
+            for to_file in [false, true] {
+                let file = directory.path().join(format);
+                let mut options = vec!["--timeout", "5", "--format", format];
+                if to_file {
+                    options.extend(["--output", file.to_str().expect("UTF-8 path")]);
+                }
+                let listener = Listener::start(&uri, &channel, &options);
+                listeners.push((format, to_file.then_some(file), listener));
+            }
+        }
+        for (_, _, listener) in &mut listeners {
+            listener.wait_until_subscribed();
+        }
+        notify(&uri, &channel, payload);
+
+        for (format, file, listener) in listeners {
+            let (status, printed, said) = listener.finish();
+            assert_eq!(status, Some(0), "{format} {file:?}: {said}");
+            let captured = match file {
+                Some(file) => {
+                    assert_eq!(printed, "", "{format}: stdout is empty with --output");
+                    assert!(said.contains("Captured 1 notifications to"), "{said}");
+                    std::fs::read_to_string(file).expect("the output file")
+                }
+                None => printed,
+            };
+            let lines: Vec<&str> = captured.lines().collect();
+            match format {
+                "table" => {
+                    assert_eq!(lines.len(), 3, "{captured}");
+                    assert!(lines[0].contains("PAYLOAD"), "{captured}");
+                    assert!(lines[2].contains(&channel), "{captured}");
+                    assert!(lines[2].ends_with(payload), "{captured}");
+                }
+                "jsonl" => {
+                    assert_eq!(lines.len(), 1, "{captured}");
+                    let event: serde_json::Value =
+                        serde_json::from_str(lines[0]).expect("a JSON line");
+                    assert_eq!(event["channel"], channel.as_str(), "{captured}");
+                    assert_eq!(event["payload"], payload, "{captured}");
+                }
+                _ => assert_eq!(captured, format!("{payload}\n")),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_ends_listen_and_keeps_what_arrived() {
+        let uri = uri_or_skip!();
+        let channel = format!("cli_listen_stop_{}", std::process::id());
+        let directory = tempfile::tempdir().expect("temp dir");
+        let file = directory.path().join("captured");
+        let to_file = ["--output", file.to_str().expect("UTF-8 path")];
+
+        for destination in [&[][..], &to_file[..]] {
+            // The longest timeout there is, so only Ctrl+C can end it.
+            let longest = u64::MAX.to_string();
+            let mut options = vec!["--timeout", &longest, "--format", "plain"];
+            options.extend(destination);
+            let mut listener = Listener::start(&uri, &channel, &options);
+            listener.wait_until_subscribed();
+            notify(&uri, &channel, "kept");
+            unsafe_free_interrupt(listener.child.id());
+
+            let (status, printed, said) = listener.finish();
+            assert_eq!(status, Some(8), "{said}");
+            assert!(said.contains("Stopped by Ctrl+C"), "{said}");
+            let captured = if destination.is_empty() {
+                printed
+            } else {
+                std::fs::read_to_string(&file).expect("the output file")
+            };
+            assert_eq!(captured, "kept\n");
+        }
+    }
+
+    /// Relays one connection to `server` until the server has sent `last`. Then it
+    /// closes it, or passes on no more answers without telling either side.
+    fn relay_until(server: String, last: &'static str, close: bool) -> std::net::SocketAddr {
+        use std::io::{Read as _, Write as _};
+        use std::net::{Shutdown, TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
+        let address = listener.local_addr().expect("relay address");
+        std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().expect("the command connects");
+            let mut upstream = TcpStream::connect(server).expect("reach the fixture");
+            let mut requests = client.try_clone().expect("relay socket");
+            let mut to_server = upstream.try_clone().expect("relay socket");
+            std::thread::spawn(move || std::io::copy(&mut requests, &mut to_server));
+            let mut buffer = [0; 8192];
+            loop {
+                let length = upstream.read(&mut buffer).expect("read an answer");
+                let answer = &buffer[..length];
+                client.write_all(answer).expect("pass on an answer");
+                if length == 0
+                    || answer
+                        .windows(last.len())
+                        .any(|part| part == last.as_bytes())
+                {
+                    break;
+                }
+            }
+            if close {
+                client.shutdown(Shutdown::Both).expect("close");
+            }
+            // Dropping the sockets would close them.
+            std::thread::park();
+        });
+        address
+    }
+
+    #[test]
+    fn listen_says_when_the_connection_was_lost_and_keeps_what_arrived() {
+        let uri = uri_or_skip!();
+        let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
+        let (server, name) = server_and_name.split_once('/').expect("a database");
+        let payload = "sent before the loss";
+
+        // Closed, it has to end by itself long before the timeout. Silent, only
+        // the question at the end can show it.
+        for (close, timeout) in [(true, "600"), (false, "3")] {
+            let channel = format!("cli_listen_lost_{close}_{}", std::process::id());
+            let relay = relay_until(server.to_owned(), payload, close);
+            let relayed =
+                format!("{scheme_and_user}@{relay}/{name}?sslmode=disable&connect_timeout=5");
+            let options = ["--timeout", timeout, "--format", "plain"];
+            let mut listener = Listener::start(&relayed, &channel, &options);
+            listener.wait_until_subscribed();
+            notify(&uri, &channel, payload);
+
+            let (status, printed, said) = listener.finish();
+            assert_eq!(status, Some(4), "closed: {close}: {said}");
+            assert_eq!(printed, format!("{payload}\n"), "closed: {close}");
+            assert!(said.contains("may be missing"), "{said}");
+        }
+    }
+
     #[test]
     fn a_quoted_name_holding_a_dot_reaches_its_own_object() {
         let uri = uri_or_skip!();

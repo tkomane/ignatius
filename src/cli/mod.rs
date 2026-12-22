@@ -4584,27 +4584,42 @@ fn run_listen(
     )?;
     let target = authenticate_target(target, &loaded.config)?;
 
-    let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let (events, interrupted, answered) = runtime()?.block_on(async {
+        let session =
+            crate::postgres::session::connect(&target, std::time::Duration::from_secs(30)).await?;
+        session.listen_channel(channel).await?;
+        // From here on, Ctrl+C must not throw away what has arrived.
+        let mut ctrl_c = interrupts()?;
+        writeln!(
+            err,
+            "Listening on channel \"{}\" (timeout: {}s)...",
+            channel, args.timeout
+        )
+        .map_err(io_diagnostic)?;
 
-    rt.block_on(session.listen_channel(channel))?;
-    writeln!(
-        err,
-        "Listening on channel \"{}\" (timeout: {}s)...",
-        channel, args.timeout
-    )
-    .map_err(io_diagnostic)?;
+        let closed = async {
+            while !session.is_closed() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        let interrupted = tokio::select! {
+            () = tokio::time::sleep(std::time::Duration::from_secs(args.timeout)) => false,
+            () = closed => false,
+            _ = ctrl_c.recv() => true,
+        };
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(args.timeout);
-    while std::time::Instant::now() < deadline {
-        rt.block_on(tokio::time::sleep(std::time::Duration::from_millis(50)));
-    }
-
-    let events = rt.block_on(session.notifications());
-    let _ = rt.block_on(session.unlisten_channel(channel));
+        // Listening again changes nothing on the server. PostgreSQL sends what
+        // is waiting before it answers, and an answer is the only proof that the
+        // connection worked until now: a network can fail without closing it.
+        let answered = tokio::select! {
+            biased;
+            answer = tokio::time::timeout(target.connect_timeout, session.listen_channel(channel)) => {
+                matches!(answer, Ok(Ok(())))
+            }
+            _ = ctrl_c.recv() => false,
+        };
+        Ok::<_, Diagnostic>((session.notifications().await, interrupted, answered))
+    })?;
 
     let rendered = match args.format {
         CliStreamFormat::Table => crate::ops::render_notifications_table(&events),
@@ -4632,6 +4647,21 @@ fn run_listen(
         write!(out, "{rendered}").map_err(io_diagnostic)?;
     }
 
+    if !answered {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Connection,
+            "the connection was lost while listening, so notifications may be missing",
+            format!("listening on channel \"{channel}\""),
+        )
+        .likely_cause("the server, a proxy or the network ended the session or stopped answering")
+        .next_action(
+            "run it again to go on listening; PostgreSQL does not repeat what was sent meanwhile",
+        ));
+    }
+    if interrupted {
+        writeln!(err, "Stopped by Ctrl+C before the timeout.").map_err(io_diagnostic)?;
+        return Ok(ExitCode::Cancelled);
+    }
     Ok(ExitCode::Success)
 }
 

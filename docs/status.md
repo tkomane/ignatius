@@ -14,7 +14,7 @@ before trusting anything else.
 - **Known gaps, not fixed here**:
   - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
   - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
-  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
+  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help` (addressed by "`ignatius listen` works" below).
 - **Verification**: recorded in the pull request.
 
 ## A call never runs another overload than the one chosen - 22 December 2026
@@ -299,6 +299,23 @@ before trusting anything else.
 
 - **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## `ignatius listen` works - 22 December 2026
+
+- **What was wrong**: `ignatius listen` subscribed and then panicked with exit `101`, on every run since it was added. `run_listen` in `src/cli/mod.rs` made its timer before entering the async runtime. The only test ran `--help`.
+- **What changed**: the connection, the subscription and the wait run in one async block. The other `block_on` calls in `src/cli/` were read for the same mistake: each takes an `async` block or an `async fn`, so none has it.
+- **Found by running it, and fixed too**:
+  - `Ctrl+C` ended the process and lost everything captured, `--output` included. It now writes what arrived and exits `8`, as an interrupted `ignatius query` does.
+  - A connection closed by the server waited out the timeout and exited `0`. It now ends at once with exit `4`, writes what arrived and says that notifications may be missing.
+  - A connection that stopped answering without closing hung for good, past `--timeout`. When the wait ends the server is now asked once more, for at most the connect timeout, 10 seconds by default. No answer is exit `4`.
+  - A very large `--timeout` panicked.
+  - The table wrote payloads to the terminal as they came. Any role that can connect can send one, so control characters are now escaped. `jsonl` and `plain` stay exact.
+- **Known gaps, not fixed here**:
+  - Only the newest 500 notifications are kept, and nothing says that older ones were dropped. 600 sent at once gave the last 500 and exit `0`. The limit is in `establish` in `src/postgres/session.rs`, which the workbench shares.
+  - Nothing is shown until the wait ends.
+  - An `--output` path that cannot be written is only noticed at the end, and what was captured is lost with it.
+  - The message for a lost connection does not repeat the server's reason, such as an administrator's command. The connection task discards it.
 - **Verification**: recorded in the pull request.
 
 ## CodeQL blocks a merge to main - 22 December 2026

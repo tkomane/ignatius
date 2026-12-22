@@ -1121,6 +1121,19 @@ cancel the command, then waits for its answer:
   wait before PostgreSQL confirmed. The message says that the command may still be
   running. `pg_cancel_backend` stops it.
 
+`ignatius listen` waits for `--timeout` seconds, 10 by default, and then writes
+what arrived. It does that however the wait ended, and the exit code says how:
+
+- **Exit `0`**: it listened for the whole time.
+- **Exit `8`**: `Ctrl+C` ended the wait early.
+- **Exit `4`**: the server closed the connection, or did not answer within the
+  connect timeout when the wait ended. Notifications may be missing, and
+  PostgreSQL does not repeat them.
+
+It keeps only the newest 500 notifications and does not say when it dropped older
+ones. The table escapes control characters in a payload. `jsonl` and `plain` give
+the payload exactly, so read them with a program rather than in a terminal.
+
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run
 commits, so a statement that is not a read is refused on a production
