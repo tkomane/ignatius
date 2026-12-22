@@ -1154,8 +1154,6 @@ impl RoutineRunnerState {
             .map(|routine| crate::routine::RoutineCall {
                 routine: routine.clone(),
                 options: crate::routine::RoutineExecutionOptions {
-                    schema: routine.schema.clone(),
-                    name: routine.name.clone(),
                     args: self.args.clone(),
                     rollback_savepoint: self.rollback_savepoint,
                     timeout_ms: Some(30_000),

@@ -280,7 +280,7 @@ multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 - `s` toggles savepoint rollback protection.
 - `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed. With rollback off it runs on your own session, so it is refused while a statement or transaction is open there, or when the session is read-only.
 - `Ctrl+C` cancels a running call that has rollback off. The overlay stays open until that call ends.
-- `p` runs the routine profiler.
+- `p` runs the routine profiler on the selected overload. It calls the routine once with rollback on, and says so with the reason when that call fails.
 - `e` loads the routine invocation SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius run-routine` and `ignatius profile-routine` CLI subcommands provide non-interactive parity.

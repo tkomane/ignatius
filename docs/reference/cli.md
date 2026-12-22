@@ -20,6 +20,16 @@ ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --outpu
 ignatius maintain "$DATABASE_URL" analyze '"my.schema".orders'
 ```
 
+A routine name can have several overloads. `run-routine` and `profile-routine` then call nothing, exit `2` and list each signature. Pass the one you mean, with its argument types:
+
+```bash
+ignatius run-routine "$DATABASE_URL" 'billing.close(integer, text)' -a 7 -a final
+```
+
+PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` work, and only input parameters count. The name before the parenthesis is read as above. If the same text is also the whole name of another routine, it is refused until you quote the name: `'billing."close"(integer)'` or `'billing."close(integer)"'`.
+
+`profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
+
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
 ## Exit Codes

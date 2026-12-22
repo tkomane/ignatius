@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Overloads are told apart, and a profile says when its call failed - 22 December 2026
+
+- **What was wrong**:
+  - `ignatius run-routine` and `profile-routine` called the first routine with the typed name. With several overloads the wrong one could run, and `--rollback false` kept its changes. `p` in the workbench did the same.
+  - A profile dropped the error of its sample call and showed `0.00ms` and `Rollback: YES`, as if the call had worked.
+- **What changed**:
+  - `Session::find_routine` turns the typed text into one routine or refuses it with exit `2`, listing the signatures, before anything is called. Calls and profiles now take that routine, so nothing looks one up by name again.
+  - Both commands accept a signature such as `public.f(integer, text)`. The server's `regprocedure` reads the types. The name keeps the meaning it has without a signature: no case folding, and `public` when no schema is typed.
+  - Without quotes, `f(integer)` can also be a routine's whole name, as before. Both readings are looked up, and the text is refused if both exist.
+  - The table, the JSON and the workbench profile screen give the reason a sample call failed. `elapsed_ms` is then `null`, and the new `sample_call_error` holds the message and SQLSTATE. The exit status stays `0`, because the rest of the report stands.
+- **Also fixed, because a chosen signature could not be called**: a `VARIADIC` array was passed without the keyword, so `f(integer[])` could reach an `anyarray` overload. An unnamed parameter of a type such as `double precision` was read as a parameter named `double`.
+- **Behaviour change for the owner to accept**: a script that passes an overloaded name now fails with exit `2` until it passes a signature.
+- **Limits**: the sample call passes each default, or NULL, so a routine that needs a value can fail for that reason alone. `plpgsql_check` is now asked about the exact overload, but no test server has that extension, so only the SQL is checked.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner works with procedures and writes - 22 December 2026
 
 - **What was wrong**:
@@ -19,8 +34,6 @@ before trusting anything else.
   - The workbench calls the overload it shows. It used to look the name up again and take the first match.
 - **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
 - **Known gaps**:
-  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
-  - A profile does not say when its sample call failed.
   - The workbench has no way to type an argument. A call uses each default, or NULL.
 - **Verification**: recorded in the pull request.
 

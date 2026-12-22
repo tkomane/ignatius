@@ -1022,7 +1022,8 @@ Where a routine call runs depends on rollback:
   read-only with a 30 second statement timeout, so PostgreSQL refuses an
   ordinary write even though it would be rolled back, and the screen says so. To
   try a routine that writes, use `ignatius run-routine`, which rolls back by
-  default.
+  default. The profiler's sample call uses the same connection, so it fails the
+  same way, and the profile screen gives the reason.
 
 In both, and in the CLI, the server is asked first whether the session is inside
 a transaction, and the call does not start if it is. A procedure that commits as
