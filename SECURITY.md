@@ -22,8 +22,10 @@ reproduction, and coordinate the fix and affected verification. Keep the report
 and any accidentally supplied data private. Public disclosure, release timing
 and changes to access or reporting controls require the owner's decision.
 The acknowledgement and assessment targets above do not promise a resolution
-date. GitHub's repository API confirmed the reporting setting was enabled on
-20 November 2026. Submission and notification handling remain untested.
+date. GitHub's repository API confirmed private vulnerability reporting,
+Dependabot security updates, secret scanning, and push protection were all
+enabled on 22 December 2026. Submission and notification handling remain
+untested.
 
 ## What this project protects
 
@@ -63,8 +65,11 @@ marketing:
   transaction controls and server-side read-only settings are authoritative.
 - **On Windows, owner-only file permissions are not enforced by this program.**
   Files inherit the profile's ACL, which is weaker than the Unix guarantee.
-- **Nothing is signed or notarised.** Do not treat any artefact as authenticated
-  until this document says otherwise.
+- **Nothing publicly released is signed or notarised yet.** Keyless Sigstore
+  signing and GitHub SLSA v1 provenance attestation are wired in the
+  non-publishing `.github/workflows/release-sign.yml` workflow for release
+  promotion; do not treat any artefact as authenticated until a published
+  release includes verified sidecars and this document says otherwise.
 
 ## Severity triage and response targets
 
