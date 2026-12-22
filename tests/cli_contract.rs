@@ -5534,6 +5534,384 @@ END $$;"#,
         assert_eq!(code(&output), 0, "{}", stderr(&output));
         assert_ne!(filenode(), before, "the index was not rebuilt");
     }
+
+    /// Settings that end with a statement limit of one minute, for a live test
+    /// that reads the limit from inside the command it runs.
+    const ONE_MINUTE_FROM_QUERY: &str = "[query]\nstatement-timeout-ms = 60000\n";
+
+    /// Runs a command that has to succeed, with `config` as its configuration.
+    fn succeeds_with_config(config: &str, password: &str, args: &[&str]) -> Output {
+        let root = tempfile::tempdir().expect("private configuration");
+        std::fs::write(root.path().join("config.toml"), config).expect("write configuration");
+        let output = binary()
+            .env("IGNATIUS_CONFIG_DIR", root.path())
+            .env("PGPASSWORD", password)
+            .args(args)
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+        output
+    }
+
+    #[test]
+    fn maintain_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_maintain_limit_{}", std::process::id());
+        // Rebuilding or analyzing the index calls the function, which says what
+        // the limit is there. Nothing has to run for as long as a limit.
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {schema}.t (id int);
+INSERT INTO {schema}.t VALUES (1);
+CREATE FUNCTION {schema}.say_limit(id int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); RETURN id; END $$;
+CREATE INDEX ON {schema}.t ({schema}.say_limit(id));"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let table = format!("{schema}.t");
+        let (_, rest) = uri.split_once("://").expect("a URI");
+        let (userinfo, server) = rest.split_once('@').expect("userinfo");
+        let (user, password) = userinfo.split_once(':').expect("a password");
+        let (host_port, database) = server.split_once('/').expect("a database");
+        let (host, port) = host_port.split_once(':').expect("a port");
+
+        let limit = |config: &str, options: &[&str], action: &[&str]| {
+            let mut args = vec!["maintain"];
+            args.extend(options);
+            args.extend(action);
+            let output = succeeds_with_config(config, password, &args);
+            let said = stderr(&output);
+            let mut limits: Vec<_> = said
+                .lines()
+                .filter_map(|line| Some(line.split_once("limit=")?.1.to_owned()))
+                .collect();
+            limits.dedup();
+            assert_eq!(limits.len(), 1, "{args:?} says one limit: {said}");
+            limits.remove(0)
+        };
+
+        for action in [
+            &["vacuum", "--full", &table][..],
+            &["reindex", &table],
+            &["analyze", &table],
+        ] {
+            assert_eq!(limit("", &[&uri], action), "0", "{action:?}");
+        }
+
+        // Each layer is added to the ones before it and wins over them.
+        let vacuum = ["vacuum", "--full", &table];
+        let mut config = ONE_MINUTE_FROM_QUERY.to_owned();
+        assert_eq!(limit(&config, &[&uri], &vacuum), "1min", "[query]");
+        config.push_str("[connection]\nstatement-timeout-seconds = 120\n");
+        assert_eq!(limit(&config, &[&uri], &vacuum), "2min", "[connection]");
+        config.push_str(&format!(
+            "[profiles.limited]\nhost = \"{host}\"\nport = {port}\ndbname = \"{database}\"\n\
+             user = \"{user}\"\nstatement-timeout = \"3m\"\n"
+        ));
+        assert_eq!(limit(&config, &["@limited"], &vacuum), "3min", "profile");
+        for (flag, expected) in [("4m", "4min"), ("0", "0")] {
+            let options = ["@limited", "--statement-timeout", flag];
+            assert_eq!(limit(&config, &options, &vacuum), expected, "flag {flag}");
+        }
+    }
+
+    #[test]
+    fn run_routine_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_routine_limit_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE FUNCTION {schema}.say_limit() RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); END $$;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let routine = format!("{schema}.say_limit");
+        let notice = |config: &str, command: &str| {
+            let args = [command, &uri, &routine, "--format", "json"];
+            let output = succeeds_with_config(config, "", &args);
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+            report["notices"][0]["message"].clone()
+        };
+
+        assert_eq!(notice("", "run-routine"), "limit=0");
+        assert_eq!(notice(ONE_MINUTE_FROM_QUERY, "run-routine"), "limit=1min");
+        // Nobody chose the arguments of a profile's sample call, so it stays
+        // bounded, and the report says when it was cut off.
+        assert_eq!(notice("", "profile-routine"), "limit=30s");
+    }
+
+    #[test]
+    fn sync_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_sync_limit_{}", std::process::id());
+        let table = format!("{schema}.t");
+        let _source = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {table} (id int, written_under text);
+INSERT INTO {table} VALUES (1, 'source');"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let run = |uri: &str, sql: &str| {
+            stdout(&succeeds_with_config(
+                "",
+                "",
+                &["query", uri, "--format", "csv", "-c", sql],
+            ))
+        };
+        run(&uri, &format!("CREATE DATABASE {schema}"));
+        let _destination = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {schema} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let destination = format!("{server}/{schema}");
+        // The trigger runs inside the destination COPY and keeps what it reads.
+        run(
+            &destination,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {table} (id int, written_under text);
+CREATE FUNCTION {schema}.keep_limit() RETURNS trigger LANGUAGE plpgsql AS
+$$ BEGIN NEW.written_under := current_setting('statement_timeout'); RETURN NEW; END $$;
+CREATE TRIGGER keep_limit BEFORE INSERT ON {table}
+FOR EACH ROW EXECUTE FUNCTION {schema}.keep_limit();"
+            ),
+        );
+
+        for (config, expected) in [("", "0"), (ONE_MINUTE_FROM_QUERY, "1min")] {
+            succeeds_with_config(
+                config,
+                "",
+                &[
+                    "sync",
+                    "--source",
+                    &uri,
+                    "--target",
+                    &destination,
+                    "--schema",
+                    &schema,
+                    "--truncate",
+                ],
+            );
+            let copied = run(&destination, &format!("SELECT written_under FROM {table}"));
+            assert_eq!(copied.lines().last(), Some(expected), "{copied}");
+        }
+    }
+
+    /// A database of its own, holding a table whose rebuild sleeps for a minute
+    /// and a routine that locks the table and then sleeps as long.
+    ///
+    /// In the shared database, an `ANALYZE` of everything by another test would
+    /// sleep there too. Dropping it with `FORCE` ends whatever still runs in it.
+    #[cfg(unix)]
+    fn slow_work(uri: &str, name: &str) -> (SqlFixture, String) {
+        let created = succeeds_with_config(
+            "",
+            "",
+            &["query", uri, "-c", &format!("CREATE DATABASE {name}")],
+        );
+        assert_eq!(code(&created), 0);
+        let fixture = SqlFixture {
+            uri: uri.to_owned(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let database = format!("{server}/{name}");
+        let key = |body: &str| {
+            format!(
+                "CREATE OR REPLACE FUNCTION public.key(id int) RETURNS int
+LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN {body} RETURN id; END $$;"
+            )
+        };
+        let setup = format!(
+            "CREATE TABLE public.{name} (id int);
+INSERT INTO public.{name} VALUES (1);
+{quick}
+CREATE INDEX ON public.{name} (public.key(id));
+{slow}
+CREATE FUNCTION public.{name}() RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN LOCK TABLE public.{name}; PERFORM pg_sleep(60); END $$;",
+            quick = key(""),
+            slow = key("PERFORM pg_sleep(60);"),
+        );
+        succeeds_with_config("", "", &["query", &database, "-c", &setup]);
+        (fixture, database)
+    }
+
+    /// Starts a command and returns once PostgreSQL reports it asleep.
+    #[cfg(unix)]
+    fn start_slow_work(uri: &str, name: &str, args: &[&str]) -> std::process::Child {
+        use std::process::Stdio;
+
+        let mut child = binary()
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        wait_for_server_activity(&mut child, uri, name);
+        child
+    }
+
+    #[cfg(unix)]
+    fn count(uri: &str, sql: &str) -> String {
+        let output = succeeds_with_config("", "", &["query", uri, "--format", "csv", "-c", sql]);
+        stdout(&output)
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_stops_maintain_and_run_routine_on_the_server() {
+        use std::time::{Duration, Instant};
+
+        let uri = uri_or_skip!();
+        let name = format!("cli_cancel_{}", std::process::id());
+        let (_fixture, database) = slow_work(&uri, &name);
+        let locks = |mode: &str| {
+            count(
+                &database,
+                &format!(
+                    "SELECT count(*) AS n FROM pg_locks WHERE granted AND mode = '{mode}' \
+                     AND relation = 'public.{name}'::regclass"
+                ),
+            )
+        };
+        let running = || {
+            count(
+                &uri,
+                &format!(
+                    "SELECT count(*) AS n FROM pg_stat_activity WHERE state <> 'idle' \
+                     AND query LIKE '%{name}%' AND pid <> pg_backend_pid()"
+                ),
+            )
+        };
+
+        let table = format!("public.{name}");
+        for (args, mode) in [
+            (
+                vec!["maintain", &database, "vacuum", "--full", &table],
+                "AccessExclusiveLock",
+            ),
+            (vec!["maintain", &database, "reindex", &table], "ShareLock"),
+            (
+                vec!["run-routine", &database, &table],
+                "AccessExclusiveLock",
+            ),
+        ] {
+            let child = start_slow_work(&uri, &name, &args);
+            assert_eq!(locks(mode), "1", "{args:?} holds its lock while it runs");
+            unsafe_free_interrupt(child.id());
+            let output = child.wait_with_output().expect("wait");
+            let said = stderr(&output);
+            assert_eq!(output.status.code(), Some(8), "{args:?}: {said}");
+            assert!(said.contains("Cancellation requested"), "{args:?}: {said}");
+            assert!(
+                said.contains("canceling statement due to user request"),
+                "{args:?} repeats the server's confirmation: {said}"
+            );
+            // PostgreSQL sends its error just before it lets go. A minute of
+            // sleep was left, so nothing but the cancellation explains this.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while (running(), locks(mode)) != ("0".to_owned(), "0".to_owned()) {
+                assert!(Instant::now() < deadline, "{args:?} is still running");
+            }
+        }
+    }
+
+    /// Relays one connection to the server at `server`, and loses the request to
+    /// cancel, which arrives on a second one. It is refused, or it is accepted
+    /// and dropped, as by a proxy that does not know what to do with it.
+    #[cfg(unix)]
+    fn relay_without_cancel(server: String, refuse: bool) -> std::net::SocketAddr {
+        use std::io::Read as _;
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
+        let address = listener.local_addr().expect("relay address");
+        std::thread::spawn(move || {
+            let (client, _) = listener.accept().expect("the command connects");
+            let upstream = TcpStream::connect(server).expect("reach the fixture");
+            for (from, to) in [(&client, &upstream), (&upstream, &client)] {
+                let (mut from, mut to) = (
+                    from.try_clone().expect("relay socket"),
+                    to.try_clone().expect("relay socket"),
+                );
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut to);
+                    let _ = to.shutdown(std::net::Shutdown::Write);
+                });
+            }
+            if refuse {
+                return;
+            }
+            while let Ok((mut request, _)) = listener.accept() {
+                let _ = request.read(&mut [0; 16]);
+            }
+        });
+        address
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancellation_postgresql_never_confirms_is_not_reported_as_one() {
+        use std::io::{BufRead as _, BufReader, Read as _};
+
+        let uri = uri_or_skip!();
+        let name = format!("cli_cancel_lost_{}", std::process::id());
+        let (_fixture, database) = slow_work(&uri, &name);
+        let (scheme_and_user, server_and_name) = database.split_once('@').expect("userinfo");
+        let (server, _) = server_and_name.split_once('/').expect("a database");
+        let table = format!("public.{name}");
+
+        for (command, refuse, reason) in [
+            ("maintain", true, "could not be delivered"),
+            ("maintain", false, "did not confirm the cancellation"),
+            ("run-routine", false, "did not confirm the cancellation"),
+        ] {
+            let relay = relay_without_cancel(server.to_owned(), refuse);
+            let relayed = format!("{scheme_and_user}@{relay}/{name}?sslmode=disable");
+            let args = match command {
+                "maintain" => vec!["maintain", &relayed, "vacuum", "--full", &table],
+                _ => vec![command, &relayed, &table],
+            };
+            let mut child = start_slow_work(&uri, &name, &args);
+            unsafe_free_interrupt(child.id());
+            let mut reader = BufReader::new(child.stderr.take().expect("stderr"));
+            let mut said = String::new();
+            if !refuse {
+                // Only a second Ctrl+C ends the wait for an answer.
+                reader.read_line(&mut said).expect("the first line");
+                assert!(said.contains("Cancellation requested"), "{said}");
+                unsafe_free_interrupt(child.id());
+            }
+            reader.read_to_string(&mut said).expect("the rest");
+            let status = child.wait().expect("wait");
+
+            assert_eq!(status.code(), Some(4), "{command}: {said}");
+            assert!(said.contains(reason), "{command}: {said}");
+            assert!(said.contains("may still be running"), "{command}: {said}");
+            assert!(!said.contains("Cancelled"), "{command}: {said}");
+            // And it is, which is why the client must not say otherwise.
+            let stop = format!(
+                "SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity \
+                 WHERE state = 'active' AND query LIKE '%{name}%' AND pid <> pg_backend_pid()"
+            );
+            assert_eq!(count(&uri, &stop), "1", "{command}");
+        }
+    }
 }
 
 #[test]

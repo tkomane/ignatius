@@ -4,6 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
+
+- **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.
+- **What changed**: those three commands pass `configured_statement_timeout`, which is `[query] statement-timeout-ms`, as the workbench and plain mode do. It is zero by default, and then nothing is set, so a limit of the server, database or role applies. A flag, connection string, profile or `[connection]` still comes first.
+- **Why `[query]` counts**: `docs/support/compatibility.md` already promised that fallback for every connection.
+- **`Ctrl+C`**: it used to end `maintain` and `run-routine` but not the command on the server, which the 30 second limit then ended. Without that limit, a `VACUUM FULL` could have kept its lock for hours. `cancel_on_ctrl_c` in `src/cli/mod.rs` now asks PostgreSQL to cancel and waits for its answer. Exit `8` means PostgreSQL confirmed the stop. Exit `4` means it did not, and the message says that the command may still be running. The owner asked for this on 22 December 2026.
+- **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
+- **Known gaps, not fixed here**:
+  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
+  - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
+  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
+- **Verification**: recorded in the pull request.
+
 ## A call never runs another overload than the one chosen - 22 December 2026
 
 - **What was wrong**: a call is SQL text, and PostgreSQL picks the overload from it. For some routines it picked another one, which ran and reported success. With `--rollback false` the wrong routine's changes were kept. The runner, `run-routine` and the sample call of a profile all did it.
@@ -72,7 +85,7 @@ before trusting anything else.
 - **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
 - **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
 - **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
-- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Known gap found on the way**: `ignatius maintain` had a 30 second statement timeout of its own. The entry above fixed it.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
 
