@@ -619,9 +619,17 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect();
         // CodeQL uploads SARIF. The archive diagnostic reads artifacts from an
-        // earlier run in this repository. All other workflows read source only.
+        // earlier run in this repository. The non-publishing signing workflow
+        // reads artifacts and requests OIDC/attestation tokens without contents: write.
+        // All other workflows read source only.
         let expected_permissions: &[&str] = match path.file_name().and_then(|name| name.to_str()) {
             Some("codeql.yml") => &["contents: read", "security-events: write"],
+            Some("release-sign.yml") => &[
+                "actions: read",
+                "attestations: write",
+                "contents: read",
+                "id-token: write",
+            ],
             Some("windows-archive-runtime-diagnostic.yml") => &["actions: read", "contents: read"],
             _ => &["contents: read"],
         };
@@ -664,7 +672,11 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             })
             .collect();
 
-        assert!(!job_starts.is_empty(), "{} has no jobs", path.display());
+        assert!(
+            !job_starts.is_empty(),
+            "{} has no jobs",
+            path.display()
+        );
         for (position, (start, name)) in job_starts.iter().enumerate() {
             let end = job_starts
                 .get(position + 1)
@@ -677,6 +689,52 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
                 path.display()
             );
         }
+    }
+}
+
+#[test]
+fn release_sign_workflow_is_non_publishing_and_pinned() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release-sign.yml");
+    let workflow = workflow_text(&path);
+
+    for expected in [
+        "on:\n  workflow_dispatch:",
+        "actions: read",
+        "attestations: write",
+        "contents: read",
+        "id-token: write",
+        "persist-credentials: false",
+        "digest-mismatch: error",
+        "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4",
+        "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2",
+        "\"path\": (run.get(\"path\"), \".github/workflows/release.yml\")",
+        "\"head_branch\": (run.get(\"head_branch\"), \"main\")",
+        "cargo --locked xtask release manifest verify",
+        "cargo --locked xtask release sbom candidate bind",
+        "cargo --locked xtask release trust verify",
+        "cosign sign-blob",
+        "cosign verify-blob",
+        "gh attestation verify",
+        "https://token.actions.githubusercontent.com",
+        "https://slsa.dev/provenance/v1",
+    ] {
+        assert!(
+            workflow.contains(expected),
+            "release-sign.yml is missing required trust contract: {expected}"
+        );
+    }
+
+    for forbidden in [
+        "pull_request:",
+        "push:",
+        "contents: write",
+        "gh release create",
+        "gh release upload",
+    ] {
+        assert!(
+            !workflow.contains(forbidden),
+            "release-sign.yml must remain workflow_dispatch-only and non-publishing: {forbidden}"
+        );
     }
 }
 
