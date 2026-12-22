@@ -4,6 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The maintenance screen and routine runner ask on production - 22 December 2026
+
+- **What was wrong**: the maintenance screen showed a `Production Guard` and `p` ticked it, but nothing read it. `Enter` sent `VACUUM FULL` or `CLUSTER` to a production connection at once. The routine runner did the same for a call with rollback off, which `ignatius run-routine` refuses.
+- **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
+- **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
+- **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
+- **Known gaps found on the way, not fixed here**:
+  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
+  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
+  - The routine runner sends calls on the object tree's read-only session when it is open. With rollback off, PostgreSQL refuses an ordinary write there, and the screen shows nothing, because `Message::RoutineExecuted` drops the error.
+  - One stored procedure in the database stops the routine list from loading, and `ignatius run-routine` panics on it. `pg_get_function_result` is NULL for a procedure, and `discover_routines` in `src/postgres/metadata.rs` reads it as text.
+- **Verification**: recorded in the pull request.
+
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026
 
 - **What changed**:
@@ -31,7 +44,6 @@ before trusting anything else.
 - **Recordings**: `tour_showcase` in `src/ui/acceptance/tests.rs` presses real keys through `Keymap::resolve` and the reducer, and captures the drawn buffers. `scripts/render-showcase.py --gif-output` turns them into GIFs. Server answers are scripted, timings included, and the README says so.
 - **Contract**: `readme_showcase_and_workflow_guide_matches_the_build` requires each recording, its reduced-motion still, alt text and a size limit. The stills may now be on the workbench tour page.
 - **Product problems found on the way (historical list from PR #408)**:
-  - The maintenance screen shows a `Production Guard`, but nothing reads it: `Enter` runs `VACUUM FULL` or `REINDEX` on a production profile without asking (being fixed in PR #411). The README keeps saying the screen does not ask yet until PR #411 merges.
   - The workbench schema diff always compares `public` with `public` (fixed above).
   - ER diagram cards lose the last character of their widest row, because `src/diagram/mod.rs` counts the three-character separator as two (fixed above).
   - After a failed run, the Results pane still says `Failed` while the next statement runs (fixed above).
