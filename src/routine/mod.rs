@@ -154,6 +154,9 @@ impl RoutineParam {
 /// Complete metadata and signature of a PostgreSQL routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineSignature {
+    /// The routine's OID, which stays the same whatever the search path is.
+    #[serde(skip)]
+    pub oid: u32,
     /// Database schema containing the routine.
     pub schema: String,
     /// Routine identifier.
@@ -619,12 +622,33 @@ fn cast_argument(value: &str, data_type: &str) -> String {
     match element {
         "character" => format!("{value}::\"bpchar\"{dimensions}"),
         "bit" => format!("{value}::\"bit\"{dimensions}"),
-        ANY_TYPE => value.to_owned(),
-        _ if ELEMENT_FAMILY.contains(&element) || COMPATIBLE_FAMILY.contains(&element) => {
-            value.to_owned()
-        }
+        _ if is_polymorphic(element) => value.to_owned(),
         _ => format!("{value}::{data_type}"),
     }
+}
+
+fn is_polymorphic(data_type: &str) -> bool {
+    data_type == ANY_TYPE
+        || ELEMENT_FAMILY.contains(&data_type)
+        || COMPATIBLE_FAMILY.contains(&data_type)
+}
+
+/// A `NULL` of the type of each value the call sends, in order, or `None` when
+/// the call leaves one of those types open.
+pub(crate) fn typed_nulls(routine: &RoutineSignature) -> Option<Vec<String>> {
+    routine
+        .params
+        .iter()
+        .filter(|param| match param.mode {
+            ParamMode::In | ParamMode::InOut | ParamMode::Variadic => true,
+            ParamMode::Out => routine.kind == RoutineKind::Procedure,
+            ParamMode::Table => false,
+        })
+        .map(|param| {
+            let element = param.data_type.trim_end_matches("[]");
+            (!is_polymorphic(element)).then(|| cast_argument("NULL", &param.data_type))
+        })
+        .collect()
 }
 
 /// Builds the SQL statement required to execute a routine with given argument values.
@@ -637,9 +661,12 @@ fn cast_argument(value: &str, data_type: &str) -> String {
 /// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
 /// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
 ///
-/// The casts, and `VARIADIC` before a variadic array, also make the call match this
-/// routine and not another overload. A polymorphic parameter has no cast, so an
-/// overload that takes `text` there is still preferred to it.
+/// The casts, and `VARIADIC` before a variadic array, also steer the call to this
+/// routine and not another overload. They cannot do so always: a polymorphic
+/// parameter has no cast, so an overload with an exact type there is preferred
+/// to it, and two procedures can differ only in `OUT` against `INOUT`.
+/// `Session::call_routine` therefore asks the server which routine this SQL
+/// would run, and refuses the call when it is another one.
 #[must_use]
 pub fn build_routine_call_sql(
     routine: &RoutineSignature,
