@@ -1698,6 +1698,26 @@ mod with_server {
         assert!(run(&["-c", LEFT_BEHIND]).contains("\nnothing,"));
     }
 
+    /// A report never writes, so a read-only profile is no reason to refuse one.
+    #[test]
+    fn a_catalogue_report_goes_on_without_read_only_on_a_shared_session() {
+        let uri = uri_or_skip!();
+        let pooled = pooled(&uri, 1, pooler::Lends::Transaction);
+        let run = |arguments: &[&str]| binary().args(arguments).output().expect("run");
+        let look = ["query", &pooled, "--format", "csv", "-c", LEFT_BEHIND];
+        let before = stdout(&run(&look));
+        assert!(before.contains("\nnothing,"), "{before}");
+        for report in ["activity", "audit", "pool-stats", "index-advisor"] {
+            let read = run(&[report, &pooled, "--read-only"]);
+            assert_eq!(code(&read), 0, "{report}: {}", stderr(&read));
+            let limited = run(&[report, &pooled, "--read-only", "--lock-timeout", "9s"]);
+            let said = stderr(&limited);
+            assert_eq!(code(&limited), 4, "{report}: {said}");
+            assert!(said.contains(": lock_timeout cannot be kept"), "{said}");
+            assert_eq!(stdout(&run(&look)), before, "{report}");
+        }
+    }
+
     /// `[query]` is no reason to refuse a connection, but nobody should believe in a
     /// limit that is not there.
     #[test]

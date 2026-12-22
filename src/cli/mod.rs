@@ -2475,7 +2475,7 @@ fn diagram_command(
     let target = authenticate_target(target, &loaded.config)?;
 
     let mut graph = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -2583,7 +2583,7 @@ fn ddl_command(
     let target = authenticate_target(target, &loaded.config)?;
 
     let bundle = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -2638,7 +2638,7 @@ fn run_activity(
     let target = authenticate_target(target, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -2701,7 +2701,7 @@ fn run_audit(
     let target = authenticate_target(target, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -2797,7 +2797,7 @@ fn run_diff(
     };
 
     let diff = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -2805,7 +2805,7 @@ fn run_diff(
         .value?;
 
         if let Some(ref t2) = target2_info {
-            let session2 = crate::postgres::session::connect_reported(
+            let session2 = crate::postgres::session::connect_to_read(
                 t2,
                 std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
             )
@@ -5232,10 +5232,12 @@ fn run_index_advisor(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let min_bytes = args.min_size.saturating_mul(1024 * 1024);
     let report = rt.block_on(session.analyze_indexes(min_bytes))?;
@@ -5359,10 +5361,12 @@ fn run_wal_stats(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let report = rt.block_on(session.wal_and_transaction_telemetry())?;
 
@@ -5471,10 +5475,12 @@ fn run_pool_stats(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let report = rt.block_on(session.connection_pool_telemetry())?;
 
@@ -5570,10 +5576,12 @@ fn run_mask_rules(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let report = rt.block_on(session.analyze_data_masking(args.schema.as_deref()))?;
 
@@ -6241,7 +6249,7 @@ fn run_docs(
     let target = authenticate_target(resolved, &loaded.config)?;
     let runtime = runtime()?;
     let document = runtime.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -6383,7 +6391,7 @@ fn run_growth(
     .bounded();
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -6527,7 +6535,7 @@ fn run_partition_status(
     let target = authenticate_target(resolved, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )
@@ -6572,7 +6580,7 @@ fn run_partition_plan(
     let target = authenticate_target(resolved, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
         )

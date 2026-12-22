@@ -1024,6 +1024,9 @@ as it found it:
   `--read-only`, a time limit or a search path was asked for, by an option, the
   connection string, a profile or `[connection]`, and the proxy cannot keep it,
   Ignatius stops with exit `4` before anything runs.
+- **Reports that only read the catalogue**, such as `activity`, `audit` and
+  `pool-stats`, go on without `--read-only`, because they never write. A time limit
+  or a search path that was asked for stops them as well.
 - **`[query] statement-timeout-ms`** and the limits that Ignatius sets by itself are
   no reason to stop. They are not set, and the client, `query` and
   `connect --check` say so when the first is not in force.

@@ -3897,6 +3897,16 @@ pub(crate) async fn connect_holding_back(
     connect_with(target, statement_timeout, WhenShared::HoldBack).await
 }
 
+/// As [`connect_reported`], for a command that only reads the catalogue or
+/// statistics. Read-only adds nothing to it, so it is no reason to refuse where a
+/// proxy cannot keep it.
+pub(crate) async fn connect_to_read(
+    target: &ConnectionTarget,
+    statement_timeout: Duration,
+) -> Reported<Result<Session, Diagnostic>> {
+    connect_with(target, statement_timeout, WhenShared::Read).await
+}
+
 /// The sentence for settings that [`Session::held_back`] names.
 #[must_use]
 pub fn held_back_note(names: &[&str]) -> String {
@@ -3912,6 +3922,8 @@ enum WhenShared {
     /// They have to last. Send them if they do, and refuse to go on if they do not.
     /// The limit that the caller adds is only left out then.
     Refuse,
+    /// As `Refuse`, for a caller that never writes and so does without read-only.
+    Read,
     /// The caller does without, or gives them to one statement.
     HoldBack,
 }
@@ -4000,7 +4012,7 @@ async fn connect_candidate(
 
     // Applied before anything else runs, and enforced by the server rather than
     // by this client guessing at what a statement does.
-    let asked = SessionSettings::asked_by(target);
+    let mut asked = SessionSettings::asked_by(target);
     let mut settings = asked.clone();
     settings.limit_statements(statement_timeout);
     let mut held_back = SessionSettings::default();
@@ -4010,15 +4022,19 @@ async fn connect_candidate(
             .map_err(|err| from_connect_error(&err, target))?
             == client.process_id();
         if !own {
+            if when_shared == WhenShared::Read {
+                asked.read_only = false;
+            }
             let lasts = match when_shared {
-                WhenShared::Refuse => what_lasts(&client, target, &tls).await,
                 WhenShared::HoldBack => Some(Lasts::Nothing),
+                WhenShared::Read if asked.is_empty() => Some(Lasts::Nothing),
+                WhenShared::Read | WhenShared::Refuse => what_lasts(&client, target, &tls).await,
             };
             let kept = match lasts {
                 Some(Lasts::Everything) => settings.clone(),
                 Some(Lasts::ReadOnly) if asked == SessionSettings::READ_ONLY => asked,
                 // The caller's own limit is not worth refusing to connect for.
-                found if when_shared == WhenShared::Refuse && !asked.is_empty() => {
+                found if when_shared != WhenShared::HoldBack && !asked.is_empty() => {
                     return Err(asked.refused_when_shared(target, found.is_some()));
                 }
                 _ => SessionSettings::default(),
