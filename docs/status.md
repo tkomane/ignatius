@@ -4,6 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Six more report screens show every key in ASCII and at 80x24 - 22 December 2026
+
+- **What was wrong**:
+  - The index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed screens drew `[↑/↓/j/k]` in ASCII mode. All but WAL observability and connection pool also cut their keys at 80x24.
+  - WAL observability drew its column divider, and the import wizard its whole border, with box characters in ASCII mode.
+  - On the arguments tab of the routine runner at 80x24, the rollback mode was cut inside `asks first on [PROD]`. A long routine name cut it at any size.
+- **What changed**:
+  - The six screens lay their keys out with `hint_rows`, as the routine runner does, and name the arrow keys `Up/Down/j/k` in ASCII.
+  - The import wizard uses `overlay_block`, as the other overlays do. In Unicode mode its border is now the heavy one they have.
+  - The rollback mode has a row of its own. At 40 columns it drops its `Mode:` label, so `[PROD]` still fits. When a long status leaves fewer than ten rows, the rule under the signature goes, not the outcome of a call.
+- **Limits**: as below, a second row of keys takes one row from the body, and in a terminal too short for both the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: all of those but the schema diagram. `[Esc] Close` is among the lost keys each time.
+  - The tab titles of the index advisor, WAL observability and connection pool are cut at 80x24, so the third tab is partly or wholly out of view. `[1/2/3]` still opens it.
+  - Maintenance and query performance mark the selected row with `▶` in ASCII mode.
+  - An empty data sync telemetry tab says to press `[s]`, which does nothing.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
 
 - **What was wrong**:

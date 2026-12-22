@@ -3152,19 +3152,14 @@ pub(crate) fn render_import_wizard(
 
     ratatui::widgets::Clear.render(modal_area, buf);
 
-    let block = ratatui::widgets::Block::default()
-        .borders(ratatui::widgets::Borders::ALL)
-        .border_type(if presentation.glyphs.is_ascii() {
-            ratatui::widgets::BorderType::Plain
-        } else {
-            ratatui::widgets::BorderType::Rounded
-        })
-        .border_style(theme.style(Token::Focus))
-        .title(format!(
+    let block = overlay_block(
+        format!(
             " Import & Bulk Data Transfer Wizard: \"{}\".\"{}\" ",
             sanitize_for_display(&state.schema),
             sanitize_for_display(&state.table),
-        ));
+        ),
+        presentation,
+    );
     let inner = block.inner(modal_area);
     block.render(modal_area, buf);
 
@@ -3883,9 +3878,17 @@ pub(crate) fn render_routine_runner(
                     ),
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("  Mode: ", theme.style(Token::Muted)),
-                rollback_span,
             ]));
+            // The mode has a row of its own, so no routine name can push the
+            // word PROD off it. At 40 columns it fits without its label.
+            let mut mode = Line::from(vec![
+                Span::styled("Mode: ", theme.style(Token::Muted)),
+                rollback_span,
+            ]);
+            if mode.width() > usize::from(body_area.width) {
+                mode.spans.remove(0);
+            }
+            lines.push(mode);
             lines.push(Line::from(Span::styled(
                 format!(
                     "Signature: {}",
@@ -3893,10 +3896,14 @@ pub(crate) fn render_routine_runner(
                 ),
                 theme.style(Token::Text),
             )));
-            lines.push(Line::from(Span::styled(
-                rule_line(usize::from(body_area.width).min(65)),
-                theme.style(Token::Border),
-            )));
+            // The rule gives way first, so a long status leaves the outcome of
+            // a call on screen.
+            if visible_rows > 9 {
+                lines.push(Line::from(Span::styled(
+                    rule_line(usize::from(body_area.width).min(65)),
+                    theme.style(Token::Border),
+                )));
+            }
 
             let input_params = r.input_params();
             if input_params.is_empty() {
@@ -5071,15 +5078,30 @@ pub(crate) fn render_index_advisor(
         return;
     }
 
+    let arrows = format!("{}/j/k", arrow_keys(presentation));
+    let keys = hint_rows(
+        &[
+            ("1/2/3", "Tabs"),
+            (arrows.as_str(), "Navigate"),
+            ("e", "Editor"),
+            ("c", "Copy SQL"),
+            ("r", "Refresh"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 10);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Tab selectors
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace (table + detail split)
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),           // Hardware capsules bar
+            Constraint::Length(1),           // Tab selectors
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(6),              // Main workspace (table + detail split)
+            Constraint::Length(1),           // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
         ])
         .split(inner);
 
@@ -5465,40 +5487,7 @@ pub(crate) fn render_index_advisor(
             .render(status_area, buf);
     }
 
-    // Footer Hotkey Bar
-    let footer_spans = vec![
-        Span::styled(
-            "[1/2/3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓/j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[e] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Editor  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[c] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Copy SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Renders the interactive Transaction, WAL & Checkpointer Observability overlay.
@@ -5542,15 +5531,28 @@ pub(crate) fn render_wal_observability(
         return;
     }
 
+    let arrows = format!("{}/j/k", arrow_keys(presentation));
+    let keys = hint_rows(
+        &[
+            ("1/2/3", "Tabs"),
+            (arrows.as_str(), "Navigate"),
+            ("r", "Refresh"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 10);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Tab selectors
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),           // Hardware capsules bar
+            Constraint::Length(1),           // Tab selectors
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(6),              // Main workspace
+            Constraint::Length(1),           // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
         ])
         .split(inner);
 
@@ -5660,6 +5662,11 @@ pub(crate) fn render_wal_observability(
         ];
         Paragraph::new(lines).render(body_area, buf);
     } else if let Some(report) = report_opt {
+        let divider = if presentation.glyphs.is_ascii() {
+            "|"
+        } else {
+            "\u{2502}"
+        };
         match state.active_tab {
             0 => {
                 // Tab 0: Checkpoints & WAL (Dual column layout)
@@ -5681,7 +5688,7 @@ pub(crate) fn render_wal_observability(
                     buf.set_string(
                         divider_area.x,
                         divider_area.y + y,
-                        "│",
+                        divider,
                         theme.style(Token::Border),
                     );
                 }
@@ -6048,7 +6055,12 @@ pub(crate) fn render_wal_observability(
                     let detail_area = split[2];
 
                     for y in 0..div_area.height {
-                        buf.set_string(div_area.x, div_area.y + y, "│", theme.style(Token::Border));
+                        buf.set_string(
+                            div_area.x,
+                            div_area.y + y,
+                            divider,
+                            theme.style(Token::Border),
+                        );
                     }
 
                     // Standbys Table
@@ -6196,30 +6208,7 @@ pub(crate) fn render_wal_observability(
             .render(status_area, buf);
     }
 
-    // Footer Hotkey Bar
-    let footer_spans = vec![
-        Span::styled(
-            "[1/2/3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓/j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Renders the interactive Connection Pool & PgBouncer Telemetry overlay.
@@ -6263,15 +6252,29 @@ pub(crate) fn render_connection_pool(
         return;
     }
 
+    let arrows = format!("{}/j/k", arrow_keys(presentation));
+    let keys = hint_rows(
+        &[
+            ("1/2/3", "Tabs"),
+            (arrows.as_str(), "Navigate"),
+            ("c", "Copy SQL"),
+            ("r", "Refresh"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 10);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Tab selectors
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),           // Hardware capsules bar
+            Constraint::Length(1),           // Tab selectors
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(6),              // Main workspace
+            Constraint::Length(1),           // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
         ])
         .split(inner);
 
@@ -6740,35 +6743,7 @@ pub(crate) fn render_connection_pool(
             .render(status_area, buf);
     }
 
-    // Footer Hotkey Bar
-    let footer_spans = vec![
-        Span::styled(
-            "[1/2/3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓/j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[c] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Copy SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Renders the interactive Data Masking & Anonymization Rules overlay.
@@ -6812,15 +6787,30 @@ pub(crate) fn render_data_masking(
         return;
     }
 
+    let arrows = format!("{}/j/k", arrow_keys(presentation));
+    let keys = hint_rows(
+        &[
+            ("1/2", "Tabs"),
+            (arrows.as_str(), "Navigate"),
+            ("Space/Enter", "Cycle Rule"),
+            ("c", "Copy SQL"),
+            ("r", "Refresh"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 10);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Tab selectors
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),           // Hardware capsules bar
+            Constraint::Length(1),           // Tab selectors
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(6),              // Main workspace
+            Constraint::Length(1),           // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
         ])
         .split(inner);
 
@@ -7004,40 +6994,7 @@ pub(crate) fn render_data_masking(
             .render(status_area, buf);
     }
 
-    // Footer Hotkey Bar
-    let footer_spans = vec![
-        Span::styled(
-            "[1/2] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓/j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Space/Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Cycle Rule  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[c] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Copy SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 pub(crate) fn render_data_sync(
@@ -7080,15 +7037,30 @@ pub(crate) fn render_data_sync(
         return;
     }
 
+    let arrows = format!("{}/j/k", arrow_keys(presentation));
+    let keys = hint_rows(
+        &[
+            ("1/2", "Tabs"),
+            (arrows.as_str(), "Navigate"),
+            ("d", "Toggle Dry-Run"),
+            ("t", "Toggle Truncate"),
+            ("r", "Refresh"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 10);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Tab selectors
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),           // Hardware capsules bar
+            Constraint::Length(1),           // Tab selectors
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(6),              // Main workspace
+            Constraint::Length(1),           // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
         ])
         .split(inner);
 
@@ -7362,40 +7334,7 @@ pub(crate) fn render_data_sync(
             .render(status_area, buf);
     }
 
-    // Footer Hotkey Bar
-    let footer_spans = vec![
-        Span::styled(
-            "[1/2] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓/j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[d] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Toggle Dry-Run  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[t] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Toggle Truncate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 pub(crate) fn render_synthetic_seed(
@@ -7438,15 +7377,30 @@ pub(crate) fn render_synthetic_seed(
         return;
     }
 
+    let arrows = format!("{}/j/k", arrow_keys(presentation));
+    let keys = hint_rows(
+        &[
+            ("1/2", "Tabs"),
+            (arrows.as_str(), "Navigate"),
+            ("s", "Cycle Seed"),
+            ("n", "Cycle Rows"),
+            ("r", "Refresh"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 10);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Tab selectors
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace
-            Constraint::Length(1), // Status line
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),           // Hardware capsules bar
+            Constraint::Length(1),           // Tab selectors
+            Constraint::Length(1),           // Spacer
+            Constraint::Min(6),              // Main workspace
+            Constraint::Length(1),           // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
         ])
         .split(inner);
 
@@ -7703,40 +7657,7 @@ pub(crate) fn render_synthetic_seed(
             .render(status_area, buf);
     }
 
-    // Footer Hotkey Bar
-    let footer_spans = vec![
-        Span::styled(
-            "[1/2] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[↑/↓/j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Navigate  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[s] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Cycle Seed  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[n] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Cycle Rows  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 fn snippet_library_box(area: Rect) -> Rect {

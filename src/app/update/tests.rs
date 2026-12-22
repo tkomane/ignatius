@@ -15753,16 +15753,200 @@ fn the_routine_list_columns_line_up_with_their_heading() {
     }
 }
 
+/// Opens one of the screens that report on the server, with a row on each tab.
+///
+/// The names are long, so that a screen which marks a cut name does so here.
+fn open_filled_report(model: &mut Model, screen: &str) {
+    use crate::app::model::{
+        ConnectionPoolState, DataMaskingState, DataSyncState, IndexAdvisorState,
+        SyntheticSeedState, WalObservabilityState,
+    };
+    use crate::{advisor, mask, pool, seed, sync, telemetry};
+
+    let status_message = Some("Read from the server".to_owned());
+    let long = |name: &str| format!("{name}_{}", "with_a_long_name".repeat(3));
+    let customers = sync::TableKey::new("public", long("customers"));
+    let orders = sync::TableKey::new("public", long("orders"));
+    match screen {
+        "index advisor" => {
+            model.index_advisor = Some(IndexAdvisorState {
+                report: Some(advisor::AdvisorReport {
+                    redundant_indexes: vec![advisor::RedundantIndex {
+                        schema: "public".into(),
+                        table: long("orders"),
+                        index_name: long("orders_idx"),
+                        covering_index: Some(long("orders_wide_idx")),
+                        reason: advisor::RedundantReason::PrefixCovered,
+                        columns: vec!["customer_id".into()],
+                        size_bytes: 1 << 20,
+                        scans: 3,
+                    }],
+                    bloated_indexes: vec![advisor::IndexBloatMetric {
+                        schema: "public".into(),
+                        table: long("orders"),
+                        index_name: long("orders_idx"),
+                        total_bytes: 1 << 20,
+                        wasted_bytes: 1 << 19,
+                        bloat_pct: 50.0,
+                    }],
+                    unindexed_foreign_keys: vec![advisor::UnindexedForeignKey {
+                        constraint_name: long("orders_customer_fkey"),
+                        schema: "public".into(),
+                        child_table: long("orders"),
+                        columns: vec!["customer_id".into()],
+                        parent_table: long("customers"),
+                    }],
+                    hypo_tests: vec![advisor::HypoIndexTestResult {
+                        proposed_index_sql: "CREATE INDEX ON orders (customer_id)".into(),
+                        query_text: "SELECT * FROM orders".into(),
+                        hypo_available: true,
+                        original_cost: 90.0,
+                        hypo_cost: 9.0,
+                        cost_reduction_pct: 90.0,
+                        used_in_plan: true,
+                        notice: None,
+                    }],
+                    hypopg_installed: true,
+                }),
+                loading: false,
+                status_message,
+                ..Default::default()
+            });
+        }
+        "WAL observability" => {
+            model.wal_observability = Some(WalObservabilityState {
+                report: Some(telemetry::TelemetryReport {
+                    databases: vec![telemetry::DatabaseXactStats {
+                        database_name: long("sales"),
+                        ..Default::default()
+                    }],
+                    xid_freeze: vec![telemetry::XidFreezeMetric {
+                        database_name: long("sales"),
+                        wraparound_pct: 40.0,
+                        ..Default::default()
+                    }],
+                    standbys: vec![telemetry::ReplicationStandby {
+                        application_name: long("standby"),
+                        replay_lag_ms: Some(1.5),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                loading: false,
+                status_message,
+                ..Default::default()
+            });
+        }
+        "connection pool" => {
+            model.connection_pool = Some(ConnectionPoolState {
+                report: Some(pool::PoolReport {
+                    pools: vec![pool::PgBouncerPool {
+                        database: long("sales"),
+                        user: long("app"),
+                        ..Default::default()
+                    }],
+                    waiting_clients: vec![pool::ClientWaitMetric {
+                        database: long("sales"),
+                        user: long("app"),
+                        query: "SELECT 1".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                loading: false,
+                status_message,
+                ..Default::default()
+            });
+        }
+        "data masking" => {
+            model.data_masking = Some(DataMaskingState {
+                report: Some(mask::MaskReport {
+                    candidates: vec![mask::PiiCandidate {
+                        schema: "public".into(),
+                        table: long("customers"),
+                        column: long("email"),
+                        data_type: "character varying".into(),
+                        pii_type: mask::PiiType::Email,
+                        rule: mask::MaskRule::Email,
+                        confidence: 90,
+                    }],
+                    policies: vec![mask::TableMaskPolicy {
+                        schema: "public".into(),
+                        table: long("customers"),
+                        all_columns: vec!["id".into(), "email".into()],
+                        column_rules: vec![("email".into(), mask::MaskRule::Email)],
+                    }],
+                }),
+                loading: false,
+                status_message,
+                ..Default::default()
+            });
+        }
+        "data sync" => {
+            let graph = sync::DependencyGraph::build(
+                &[customers.clone(), orders.clone()],
+                &[sync::ForeignKeyEdge {
+                    from: orders.clone(),
+                    to: customers,
+                    constraint_name: "orders_customer_fkey".into(),
+                }],
+            );
+            model.data_sync = Some(DataSyncState {
+                plan: Some(graph.compute_sync_plan()),
+                graph: Some(graph),
+                sync_report: Some(sync::SyncReport {
+                    table_progress: vec![sync::SyncTableProgress {
+                        key: orders,
+                        status: sync::SyncTableStatus::Completed,
+                        rows_copied: 7,
+                        bytes_transferred: 1 << 20,
+                        duration_ms: 12,
+                        message: None,
+                    }],
+                    ..Default::default()
+                }),
+                loading: false,
+                status_message,
+                ..Default::default()
+            });
+        }
+        "synthetic seed" => {
+            let mut state = SyntheticSeedState {
+                tables: vec![seed::TableGenerator {
+                    key: orders,
+                    columns: vec![seed::ColumnGenerator::infer(
+                        "customer_reference_number",
+                        "character varying",
+                        true,
+                        false,
+                        None,
+                        None,
+                    )],
+                }],
+                rows_per_table: 20,
+                loading: false,
+                status_message,
+                ..Default::default()
+            };
+            state.regenerate();
+            model.synthetic_seed = Some(state);
+        }
+        other => panic!("no such screen: {other}"),
+    }
+}
+
 #[test]
 fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
     use crate::app::model::{
         ImportWizardState, ImportWizardStep, SchemaDiffState, SecurityAuditState,
     };
 
-    type Screen = (fn(&mut Model), &'static [&'static str]);
-    let screens: [Screen; 3] = [
+    // Each screen with the keys of its tabs, which are pressed one by one.
+    type Screen = (fn(&mut Model), &'static str, &'static [&'static str]);
+    let screens: [Screen; 9] = [
         (
             |model| model.security_audit = Some(SecurityAuditState::default()),
+            "123",
             &[
                 "[\u{2191}/\u{2193}] Select",
                 "[s/1/2/3] Section (Roles/RLS/Grants)",
@@ -15773,6 +15957,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
         ),
         (
             |model| model.schema_diff = Some(SchemaDiffState::default()),
+            "123",
             &[
                 "[Tab/1/2/3] Tab",
                 "[\u{2191}/\u{2193}] Navigate",
@@ -15788,6 +15973,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
                 wizard.preview = Some(crate::transfer::ImportPreview::default());
                 model.import_wizard = Some(wizard);
             },
+            "3",
             &[
                 "[Tab/1/2/3] Step",
                 "[\u{2191}/\u{2193}] Navigate",
@@ -15799,17 +15985,200 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
                 "[Esc] Close",
             ],
         ),
+        (
+            |model| open_filled_report(model, "index advisor"),
+            "123",
+            &[
+                "[1/2/3] Tabs",
+                "[\u{2191}/\u{2193}/j/k] Navigate",
+                "[e] Editor",
+                "[c] Copy SQL",
+                "[r] Refresh",
+                "[Esc] Close",
+                "Read from the server",
+            ],
+        ),
+        (
+            |model| open_filled_report(model, "WAL observability"),
+            "123",
+            &[
+                "[1/2/3] Tabs",
+                "[\u{2191}/\u{2193}/j/k] Navigate",
+                "[r] Refresh",
+                "[Esc] Close",
+                "Read from the server",
+            ],
+        ),
+        (
+            |model| open_filled_report(model, "connection pool"),
+            "123",
+            &[
+                "[1/2/3] Tabs",
+                "[\u{2191}/\u{2193}/j/k] Navigate",
+                "[c] Copy SQL",
+                "[r] Refresh",
+                "[Esc] Close",
+                "Read from the server",
+            ],
+        ),
+        (
+            |model| open_filled_report(model, "data masking"),
+            "12",
+            &[
+                "[1/2] Tabs",
+                "[\u{2191}/\u{2193}/j/k] Navigate",
+                "[Space/Enter] Cycle Rule",
+                "[c] Copy SQL",
+                "[r] Refresh",
+                "[Esc] Close",
+                "Read from the server",
+            ],
+        ),
+        (
+            |model| open_filled_report(model, "data sync"),
+            "12",
+            &[
+                "[1/2] Tabs",
+                "[\u{2191}/\u{2193}/j/k] Navigate",
+                "[d] Toggle Dry-Run",
+                "[t] Toggle Truncate",
+                "[r] Refresh",
+                "[Esc] Close",
+                "Read from the server",
+            ],
+        ),
+        (
+            |model| open_filled_report(model, "synthetic seed"),
+            "12",
+            &[
+                "[1/2] Tabs",
+                "[\u{2191}/\u{2193}/j/k] Navigate",
+                "[s] Cycle Seed",
+                "[n] Cycle Rows",
+                "[r] Refresh",
+                "[Esc] Close",
+                "Read from the server",
+            ],
+        ),
     ];
-    for (open, hints) in screens {
+    for (open, tabs, hints) in screens {
         for tier in GLYPH_TIERS {
-            for size in [(100, 30), (80, 24)] {
+            // 40 columns is the narrowest terminal the workbench draws in.
+            for size in [(100, 30), (80, 24), (40, 24)] {
                 let mut model = operation_review_model(Environment::Local);
                 show_without_colour(&mut model, tier, size);
                 open(&mut model);
-                assert_hints(&model, hints);
+                for tab in tabs.chars() {
+                    press_quietly(&mut model, [Action::Insert(tab)]);
+                    assert_hints(&model, hints);
+                    assert_ascii_frame(&model);
+                }
             }
         }
     }
+}
+
+#[test]
+fn a_second_row_of_keys_leaves_the_last_row_of_the_pool_report() {
+    // The longest body of the report screens, where a row given to the keys
+    // would show first.
+    let mut model = operation_review_model(Environment::Local);
+    show_ascii_without_colour(&mut model, (80, 24));
+    open_filled_report(&mut model, "connection pool");
+    press_quietly(&mut model, [Action::Insert('2')]);
+    assert_hints(
+        &model,
+        &[
+            "Connection Saturation Bar",
+            "Fastpath / Disabled Slots",
+            "Read from the server",
+            "[Esc] Close",
+        ],
+    );
+}
+
+#[test]
+fn the_import_wizard_is_drawn_in_ascii_at_each_step() {
+    let mut wizard = crate::app::model::ImportWizardState::new("public".into(), "orders".into());
+    wizard.preview = Some(crate::transfer::ImportPreview {
+        headers: vec!["id".into()],
+        sample_rows: vec![vec!["1".into()]],
+        ..Default::default()
+    });
+    for (tier, corner) in GLYPH_TIERS.into_iter().zip(["\u{250f}", "+"]) {
+        for size in [(100, 30), (80, 24)] {
+            let mut model = operation_review_model(Environment::Local);
+            show_without_colour(&mut model, tier, size);
+            model.import_wizard = Some(wizard.clone());
+            for step in ['1', '2', '3'] {
+                press_quietly(&mut model, [Action::Insert(step)]);
+                let frame = split_frame(&model);
+                let title = frame
+                    .lines()
+                    .find(|line| line.contains("Transfer Wizard: \"public\".\"orders\""))
+                    .unwrap_or_else(|| panic!("the wizard has a title\n{frame}"));
+                assert!(title.contains(corner), "{corner} {title}");
+                assert_ascii_frame(&model);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rollback_mode_is_readable_whole_at_each_size() {
+    for tier in GLYPH_TIERS {
+        for size in [(100, 30), (80, 24), (40, 24)] {
+            for (environment, live) in [
+                (
+                    Environment::Production,
+                    "[ ] Live Commit (asks first on [PROD])",
+                ),
+                (Environment::Local, "[ ] Live Commit (Caution: Mutating)"),
+            ] {
+                let mut model = routine_arguments_model(environment, false, "note text");
+                // As long as PostgreSQL lets a name be.
+                model.routine_runner.as_mut().unwrap().routines[0].name = "r".repeat(63);
+                show_without_colour(&mut model, tier, size);
+                assert_hints(&model, &[live, "note", "Generated SQL:"]);
+                press_quietly(&mut model, [Action::Insert('s')]);
+                // One cell wider than 40 columns can hold.
+                assert_hints(&model, &["[X] Safe Rollback (Savepoint Protected"]);
+                assert_ascii_frame(&model);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_status_leaves_the_mode_and_the_outcome_of_a_call_on_screen() {
+    let mut model =
+        routine_arguments_model(Environment::Production, false, "note text, n int DEFAULT 1");
+    show_ascii_without_colour(&mut model, (80, 24));
+    let runner = model.routine_runner.as_mut().unwrap();
+    runner.status_message = Some(format!("{}end", "why ".repeat(70)));
+    runner.last_result = Some(crate::routine::RoutineExecutionResult {
+        routine_name: "public.close_month".into(),
+        success: true,
+        columns: vec!["closed".into()],
+        rows: vec![vec![Cell::from_option(Some("42"))]],
+        notices: Vec::new(),
+        elapsed_ms: 1.0,
+        rolled_back: false,
+        executed_sql: String::new(),
+    });
+    press_quietly(&mut model, [Action::Move(Direction::Down)]);
+    assert_hints(
+        &model,
+        &[
+            "asks first on [PROD])",
+            "> n ",
+            "Generated SQL:",
+            "Execution Succeeded",
+            "ROW: '42'",
+            "why end",
+            "[Esc] Close",
+        ],
+    );
 }
 
 /// Answers the profile that is running, with `findings` findings.
