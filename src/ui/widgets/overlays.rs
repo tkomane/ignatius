@@ -94,6 +94,7 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
             ..
         } => "Replace: ",
         NamePurpose::EditPsqlArguments { .. } => "Value: ",
+        NamePurpose::MaintenanceTarget { .. } => "Table: ",
     }
 }
 
@@ -183,6 +184,7 @@ pub(crate) fn render_name_prompt(
             ("Prepare arguments", "Stage")
         }
         NamePurpose::EditPsqlArguments { .. } => ("Edit arguments", "Apply"),
+        NamePurpose::MaintenanceTarget { .. } => ("Maintenance target", "Apply"),
     };
 
     let mut title = Line::from(Span::styled(
@@ -207,9 +209,9 @@ pub(crate) fn render_name_prompt(
     }
     if prompt.requires_usable_geometry() {
         let error = match prompt.purpose {
-            NamePurpose::SaveQuery { error, .. } | NamePurpose::EditPsqlArguments { error, .. } => {
-                error
-            }
+            NamePurpose::SaveQuery { error, .. }
+            | NamePurpose::EditPsqlArguments { error, .. }
+            | NamePurpose::MaintenanceTarget { error } => error,
             _ => None,
         };
         let field = name_field_area(box_area, input_label);
@@ -2962,6 +2964,37 @@ pub(crate) fn render_schema_diff(
     match state.active_tab {
         crate::app::model::SchemaDiffTab::DiffTree => {
             let mut lines = Vec::new();
+            let arrow = if presentation.glyphs.is_ascii() {
+                "->"
+            } else {
+                "→"
+            };
+            let mut compare_spans = vec![
+                Span::styled("Compare: ", theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(&state.source_schema),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!(" {arrow} "), theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(&state.target_schema),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+            ];
+            if state.source_schema == state.target_schema {
+                let note = if state.available_schemas.len() < 2 {
+                    "  (same schema; only one schema loaded)"
+                } else {
+                    "  (same schema; press [a]/[b] to choose another)"
+                };
+                compare_spans.push(Span::styled(note, theme.style(Token::Warning)));
+            }
+            lines.push(Line::from(compare_spans));
+            lines.push(Line::from(Span::styled(
+                hairline_rule(presentation).repeat(usize::from(body_area.width)),
+                theme.style(Token::Border),
+            )));
+            let content_rows = visible_rows.saturating_sub(2);
             if let Some(error) = &state.error {
                 lines.push(Line::from(Span::styled(
                     format!("Error reading schema diff: {error}"),
@@ -2977,7 +3010,7 @@ pub(crate) fn render_schema_diff(
                     .tree_lines
                     .iter()
                     .skip(state.scroll_y)
-                    .take(visible_rows)
+                    .take(content_rows)
                 {
                     let scrolled: String = raw_line.chars().skip(state.scroll_x).collect();
                     let trimmed = scrolled.trim_start();
@@ -3119,6 +3152,21 @@ pub(crate) fn render_schema_diff(
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
         ),
         Span::styled("Navigate  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[a] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Source  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[b] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Target  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[x] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Swap  ", theme.style(Token::Muted)),
         Span::styled(
             "[r] ",
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
@@ -3530,6 +3578,46 @@ pub(crate) fn render_import_wizard(
     Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
 }
 
+/// What the routine runner shows for one argument, in at most `room` cells.
+///
+/// Set text is quoted, so it cannot be mistaken for `NULL`, for a default or
+/// for nothing being set, with or without colour.
+fn routine_argument_value(
+    bound: crate::routine::BoundArgument<'_>,
+    typed: Option<&str>,
+    room: usize,
+    presentation: &Presentation,
+) -> (String, Token) {
+    use crate::routine::BoundArgument;
+
+    let unicode = !presentation.glyphs.is_ascii();
+    if let Some(typed) = typed {
+        let shown = crate::query::value::truncate_start_to_width(
+            &sanitize_for_display(typed),
+            room.saturating_sub(1),
+            unicode,
+        );
+        let cursor = super::input_cursor(presentation);
+        return (format!("{shown}{cursor}"), Token::Text);
+    }
+    let fitted = |text: &str, around: usize| {
+        truncate_to_width(
+            &sanitize_for_display(text),
+            room.saturating_sub(around),
+            unicode,
+        )
+    };
+    match bound {
+        BoundArgument::Text("") => ("'' (empty text)".to_owned(), Token::Success),
+        BoundArgument::Text(text) => (format!("'{}'", fitted(text, 2)), Token::Success),
+        BoundArgument::Null => ("NULL".to_owned(), Token::NullValue),
+        BoundArgument::Default(default) => {
+            (format!("{} (default)", fitted(default, 10)), Token::Muted)
+        }
+        BoundArgument::Missing => ("not set, sends NULL".to_owned(), Token::Warning),
+    }
+}
+
 /// Renders the PL/pgSQL Routine Runner and Profiler overlay (`032-plpgsql-routine-runner-and-profiler`).
 ///
 /// `production` is the connection's classification, which decides whether a
@@ -3837,24 +3925,59 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Muted),
                 )));
             } else {
-                lines.push(Line::from(Span::styled(
-                    "Arguments & Bound Values:",
+                let width = usize::from(body_area.width);
+                let selected = state.selected_arg_idx.min(input_params.len() - 1);
+                let mut heading = vec![Span::styled(
+                    format!("Arguments ({} of {})  ", selected + 1, input_params.len()),
                     theme.style(Token::Focus),
-                )));
-                for (idx, p) in input_params.iter().enumerate() {
-                    let is_sel = idx == state.selected_arg_idx;
+                )];
+                if state.arg_input.is_none() {
+                    for (key, label) in [
+                        ("[v] ", "Type value  "),
+                        ("[n] ", "Set NULL  "),
+                        ("[u] ", "Unset"),
+                    ] {
+                        heading.push(Span::styled(
+                            key,
+                            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                        ));
+                        heading.push(Span::styled(label, theme.style(Token::Muted)));
+                    }
+                }
+                lines.push(Line::from(heading));
+
+                // The selected argument is always on screen, or a value could
+                // be typed unseen. The SQL and the outcome keep their rows.
+                let outcome_rows = if state.executing {
+                    1
+                } else if state.last_result.is_some() {
+                    3
+                } else {
+                    0
+                };
+                let room = visible_rows
+                    .saturating_sub(lines.len() + 1 + outcome_rows)
+                    .max(1);
+                let first = (selected + 1).saturating_sub(room);
+                for (idx, p) in input_params.iter().enumerate().skip(first).take(room) {
+                    let is_sel = idx == selected;
                     let cursor = if is_sel { "> " } else { "  " };
-                    let val = state
-                        .args
-                        .get(&p.name)
-                        .map(|s| s.as_str())
-                        .or(p.default_value.as_deref())
-                        .unwrap_or("");
                     let style = if is_sel {
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD)
                     } else {
                         theme.style(Token::Text)
                     };
+                    // A long type gives way before the value does.
+                    let kind = truncate_to_width(
+                        &format!("({:?} {})", p.mode, sanitize_for_display(&p.data_type)),
+                        width.saturating_sub(18 + 3 + 24),
+                        unicode,
+                    );
+                    let value_room = width.saturating_sub(18 + display_width(&kind) + 3);
+                    let bound = crate::routine::bound_argument(p, idx, &state.args);
+                    let typed = state.arg_input.as_deref().filter(|_| is_sel);
+                    let (value, token) =
+                        routine_argument_value(bound, typed, value_room, presentation);
                     lines.push(Line::from(vec![
                         Span::styled(cursor, style),
                         Span::styled(
@@ -3864,22 +3987,8 @@ pub(crate) fn render_routine_runner(
                             ),
                             style,
                         ),
-                        Span::styled(
-                            format!("({:?} {}) = ", p.mode, sanitize_for_display(&p.data_type)),
-                            theme.style(Token::Muted),
-                        ),
-                        Span::styled(
-                            if val.is_empty() {
-                                "<NULL / empty>".to_owned()
-                            } else {
-                                sanitize_for_display(val)
-                            },
-                            if val.is_empty() {
-                                theme.style(Token::Muted)
-                            } else {
-                                theme.style(Token::Success)
-                            },
-                        ),
+                        Span::styled(format!("{kind} = "), theme.style(Token::Muted)),
+                        Span::styled(value, theme.style(token)),
                     ]));
                 }
             }
@@ -3957,16 +4066,11 @@ pub(crate) fn render_routine_runner(
                 return;
             };
 
-            // A report names its own routine, which the selection may have left.
-            let target = match &state.last_profile {
-                Some(profile) if !state.executing => &profile.routine,
-                _ => r,
-            };
             let mut lines = Vec::new();
             lines.push(Line::from(vec![
                 Span::styled("Profiling Target: ", theme.style(Token::Muted)),
                 Span::styled(
-                    sanitize_for_display(&target.identity),
+                    sanitize_for_display(&r.identity),
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                 ),
             ]));
@@ -4108,6 +4212,18 @@ pub(crate) fn render_routine_runner(
     }
 
     // 3. Footer hints
+    if state.arg_input.is_some() {
+        let key = theme.style(Token::Focus).add_modifier(Modifier::BOLD);
+        let label = theme.style(Token::Muted);
+        Paragraph::new(Line::from(vec![
+            Span::styled("[Enter] ", key),
+            Span::styled("Keep value  ", label),
+            Span::styled("[Esc] ", key),
+            Span::styled("Discard  (empty is text, not NULL)", label),
+        ]))
+        .render(footer_area, buf);
+        return;
+    }
     let footer_spans = vec![
         Span::styled(
             "[Tab/1-3] ",
@@ -4204,7 +4320,7 @@ pub(crate) fn render_maintenance_ops(
             Constraint::Length(1), // Step tabs
             Constraint::Length(1), // Spacer
             Constraint::Min(4),    // Body
-            Constraint::Length(1), // Status message
+            Constraint::Length(2), // Status message, wrapped
             Constraint::Length(1), // Footer hints
         ])
         .split(inner);
@@ -4379,19 +4495,35 @@ pub(crate) fn render_maintenance_ops(
         crate::app::model::MaintenanceOpsStep::Maintain => {
             let mut lines = Vec::new();
             let lock_name = crate::ops::estimate_maintenance_lock_level(&state.maintenance_kind);
-            let target_str = if state.target_relation.trim().is_empty() {
-                "Entire Database (all tables)".to_owned()
-            } else {
-                format!("Relation: {}", state.target_relation.trim())
+            let target_str = match &state.target {
+                crate::ops::MaintenanceTarget::Unset => "Not chosen".to_owned(),
+                // Without a table name, CLUSTER repeats earlier clusterings.
+                crate::ops::MaintenanceTarget::Database
+                    if matches!(
+                        state.maintenance_kind,
+                        crate::ops::MaintenanceKind::Cluster { .. }
+                    ) =>
+                {
+                    "Whole database, tables clustered before".to_owned()
+                }
+                crate::ops::MaintenanceTarget::Database => "Whole database".to_owned(),
+                crate::ops::MaintenanceTarget::Relation(name) => {
+                    format!("Relation: {}", sanitize_for_display(name))
+                }
             };
-            let generated_sql = crate::ops::build_maintenance_sql(&state.options())
-                .unwrap_or_else(|err| format!("-- {err}"));
+            let generated_sql = state
+                .command()
+                .map_or_else(|err| format!("-- {err}"), |(_, sql)| sql);
 
             lines.push(Line::from(vec![
                 Span::styled("Target: ", theme.style(Token::Muted)),
                 Span::styled(
                     target_str,
                     theme.style(Token::Text).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "  ([t] table, [d] whole database)",
+                    theme.style(Token::Muted),
                 ),
             ]));
             lines.push(Line::from(vec![
@@ -4430,9 +4562,33 @@ pub(crate) fn render_maintenance_ops(
                     if asks {
                         theme.style(Token::Warning).add_modifier(Modifier::BOLD)
                     } else {
-                        theme.style(Token::Muted)
+                        theme.style(Token::Danger).add_modifier(Modifier::BOLD)
                     },
                 ),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("Runs On: ", theme.style(Token::Muted)),
+                Span::styled(
+                    "Query connection; this screen stays open until it ends",
+                    theme.style(Token::Text),
+                ),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("Time Limits: ", theme.style(Token::Muted)),
+                match &state.limits {
+                    None => Span::styled("not read yet", theme.style(Token::Muted)),
+                    Some(Ok(limits)) => Span::styled(
+                        sanitize_for_display(&limits.describe()),
+                        theme.style(Token::Text),
+                    ),
+                    Some(Err(reason)) => Span::styled(
+                        format!(
+                            "not read, {}; [2] tries again",
+                            sanitize_for_display(reason)
+                        ),
+                        theme.style(Token::Warning),
+                    ),
+                },
             ]));
             lines.push(Line::from(Span::styled(
                 hairline_rule(presentation).repeat(usize::from(body_area.width)),
@@ -4440,11 +4596,30 @@ pub(crate) fn render_maintenance_ops(
             )));
             lines.push(Line::from(vec![
                 Span::styled("Generated SQL: ", theme.style(Token::Muted)),
-                Span::styled(generated_sql, theme.style(Token::Focus)),
+                Span::styled(
+                    sanitize_for_display(&generated_sql),
+                    theme.style(Token::Focus),
+                ),
             ]));
             lines.push(Line::default());
 
-            if let Some(res) = &state.last_result {
+            if let Some(run) = &state.run {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        if run.cancelling {
+                            "Cancelling: "
+                        } else {
+                            "Running: "
+                        },
+                        theme.style(Token::Warning).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(sanitize_for_display(&run.sql), theme.style(Token::Text)),
+                ]));
+                lines.push(Line::from(Span::styled(
+                    "Progress is on tab [3]; press [r] there to refresh it.",
+                    theme.style(Token::Muted),
+                )));
+            } else if let Some(res) = &state.last_result {
                 lines.push(Line::from(vec![
                     Span::styled("Execution Result: ", theme.style(Token::Muted)),
                     Span::styled(
@@ -4464,7 +4639,11 @@ pub(crate) fn render_maintenance_ops(
                     theme.style(Token::Muted),
                 )));
             }
-            Paragraph::new(lines).render(body_area, buf);
+            // Wrapped, so a long name is never cut before the part that tells
+            // two tables apart.
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .render(body_area, buf);
         }
         crate::app::model::MaintenanceOpsStep::Progress => {
             let mut lines = Vec::new();
@@ -4548,54 +4727,47 @@ pub(crate) fn render_maintenance_ops(
     if let Some(ref msg) = state.status_message {
         Paragraph::new(Line::from(vec![
             Span::styled("Status: ", theme.style(Token::Muted)),
-            Span::styled(msg, theme.style(Token::Focus).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                sanitize_for_display(msg),
+                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+            ),
         ]))
+        .wrap(Wrap { trim: true })
         .render(status_area, buf);
     }
 
-    // 4. Footer Hints
-    let footer_spans = vec![
-        Span::styled(
-            "[Tab/1-3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[k/j] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Select  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r/Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Run/Poll  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[v] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Kind  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[l] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Listen  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[n] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Notify  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[e] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Editor  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
+    // 4. Footer Hints, for the keys that act on this tab.
+    let hints: &[(&str, &str)] = match state.step {
+        crate::app::model::MaintenanceOpsStep::Maintain if state.run.is_some() => {
+            &[("[Ctrl+C] ", "Cancel run  "), ("[3] ", "Progress")]
+        }
+        crate::app::model::MaintenanceOpsStep::Maintain => &[
+            ("[r/Enter] ", "Run  "),
+            ("[t] ", "Table  "),
+            ("[d] ", "Database  "),
+            ("[v] ", "Kind  "),
+            ("[e] ", "Editor  "),
+            ("[Esc] ", "Close"),
+        ],
+        crate::app::model::MaintenanceOpsStep::PubSub
+        | crate::app::model::MaintenanceOpsStep::Progress => &[
+            ("[Tab/1-3] ", "Tabs  "),
+            ("[k/j] ", "Select  "),
+            ("[r/Enter] ", "Run/Poll  "),
+            ("[l] ", "Listen  "),
+            ("[n] ", "Notify  "),
+            ("[Esc] ", "Close"),
+        ],
+    };
+    let footer_spans: Vec<Span<'_>> = hints
+        .iter()
+        .flat_map(|(key, label)| {
+            [
+                Span::styled(*key, theme.style(Token::Focus).add_modifier(Modifier::BOLD)),
+                Span::styled(*label, theme.style(Token::Muted)),
+            ]
+        })
+        .collect();
     Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
 }
 

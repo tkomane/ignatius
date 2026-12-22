@@ -14,8 +14,12 @@ which upstream minor version is current.
 
 On 20 November 2026, upstream listed PostgreSQL 14.25 as its final PostgreSQL
 14 release and recorded end of support on 12 November 2026. PostgreSQL 19.0
-was released on 19 November 2026. The declared Ignatius compatibility window
-remains 14 through 18. [PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
+was released on 19 November 2026. For `v0.1.0`, the declared Ignatius
+compatibility window remains **14 through 18** (all five digest-pinned and
+tested in CI). PostgreSQL 14 is carried best-effort through `0.1.x` only and
+is scheduled to be dropped in `0.2.0`; PostgreSQL 19.0 support is planned for
+`0.2.0` once digest-pinned CI fixtures and matrix verification pass.
+[PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
 
 **Hosted evidence: 14, 15, 16, 17 and 18**, through plain/TLS integration
 contracts on Linux at source `52872ac` in
@@ -1031,9 +1035,32 @@ a transaction, and the call does not start if it is. A procedure that commits as
 it goes keeps what it committed even if it then fails, and PostgreSQL does not
 let it commit at all with rollback on.
 
-Maintenance runs on the object tree's connection when it is open, whose 30
-second statement timeout cancels a longer `VACUUM FULL`. `ignatius maintain`
-uses the timeout you give it, or none.
+Maintenance works on the table you choose, or on the whole database when you
+choose that. It never takes a missing name to mean the whole database. For the
+whole database, `CLUSTER` covers only tables clustered before. The screen has no
+`REINDEX` for a whole database; use `ignatius maintain reindex --database`.
+
+It runs on the query connection, so an unqualified table name follows that
+session's `search_path` and the command runs as its current role:
+
+- **Time limits.** Ignatius sets none of its own. The connection's
+  `statement_timeout`, `lock_timeout` and, from PostgreSQL 17,
+  `transaction_timeout` apply, wherever they were set. The screen shows what
+  PostgreSQL reports when the tab is opened. With no `lock_timeout`, a command
+  waits for its lock as long as it takes, and new readers of the table queue
+  behind a waiting `VACUUM FULL`, `CLUSTER` or `REINDEX`.
+- **One at a time.** It does not start while a transaction is open there, or while
+  a statement, an import or a routine call with rollback off is running there. No
+  such call starts beside maintenance either. While it runs the screen stays open,
+  and `Ctrl+C` asks PostgreSQL to cancel. The Live Progress tab reads on the
+  object tree's connection, so it answers during a run. If that connection could
+  not be opened, the tab waits for the run instead.
+- **Stopping early.** A cancelled or timed-out `REINDEX CONCURRENTLY` can leave an
+  invalid index behind. PostgreSQL's `REINDEX` page says how to remove it.
+
+`ignatius maintain` applies a 30 second statement timeout unless
+`--statement-timeout`, the profile or `[connection]` in the configuration sets
+one. Use `--statement-timeout 0` for no limit.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run

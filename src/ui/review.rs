@@ -1590,10 +1590,21 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                         if options.target.is_some() {
                             "Other sessions using this table may wait until it finishes."
                         } else {
-                            "No table is chosen: it works through the database, locking each table it rewrites in turn."
+                            "The whole database is chosen: it locks each table it rewrites in turn."
                         },
                         Token::Warning,
                     );
+                    if let Some(Ok(limits)) = model
+                        .maintenance_ops
+                        .as_ref()
+                        .and_then(|ops| ops.limits.as_ref())
+                    {
+                        push(
+                            &mut rows,
+                            format!("Time limits: {}", sanitize_for_display(&limits.describe())),
+                            Token::Text,
+                        );
+                    }
                 }
                 crate::app::model::ScreenOperation::Routine(_) => {
                     doc.title = "Confirm production routine";

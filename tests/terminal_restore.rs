@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
+#[path = "support/tty_attributes.rs"]
+mod tty_attributes;
 
 /// A target that is refused immediately, so the client draws and then sits.
 const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
@@ -369,10 +371,13 @@ const SIGTERM_PROBE_ROOT: &str = "IGNATIUS_TEST_SIGTERM_PTY_ROOT";
 const SIGTERM_PROBE_TEST: &str = "sigterm_restores_after_the_client_draws";
 const COOKED_READY: &str = "SIGTERM_COOKED_INPUT_READY";
 const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
-const WORKBENCH_PTY_MODE_CHECK: &str = r#"stty sane rows 30 cols 100 &&
-before=$(stty -g) &&
-"$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET" &&
-[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
+
+fn workbench_pty_mode_check() -> String {
+    tty_attributes::script(
+        "stty sane rows 30 cols 100",
+        r#""$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET""#,
+    )
+}
 
 fn wait_for_pty_probe(
     child: &mut Child,
@@ -806,11 +811,12 @@ fn run_screen_pty(
     ready: &str,
     after_ready: impl FnOnce(&mut Child, &Path, &str) -> io::Result<()>,
 ) -> Option<()> {
+    let inner = workbench_pty_mode_check();
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
+        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "/bin/sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", &inner]);
     }
     configure_terminal_command(&mut command, root);
     let stdout = tempfile::NamedTempFile::new_in(root).expect("private PTY display");
@@ -851,7 +857,7 @@ fn run_screen_pty(
         "PTY drive failed: drive={drive:?}; timeout={timed_out}; status={status}; stderr={:?}; PTY={transcript:?}",
         String::from_utf8_lossy(&errors)
     );
-    assert!(transcript.contains("PTY-restored"), "{transcript}");
+    tty_attributes::check(&transcript).unwrap_or_else(|error| panic!("{error}\n{transcript}"));
     assert_clean_terminal_restoration(&transcript);
     Some(())
 }
@@ -1039,11 +1045,12 @@ fn live_postgres_pty_can_set_isolation_after_a_separate_begin() {
 
 /// Runs the workbench under a PTY, drives it, quits, and checks the teardown.
 fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Result<()>) {
+    let inner = workbench_pty_mode_check();
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
+        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
+        command.args(["-q", "/dev/null", "sh", "-c", &inner]);
     }
     let state = isolate_terminal_command(&mut command);
     std::fs::write(
@@ -1076,9 +1083,10 @@ fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Re
     let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
     let bytes = std::fs::read(display.path()).expect("read owned live display");
     let transcript = String::from_utf8_lossy(&bytes);
+    let attributes = tty_attributes::check(&transcript);
     assert!(
-        quit.is_ok() && !timed_out && status.success() && transcript.contains("PTY-restored"),
-        "live workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}; drive={drive:?}"
+        quit.is_ok() && !timed_out && status.success() && attributes.is_ok(),
+        "live workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}, attributes={attributes:?}; drive={drive:?}"
     );
     assert_clean_terminal_restoration(&transcript);
     drive.expect("drive the live workbench");
@@ -1116,9 +1124,9 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
     let schema = format!("a0_routine_pty_{}", std::process::id());
     sql(&format!(
         "CREATE SCHEMA {schema};
-         CREATE TABLE {schema}.log (n int);
-         CREATE PROCEDURE {schema}.record_write() LANGUAGE sql
-             AS 'INSERT INTO {schema}.log VALUES (1)';
+         CREATE TABLE {schema}.log (note text);
+         CREATE PROCEDURE {schema}.record_write(note text) LANGUAGE sql
+             AS 'INSERT INTO {schema}.log VALUES (note)';
          CREATE FUNCTION {schema}.stamp() RETURNS trigger LANGUAGE plpgsql
              AS 'BEGIN RETURN NEW; END';"
     ));
@@ -1129,7 +1137,16 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
             send_pty_input(child, b"\x0b(")?; // Ctrl+K, then (
             wait_for_pty_screen(child, display, &["> a0_rout", "record_write", "PROCEDURE"])?;
             send_pty_input(child, b"2s")?;
-            wait_for_pty_screen(child, display, &["Live Commit", "record_write"])?;
+            wait_for_pty_screen(child, display, &["Live Commit", "not set, sends NULL"])?;
+            // The value holds the screen's own keys, and Enter only keeps it.
+            send_pty_input(child, b"vr s'1")?;
+            wait_for_pty_screen(child, display, &["= r s'1", "Keep value"])?;
+            send_pty_input(child, b"\r")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &["= 'r s'1'", "Live Commit", "[v] Type value"],
+            )?;
             send_pty_input(child, b"r")?;
             wait_for_pty_screen(child, display, &["Execution Succeeded", "[Committed]"])?;
             send_pty_input(child, b"s")?;
@@ -1146,7 +1163,7 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                 child,
                 display,
                 &[
-                    ".record_write()",
+                    ".record_write(text)",
                     "Sample call failed: cannot execute INSERT in a read-only transaction",
                     "ignatius profile-routine",
                 ],
@@ -1167,14 +1184,148 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
             send_pty_input(child, b"\x05") // The isolated dismiss binding.
         });
     }));
-    let written = sql(&format!("SELECT count(*) FROM {schema}.log"));
+    let written = sql(&format!("SELECT string_agg(note, '|') FROM {schema}.log"));
     sql(&format!("DROP SCHEMA {schema} CASCADE"));
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
     assert_eq!(
         written.statements[0].result_set.as_ref().unwrap().rows[0][0],
-        ignatius::query::Cell::Text("1".into()),
-        "the call with rollback off is kept, and the other one is not"
+        ignatius::query::Cell::Text("r s'1".into()),
+        "the call with rollback off is kept with its value, and the other one is not"
     );
+}
+
+/// Drops a table made in the shared fixture, even when a test panics.
+struct SharedTable<'a> {
+    runtime: &'a tokio::runtime::Runtime,
+    owner: &'a ignatius::postgres::Session,
+    name: &'a str,
+}
+
+impl Drop for SharedTable<'_> {
+    fn drop(&mut self) {
+        let job = ignatius::query::result::JobId(9901);
+        self.runtime.block_on(async {
+            self.owner.execute("ROLLBACK", 10, job).await;
+            let drop = format!("DROP TABLE IF EXISTS public.{}", self.name);
+            self.owner.execute(&drop, 10, job).await;
+        });
+    }
+}
+
+/// The object tree's session stops waiting for a lock after five seconds, and
+/// maintenance used to run there. It now waits as long as the query connection
+/// allows, and the tree's session stays free to answer the progress tab.
+#[test]
+fn live_postgres_pty_maintenance_outlasts_the_object_tree_limits() {
+    use ignatius::connection::target::DEFAULT_OBJECT_TREE_LOCK_TIMEOUT;
+    use ignatius::query::result::{ExecutionStatus, JobId};
+
+    let Some(uri) = resolve_live_uri("IGNATIUS_TEST_PG_URI") else {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    };
+    let target = ignatius::connection::resolve(
+        Some(&uri),
+        &ignatius::connection::ConnectionArgs::default(),
+        &ignatius::connection::EnvSnapshot::default(),
+        &ignatius::config::Config::default().connection,
+    )
+    .expect("synthetic fixture target resolves");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let open = || {
+        runtime
+            .block_on(ignatius::postgres::connect(&target, Duration::ZERO))
+            .expect("disposable fixture connects")
+    };
+    let (holder, watcher) = (open(), open());
+    let run = |session: &ignatius::postgres::Session, sql: &str| {
+        let execution = runtime.block_on(session.execute(sql, 10, JobId(9900)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{execution:?}"
+        );
+        let rows = &execution.statements.last()?.result_set.as_ref()?.rows;
+        rows.first()?.first()?.raw().map(str::to_owned)
+    };
+
+    let table = format!("maintenance_pty_{}", std::process::id());
+    let _cleanup = SharedTable {
+        runtime: &runtime,
+        owner: &holder,
+        name: &table,
+    };
+    run(
+        &holder,
+        &format!(
+            "CREATE TABLE public.{table} (id integer); \
+             INSERT INTO public.{table} SELECT generate_series(1, 10)"
+        ),
+    );
+    let file = format!("SELECT pg_relation_filenode('public.{table}')");
+    let before = run(&watcher, &file);
+    run(
+        &holder,
+        &format!("BEGIN; LOCK TABLE public.{table} IN ACCESS SHARE MODE"),
+    );
+
+    run_live_workbench(&uri, |child, display| {
+        wait_for_pty_screen(
+            child,
+            display,
+            &["SELECT current_database()", "public", "Ready"],
+        )?;
+        send_pty_input(child, b"\x0b>")?; // Ctrl+K, then >
+        wait_for_pty_screen(child, display, &["[1] Pub/Sub Monitor"])?;
+        send_pty_input(child, b"2")?;
+        wait_for_pty_screen(
+            child,
+            display,
+            &[
+                "Target: Not chosen",
+                "Time Limits: statement_timeout none, lock_timeout none",
+            ],
+        )?;
+        send_pty_input(child, b"v")?;
+        wait_for_pty_screen(child, display, &["Operation: VACUUM (FULL"])?;
+        send_pty_input(child, b"t")?;
+        wait_for_pty_screen(child, display, &["Maintenance target"])?;
+        send_pty_input(child, format!("public.{table}\r").as_bytes())?;
+        wait_for_pty_screen(child, display, &[&format!(r#""public"."{table}";"#)])?;
+        send_pty_input(child, b"\r")?;
+        wait_for_pty_screen(child, display, &["Running: VACUUM (FULL"])?;
+        let sent = Instant::now();
+
+        // The server's own view of which connection is waiting for the lock.
+        let waiting = format!(
+            "SELECT application_name || ' ' || coalesce(wait_event_type, '-') \
+             FROM pg_catalog.pg_stat_activity \
+             WHERE query LIKE 'VACUUM%{table}%' AND pid <> pg_backend_pid()"
+        );
+        let mut seen = None;
+        while seen.as_deref() != Some("ignatius Lock") && sent.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(100));
+            seen = run(&watcher, &waiting);
+        }
+        if seen.as_deref() != Some("ignatius Lock") {
+            return Err(io::Error::other(format!("waiting backend: {seen:?}")));
+        }
+
+        send_pty_input(child, b"3r")?;
+        wait_for_pty_screen(child, display, &["Status: Progress updated"])?;
+        send_pty_input(child, b"2")?;
+        std::thread::sleep(
+            (DEFAULT_OBJECT_TREE_LOCK_TIMEOUT + Duration::from_secs(1))
+                .saturating_sub(sent.elapsed()),
+        );
+        wait_for_pty_screen(child, display, &["Running: VACUUM (FULL"])?;
+        run(&holder, "ROLLBACK");
+        wait_for_pty_screen(child, display, &["Maintenance completed successfully"])?;
+        if run(&watcher, &file) == before {
+            return Err(io::Error::other("VACUUM FULL did not rewrite the table"));
+        }
+        Ok(())
+    });
 }

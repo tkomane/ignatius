@@ -183,6 +183,22 @@ pub fn truncate_to_width(text: &str, max_width: usize, unicode: bool) -> String 
     out
 }
 
+/// Shortens text from its start, so that what was typed last stays visible.
+///
+/// The counterpart of [`truncate_to_width`] for a field that is typed at its
+/// end.
+#[must_use]
+pub(crate) fn truncate_start_to_width(text: &str, max_width: usize, unicode: bool) -> String {
+    if display_width(text) <= max_width {
+        return text.to_owned();
+    }
+    let reversed: String = text.chars().rev().collect();
+    truncate_to_width(&reversed, max_width, unicode)
+        .chars()
+        .rev()
+        .collect()
+}
+
 /// Breaks text into lines that each fit a display width.
 ///
 /// Breaking happens at the width, not at a word boundary. A SQL value is not

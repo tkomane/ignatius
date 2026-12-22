@@ -192,11 +192,35 @@ impl RoutineSignature {
     }
 }
 
+/// A value supplied for one input parameter.
+///
+/// `NULL` is a value of its own, so the text `NULL` can be sent as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoutineArgument {
+    /// SQL `NULL`.
+    Null,
+    /// Text that PostgreSQL reads as the parameter's type, exactly as given.
+    Text(String),
+}
+
+/// What a call sends for one input parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundArgument<'a> {
+    /// The text that was supplied.
+    Text(&'a str),
+    /// A supplied `NULL`.
+    Null,
+    /// Nothing was supplied, so the parameter's own default expression.
+    Default(&'a str),
+    /// Nothing was supplied and there is no default, so `NULL` is sent.
+    Missing,
+}
+
 /// Options configuring the execution of a routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineExecutionOptions {
     /// Arguments provided by parameter name or ordinal index (`$1`, `$2` or parameter name).
-    pub args: BTreeMap<String, String>,
+    pub args: BTreeMap<String, RoutineArgument>,
     /// Whether to run within a temporary `SAVEPOINT` and automatically roll back.
     pub rollback_savepoint: bool,
     /// Optional execution timeout in milliseconds.
@@ -542,68 +566,96 @@ pub fn parse_routine_arguments(args_str: &str) -> Vec<RoutineParam> {
     params
 }
 
+/// The key of an input parameter by its position, counting inputs from zero.
+///
+/// Unlike a name it is never shared: an unnamed parameter is listed as
+/// `arg<N>`, which another parameter can really be called.
+#[must_use]
+pub fn argument_key(position: usize) -> String {
+    format!("${}", position + 1)
+}
+
+/// What a call sends for the input parameter at `position`, counting from zero.
+///
+/// The SQL and the screen both read it, so they cannot disagree.
+#[must_use]
+pub fn bound_argument<'a>(
+    param: &'a RoutineParam,
+    position: usize,
+    args: &'a BTreeMap<String, RoutineArgument>,
+) -> BoundArgument<'a> {
+    let supplied = args
+        .get(&param.name)
+        .or_else(|| args.get(&argument_key(position)))
+        .or_else(|| args.get(&position.to_string()));
+    match (supplied, param.default_value.as_deref()) {
+        (Some(RoutineArgument::Text(text)), _) => BoundArgument::Text(text),
+        (Some(RoutineArgument::Null), _) => BoundArgument::Null,
+        (None, Some(default)) => BoundArgument::Default(default),
+        (None, None) => BoundArgument::Missing,
+    }
+}
+
+/// The type to cast an argument to so that the cast changes nothing.
+///
+/// `character` and `bit` written without a length mean a length of one, and a
+/// cast to them cuts the value short without an error. The quoted catalog
+/// names carry no length, as a parameter of either type does.
+fn argument_cast(data_type: &str) -> String {
+    let element = data_type.trim_end_matches("[]");
+    let dimensions = &data_type[element.len()..];
+    match element {
+        "character" => format!("\"bpchar\"{dimensions}"),
+        "bit" => format!("\"bit\"{dimensions}"),
+        _ => data_type.to_owned(),
+    }
+}
+
 /// Builds the SQL statement required to execute a routine with given argument values.
+///
+/// Every supplied value is one string literal cast to the parameter's type, so
+/// PostgreSQL reads it as typed and no value can add SQL of its own. Written
+/// bare, a number such as `007` would reach a `text` parameter as `7`.
 ///
 /// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
 /// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
 ///
-/// Every value is cast to its parameter's type, and a variadic array is passed as
-/// `VARIADIC`, so the call matches this routine and not another overload.
+/// The casts, and `VARIADIC` before a variadic array, also make the call match this
+/// routine and not another overload.
 #[must_use]
 pub fn build_routine_call_sql(
     routine: &RoutineSignature,
-    args: &BTreeMap<String, String>,
+    args: &BTreeMap<String, RoutineArgument>,
 ) -> String {
     let is_procedure = routine.kind == RoutineKind::Procedure;
 
     let mut formatted_args = Vec::new();
     // Counts inputs only, so `$1` is the first value the caller supplies.
-    let mut idx = 0;
+    let mut position = 0;
     for param in &routine.params {
+        let cast = argument_cast(&param.data_type);
         match param.mode {
             ParamMode::In | ParamMode::InOut | ParamMode::Variadic => {}
             ParamMode::Out if is_procedure => {
-                formatted_args.push(format!("NULL::{}", param.data_type));
+                formatted_args.push(format!("NULL::{cast}"));
                 continue;
             }
             ParamMode::Out | ParamMode::Table => continue,
         }
-        let val = args
-            .get(&param.name)
-            .or_else(|| args.get(&format!("${}", idx + 1)))
-            .or_else(|| args.get(&idx.to_string()));
-
-        let value = match val {
-            Some(v) => {
-                let trimmed = v.trim();
-                if trimmed.eq_ignore_ascii_case("null") {
-                    format!("NULL::{}", param.data_type)
-                } else if trimmed.starts_with('\'')
-                    || trimmed.parse::<i64>().is_ok()
-                    || trimmed.parse::<f64>().is_ok()
-                    || trimmed.eq_ignore_ascii_case("true")
-                    || trimmed.eq_ignore_ascii_case("false")
-                {
-                    format!("{trimmed}::{}", param.data_type)
-                } else {
-                    let literal = crate::query::identifiers::quote_literal(trimmed);
-                    format!("{literal}::{}", param.data_type)
-                }
-            }
-            None => {
-                if let Some(ref def) = param.default_value {
-                    format!("{def}::{}", param.data_type)
-                } else {
-                    format!("NULL::{}", param.data_type)
-                }
-            }
+        let value = match bound_argument(param, position, args) {
+            BoundArgument::Text(text) => crate::query::identifiers::quote_literal(text),
+            BoundArgument::Default(default) => default.to_owned(),
+            BoundArgument::Null | BoundArgument::Missing => "NULL".to_owned(),
         };
-        formatted_args.push(if param.mode == ParamMode::Variadic {
-            format!("VARIADIC {value}")
+        // The value is the whole array. Without the keyword PostgreSQL looks
+        // for a routine that takes the array as one element.
+        let variadic = if param.mode == ParamMode::Variadic {
+            "VARIADIC "
         } else {
-            value
-        });
-        idx += 1;
+            ""
+        };
+        formatted_args.push(format!("{variadic}{value}::{cast}"));
+        position += 1;
     }
 
     let joined_args = formatted_args.join(", ");
@@ -747,7 +799,7 @@ pub(crate) fn merge_tables(findings: Vec<ProfileFinding>) -> Vec<ProfileFinding>
 #[must_use]
 pub fn build_test_harness_sql(
     routine: &RoutineSignature,
-    args: &BTreeMap<String, String>,
+    args: &BTreeMap<String, RoutineArgument>,
     rollback: bool,
 ) -> String {
     let call_sql = build_routine_call_sql(routine, args);

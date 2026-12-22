@@ -239,14 +239,25 @@ state, even when the referenced bytes otherwise look valid.
 
 ## Provider decision gate
 
-Before a live signing or provenance workflow is enabled, an approved decision
-must name the provider or offline mechanism, identity lifecycle, key rotation,
-expiry, revocation, failure handling, retention location and independent
-verification command. ADR-0008 records those gates without selecting them; the
-threat model and data-handling guidance define the corresponding trust and
-privacy boundary. This contract intentionally leaves provider implementation
-open.
+The owner-delegated trust configuration dated 2026-12-22 in
+[ADR-0008](../docs/architecture/decisions/0008-packaging-and-release.md#owner-delegated-trust-configuration---2026-12-22)
+selects `.github/workflows/release-sign.yml` (`workflow_dispatch`-only,
+non-publishing) for Sigstore keyless signing and GitHub Artifact Attestations
+SLSA v1 provenance:
 
-This document defines T018. Provider-backed signing/provenance generation,
-independent verification tooling, provider selection and CI enforcement remain
-later Feature 008 tasks in `specs/008-release-experience/tasks.md`.
+- Sigstore identity (tagged releases):
+  `https://github.com/tkomane/ignatius/.github/workflows/release-sign.yml@refs/tags/v<product_version>`
+  (`@refs/heads/main` for non-publishing main-branch dry signing rehearsals only)
+- Sigstore OIDC issuer: `https://token.actions.githubusercontent.com`
+- SLSA v1 signer workflow: `tkomane/ignatius/.github/workflows/release-sign.yml`
+  (predicate `https://slsa.dev/provenance/v1`)
+- Canonical lightweight evidence retention:
+  `release-evidence/runs/<product_version>/<run_id>-<attempt>/` in git; binary
+  archives permanently hosted on the immutable GitHub Release alongside
+  `THIRD_PARTY_NOTICES.md`.
+
+Public git tagging and GitHub Release publication remain separately gated on
+explicit owner authorization after human acceptance gates close.
+
+This document defines T018. Provider-backed signing/provenance execution and
+live release publication remain separate from local contract validation.

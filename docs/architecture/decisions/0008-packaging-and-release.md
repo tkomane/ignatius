@@ -89,9 +89,52 @@ under W11, and the live release authorization gate below stays blocking:
 - Signing: Sigstore keyless (ephemeral OIDC keys, no long-term secrets).
 - SBOM: CycloneDX, matching the tooling already pinned for `xtask`.
 - Provenance: GitHub OIDC/SLSA from CI-hosted builds.
-- Still open: verification identity details, rotation/expiry/revocation
-  handling, retention location, the independent verification command, and
-  the live release and distribution authorization itself.
+- Superseded open items: see the delegated configuration amendment below.
+
+## Owner-delegated trust configuration - 2026-12-22
+
+Under owner delegation to finalize ADR-0008 configuration without publishing a
+public release prior to human acceptance sign-off, the following concrete
+identities, lifecycle rules, and retention locations are approved:
+
+- **Signing workflow:** `.github/workflows/release-sign.yml`
+  (`workflow_dispatch`-only, non-publishing, no `contents: write`).
+  `.github/workflows/release.yml` remains read-only (`contents: read`) and free
+  of signing or attestation credentials.
+- **Sigstore keyless certificate identity:**
+  - Tagged releases:
+    `https://github.com/tkomane/ignatius/.github/workflows/release-sign.yml@refs/tags/v<product_version>`
+  - Non-publishing dry signing rehearsals on `main`:
+    `https://github.com/tkomane/ignatius/.github/workflows/release-sign.yml@refs/heads/main`
+    (rehearsal evidence only; never promoted as a tagged release signature).
+- **Sigstore OIDC issuer:** `https://token.actions.githubusercontent.com`.
+- **SLSA provenance signer workflow:**
+  `tkomane/ignatius/.github/workflows/release-sign.yml` via GitHub Artifact
+  Attestations (`actions/attest-build-provenance`, pinned commit SHA),
+  predicate `https://slsa.dev/provenance/v1`.
+- **Canonical evidence retention location:**
+  - Lightweight metadata and trust sidecars are tracked in git under
+    `release-evidence/runs/<product_version>/<run_id>-<attempt>/`
+    (`release-record.json`, `release-manifest.json`, `SHA256SUMS`,
+    `*.cdx.json`, `*.sigstore.json`, `*.intoto.jsonl`,
+    `trust-verification-summary.json`, `runtime/*.json`).
+  - Binary release archives (`ignatius-<version>-<target>.{tar.gz,zip}`) remain
+    permanently hosted on the immutable GitHub Release for `v<product_version>`
+    alongside `THIRD_PARTY_NOTICES.md` and the trust sidecars.
+- **Key lifecycle, rotation, expiry, revocation, and outages:**
+  - Ephemeral Fulcio OIDC certificates expire shortly after issuance; no
+    long-term private signing key exists to rotate or leak.
+  - Changing the signing workflow path, repository slug, or OIDC issuer
+    requires an ADR-0008 amendment before any tagged release uses it.
+  - Rekor transparency-log timestamps establish validity at signing time.
+  - Compromised workflow identities or defective candidates are revoked
+    fail-closed by setting the catalogue record to `blocked` or `withdrawn`,
+    publishing an advisory, and rolling operators back per `SECURITY.md`.
+  - Fulcio, Rekor, or GitHub Attestation outages block signing/promotion rather
+    than falling back to unsigned promotion.
+- **Remaining authorization boundary:** Public git tagging and GitHub Release
+  publication still require explicit owner approval once the remaining human
+  acceptance gates are complete.
 
 ## Trust verification and governance specification (W11 and W13)
 

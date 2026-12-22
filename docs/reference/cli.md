@@ -28,6 +28,8 @@ ignatius run-routine "$DATABASE_URL" 'billing.close(integer, text)' -a 7 -a fina
 
 PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` work, and only input parameters count. The name before the parenthesis is read as above. If the same text is also the whole name of another routine, it is refused until you quote the name: `'billing."close"(integer)'` or `'billing."close(integer)"'`.
 
+`run-routine` takes each argument as `-a name=value`, or as `-a value` by position. PostgreSQL reads the value as the parameter's type, exactly as given after outer spaces are removed. `null` in any case means `NULL`. To pass the text `null`, or to keep outer spaces, give one whole SQL string: `-a "note='null'"`. A `VARIADIC` parameter takes the whole array, such as `-a "tags={a,b}"`.
+
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
 
 | Sample call | Table | JSON |

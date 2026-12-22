@@ -271,16 +271,19 @@ The scriptable `ignatius import`, `ignatius export`, `ignatius backup`, and `ign
 
 With the workbench active, `Ctrl+K (` (`routine-runner`) opens the PL/pgSQL
 Routine Runner and Profiler overlay, providing routine signature discovery from
-`pg_proc`, typed parameter binding and validation, safe test harness execution
-inside transactional savepoint rollback (`BEGIN; SAVEPOINT ...; ROLLBACK;`),
+`pg_proc`, argument values that PostgreSQL checks against each parameter's type,
+safe test harness execution inside transactional savepoint rollback (`BEGIN; SAVEPOINT ...; ROLLBACK;`),
 multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 `plpgsql_check` / static analysis profiling. Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between `Routines` (`1`), `Arguments & Run` (`2`), and `Profiler` (`3`).
 - `Up` / `Down` or `k` / `j` navigates routines in Step 1, arguments in Step 2, or scrolls profiling findings in Step 3.
+- `v` types a value for the selected argument in Step 2, starting from the text it already has. Every printable key then goes into the value, and so does a paste. `Enter` keeps the value and `Esc` discards what was typed; neither runs the routine. The value is sent exactly as typed, so quotes are part of it, and an empty value is an empty text.
+- `n` sets the selected argument to `NULL`. `u` unsets it, so the parameter's default applies. An argument with neither a value nor a default reads `not set, sends NULL`.
+- Selecting another routine clears the values. The routine and its values cannot change while a request is running.
 - `s` toggles savepoint rollback protection.
 - `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed. With rollback off it runs on your own session, so it is refused while a statement or transaction is open there, or when the session is read-only.
 - `Ctrl+C` cancels a running call that has rollback off. The overlay stays open until that call ends.
-- `p` runs the routine profiler on the selected overload. It calls the routine once with rollback on, and says so with the reason when that call fails. `Engine` names the analyzer the findings came from, and a line below it says when `plpgsql_check` failed or found nothing. A finding on a trigger function names the tables and triggers it came from.
+- `p` runs the routine profiler on the selected overload. Its sample call runs with rollback on and uses defaults or `NULL`, not the values set in Step 2. When that call fails, the screen says so and why. `Engine` names the analyzer the findings came from, and a line below it says when `plpgsql_check` failed or found nothing. A finding on a trigger function names the tables and triggers it came from.
 - `e` loads the routine invocation SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius run-routine` and `ignatius profile-routine` CLI subcommands provide non-interactive parity.
@@ -294,13 +297,17 @@ a review before a locking operation on production, and real-time progress teleme
 Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between Pub/Sub Monitor (`1`), Maintenance Runner (`2`), and Live Progress Telemetry (`3`).
 - `Up` / `Down` or `k` / `j` navigates notification stream records or active telemetry rows.
+- `t` opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
+- `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
 - `l` issues `LISTEN` on the target channel.
 - `n` dispatches `NOTIFY` with the specified payload.
 - `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.
+- `Ctrl+C` asks PostgreSQL to cancel the running maintenance command. Maintenance runs on the query connection, so the overlay stays open until the server answers. Live Progress Telemetry still refreshes meanwhile.
+- The `Time Limits` line shows the `statement_timeout` and `lock_timeout` that PostgreSQL reports for the query connection, and `transaction_timeout` when it is set. They are read each time the tab is opened.
 - `e` loads the generated maintenance SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `c` clears the notification buffer.
-- `Esc` closes the overlay without side effects.
+- `Esc` closes the overlay without side effects, once no maintenance command is running.
 The scriptable `ignatius listen`, `ignatius notify`, and `ignatius maintain` CLI subcommands provide non-interactive parity.
 
 With the workbench active, `Ctrl+K %` (`query-performance`) opens the Query
