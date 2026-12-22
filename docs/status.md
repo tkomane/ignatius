@@ -1,8 +1,21 @@
 # Status
 
-**Updated: 2026-12-21.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-22.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## The maintenance screen and routine runner ask on production - 22 December 2026
+
+- **What was wrong**: the maintenance screen showed a `Production Guard` and `p` ticked it, but nothing read it. `Enter` sent `VACUUM FULL` or `CLUSTER` to a production connection at once. The routine runner did the same for a call with rollback off, which `ignatius run-routine` refuses.
+- **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
+- **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
+- **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
+- **Known gaps found on the way, not fixed here**:
+  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
+  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
+  - The routine runner sends calls on the object tree's read-only session when it is open. With rollback off, PostgreSQL refuses an ordinary write there, and the screen shows nothing, because `Message::RoutineExecuted` drops the error.
+  - One stored procedure in the database stops the routine list from loading, and `ignatius run-routine` panics on it. `pg_get_function_result` is NULL for a procedure, and `discover_routines` in `src/postgres/metadata.rs` reads it as text.
+- **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
 

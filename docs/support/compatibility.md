@@ -997,6 +997,27 @@ statement: `EXPLAIN ANALYZE DELETE ...` is destructive. It cannot see inside a
 function, so `SELECT wipe_all()` is a read as far as it can tell. **It is
 advisory and is described that way wherever it appears.**
 
+The maintenance screen (`Ctrl+K >`) and the routine runner (`Ctrl+K (`) send
+commands of their own, so they do not use that classification. On a production
+connection these open a review that needs the exact database name typed:
+
+- `VACUUM FULL`, `REINDEX` without `CONCURRENTLY`, and `CLUSTER`, whose exclusive
+  lock can make readers wait;
+- a routine call with rollback off, whose changes are kept.
+
+Each approval covers one run on one connection, and nothing carries over to the
+next. Other maintenance, and a routine call with rollback on, runs at once. The
+CLI applies the same rule through `--confirm-production` on `maintain` and
+`run-routine`; it has no `CLUSTER` command. Rollback undoes only what
+PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
+
+Both screens send their commands on the object tree's connection when it is
+open. That session is read-only, so PostgreSQL refuses an ordinary write from a
+routine there even after approval, and the routine runner does not show the
+error yet. Use `ignatius run-routine --rollback false` for a call that writes.
+The session also has a 30 second statement timeout, which cancels a longer
+`VACUUM FULL`. `ignatius maintain` uses the timeout you give it, or none.
+
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run
 commits, so a statement that is not a read is refused on a production

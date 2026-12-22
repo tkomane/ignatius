@@ -2046,6 +2046,23 @@ impl Session {
         let sql = crate::ops::build_maintenance_sql(&options).map_err(|e| {
             Diagnostic::new(DiagnosticKind::Usage, e, "validating maintenance options")
         })?;
+        // The CLI and the workbench ask first. This is the backstop for a
+        // caller that did not.
+        if self.info.environment.is_production()
+            && options.kind.needs_production_confirmation()
+            && !options.confirm_production
+        {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!(
+                    "refusing {} against a production database without confirmation",
+                    options.kind.display_name()
+                ),
+                "executing maintenance command",
+            )
+            .likely_cause("it takes AccessExclusiveLock, which blocks concurrent reads and writes")
+            .next_action("confirm the operation for production, then run it again"));
+        }
 
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
