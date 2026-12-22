@@ -1164,6 +1164,13 @@ For JSON lines or `INSERT` output use `ignatius query --format ndjson` or
 `--format insert`. To run a file of `INSERT` statements use
 `ignatius query --file`. There is no JSON lines import.
 
+CSV and TSV files have a header line unless `--no-header` is given. A TSV import
+skips the first line on every supported version and reports that on stderr. A
+TSV export with a header needs PostgreSQL 15, where `COPY` gained `HEADER` for
+the text format; on 14 it is refused with exit `2` before `COPY` starts
+([PostgreSQL 15 release notes](https://www.postgresql.org/docs/15/release-15.html),
+checked 21 December 2026).
+
 `ignatius export` takes one query or one table. Text that opens with `SELECT`,
 `WITH`, `VALUES (` or `TABLE name`, in any case and behind comments or
 parentheses, is a query. Anything else names a table. A name that opens with
