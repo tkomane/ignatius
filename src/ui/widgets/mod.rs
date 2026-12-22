@@ -38,7 +38,7 @@ use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget};
+use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 
 /// Counts the cells Ratatui paints for a span of text.
 pub(crate) fn painted_width(text: &str) -> usize {
@@ -197,6 +197,33 @@ pub(crate) const fn inset_empty_area(area: Rect) -> Rect {
         width: area.width.saturating_sub(h_pad.saturating_mul(2)),
         height: area.height.saturating_sub(v_pad),
     }
+}
+
+/// How many rows `Paragraph` draws at `width` when it wraps without trimming.
+///
+/// [`wrapped_line_count`] ignores leading spaces, so it is too low for indented
+/// text. Ratatui's own count is unstable, so it wraps each long line here.
+pub(crate) fn untrimmed_row_count(lines: &[Line<'_>], width: u16) -> u16 {
+    const END: &str = "#";
+    let cols = usize::from(width.max(1));
+    let rows = lines.iter().map(|line| {
+        let cells: usize = line.iter().map(|span| painted_width(&span.content)).sum();
+        if cells <= cols {
+            return 1;
+        }
+        // Two rows that follow each other hold more than one width of cells.
+        let height = u16::try_from(cells / cols * 2 + 2).unwrap_or(u16::MAX);
+        let mut page = Buffer::empty(Rect::new(0, 0, width.max(1), height));
+        Paragraph::new(vec![line.clone(), Line::from(END)])
+            .wrap(Wrap { trim: false })
+            .render(page.area, &mut page);
+        // The mark is the last thing drawn, so its row is the line's row count.
+        let mark = (0..height)
+            .rev()
+            .find(|row| page[(0, *row)].symbol() == END);
+        usize::from(mark.unwrap_or(height))
+    });
+    u16::try_from(rows.sum::<usize>()).unwrap_or(u16::MAX)
 }
 
 /// How many rows a set of word-wrapped lines needs at `width`, measured the

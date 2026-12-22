@@ -121,6 +121,9 @@ plain/TLS fixtures; a real Unix socket separately requires the configured
 [local development](local-development.md) and [verification](verification.md)
 for the actual environment. Teardown only disposable resources started for the
 assignment; do not remove a shared running fixture owned by another worker.
+When another worker may be using the shared servers, set `IGNATIUS_DEV_PORT` for
+every xtask command to get
+[servers of your own](local-development.md#servers-for-one-checkout).
 
 Run focused checks that prove the changed claim first, then the required full
 gate. For documentation-only planning changes, check path/anchor validity,

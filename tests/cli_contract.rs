@@ -12,6 +12,9 @@
 use std::env;
 use std::process::{Command, Output};
 
+#[path = "support/live_tls.rs"]
+mod live_tls;
+
 fn binary() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
     // Never touch the developer's real configuration or local state while
@@ -1267,6 +1270,41 @@ fn a_security_relevant_parameter_is_refused_rather_than_ignored() {
         "{}",
         stderr(&output)
     );
+}
+
+/// The live TLS tests must check the certificate on whatever port the server has.
+#[test]
+fn a_live_tls_address_always_verifies_the_certificate() {
+    let ca = format!("{}/docker/tls/generated/ca.crt", env!("CARGO_MANIFEST_DIR"));
+    for port in [55433, 55443, 5432] {
+        let base = format!("postgres://someone@localhost:{port}/demo");
+        for (address, expected) in [
+            (
+                base.clone(),
+                format!("{base}?sslmode=verify-full&sslrootcert={ca}"),
+            ),
+            (
+                format!("{base}?sslmode=disable"),
+                format!("{base}?sslmode=disable&sslmode=verify-full&sslrootcert={ca}"),
+            ),
+            (
+                format!("{base}?sslrootcert=/&connect_timeout=2"),
+                format!("{base}?sslrootcert=/&connect_timeout=2&sslmode=verify-full"),
+            ),
+        ] {
+            let address = live_tls::verifying_the_certificate(&address);
+            assert_eq!(address, expected);
+            // The mode the client resolves, not just the text it is given.
+            let target = ignatius::connection::resolve(
+                Some(&address),
+                &Default::default(),
+                &Default::default(),
+                &ignatius::config::Config::default().connection,
+            )
+            .expect("the address resolves");
+            assert_eq!(target.sslmode.as_str(), "verify-full", "{address}");
+        }
+    }
 }
 
 // The remaining tests need the disposable PostgreSQL container.
@@ -3632,40 +3670,6 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         }
     }
 
-    fn resolve_live_tls_uri(uri: &str) -> String {
-        let uri = sanitize_live_uri(uri);
-        let manifest = env!("CARGO_MANIFEST_DIR");
-        let fallback_cert = format!("{manifest}/docker/tls/generated/ca.crt");
-        if let Some(idx) = uri.find("sslrootcert=") {
-            let prefix = &uri[..idx + "sslrootcert=".len()];
-            let after = &uri[idx + "sslrootcert=".len()..];
-            let (path_str, rest) = match after.find('&') {
-                Some(amp) => (&after[..amp], &after[amp..]),
-                None => (after, ""),
-            };
-            let resolved_path = if let Some(stripped) = path_str.strip_prefix("./") {
-                format!("{manifest}/{stripped}")
-            } else if !path_str.starts_with('/') {
-                format!("{manifest}/{path_str}")
-            } else {
-                path_str.to_owned()
-            };
-            let actual_path = if !std::path::Path::new(&resolved_path).exists()
-                && std::path::Path::new(&fallback_cert).exists()
-            {
-                fallback_cert
-            } else {
-                resolved_path
-            };
-            format!("{prefix}{actual_path}{rest}")
-        } else if std::path::Path::new(&fallback_cert).exists() && uri.contains("55433") {
-            let delimiter = if uri.contains('?') { "&" } else { "?" };
-            format!("{uri}{delimiter}sslmode=verify-full&sslrootcert={fallback_cert}")
-        } else {
-            uri
-        }
-    }
-
     #[test]
     fn plain_mode_live_tls_verify_full_reports_cipher_and_runs_query() {
         use std::io::Write;
@@ -3678,7 +3682,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
                 return;
             }
         };
-        let tls_uri = resolve_live_tls_uri(&uri);
+        let tls_uri = live_tls::verifying_the_certificate(&sanitize_live_uri(&uri));
 
         let mut child = binary()
             .args(["--plain", "connect", &tls_uri])
@@ -4958,6 +4962,172 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
         assert_eq!(written(), "0", "profiling rolls its call back");
         succeeds(&["run-routine", &uri, &routine, "--rollback", "false"]);
         assert_eq!(written(), "1");
+    }
+
+    #[test]
+    fn an_overloaded_routine_is_called_only_by_the_signature_that_was_chosen() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_overload_{}", std::process::id());
+        // Each routine records which one ran.
+        let function = |name: &str, params: &str, label: &str| {
+            format!(
+                "CREATE FUNCTION {schema}.{name}({params}) RETURNS text LANGUAGE sql AS \
+                 'INSERT INTO {schema}.log VALUES (''{label}'') RETURNING ran';\n"
+            )
+        };
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};\nCREATE TABLE {schema}.log (ran text);\n{}{}{}{}{}{}{}{}",
+                function("pick", "v integer", "integer"),
+                function("pick", "v text", "text"),
+                function("pick", "timestamp with time zone, double precision", "two"),
+                function(r#""Pick""#, "v integer", "mixed case"),
+                function("many", "v anyarray", "anyarray"),
+                function("many", "VARIADIC v integer[]", "variadic"),
+                function("odd", "v integer", "signature"),
+                function(r#""odd(integer)""#, "", "whole name"),
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let run = |command: &str, routine: &str, extra: &[&str]| {
+            binary()
+                .args([command, &uri, &format!("{schema}.{routine}")])
+                .args(extra)
+                .output()
+                .expect("run")
+        };
+        // What ran since the last look, which must be kept to be seen.
+        let ran = || {
+            let sql = format!("DELETE FROM {schema}.log RETURNING ran");
+            let output = binary()
+                .args(["query", &uri, "--format", "csv", "-c", &sql])
+                .output()
+                .expect("run");
+            assert_eq!(code(&output), 0, "{}", stderr(&output));
+            let rows = stdout(&output);
+            rows.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let refused = |command: &str, routine: &str, extra: &[&str], expected: &[&str]| {
+            let output = run(command, routine, extra);
+            let message = stderr(&output);
+            assert_eq!(code(&output), 2, "{command} {routine}: {message}");
+            assert!(stdout(&output).is_empty(), "{command} {routine}");
+            for part in expected {
+                assert!(message.contains(part), "{command} {routine}: {message}");
+            }
+        };
+
+        // A name alone does not say which one, so nothing is called.
+        let candidates = [
+            format!("{schema}.pick(integer)"),
+            format!("{schema}.pick(text)"),
+            format!("{schema}.pick(timestamp with time zone, double precision)"),
+        ];
+        let candidates = candidates.each_ref().map(String::as_str);
+        refused("run-routine", "pick", &["--rollback", "false"], &candidates);
+        refused("profile-routine", "pick", &[], &candidates);
+        assert!(ran().is_empty(), "a refused name called a routine");
+
+        // Types are read by PostgreSQL. The name keeps its case, as it does alone.
+        for (routine, extra, expected) in [
+            ("pick(integer)", &[][..], "integer"),
+            ("pick( int4 )", &[], "integer"),
+            ("pick(TEXT)", &[], "text"),
+            ("pick(timestamptz, float8)", &[], "two"),
+            (r#""pick"(pg_catalog.text)"#, &[], "text"),
+            ("Pick(integer)", &[], "mixed case"),
+            ("Pick", &[], "mixed case"),
+            ("many(integer[])", &["-a", "{1,2}"], "variadic"),
+            (r#""odd(integer)""#, &[], "whole name"),
+            (r#""odd"(integer)"#, &[], "signature"),
+        ] {
+            let mut extra = extra.to_vec();
+            extra.extend(["--rollback", "false"]);
+            let output = run("run-routine", routine, &extra);
+            assert_eq!(code(&output), 0, "{routine}: {}", stderr(&output));
+            assert_eq!(ran(), [expected], "{routine}");
+        }
+        let output = run("profile-routine", "pick(text)", &["--format", "json"]);
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let report: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+        assert_eq!(report["routine"]["identity"], candidates[1]);
+        assert_eq!(report["routine"]["params"][0]["data_type"], "text");
+
+        // Text that is both one routine's whole name and another's signature.
+        refused(
+            "run-routine",
+            "odd(integer)",
+            &["--rollback", "false"],
+            &[
+                &format!("{schema}.odd(integer)"),
+                &format!(r#"{schema}."odd(integer)"()"#),
+                // Both ways out are ones that worked above.
+                &format!(r#""{schema}"."odd"(integer) is the signature"#),
+                &format!(r#""{schema}"."odd(integer)" is the whole name"#),
+            ],
+        );
+        // No such overload, and no such type.
+        refused("run-routine", "pick(bigint)", &[], &candidates);
+        refused(
+            "run-routine",
+            "pick(no_such_type)",
+            &[],
+            &[
+                "type \"no_such_type\" does not exist",
+                "check the argument types",
+            ],
+        );
+        refused("run-routine", "absent(integer)", &[], &["not found"]);
+        refused("run-routine", "absent", &[], &["not found"]);
+        assert!(ran().is_empty(), "a refused signature called a routine");
+    }
+
+    #[test]
+    fn a_profile_says_that_its_sample_call_failed_and_why() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_sample_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE FUNCTION {schema}.fails() RETURNS int LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''on purpose''; END';
+CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let profile = |name: &str, format: &str| {
+            let routine = format!("{schema}.{name}");
+            let output = binary()
+                .args(["profile-routine", &uri, &routine, "--format", format])
+                .output()
+                .expect("run");
+            // The report itself was made, so a failed sample is not a failed command.
+            assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let json = |name: &str| -> serde_json::Value {
+            serde_json::from_str(&profile(name, "json")).expect("json")
+        };
+
+        let failed = profile("fails", "table");
+        assert!(failed.contains("Sample call: FAILED"), "{failed}");
+        assert!(
+            failed.contains("Sample call failed: on purpose (SQLSTATE P0001)"),
+            "{failed}"
+        );
+        assert!(!failed.contains("0.00ms"), "nothing was timed: {failed}");
+        let failed = json("fails");
+        assert_eq!(failed["sample_call_error"]["message"], "on purpose");
+        assert_eq!(failed["sample_call_error"]["sqlstate"], "P0001");
+        assert!(failed["elapsed_ms"].is_null(), "{failed}");
+
+        let worked = profile("works", "table");
+        assert!(worked.contains("Execution Elapsed: "), "{worked}");
+        assert!(!worked.contains("Sample call"), "{worked}");
+        let worked = json("works");
+        assert!(worked["sample_call_error"].is_null(), "{worked}");
+        assert!(worked["elapsed_ms"].as_f64().is_some_and(|ms| ms > 0.0));
     }
 
     #[test]
