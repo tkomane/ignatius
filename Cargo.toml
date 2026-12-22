@@ -23,7 +23,10 @@ path = "src/main.rs"
 [dependencies]
 # Terminal rendering and input. One coherent terminal abstraction (ADR-0002).
 ratatui = "0.30.2"
-crossterm = "0.29.0"
+# `use-dev-tty` selects the level-triggered Unix reader. The default one can leave
+# a key unread when a resize arrives with it (crossterm issue 1126). It never
+# reads on a zero timeout, so every poll must allow some time.
+crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
 
 # CLI parsing and generated completions (ADR-0001).
 clap = { version = "4.6.6", features = ["derive", "env", "wrap_help"] }
