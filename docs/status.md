@@ -4,6 +4,12 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## A password hashing alert was a function name - 22 December 2026
+
+- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
+- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
 ## The maintenance screen and routine runner ask on production - 22 December 2026
 
 - **What was wrong**: the maintenance screen showed a `Production Guard` and `p` ticked it, but nothing read it. `Enter` sent `VACUUM FULL` or `CLUSTER` to a production connection at once. The routine runner did the same for a call with rollback off, which `ignatius run-routine` refuses.
