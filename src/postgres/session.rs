@@ -1945,6 +1945,8 @@ impl Session {
 
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
     ///
+    /// A call PostgreSQL could not resolve is refused before anything is sent.
+    ///
     /// The call holds the session's SQL gate and refuses to start unless the
     /// server reports the session outside a transaction block. Inside one, the
     /// rollback would end the caller's transaction and discard its work, and a
@@ -1955,6 +1957,13 @@ impl Session {
         cancellation: &StatementCancellation,
     ) -> Result<crate::routine::RoutineExecutionResult, Diagnostic> {
         let crate::routine::RoutineCall { routine, options } = call;
+        if let Some(reason) = crate::routine::call_refusal(routine, &options.args) {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("the routine was not called: {reason}"),
+                "executing routine",
+            ));
+        }
         let withdrawn = || {
             Diagnostic::new(
                 DiagnosticKind::Cancelled,
@@ -2030,11 +2039,11 @@ impl Session {
                             columns.push(row.columns()[i].name().to_string());
                         }
                     }
-                    let mut row_vals = Vec::new();
-                    for i in 0..row.len() {
-                        row_vals.push(row.get(i).unwrap_or("").to_string());
-                    }
-                    rows.push(row_vals);
+                    rows.push(
+                        (0..row.len())
+                            .map(|i| Cell::from_option(row.get(i)))
+                            .collect(),
+                    );
                 }
                 tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
                 _ => {}

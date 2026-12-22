@@ -20,12 +20,15 @@
 //! a local JSON parser and SHA-256 implementation and performs no network
 //! access.
 
+mod dev_servers;
 mod release;
 mod security;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+
+use dev_servers::DevServers;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -112,7 +115,10 @@ fn print_help() {
   cargo xtask install-hooks
                            Run the verification gates before every push
 
-The database credentials are synthetic and live in docker/dev.env."
+The database credentials are synthetic and live in docker/dev.env.
+
+Every checkout shares one pair of servers, on ports 55432 and 55433. To give this
+checkout its own, set IGNATIUS_DEV_PORT for every task: 55442 takes 55442 and 55443."
     );
 }
 
@@ -139,8 +145,9 @@ fn current_xtask_binary() -> Result<String, String> {
         .map_err(|_| "the running xtask binary path is not valid UTF-8".to_owned())
 }
 
-fn compose_file() -> PathBuf {
-    repo_root().join("docker").join("compose.yaml")
+/// The pair of disposable servers this run acts on.
+fn dev_servers() -> Result<DevServers, String> {
+    DevServers::selected(&repo_root())
 }
 
 /// Reads the synthetic development credentials.
@@ -161,48 +168,45 @@ fn dev_env() -> Result<BTreeMap<String, String>, String> {
     Ok(values)
 }
 
-/// Port the development database is published on. Mirrors `docker/compose.yaml`.
-const DEV_PORT: u16 = 55432;
-
-/// Port of the second server, which speaks TLS.
-const TLS_PORT: u16 = 55433;
-
 /// The connection URI, including the synthetic password.
-fn dev_uri() -> Result<String, String> {
+fn dev_uri(servers: &DevServers) -> Result<String, String> {
     let env = dev_env()?;
     let get = |key: &str| -> Result<&String, String> {
         env.get(key)
             .ok_or_else(|| format!("{key} is missing from docker/dev.env"))
     };
     Ok(format!(
-        "postgres://{}:{}@127.0.0.1:{DEV_PORT}/{}",
+        "postgres://{}:{}@127.0.0.1:{}/{}",
         get("POSTGRES_USER")?,
         get("POSTGRES_PASSWORD")?,
+        servers.port,
         get("POSTGRES_DB")?
     ))
 }
 
 /// The URI of the TLS server. Uses the name the certificate covers.
-fn tls_uri() -> Result<String, String> {
+fn tls_uri(servers: &DevServers) -> Result<String, String> {
     let env = dev_env()?;
     let get = |key: &str| -> Result<&String, String> {
         env.get(key)
             .ok_or_else(|| format!("{key} is missing from docker/dev.env"))
     };
     Ok(format!(
-        "postgres://{}:{}@localhost:{TLS_PORT}/{}",
+        "postgres://{}:{}@localhost:{}/{}",
         get("POSTGRES_USER")?,
         get("POSTGRES_PASSWORD")?,
+        servers.tls_port,
         get("POSTGRES_DB")?
     ))
 }
 
 /// The same URI without the password, for printing.
-fn dev_uri_safe() -> Result<String, String> {
+fn dev_uri_safe(servers: &DevServers) -> Result<String, String> {
     let env = dev_env()?;
     Ok(format!(
-        "postgres://{}@127.0.0.1:{DEV_PORT}/{}",
+        "postgres://{}@127.0.0.1:{}/{}",
         env.get("POSTGRES_USER").map_or("?", String::as_str),
+        servers.port,
         env.get("POSTGRES_DB").map_or("?", String::as_str)
     ))
 }
@@ -211,15 +215,27 @@ fn dev_uri_safe() -> Result<String, String> {
 
 /// Runs a command with inherited output, failing with a readable message.
 fn run(program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<(), String> {
-    let status = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .envs(env.iter().copied())
-        .current_dir(repo_root())
+        .current_dir(repo_root());
+    run_command(&mut command)
+}
+
+/// Runs a prepared command the way `run` does.
+fn run_command(command: &mut Command) -> Result<(), String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command
         .status()
         .map_err(|err| format!("could not start `{program}`: {err}"))?;
     if status.success() {
         Ok(())
     } else {
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
         Err(format!(
             "`{program} {}` failed with {}",
             args.join(" "),
@@ -232,9 +248,12 @@ fn run(program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<(), String>
 
 /// Runs a command quietly and reports only whether it succeeded.
 fn run_quiet(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
-        .args(args)
-        .current_dir(repo_root())
+    succeeds_quietly(Command::new(program).args(args).current_dir(repo_root()))
+}
+
+/// Runs a prepared command the way `run_quiet` does.
+fn succeeds_quietly(command: &mut Command) -> bool {
+    command
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -243,10 +262,8 @@ fn run_quiet(program: &str, args: &[&str]) -> bool {
 }
 
 /// Runs a quiet command and reports whether it succeeded with meaningful output.
-fn run_quiet_with_output(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
-        .args(args)
-        .current_dir(repo_root())
+fn succeeds_with_output(command: &mut Command) -> bool {
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output()
@@ -261,8 +278,7 @@ fn has_meaningful_stdout(command_succeeded: bool, stdout: &[u8]) -> bool {
 // --------------------------------------------------------------------- tasks
 
 fn db_up() -> Result<(), String> {
-    let compose = compose_file();
-    let compose = compose.to_string_lossy().into_owned();
+    let servers = dev_servers()?;
 
     // The TLS server needs certificates before it can start. They are throwaway
     // and regenerated on demand, never committed.
@@ -277,50 +293,43 @@ fn db_up() -> Result<(), String> {
         &[],
     )?;
 
-    println!("Starting the disposable databases...");
-    run("docker", &["compose", "-f", &compose, "up", "-d"], &[])?;
+    println!("Starting {}...", servers.describe());
+    run_command(&mut servers.compose(&repo_root(), &["up", "-d"]))?;
 
     print!("Waiting for it to accept connections");
     flush();
     for attempt in 0..60 {
-        if postgres_ready() && postgres_tls_ready() {
+        if ready_on(&servers, "postgres") && ready_on(&servers, "postgres-tls") {
             println!(" ready after {attempt}s.");
-            print_connection_details()?;
+            print_connection_details(&servers)?;
             return Ok(());
         }
         print!(".");
         flush();
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    Err("the database did not become ready within 60 seconds. \
-         Check `docker compose -f docker/compose.yaml logs postgres`."
-        .to_owned())
+    Err(format!(
+        "the database did not become ready within 60 seconds. \
+         Check `docker compose -p {} -f docker/compose.yaml logs`.",
+        servers.project
+    ))
 }
 
-/// Whether the TLS server is accepting connections.
-fn postgres_tls_ready() -> bool {
-    ready_on("postgres-tls")
+fn postgres_ready(servers: &DevServers) -> bool {
+    ready_on(servers, "postgres")
 }
 
-fn postgres_ready() -> bool {
-    ready_on("postgres")
-}
-
-fn ready_on(service: &str) -> bool {
+fn ready_on(servers: &DevServers, service: &str) -> bool {
     let Ok(env) = dev_env() else { return false };
     let (Some(user), Some(db)) = (env.get("POSTGRES_USER"), env.get("POSTGRES_DB")) else {
         return false;
     };
-    let compose = compose_file();
     // Checked over TCP, not the socket. While the entrypoint is still loading
     // the fixtures it runs a temporary server with `listen_addresses` empty, so
     // a socket check would report ready before the tables exist.
-    run_quiet(
-        "docker",
+    succeeds_quietly(&mut servers.compose(
+        &repo_root(),
         &[
-            "compose",
-            "-f",
-            &compose.to_string_lossy(),
             "exec",
             "-T",
             service,
@@ -332,16 +341,16 @@ fn ready_on(service: &str) -> bool {
             "-d",
             db,
         ],
-    )
+    ))
 }
 
-fn print_connection_details() -> Result<(), String> {
+fn print_connection_details(servers: &DevServers) -> Result<(), String> {
     println!(
         "
 Both databases are ready.
 
   Plain        {}
-  TLS          postgres://{}@localhost:{TLS_PORT}/{}
+  TLS          postgres://{}@localhost:{}/{}
   Password     synthetic, in docker/dev.env
   Certificates docker/tls/generated, regenerated on demand
 
@@ -352,37 +361,44 @@ Try it:
   cargo xtask test                      run everything, including integration tests
 
 Stop it with `cargo xtask db down`, which also deletes its data.",
-        dev_uri_safe()?,
+        dev_uri_safe(servers)?,
         dev_env()?.get("POSTGRES_USER").map_or("?", String::as_str),
+        servers.tls_port,
         dev_env()?.get("POSTGRES_DB").map_or("?", String::as_str)
     );
+    if !servers.is_shared() {
+        println!(
+            "
+These servers are private to this checkout. Keep {}={} set for every
+task above, `db down` included: without it a task uses the shared servers.",
+            dev_servers::PORT_VARIABLE,
+            servers.port
+        );
+    }
     Ok(())
 }
 
 fn db_down() -> Result<(), String> {
-    let compose = compose_file();
-    run(
-        "docker",
-        &["compose", "-f", &compose.to_string_lossy(), "down", "-v"],
-        &[],
-    )?;
+    let servers = dev_servers()?;
+    println!("Removing {}...", servers.describe());
+    run_command(&mut servers.compose(&repo_root(), &["down", "-v"]))?;
     println!("Stopped. Its data is gone; `cargo xtask db up` recreates it from the fixtures.");
     Ok(())
 }
 
 fn db_status() -> Result<(), String> {
-    let compose = compose_file();
-    let running = run_quiet_with_output(
-        "docker",
-        &["compose", "-f", &compose.to_string_lossy(), "ps", "--quiet"],
-    );
-    if !running {
+    let servers = dev_servers()?;
+    println!("Looking at {}.", servers.describe());
+    if !succeeds_with_output(&mut servers.compose(&repo_root(), &["ps", "--quiet"])) {
         println!("Not running. Start it with `cargo xtask db up`.");
         return Ok(());
     }
-    if postgres_ready() {
-        println!("Running and accepting connections on port {DEV_PORT}.");
-        println!("  {}", dev_uri_safe()?);
+    if postgres_ready(&servers) {
+        println!(
+            "Running and accepting connections on port {}.",
+            servers.port
+        );
+        println!("  {}", dev_uri_safe(&servers)?);
     } else {
         println!("The container is up but the server is not accepting connections yet.");
     }
@@ -391,8 +407,9 @@ fn db_status() -> Result<(), String> {
 
 /// Opens the client against the development database.
 fn run_client(extra: &[&str]) -> Result<(), String> {
-    require_database()?;
-    let uri = dev_uri()?;
+    let servers = dev_servers()?;
+    require_database(&servers)?;
+    let uri = dev_uri(&servers)?;
     // The URI carries the synthetic password, so it goes in the argument list of
     // a child process rather than into the user's shell history.
     let mut args = vec![
@@ -410,8 +427,9 @@ fn run_client(extra: &[&str]) -> Result<(), String> {
 
 /// Runs one statement against the development database.
 fn run_sql(statement: &str, extra: &[&str]) -> Result<(), String> {
-    require_database()?;
-    let uri = dev_uri()?;
+    let servers = dev_servers()?;
+    require_database(&servers)?;
+    let uri = dev_uri(&servers)?;
     let mut args = vec![
         "run",
         "--quiet",
@@ -427,20 +445,25 @@ fn run_sql(statement: &str, extra: &[&str]) -> Result<(), String> {
     run("cargo", &args, &[])
 }
 
-fn require_database() -> Result<(), String> {
-    if postgres_ready() {
+fn require_database(servers: &DevServers) -> Result<(), String> {
+    if postgres_ready(servers) {
         return Ok(());
     }
-    Err("the development database is not running. Start it with `cargo xtask db up`.".to_owned())
+    Err(format!(
+        "the development database is not running ({}). Start it with `cargo xtask db up`.",
+        servers.describe()
+    ))
 }
 
 /// Runs the whole test suite, including the tests that need a real server.
 fn test() -> Result<(), String> {
-    let uri = dev_uri()?;
-    let tls_uri = tls_uri()?;
+    let servers = dev_servers()?;
+    let uri = dev_uri(&servers)?;
+    let tls_uri = tls_uri(&servers)?;
     let xtask_binary = current_xtask_binary()?;
     let mut env = vec![("IGNATIUS_XTASK_BIN", xtask_binary.as_str())];
-    if postgres_ready() {
+    println!("Development servers: {}.", servers.describe());
+    if postgres_ready(&servers) {
         println!("Running everything, including the integration tests.\n");
         env.extend([
             ("IGNATIUS_TEST_PG_URI", uri.as_str()),
@@ -475,9 +498,10 @@ Start it with `cargo xtask db up` to run them.\n"
 /// A single early exit would hide the other three problems, so each gate runs
 /// even when an earlier one failed, and the summary at the end is the answer.
 fn verify() -> Result<(), String> {
-    let uri = dev_uri()?;
-    let tls_uri = tls_uri()?;
-    let database_available = postgres_ready();
+    let servers = dev_servers()?;
+    let uri = dev_uri(&servers)?;
+    let tls_uri = tls_uri(&servers)?;
+    let database_available = postgres_ready(&servers);
     let socket_uri = std::env::var("IGNATIUS_TEST_PG_SOCKET_URI")
         .ok()
         .filter(|value| !value.is_empty());
@@ -489,6 +513,7 @@ fn verify() -> Result<(), String> {
 
     let mut results: Vec<(&str, Result<(), String>)> = Vec::new();
 
+    println!("Development servers: {}.\n", servers.describe());
     println!("== formatting ==");
     results.push((
         "formatting",

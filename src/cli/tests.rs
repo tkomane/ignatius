@@ -2595,4 +2595,22 @@ fn routine_parameters_keep_null_and_quoted_literals_and_nothing_else_is_sql() {
             ("$3".to_owned(), text("x")),
         ])
     );
+
+    // A name in double quotes is read as SQL reads it, so both forms work.
+    for (raw, name) in [
+        ("MyArg=1", "MyArg"),
+        (r#""MyArg"=1"#, "MyArg"),
+        ("my arg=1", "my arg"),
+        (r#""a.b"=1"#, "a.b"),
+        ("a.b=1", "a.b"),
+        (r#""say ""hi"""=1"#, r#"say "hi""#),
+        (r#""open=1"#, r#""open"#),
+    ] {
+        let args = parse_cli_routine_args(&[raw.into()]);
+        assert_eq!(
+            args,
+            std::collections::BTreeMap::from([(name.to_owned(), text("1"))]),
+            "{raw}"
+        );
+    }
 }

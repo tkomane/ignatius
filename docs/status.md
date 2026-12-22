@@ -4,6 +4,36 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Routine parameters are read from the catalog - 22 December 2026
+
+- **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
+- **What changed**:
+  - `discover_routines` in `src/postgres/metadata.rs` reads each parameter's name, mode, type and default from `pg_proc`, still in one query for the whole list. The columns of a `RETURNS TABLE` are listed too, with mode `table`.
+  - Names arrive without their quotes, so `-a MyArg=5` reaches a parameter declared `"MyArg"`. The quoted form, which was the only one that worked before, still does. A signature on screen quotes a name that would not read as one.
+  - A name such as `"$2"` can only be given its value by position. Matched by name, it would take the value meant for the second parameter.
+- **Decision on polymorphic parameters**: a value given to the runner is text without a type, and PostgreSQL cannot work out `anyelement` from one. `call_refusal` in `src/routine/mod.rs` finds that before the call, for the screen and the CLI alike. The arguments tab says so as soon as the routine is shown, and nothing is sent. `e` still loads the call into the editor, where the value can be given a type.
+  - It refuses only what PostgreSQL refuses. A default in the same family settles the type, and `anycompatible` falls back to `text`. A live test compares the rule with the server for 23 parameter lists.
+  - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
+  - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
+- **Known gaps**:
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first runs the second. A cast to a polymorphic type does not change that.
+  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
+- **Verification**: recorded in the pull request.
+
+## Each worktree can have its own test servers - 22 December 2026
+
+- **What was wrong**: every checkout used one pair of PostgreSQL servers on ports 55432 and 55433. The live tests use fixed object names, so two gates at once dropped each other's tables. `db up` and `db down` also acted on everyone's servers.
+- **What changed**:
+  - `IGNATIUS_DEV_PORT` gives a checkout its own pair, for `db up`, `db down`, `db status`, `run`, `sql`, `test`, `verify` and the pre-push hook. The plain server takes that port and TLS the next one. `xtask/src/dev_servers.rs` is the one place that decides, and [local development](operations/local-development.md#servers-for-one-checkout) describes it.
+  - Unset, nothing changes: the project is still `ignatius-dev` on 55432 and 55433, for xtask, CI and `docker compose` run by hand.
+  - An empty or invalid value is refused. Reading it as unset would let `db down` delete the shared servers.
+  - The project name holds a hash of the checkout's path. Two checkouts that pick one port get an error from Docker, not each other's servers.
+  - The live TLS tests in `tests/cli_contract.rs` and `tests/terminal_restore.rs` asked for certificate verification only when the address held `55433`. They now always ask for it, and a missing certificate file fails the test. `tests/support/live_tls.rs` holds the rule for both.
+- **Known limits**:
+  - The variable has to be set for every command. A task without it means the shared pair, `db down` included.
+  - `db up` on the shared pair from a second checkout still recreates it with that checkout's certificates.
+- **Verification**: recorded in the pull request.
+
 ## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
 
 - **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
@@ -91,6 +121,21 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## The routine list follows the selection, and returned `NULL` is told apart - 22 December 2026
+
+- **What was wrong**:
+  - The routine list skipped as many rows as the profile tab had been scrolled, and never followed the selection. With more routines than rows, the selected one was off screen.
+  - The profile tab counted its scroll keys but never used the count, so a long report could not be read to its end.
+  - `Session::call_routine` turned a returned `NULL` into an empty text. The screen, the `run-routine` table and its JSON showed both the same, against constitution principle VI.
+- **What changed**:
+  - The list is drawn from the selected routine, as the arguments tab already was, and shows its position and the total. `RoutineRunnerState::profile_scroll` belongs to the profile tab alone, and starts at the top for each new report.
+  - A profile row that wraps counts as the rows it takes. The renderer works out the last page and the reducer asks it, so a long report can be read to its end and no key past it is counted.
+  - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
+- **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
+- **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
+- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner takes argument values - 22 December 2026
 
 - **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
@@ -103,10 +148,10 @@ before trusting anything else.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
 - **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
-  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
+  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant (the entry on routine parameters above says so before the call).
   - `p` profiles with defaults or `NULL`, not with the values set.
-  - The routine list does not scroll, so a routine below the last row can be selected but not seen.
-  - A returned `NULL` and a returned empty text look the same in the result rows.
+  - The routine list does not scroll, so a routine below the last row can be selected but not seen (addressed by the entry above).
+  - A returned `NULL` and a returned empty text look the same in the result rows (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner works with procedures and writes - 22 December 2026
@@ -169,6 +214,17 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## Export asks before a query changes production - 22 December 2026
+
+- **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
+- **What changed**: `export` uses the same classifier and the same refusal, exit `2` before authenticating or connecting, with `--allow-write` as the way through. `transfer::export_query` skips opening parentheses and comments first, because the classifier would read `(SELECT 1)` as a write. A table name is always a read.
+- **Behaviour change**: a script that exports such a query from production now needs `--allow-write`.
+- **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
+- **Verification**:
+  - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 
 - **What was wrong**: crossterm 0.29.0's default Unix reader waits for keys and resize signals together, edge-triggered. When both were ready and it handled the signal first, it returned without reading the key, which then waited for the next one ([crossterm issue 1126](https://github.com/crossterm-rs/crossterm/issues/1126)). It was found after `a_named_parameter_draft_offers_only_standalone_watch_in_prepare` timed out waiting for Ctrl+Q on hosted Linux. That run fits this cause, but its log cannot prove it.
@@ -179,6 +235,12 @@ before trusting anything else.
   - Full suite and hosted CI with the fix: recorded in the pull request.
   - Nobody has tried it by hand in a terminal emulator.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## A password hashing alert was a function name - 22 December 2026
+
+- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
+- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
 
