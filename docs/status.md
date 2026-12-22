@@ -264,12 +264,6 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
-## A password hashing alert was a function name - 22 December 2026
-
-- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
-- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
-- **Verification**: recorded in the pull request.
-
 ## `Ctrl+C` stops `sync` on both servers - 22 December 2026
 
 - **What was wrong**: `Ctrl+C` ended the client only. The current statement went on, and a `TRUNCATE` waiting for its lock stayed in the queue, so new readers of that table waited behind it.
@@ -282,6 +276,18 @@ before trusting anything else.
 - **Limits**:
   - A commit held up by deferred triggers cannot be cancelled from `sync`. `pg_cancel_backend` can.
   - While `sync` still connects, `Ctrl+C` ends the client at once, as for `maintain`. No statement of the sync has been sent then.
+- **Verification**: recorded in the pull request.
+
+## A password hashing alert was a function name - 22 December 2026
+
+- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
+- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## CodeQL blocks a merge to main - 22 December 2026
+
+- **What changed**: the owner asked for CodeQL to be required, and the `main` ruleset (`22835887`) now lists `CodeQL` and the three `Analyze (...)` checks, 17 contexts in all. Before, auto-merge could merge a pull request while CodeQL was running or had failed. [Verification](operations/verification.md) says why all four are needed.
+- **Limits**: a stacked pull request gets no CodeQL result until it targets `main` and has a new push. `PostgreSQL 15`/`16`/`17` and `GitHub Actions security audit` are still not required.
 - **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
