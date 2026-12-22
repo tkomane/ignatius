@@ -737,6 +737,14 @@ impl Client {
         }
     }
 
+    /// The process ID that the server gave with the connection's cancellation key.
+    ///
+    /// A proxy that answers the handshake itself makes one up, so it then differs
+    /// from what `pg_backend_pid()` returns. It is 0 if none was sent.
+    pub fn process_id(&self) -> i32 {
+        self.process_id
+    }
+
     /// Attempts to cancel an in-progress query.
     ///
     /// The server provides no information about whether a cancellation attempt was successful or not. An error will

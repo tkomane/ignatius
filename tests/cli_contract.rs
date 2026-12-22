@@ -14,6 +14,8 @@ use std::process::{Command, Output};
 
 #[path = "support/live_tls.rs"]
 mod live_tls;
+#[path = "support/pooler.rs"]
+mod pooler;
 
 fn binary() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
@@ -1499,83 +1501,12 @@ mod with_server {
         assert_eq!(remaining(), "id\n3\n4\n5\n");
     }
 
-    /// Relays each connection to `server` as a proxy that pools by transaction
-    /// does: a transaction keeps its server session, and the next request after
-    /// it finds none of the settings made before. `RESET ALL` between the two
-    /// stands in for the other server session.
-    fn relay_pooling_by_transaction(server: String) -> std::net::SocketAddr {
-        use std::io::{Read, Write};
-        use std::net::{TcpListener, TcpStream};
-
-        /// One message with its type byte and length, or `None` at the end.
-        fn message(from: &mut impl Read) -> Option<Vec<u8>> {
-            let mut whole = vec![0; 5];
-            from.read_exact(&mut whole).ok()?;
-            let length = u32::from_be_bytes(whole[1..5].try_into().expect("four bytes"));
-            whole.resize(1 + length as usize, 0);
-            from.read_exact(&mut whole[5..]).ok()?;
-            Some(whole)
-        }
-
-        /// Passes on answers until the server is ready, and says whether it is idle.
-        fn answers(server: &mut impl Read, client: &mut impl Write) -> Option<bool> {
-            loop {
-                let answer = message(server)?;
-                client.write_all(&answer).ok()?;
-                if answer[0] == b'Z' {
-                    return Some(answer[5] == b'I');
-                }
-            }
-        }
-
-        fn relay(mut client: TcpStream, mut server: TcpStream) -> Option<()> {
-            // The first message has a length and no type byte.
-            let mut startup = vec![0; 4];
-            client.read_exact(&mut startup).ok()?;
-            let length = u32::from_be_bytes(startup[..].try_into().expect("four bytes"));
-            startup.resize(length as usize, 0);
-            client.read_exact(&mut startup[4..]).ok()?;
-            server.write_all(&startup).ok()?;
-            loop {
-                let answer = message(&mut server)?;
-                client.write_all(&answer).ok()?;
-                match answer[0] {
-                    b'Z' => break,
-                    // Every authentication request but "ok" (0) and the last SASL
-                    // message (12) waits for the client.
-                    b'R' if !matches!(answer[8], 0 | 12) => {
-                        server.write_all(&message(&mut client)?).ok()?;
-                    }
-                    _ => {}
-                }
-            }
-
-            let mut idle = true;
-            loop {
-                let mut request = message(&mut client)?;
-                if idle && request[0] != b'X' {
-                    server.write_all(b"Q\0\0\0\x0eRESET ALL\0").ok()?;
-                    answers(&mut server, &mut std::io::sink())?;
-                }
-                // The server answers a query or a sync with "ready".
-                while !matches!(request[0], b'Q' | b'S') {
-                    server.write_all(&request).ok()?;
-                    request = message(&mut client)?;
-                }
-                server.write_all(&request).ok()?;
-                idle = answers(&mut server, &mut client)?;
-            }
-        }
-
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
-        let address = listener.local_addr().expect("relay address");
-        std::thread::spawn(move || {
-            while let Ok((client, _)) = listener.accept() {
-                let server = TcpStream::connect(&server).expect("reach the fixture");
-                std::thread::spawn(move || relay(client, server));
-            }
-        });
-        address
+    /// The address of `uri` behind a pooler of its own.
+    fn pooled(uri: &str, sessions: usize, lends: pooler::Lends) -> String {
+        let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
+        let (server, name) = server_and_name.split_once('/').expect("a database");
+        let address = pooler::start(server, sessions, lends);
+        format!("{scheme_and_user}@{address}/{name}?sslmode=disable")
     }
 
     /// The session's own read-only setting does not survive such a proxy, so
@@ -1593,10 +1524,8 @@ mod with_server {
             ),
             format!("DROP SCHEMA {schema} CASCADE"),
         );
-        let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
-        let (server, name) = server_and_name.split_once('/').expect("a database");
-        let relay = relay_pooling_by_transaction(server.to_owned());
-        let pooled = format!("{scheme_and_user}@{relay}/{name}?sslmode=disable");
+        // Two sessions in turn: a setting and the request after it never meet.
+        let pooled = pooled(&uri, 2, pooler::Lends::PerTransaction);
         let run = |command: &str, sql: &str, output: Option<&std::path::Path>| {
             let mut run = binary();
             run.args(["--verbose", command, &pooled]);
@@ -1611,11 +1540,6 @@ mod with_server {
             }
             run.output().expect("run through the relay")
         };
-
-        // The relay does what it is here for: the session setting is gone.
-        let setting = run("query", "SHOW default_transaction_read_only", None);
-        assert_eq!(code(&setting), 0, "{}", stderr(&setting));
-        assert_eq!(stdout(&setting), "default_transaction_read_only\noff\n");
 
         let delete = format!("DELETE FROM {schema}.t WHERE id = 1 RETURNING id");
         let insert = format!("INSERT INTO {schema}.t VALUES (9) RETURNING id");
@@ -1662,6 +1586,145 @@ mod with_server {
             assert_eq!(code(&written), 0, "{command}: {}", stderr(&written));
             let rows = std::fs::read_to_string(&file).expect("the output file");
             assert_eq!(rows, "id\n1\n2\n3\n", "{command}");
+        }
+    }
+
+    /// What a session was left with that is not its default. The application name
+    /// and the like are the proxy's to keep in step.
+    const LEFT_BEHIND: &str = "SELECT coalesce(string_agg(name || '=' || setting, ' ' \
+         ORDER BY name), 'nothing') AS left_behind, pg_backend_pid() AS pid \
+         FROM pg_settings WHERE source = 'session' AND name NOT IN ('application_name', \
+         'client_encoding', 'DateStyle', 'TimeZone', 'standard_conforming_strings')";
+
+    /// Read-only left on a shared session made another client's `INSERT` fail.
+    #[test]
+    fn a_shared_server_session_is_left_as_it_was_found() {
+        let uri = uri_or_skip!();
+        let schema = format!("left_behind_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!("CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (id int);"),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        // One session, so the next client is sure to get the one just used.
+        let pooled = pooled(&uri, 1, pooler::Lends::PerTransaction);
+        let run = |arguments: &[&str]| {
+            let output = binary()
+                .args(arguments)
+                .output()
+                .expect("run through the pooler");
+            assert_eq!(code(&output), 0, "{arguments:?}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let found = || run(&["query", &pooled, "--format", "csv", "-c", LEFT_BEHIND]);
+        let before = found();
+        assert!(before.contains("\nnothing,"), "{before}");
+
+        let asked = [
+            "--read-only",
+            "--statement-timeout",
+            "50s",
+            "--lock-timeout",
+            "40s",
+            "--idle-in-transaction-session-timeout",
+            "30s",
+            "--search-path",
+            "pg_catalog",
+        ];
+        let settings = "SELECT current_setting('transaction_read_only') || ' ' || \
+             current_setting('statement_timeout') || ' ' || current_setting('lock_timeout') \
+             || ' ' || current_setting('idle_in_transaction_session_timeout') || ' ' || \
+             current_setting('search_path') AS s";
+        let state = tempfile::tempdir().expect("private subprocess state");
+        for (number, arguments) in [
+            &["query", &pooled, "--format", "csv", "-c", settings][..],
+            &["export", &pooled, "--format", "csv", settings][..],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let answer = run(&[arguments, &asked].concat());
+            assert_eq!(answer, "s\non 50s 40s 30s pg_catalog\n", "{arguments:?}");
+            assert_eq!(found(), before, "{arguments:?}");
+
+            let file = state.path().join(format!("{number}.csv"));
+            let file = file.to_str().expect("a UTF-8 path");
+            run(&[arguments, &asked, &["--output", file]].concat());
+            let written = std::fs::read_to_string(file).expect("the output file");
+            assert_eq!(written, "s\non 50s 40s 30s pg_catalog\n", "{arguments:?}");
+            assert_eq!(found(), before, "{arguments:?} --output");
+        }
+
+        // A limit that nobody asked for is not worth another client's session.
+        run(&["pool-stats", &pooled]);
+        assert_eq!(found(), before, "pool-stats");
+
+        // A write keeps its limits and is committed.
+        let insert = format!("INSERT INTO {schema}.t VALUES (1)");
+        run(&["query", &pooled, "-c", &insert, "--lock-timeout", "40s"]);
+        run(&["query", &pooled, "-c", &insert]);
+        let count = format!("SELECT count(*) FROM {schema}.t");
+        let count = run(&["query", &uri, "--format", "csv", "-c", &count]);
+        assert_eq!(count, "count\n2\n");
+        assert_eq!(found(), before, "a write");
+    }
+
+    /// A pool in session mode resets a session before the next client gets it, so
+    /// everything works there as it does without a pool.
+    #[test]
+    fn a_pool_that_keeps_a_session_for_each_client_gets_the_settings() {
+        let uri = uri_or_skip!();
+        let pooled = pooled(&uri, 2, pooler::Lends::PerClient);
+        let run = |arguments: &[&str]| {
+            let output = binary()
+                .args(["query", &pooled, "--format", "csv"])
+                .args(arguments)
+                .output()
+                .expect("run through the pooler");
+            assert_eq!(code(&output), 0, "{arguments:?}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let show = ["-c", "SHOW default_transaction_read_only"];
+        assert_eq!(
+            run(&[&show[..], &["--read-only"]].concat()),
+            "default_transaction_read_only\non\n"
+        );
+        assert_eq!(run(&show), "default_transaction_read_only\noff\n");
+        assert!(run(&["-c", LEFT_BEHIND]).contains("\nnothing,"));
+    }
+
+    /// One transaction cannot carry the settings of a script, and the session is
+    /// not Ignatius's to change.
+    #[test]
+    fn settings_that_a_shared_session_cannot_keep_are_refused() {
+        let uri = uri_or_skip!();
+        // With one session both connections of the check meet on it. With two, each
+        // is moved about.
+        for sessions in [1, 2] {
+            let pooled = pooled(&uri, sessions, pooler::Lends::PerTransaction);
+            let run = |arguments: &[&str]| {
+                binary()
+                    .args(["query", &pooled, "--format", "csv", "-c"])
+                    .args(arguments)
+                    .output()
+                    .expect("run through the pooler")
+            };
+            for (asked, named) in [
+                (&["--read-only"][..], "read-only cannot be kept"),
+                (
+                    &["--lock-timeout", "1s", "--search-path", "public"][..],
+                    "lock_timeout, search_path cannot be kept",
+                ),
+            ] {
+                let refused = run(&[&["SELECT 1; SELECT 2"], asked].concat());
+                let said = stderr(&refused);
+                assert_eq!(code(&refused), 4, "{sessions} {asked:?}: {said}");
+                assert!(said.contains(named), "{sessions} {asked:?}: {said}");
+                assert_eq!(stdout(&refused), "", "{sessions} {asked:?}");
+            }
+            let found = run(&[LEFT_BEHIND]);
+            assert_eq!(code(&found), 0, "{}", stderr(&found));
+            assert!(stdout(&found).contains("\nnothing,"), "{}", stdout(&found));
         }
     }
 

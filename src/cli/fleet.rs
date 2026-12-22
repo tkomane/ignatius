@@ -124,8 +124,9 @@ async fn probe(
         let target = cloud::authenticate(target, providers)
             .await
             .map_err(|error| Issue::from_diagnostic(&error))?;
-        let session = crate::postgres::session::connect(&target, STATEMENT_TIMEOUT)
+        let session = crate::postgres::session::connect_holding_back(&target, STATEMENT_TIMEOUT)
             .await
+            .value
             .map_err(|error| Issue::from_diagnostic(&error))?;
         session.fleet_probe(sslmode, schema).await
     };

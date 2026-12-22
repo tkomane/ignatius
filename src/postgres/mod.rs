@@ -19,6 +19,7 @@ pub(crate) mod plan_history;
 pub mod plandiff;
 pub mod replication;
 pub mod session;
+mod settings;
 pub mod snapshot;
 mod structured;
 pub mod tls;

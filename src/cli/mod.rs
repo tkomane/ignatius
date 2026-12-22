@@ -1959,8 +1959,8 @@ fn query_command(
         row_cap,
     ));
 
-    let execution = match execution {
-        Ok(execution) => execution,
+    let (execution, missing) = match execution {
+        Ok(ran) => ran,
         Err(failure) => {
             return write_query_failure(
                 err,
@@ -1970,6 +1970,14 @@ fn query_command(
             );
         }
     };
+    if !missing.is_empty() {
+        writeln!(
+            err,
+            "Note: {}",
+            crate::postgres::session::held_back_note(&missing)
+        )
+        .map_err(io_diagnostic)?;
+    }
     write_query_execution(out, err, &execution, &request.options)
 }
 
@@ -3324,20 +3332,18 @@ fn run_export(
         escape: b'"',
     };
 
-    let connect = crate::postgres::session::connect_reported(
+    // An export is one `COPY`, so one transaction holds it to read-only and to its
+    // settings.
+    let connect = crate::postgres::session::connect_holding_back(
         &target,
         std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
     );
-
-    // An export is one `COPY`, so one transaction holds it to read-only.
     let read_only = target.read_only;
     if let Some(destination) = &args.output {
         let mut export = None;
         let copied = runtime()?.block_on(async {
             let session = connect.await.value?;
-            if read_only {
-                session.begin_read_only().await?;
-            }
+            let in_transaction = session.begin_statement(read_only).await?;
             let bytes = session
                 .execute_export_to(&options, |chunk| {
                     let active = match &mut export {
@@ -3350,8 +3356,8 @@ fn run_export(
                         .map_err(|error| active.write_failure(&error))
                 })
                 .await?;
-            if read_only {
-                session.commit_read_only().await?;
+            if in_transaction {
+                session.commit_statement().await?;
             }
             Ok::<_, Diagnostic>(bytes)
         });
@@ -3389,12 +3395,10 @@ fn run_export(
     } else {
         let bytes = runtime()?.block_on(async {
             let session = connect.await.value?;
-            if read_only {
-                session.begin_read_only().await?;
-            }
+            let in_transaction = session.begin_statement(read_only).await?;
             let bytes = session.execute_export(&options).await?;
-            if read_only {
-                session.commit_read_only().await?;
+            if in_transaction {
+                session.commit_statement().await?;
             }
             Ok::<_, Diagnostic>(bytes)
         })?;
