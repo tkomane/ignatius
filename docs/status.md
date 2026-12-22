@@ -4,16 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
-## Export asks before a query changes production - 22 December 2026
+## Each worktree can have its own test servers - 22 December 2026
 
-- **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
-- **What changed**: `export` uses the same classifier and the same refusal, exit `2` before authenticating or connecting, with `--allow-write` as the way through. `transfer::export_query` skips opening parentheses and comments first, because the classifier would read `(SELECT 1)` as a write. A table name is always a read.
-- **Behaviour change**: a script that exports such a query from production now needs `--allow-write`.
-- **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
-- **Verification**:
-  - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
-  - Full suite and hosted CI: recorded in the pull request.
-  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+- **What was wrong**: every checkout used one pair of PostgreSQL servers on ports 55432 and 55433. The live tests use fixed object names, so two gates at once dropped each other's tables. `db up` and `db down` also acted on everyone's servers.
+- **What changed**:
+  - `IGNATIUS_DEV_PORT` gives a checkout its own pair, for `db up`, `db down`, `db status`, `run`, `sql`, `test`, `verify` and the pre-push hook. The plain server takes that port and TLS the next one. `xtask/src/dev_servers.rs` is the one place that decides, and [local development](operations/local-development.md#servers-for-one-checkout) describes it.
+  - Unset, nothing changes: the project is still `ignatius-dev` on 55432 and 55433, for xtask, CI and `docker compose` run by hand.
+  - An empty or invalid value is refused. Reading it as unset would let `db down` delete the shared servers.
+  - The project name holds a hash of the checkout's path. Two checkouts that pick one port get an error from Docker, not each other's servers.
+  - The live TLS tests in `tests/cli_contract.rs` and `tests/terminal_restore.rs` asked for certificate verification only when the address held `55433`. They now always ask for it, and a missing certificate file fails the test. `tests/support/live_tls.rs` holds the rule for both.
+- **Known limits**:
+  - The variable has to be set for every command. A task without it means the shared pair, `db down` included.
+  - `db up` on the shared pair from a second checkout still recreates it with that checkout's certificates.
+- **Verification**: recorded in the pull request.
 
 ## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
 
@@ -134,6 +137,17 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## Export asks before a query changes production - 22 December 2026
+
+- **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
+- **What changed**: `export` uses the same classifier and the same refusal, exit `2` before authenticating or connecting, with `--allow-write` as the way through. `transfer::export_query` skips opening parentheses and comments first, because the classifier would read `(SELECT 1)` as a write. A table name is always a read.
+- **Behaviour change**: a script that exports such a query from production now needs `--allow-write`.
+- **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
+- **Verification**:
+  - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 
 - **What was wrong**: crossterm 0.29.0's default Unix reader waits for keys and resize signals together, edge-triggered. When both were ready and it handled the signal first, it returned without reading the key, which then waited for the next one ([crossterm issue 1126](https://github.com/crossterm-rs/crossterm/issues/1126)). It was found after `a_named_parameter_draft_offers_only_standalone_watch_in_prepare` timed out waiting for Ctrl+Q on hosted Linux. That run fits this cause, but its log cannot prove it.
@@ -144,6 +158,12 @@ before trusting anything else.
   - Full suite and hosted CI with the fix: recorded in the pull request.
   - Nobody has tried it by hand in a terminal emulator.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## A password hashing alert was a function name - 22 December 2026
+
+- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
+- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
 

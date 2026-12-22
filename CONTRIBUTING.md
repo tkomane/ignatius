@@ -21,6 +21,9 @@ cargo xtask verify         # every gate, with a summary
 cargo xtask install-hooks  # run those gates before every push
 ```
 
+Working in several git worktrees at once? Set `IGNATIUS_DEV_PORT` so that each has
+its own servers, as `docs/operations/local-development.md` describes.
+
 Main is protected: changes arrive as a pull request, and its required CI checks
 must pass before it can merge. The pre-push hook runs the same gates locally
 first, so a failure is found in seconds rather than after a push.

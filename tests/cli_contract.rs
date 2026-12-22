@@ -12,6 +12,9 @@
 use std::env;
 use std::process::{Command, Output};
 
+#[path = "support/live_tls.rs"]
+mod live_tls;
+
 fn binary() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
     // Never touch the developer's real configuration or local state while
@@ -1267,6 +1270,41 @@ fn a_security_relevant_parameter_is_refused_rather_than_ignored() {
         "{}",
         stderr(&output)
     );
+}
+
+/// The live TLS tests must check the certificate on whatever port the server has.
+#[test]
+fn a_live_tls_address_always_verifies_the_certificate() {
+    let ca = format!("{}/docker/tls/generated/ca.crt", env!("CARGO_MANIFEST_DIR"));
+    for port in [55433, 55443, 5432] {
+        let base = format!("postgres://someone@localhost:{port}/demo");
+        for (address, expected) in [
+            (
+                base.clone(),
+                format!("{base}?sslmode=verify-full&sslrootcert={ca}"),
+            ),
+            (
+                format!("{base}?sslmode=disable"),
+                format!("{base}?sslmode=disable&sslmode=verify-full&sslrootcert={ca}"),
+            ),
+            (
+                format!("{base}?sslrootcert=/&connect_timeout=2"),
+                format!("{base}?sslrootcert=/&connect_timeout=2&sslmode=verify-full"),
+            ),
+        ] {
+            let address = live_tls::verifying_the_certificate(&address);
+            assert_eq!(address, expected);
+            // The mode the client resolves, not just the text it is given.
+            let target = ignatius::connection::resolve(
+                Some(&address),
+                &Default::default(),
+                &Default::default(),
+                &ignatius::config::Config::default().connection,
+            )
+            .expect("the address resolves");
+            assert_eq!(target.sslmode.as_str(), "verify-full", "{address}");
+        }
+    }
 }
 
 // The remaining tests need the disposable PostgreSQL container.
@@ -3632,40 +3670,6 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         }
     }
 
-    fn resolve_live_tls_uri(uri: &str) -> String {
-        let uri = sanitize_live_uri(uri);
-        let manifest = env!("CARGO_MANIFEST_DIR");
-        let fallback_cert = format!("{manifest}/docker/tls/generated/ca.crt");
-        if let Some(idx) = uri.find("sslrootcert=") {
-            let prefix = &uri[..idx + "sslrootcert=".len()];
-            let after = &uri[idx + "sslrootcert=".len()..];
-            let (path_str, rest) = match after.find('&') {
-                Some(amp) => (&after[..amp], &after[amp..]),
-                None => (after, ""),
-            };
-            let resolved_path = if let Some(stripped) = path_str.strip_prefix("./") {
-                format!("{manifest}/{stripped}")
-            } else if !path_str.starts_with('/') {
-                format!("{manifest}/{path_str}")
-            } else {
-                path_str.to_owned()
-            };
-            let actual_path = if !std::path::Path::new(&resolved_path).exists()
-                && std::path::Path::new(&fallback_cert).exists()
-            {
-                fallback_cert
-            } else {
-                resolved_path
-            };
-            format!("{prefix}{actual_path}{rest}")
-        } else if std::path::Path::new(&fallback_cert).exists() && uri.contains("55433") {
-            let delimiter = if uri.contains('?') { "&" } else { "?" };
-            format!("{uri}{delimiter}sslmode=verify-full&sslrootcert={fallback_cert}")
-        } else {
-            uri
-        }
-    }
-
     #[test]
     fn plain_mode_live_tls_verify_full_reports_cipher_and_runs_query() {
         use std::io::Write;
@@ -3678,7 +3682,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
                 return;
             }
         };
-        let tls_uri = resolve_live_tls_uri(&uri);
+        let tls_uri = live_tls::verifying_the_certificate(&sanitize_live_uri(&uri));
 
         let mut child = binary()
             .args(["--plain", "connect", &tls_uri])
