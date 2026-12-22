@@ -17,6 +17,36 @@ before trusting anything else.
   - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
 - **Verification**: recorded in the pull request.
 
+## A call never runs another overload than the one chosen - 22 December 2026
+
+- **What was wrong**: a call is SQL text, and PostgreSQL picks the overload from it. For some routines it picked another one, which ran and reported success. With `--rollback false` the wrong routine's changes were kept. The runner, `run-routine` and the sample call of a profile all did it.
+- **Which calls**, tried on PostgreSQL 18.7:
+
+  | Chosen | Beside it | What PostgreSQL did |
+  | --- | --- | --- |
+  | `f(anycompatible)` | `f(text)` | ran the other |
+  | `f(anyelement, anyelement DEFAULT 5)` | `f(integer, integer)` | ran the other |
+  | `f(anycompatible)` | `f(text, integer DEFAULT 1)` | ran the other |
+  | `p(a integer, OUT b text)` | `p(a integer, INOUT b text)` | ran the other, although every value has a type |
+  | `f(a.mood)` | `f(b.mood)`, with a search path that reads `mood` differently from when it was listed | ran the other |
+  | `s.mood(anycompatible)` | a type `s.mood` | read the call as a cast and ran nothing |
+  | `f(anycompatible)` | `f(integer)` | refused it as not unique |
+  | `f(VARIADIC anycompatiblearray)` | `f(VARIADIC text[])` | refused it as not unique |
+  | `f(integer)` | `f(integer, text DEFAULT 'x')` | refused it as not unique |
+  | `f(integer, text DEFAULT 'x')` | `f(integer)` | ran the chosen one |
+  | `f(VARIADIC integer[])` | `f(integer)`, either way round | ran the chosen one |
+  | `f(anycompatible, integer)` | `f(text, boolean)` | ran the chosen one |
+
+- **What changed**: `src/postgres/overload.rs` finds out which routine a call would run, and `Session::call_routine` refuses with exit `2` when it is not the chosen one. All three callers go through it. The refusal names the other routine. `RoutineSignature` now carries the routine's OID, because a type name can mean another type on another connection.
+- **How it is decided**: PostgreSQL's first rule is that a routine with exactly the types of the call wins. When only the chosen one has them, that settles it. Otherwise the server is asked: with `debug_print_parse` on, PostgreSQL sends the client the parse tree, which holds the OID it chose. Parsing runs nothing and works on a read-only connection and for `CALL`. A temporary view would have named the routine too, but needs the right to create one and fires event triggers. `PREPARE` and `EXPLAIN` do not say which overload they chose, and `EXPLAIN` runs an immutable function.
+- **Cost**: two `parse tree` entries in the server's log for each call that is asked about, without the values given. That is a call with a polymorphic parameter, or one of two procedures that differ only in `OUT` against `INOUT`, whose name something else in the schema has too.
+- **Known gaps**:
+  - Before PostgreSQL 16 the parse tree leaves a `CALL` out. There, such a procedure is always refused, even where the call would have reached it.
+  - An overload created between the question and the call is not seen.
+  - On production with rollback off, the workbench asks after the review is approved, because the answer needs the server. Nothing has run by then.
+  - `e` in the runner puts the call into the editor as it is shown. Run from there, it is ordinary SQL and PostgreSQL picks the overload.
+- **Verification**: recorded in the pull request.
+
 ## Routine parameters are read from the catalog - 22 December 2026
 
 - **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
@@ -29,7 +59,7 @@ before trusting anything else.
   - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
   - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
 - **Known gaps**:
-  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first runs the second. A cast to a polymorphic type does not change that.
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first ran the second (refused by the entry above).
   - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
 - **Verification**: recorded in the pull request.
 
