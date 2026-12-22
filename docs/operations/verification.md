@@ -58,16 +58,26 @@ list:
 - `self-repository` in `ci.yml` and `release.yml`, because the required
   actionlint 1.7.12 gate does not yet parse GitHub's `$/` syntax.
 
-The security audit (`GitHub Actions security audit`) is not yet a required
-check in the `main` ruleset (`main protection`, ID `22835887`). Likewise, the
-three CodeQL `Analyze (...)` checks and `PostgreSQL 15`/`16`/`17` run in CI on
-pull requests and pushes without `continue-on-error`, but are not yet enforced
-by the `main` ruleset (which currently requires 13 CI contexts including
-`PostgreSQL 14`, `PostgreSQL 18`, `PostgreSQL 18 Unix socket`, `GitHub Actions
-semantics`, `Dependency advisories and licences`, and `Repository secret scan`).
-Until an owner adds the remaining checks to the ruleset, failures on those
-jobs are visible on the pull request but do not block a merge at GitHub branch
-protection level.
+The `main` ruleset (`main protection`, ID `22835887`) requires 17 CI contexts,
+including `PostgreSQL 14`, `PostgreSQL 18`, `PostgreSQL 18 Unix socket`, `GitHub
+Actions semantics`, `Dependency advisories and licences`, and `Repository secret
+scan`. Since 2026-12-22 it also requires CodeQL, as four contexts:
+
+- `CodeQL` fails when a pull request adds alerts at or above the severity set
+  for the repository. It turns green when the first language uploads, minutes
+  before the Rust scan ends, so it is not enough alone.
+- `Analyze (rust)`, `Analyze (python)` and `Analyze (actions)` hold the merge
+  until each scan has finished.
+
+For pull requests, `codeql.yml` runs only when the target is `main`, so a stacked
+pull request has no CodeQL result. Changing its base to `main` does not start a
+scan; the next push does.
+
+The security audit (`GitHub Actions security audit`) and `PostgreSQL
+15`/`16`/`17` run in CI on pull requests and pushes without `continue-on-error`,
+but are not yet required. Until an owner adds them to the ruleset, failures on
+those jobs are visible on the pull request but do not block a merge at GitHub
+branch protection level.
 
 Text contracts in `tests/workflow_contract.rs` also require, across every
 workflow and local action:
@@ -2077,7 +2087,7 @@ reported as a pass):
 | Dependency advisories and licences | `cargo deny check` in CI | Yes |
 | Secret scan | gitleaks in CI | Yes |
 | Release evidence scope | allowlist validation and scoped gitleaks scan in CI | Yes |
-| Code scanning | CodeQL advanced setup in CI, test sources excluded | No in `main` ruleset (runs on PRs/pushes/schedule; owner ruleset addition pending) |
+| Code scanning | CodeQL advanced setup in CI, test sources excluded | Yes, `CodeQL` and the three `Analyze (...)` checks in `main` ruleset (also runs on pushes/schedule) |
 | Workflow semantics | digest-pinned actionlint in CI, no network | Yes |
 | Workflow security audit | digest-pinned zizmor in CI, offline, reviewed exceptions only | No in `main` ruleset (runs non-advisory in CI; owner ruleset addition of `GitHub Actions security audit` pending) |
 | Local policy, hygiene and security gate | `cargo --locked xtask security` | Local preflight (skips remain unverified) |
