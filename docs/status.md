@@ -4,6 +4,18 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## `run-routine` refuses an argument that no parameter takes - 22 December 2026
+
+- **What was wrong**: `run-routine f -a typo=5` ignored the name, and the parameter that was meant got its default or `NULL`. With `--rollback false` the routine kept what it wrote with the wrong value, and the command reported success.
+- **What changed**: `unused_argument` in `src/routine/mod.rs` finds an argument that no input parameter takes, and `Session::call_routine` refuses the call before anything is sent. The message names the argument and lists what the routine takes, and the exit code is `2`. The rule and the SQL both read `supplied_argument`, so they cannot disagree about which argument a parameter takes.
+- **Decisions**, each refused with its own reason:
+  - A position past the last input parameter.
+  - The name of an `OUT` parameter or of a `RETURNS TABLE` column. A name shared with an input goes to the input.
+  - Two values for one parameter, by name and by position or twice the same way. The second kind is found before connecting.
+  - A name in the wrong case. The message shows the right spelling, but the call does not run: names are used exactly as typed, and `"MyArg"` and `myarg` can be two parameters of one routine.
+- **Known gap**: a parameter without a name is listed as `arg<N>`, and another parameter can really be called that. In `f(arg2 integer, integer)`, `-a arg2=5` gives both parameters the value. Positions tell them apart.
+- **Verification**: recorded in the pull request.
+
 ## Routine parameters are read from the catalog - 22 December 2026
 
 - **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. `parse_routine_arguments` is gone.
@@ -17,7 +29,7 @@ before trusting anything else.
   - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
 - **Known gaps**:
   - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first runs the second. A cast to a polymorphic type does not change that.
-  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
+  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL` (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner takes argument values - 22 December 2026

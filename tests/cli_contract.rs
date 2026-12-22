@@ -4905,6 +4905,127 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
     }
 
     #[test]
+    fn run_routine_refuses_an_argument_that_no_parameter_takes() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_args_{}", std::process::id());
+        let record = format!("PERFORM nextval('{schema}.calls'); INSERT INTO {schema}.log");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                r#"CREATE SCHEMA {schema};
+CREATE SEQUENCE {schema}.calls;
+CREATE TABLE {schema}.log (n int, note text);
+CREATE FUNCTION {schema}.keep("MyArg" int, note text DEFAULT 'none', OUT total int)
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES ("MyArg", note); total := "MyArg"; END $$;
+CREATE FUNCTION {schema}.lines(n int) RETURNS TABLE (line text)
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES (n, 'lines'); RETURN NEXT; END $$;
+CREATE PROCEDURE {schema}.store(n int, INOUT note text)
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES (n, note); END $$;
+CREATE FUNCTION {schema}.hostile(U&"x\001b[31m" int) RETURNS int
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES ($1, 'hostile'); RETURN 1; END $$;"#
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let run = |routine: &str, rollback: &str, given: &[&str]| {
+            let routine = format!("{schema}.{routine}");
+            let mut command = binary();
+            command.args(["run-routine", &uri, &routine, "--rollback", rollback]);
+            for argument in given {
+                command.args(["-a", argument]);
+            }
+            command.output().expect("run ignatius run-routine")
+        };
+        // PostgreSQL never rolls a sequence back, so it counts a call that was
+        // undone as well.
+        let state = || {
+            let sql = format!(
+                "SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS calls, \
+                 (SELECT string_agg(n || ':' || note, ';' ORDER BY n) FROM {schema}.log) AS kept \
+                 FROM {schema}.calls"
+            );
+            let output = binary()
+                .args(["query", &uri, "--format", "csv", "-c", &sql])
+                .output()
+                .expect("read what was called");
+            assert_eq!(code(&output), 0, "{}", stderr(&output));
+            stdout(&output)
+                .lines()
+                .last()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(state(), "0,");
+
+        let keep = r#"keep takes: "MyArg", note"#;
+        for (routine, given, reason, takes) in [
+            (
+                "keep",
+                &["typo=5"][..],
+                "it has no input parameter typo",
+                keep,
+            ),
+            (
+                "keep",
+                &["MyArg=5", "typo=5"],
+                "it has no input parameter typo",
+                keep,
+            ),
+            (
+                "keep",
+                &["myarg=5"],
+                r#""MyArg" differs only in upper and lower case"#,
+                keep,
+            ),
+            (
+                "keep",
+                &["5", "a", "b"],
+                "it has no input parameter at position 3",
+                keep,
+            ),
+            // A position counts every argument, so this 5 is not for "MyArg".
+            (
+                "keep",
+                &["note=a", "5"],
+                "parameter note is given twice, as note and as position 2",
+                keep,
+            ),
+            ("keep", &["5", "total=1"], "total is an output", keep),
+            ("keep", &["note=a", "note=b"], "note is given twice", ""),
+            ("lines", &["5", "line=x"], "line is an output", "takes: n"),
+            ("store", &["5", "nots=x"], "nots", "takes: n, note"),
+            ("hostile", &["x=5"], "parameter x", r#"takes: "x\x1B[31m""#),
+        ] {
+            for rollback in ["false", "true"] {
+                let output = run(routine, rollback, given);
+                let shown = stderr(&output);
+                assert_eq!(code(&output), 2, "{routine} {given:?}: {shown}");
+                assert!(stdout(&output).is_empty(), "{routine} {given:?}");
+                assert!(
+                    shown.contains("the routine was not called: ")
+                        && shown.contains(reason)
+                        && shown.contains(takes)
+                        && !shown.contains('\u{1b}'),
+                    "{routine} {given:?}: {shown}"
+                );
+            }
+            assert_eq!(state(), "0,", "{routine} {given:?} was called");
+        }
+
+        // The same routines run when every argument has a parameter.
+        for (routine, given) in [
+            ("keep", &["MyArg=5"][..]),
+            ("keep", &["6", "b"]),
+            ("lines", &["n=7"]),
+            ("store", &["8", "note=c"]),
+            ("hostile", &["9"]),
+        ] {
+            let output = run(routine, "false", given);
+            assert_eq!(code(&output), 0, "{routine}: {}", stderr(&output));
+        }
+        assert_eq!(state(), "5,5:none;6:b;7:lines;8:c;9:hostile");
+    }
+
+    #[test]
     fn reindex_database_names_the_connected_database() {
         let uri = uri_or_skip!();
         let run = |uri: &str, sql: &str| {
@@ -5249,6 +5370,23 @@ fn an_unreadable_export_argument_is_refused_before_connecting() {
         );
     }
     assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
+}
+
+#[test]
+fn a_routine_argument_given_twice_is_refused_before_connecting() {
+    // Nothing listens on port 1, so exit 4 would mean a connection was tried.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic";
+    let output = binary()
+        .args(["run-routine", uri, "f", "-a", "n=1", "-a", "n=2"])
+        .output()
+        .expect("run");
+    assert_eq!(code(&output), 2, "{}", stderr(&output));
+    assert!(stdout(&output).is_empty());
+    assert!(
+        stderr(&output).contains("n is given twice"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

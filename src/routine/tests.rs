@@ -547,3 +547,150 @@ fn a_polymorphic_argument_is_written_without_a_cast() {
         "'{1}', 5, NULL, NULL, VARIADIC '{x}'"
     );
 }
+
+/// Why an argument supplied for `f` would be left out, if one would be.
+fn unused(arguments: &[Declared<'_>], supplied: &[&str]) -> Option<String> {
+    let supplied: Vec<_> = supplied.iter().map(|key| (*key, text("5"))).collect();
+    let (routine, args) = declared(arguments, &supplied);
+    unused_argument(&routine, &args)
+}
+
+#[test]
+fn an_argument_that_no_parameter_takes_is_named() {
+    let arguments = &[
+        ("o", "total", "integer", None),
+        ("i", "MyArg", "integer", None),
+        ("b", "note", "text", Some("'x'::text")),
+        ("i", "", "integer", None),
+        ("t", "line", "text", None),
+    ];
+    for supplied in [
+        &[][..],
+        &["MyArg", "note", "arg4"],
+        &["$1", "$2", "$3"],
+        &["0", "1", "2"],
+        &["MyArg", "$2", "2"],
+    ] {
+        assert_eq!(unused(arguments, supplied), None, "{supplied:?}");
+    }
+    for (supplied, reason) in [
+        (&["typo"][..], "it has no input parameter typo"),
+        (&["MyArg", "typo"], "it has no input parameter typo"),
+        (&[""], "it has no input parameter \"\""),
+        // A name is used exactly as typed, so another case is another name.
+        (
+            &["myarg"],
+            "it has no input parameter myarg. \"MyArg\" differs only in upper and lower case",
+        ),
+        (
+            &["NOTE"],
+            "it has no input parameter \"NOTE\". note differs only in upper and lower case",
+        ),
+        // Positions count inputs, and only as they are written.
+        (&["$4"], "it has no input parameter at position 4"),
+        (&["$0"], "it has no input parameter at position 0"),
+        (&["$01"], "it has no input parameter at position 01"),
+        (&["3"], "it has no input parameter \"3\""),
+        (&["$"], "it has no input parameter \"$\""),
+        // Outputs have names, and take nothing.
+        (&["total"], "total is an output, which takes no value"),
+        (&["line"], "line is an output, which takes no value"),
+        // One of two values would be dropped.
+        (
+            &["MyArg", "$1"],
+            "parameter \"MyArg\" is given twice, as \"MyArg\" and as position 1",
+        ),
+        (
+            &["note", "1"],
+            "parameter note is given twice, as note and as \"1\"",
+        ),
+        (
+            &["$3", "2"],
+            "parameter arg4 is given twice, as position 3 and as \"2\"",
+        ),
+    ] {
+        assert_eq!(
+            unused(arguments, supplied).as_deref(),
+            Some(reason),
+            "{supplied:?}"
+        );
+    }
+    assert!(unused(&[], &["$1"]).is_some());
+
+    // An input may share its name with an output, and takes the value.
+    let shared = &[("i", "x", "integer", None), ("o", "x", "integer", None)];
+    assert_eq!(unused(shared, &["x"]), None);
+}
+
+#[test]
+fn an_argument_is_unused_exactly_when_the_call_leaves_it_out() {
+    let shapes: [&[Declared<'_>]; 5] = [
+        &[],
+        &[("i", "a", "text", None), ("i", "B", "text", Some("'d'"))],
+        &[("i", "$2", "text", None), ("i", "1", "text", None)],
+        &[("o", "a", "text", None), ("i", "", "text", None)],
+        &[("i", "$", "text", None), ("t", "a", "text", None)],
+    ];
+    let keys = [
+        "a", "b", "B", "arg1", "arg2", "$", "$0", "$1", "$2", "$3", "0", "1", "2", "01", "",
+    ];
+    for arguments in shapes {
+        for first in keys {
+            for second in keys {
+                let supplied = [(first, text("<first>")), (second, text("<second>"))];
+                let (routine, args) = declared(arguments, &supplied);
+                let sql = build_routine_call_sql(&routine, &args);
+                let all_sent = args.values().all(|value| match value {
+                    RoutineArgument::Text(value) => sql.contains(value.as_str()),
+                    RoutineArgument::Null => unreachable!("only texts are supplied"),
+                });
+                assert_eq!(
+                    unused_argument(&routine, &args).is_none(),
+                    all_sent,
+                    "{arguments:?} with {first:?} and {second:?}: {sql}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_arguments_a_routine_takes_are_listed_as_they_can_be_given() {
+    let listed = |arguments: &[Declared<'_>]| accepted_arguments(&declared(arguments, &[]).0);
+    assert_eq!(
+        listed(&[
+            ("i", "MyArg", "integer", None),
+            ("o", "total", "integer", None),
+            ("i", "", "integer", None),
+            // Only a position reaches a parameter that is named like one.
+            ("i", "$1", "integer", None),
+            ("v", "tags", "text[]", None),
+            ("t", "line", "text", None),
+        ]),
+        "give only arguments that public.f takes: \"MyArg\", arg3, $3, tags"
+    );
+    assert_eq!(
+        listed(&[("o", "total", "integer", None)]),
+        "give no arguments, because public.f takes none"
+    );
+}
+
+#[test]
+fn names_in_an_argument_refusal_cannot_control_the_terminal() {
+    let hostile = "A\u{1b}[31m\u{202e}\n";
+    let arguments = &[("i", hostile, "integer", None)];
+    let messages = [
+        unused(arguments, &[&hostile.to_lowercase()]).expect("another case"),
+        unused(arguments, &[hostile, "$1"]).expect("given twice"),
+        unused(&[("o", hostile, "integer", None)], &[hostile]).expect("an output"),
+        unused(&[], &[hostile]).expect("unknown"),
+        accepted_arguments(&declared(arguments, &[]).0),
+    ];
+    for message in messages {
+        assert!(
+            message.contains(r"\x1B[31m\u{202E}\n"),
+            "not shown escaped: {message:?}"
+        );
+        assert_eq!(message, sanitize_for_display(&message));
+    }
+}

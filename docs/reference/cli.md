@@ -24,6 +24,15 @@ ignatius maintain "$DATABASE_URL" analyze '"my.schema".orders'
 
 A parameter name is used exactly as typed, or in double quotes as in SQL: `-a "my arg=5"` and `-a '"my arg"=5'` are the same. A parameter without a name is listed as `arg1`, `arg2` and so on, by its place among all the parameters. A parameter of a polymorphic type such as `anyelement` takes its type from the value, and a value given here has none, so the call is refused with exit `2` unless another parameter's default settles the type.
 
+An argument that no parameter takes is refused with exit `2` before the routine is called, and the message lists the arguments the routine does take. That covers:
+
+- a name the routine does not have, or has in another case: `-a myarg=5` does not reach a parameter declared `"MyArg"`
+- a position past the last input parameter
+- an `OUT` parameter or a column of a `RETURNS TABLE`, which take no value
+- a second value for one parameter, whether by name or by position. A position counts every `-a` before it, so in `-a b=1 -a 5` the `5` is for the second parameter, not the first.
+
+A value that contains `=` needs the parameter's name or position in front of it, as in `-a "filter=a=b"` or `-a '$1=a=b'`. Without one, the text before the first `=` is read as a name.
+
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
 ## Exit Codes
