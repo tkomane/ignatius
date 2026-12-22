@@ -5055,6 +5055,88 @@ fn a_production_write_hidden_behind_the_string_setting_is_refused_before_connect
 }
 
 #[test]
+fn import_and_export_refuse_formats_copy_cannot_carry() {
+    // Nothing listens on port 1, so exit 4 would mean a connection was tried.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic";
+    let directory = tempfile::tempdir().expect("temp dir");
+    let source = directory.path().join("rows.txt");
+    std::fs::write(&source, "{\"note\":\"x\"}\n").expect("source");
+    let source = source.to_str().expect("utf-8 path");
+    let existing = directory.path().join("kept.txt");
+    std::fs::write(&existing, "kept").expect("existing");
+    let existing_path = existing.to_str().expect("utf-8 path");
+    let absent = directory.path().join("absent.txt");
+    let absent_path = absent.to_str().expect("utf-8 path");
+
+    for (format, import_route, export_route) in [
+        ("jsonl", "convert the file to CSV", "--format ndjson"),
+        ("sql", "ignatius query --file", "--format insert"),
+    ] {
+        for (args, route) in [
+            (
+                vec![
+                    "import", uri, "--table", "t", "--file", source, "--format", format,
+                ],
+                import_route,
+            ),
+            (
+                vec!["export", uri, "SELECT 1", "--format", format],
+                export_route,
+            ),
+            (
+                vec![
+                    "export",
+                    uri,
+                    "SELECT 1",
+                    "--format",
+                    format,
+                    "--output",
+                    absent_path,
+                ],
+                export_route,
+            ),
+            (
+                vec![
+                    "export",
+                    uri,
+                    "SELECT 1",
+                    "--format",
+                    format,
+                    "--output",
+                    existing_path,
+                    "--force",
+                ],
+                export_route,
+            ),
+        ] {
+            let output = binary().args(&args).output().expect("run");
+            let message = stderr(&output);
+            assert_eq!(code(&output), 2, "{args:?}: {message}");
+            assert!(stdout(&output).is_empty(), "{args:?}");
+            assert!(
+                message.contains(&format!("does not support --format {format}")),
+                "{args:?}: {message}"
+            );
+            assert!(message.contains(route), "{args:?}: {message}");
+        }
+    }
+    assert!(!absent.exists(), "a refused export must not create a file");
+    assert_eq!(std::fs::read_to_string(&existing).expect("read"), "kept");
+
+    for command in ["import", "export"] {
+        let help = stdout(&binary().args([command, "--help"]).output().expect("run"));
+        assert!(
+            help.contains("- csv:") && help.contains("- binary:"),
+            "{help}"
+        );
+        assert!(
+            !help.contains("- jsonl") && !help.contains("- sql"),
+            "{help}"
+        );
+    }
+}
+
+#[test]
 fn a_malformed_object_name_is_refused_before_connecting() {
     // Nothing listens on port 1, so exit 4 would mean a connection was tried.
     let uri = "postgres://synthetic@127.0.0.1:1/synthetic";

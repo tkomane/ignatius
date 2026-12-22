@@ -1157,6 +1157,13 @@ row count is reported after PostgreSQL acknowledges rollback. COPY and commit
 errors retain SQLSTATE when available and omit diagnostic text that could
 contain input values.
 
+`ignatius import` and `ignatius export` read and write CSV, TSV and PostgreSQL
+binary COPY data. `--format jsonl` and `--format sql` are refused with exit `2`
+before the file is read or a connection is made, and no output file is created.
+For JSON lines or `INSERT` output use `ignatius query --format ndjson` or
+`--format insert`. To run a file of `INSERT` statements use
+`ignatius query --file`. There is no JSON lines import.
+
 For production-classified targets, the wizard shows the database,
 destination and commit or rollback intent. Type the exact database name and
 accept to run either mode. Each approval is specific to one import and one
