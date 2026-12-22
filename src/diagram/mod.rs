@@ -431,7 +431,7 @@ impl SchemaGraph {
                         badge_col.chars().count()
                             + 1
                             + c.name.chars().count()
-                            + 2
+                            + 3
                             + type_col.chars().count()
                             + 2,
                     );
