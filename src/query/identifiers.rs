@@ -124,6 +124,72 @@ pub fn parse_object_name(raw: &str) -> Result<(Option<String>, String), ObjectNa
     Ok((schema, name))
 }
 
+/// One way to read the text that names a routine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutineReading {
+    /// Schema, or the default one when none was typed.
+    pub schema: String,
+    /// Bare name.
+    pub name: String,
+    /// What stands between the parentheses, when the text reads as a signature.
+    /// PostgreSQL reads the types, so they stay as typed.
+    pub argument_types: Option<String>,
+}
+
+/// The reading as SQL. With argument types, `regprocedure` reads this form.
+impl std::fmt::Display for RoutineReading {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (schema, name) = (quote_identifier(&self.schema), quote_identifier(&self.name));
+        match &self.argument_types {
+            Some(types) => write!(f, "{schema}.{name}({types})"),
+            None => write!(f, "{schema}.{name}"),
+        }
+    }
+}
+
+/// Reads a routine as an operator types it: `name`, `schema.name`, or either
+/// followed by its argument types, as in `public.f(integer, text)`.
+///
+/// The name follows [`parse_object_name`], so a name typed without quotes means
+/// what it means there, parentheses included. Text such as `f(integer)` can
+/// therefore be a signature or one odd name, and both readings are returned, the
+/// name first. Only the catalog can tell which of them exists.
+///
+/// # Errors
+///
+/// Returns [`ObjectNameError`] when the text has neither reading.
+pub fn parse_routine_name(
+    raw: &str,
+    default_schema: &str,
+) -> Result<Vec<RoutineReading>, ObjectNameError> {
+    let reading = |text: &str, argument_types: Option<&str>| {
+        parse_object_name(text).map(|(schema, name)| RoutineReading {
+            schema: schema.unwrap_or_else(|| default_schema.to_owned()),
+            name,
+            argument_types: argument_types.map(str::to_owned),
+        })
+    };
+    let as_name = reading(raw, None);
+    let as_signature = split_signature(raw).map(|(name, types)| reading(name, Some(types)));
+    match (as_name, as_signature) {
+        (Ok(name), Some(Ok(signature))) => Ok(vec![name, signature]),
+        (Err(_), Some(signature)) => Ok(vec![signature?]),
+        (name, _) => Ok(vec![name?]),
+    }
+}
+
+/// Splits `name(types)` at the first parenthesis outside double quotes, which is
+/// where `regprocedure` splits it. The closing one must end the text.
+fn split_signature(raw: &str) -> Option<(&str, &str)> {
+    let body = raw.trim_end().strip_suffix(')')?;
+    let mut quoted = false;
+    let open = body.find(|character| {
+        quoted ^= character == '"';
+        character == '(' && !quoted
+    })?;
+    Some((&body[..open], &body[open + 1..]))
+}
+
 /// Takes the quoted identifier `text` opens with, and what follows it.
 fn take_quoted_part(text: &str) -> Result<(String, &str), ObjectNameError> {
     let body = &text[1..];

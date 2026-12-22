@@ -4070,11 +4070,7 @@ pub(crate) fn render_routine_runner(
             lines.push(Line::from(vec![
                 Span::styled("Profiling Target: ", theme.style(Token::Muted)),
                 Span::styled(
-                    format!(
-                        "{}.{}",
-                        sanitize_for_display(&r.schema),
-                        sanitize_for_display(&r.name)
-                    ),
+                    sanitize_for_display(&r.identity),
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                 ),
             ]));
@@ -4103,16 +4099,31 @@ pub(crate) fn render_routine_runner(
                         },
                     ),
                 ]));
+                if let Some(error) = &prof.sample_call_error {
+                    lines.push(Line::from(Span::styled(
+                        format!("Sample call failed: {error}"),
+                        theme.style(Token::Danger).add_modifier(Modifier::BOLD),
+                    )));
+                    if error.sqlstate.as_deref() == Some("25006") {
+                        lines.push(Line::from(Span::styled(
+                            "This screen profiles on a read-only connection. To sample a routine that writes, use ignatius profile-routine, which rolls the call back.",
+                            theme.style(Token::Warning),
+                        )));
+                    }
+                }
                 lines.push(Line::from(Span::styled(
                     rule_line(usize::from(body_area.width).min(65)),
                     theme.style(Token::Border),
                 )));
                 if prof.findings.is_empty() {
                     let ok_prefix = if unicode { "\u{2713}" } else { "[ok]" };
+                    let clean = if prof.sample_call_error.is_some() {
+                        "The code checks found no issues."
+                    } else {
+                        "No issues, warnings, or anti-patterns detected in routine."
+                    };
                     lines.push(Line::from(Span::styled(
-                        format!(
-                            "{ok_prefix} No issues, warnings, or anti-patterns detected in routine."
-                        ),
+                        format!("{ok_prefix} {clean}"),
                         theme.style(Token::Success),
                     )));
                 } else {
@@ -4176,7 +4187,10 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Focus),
                 )));
             }
-            Paragraph::new(lines).render(body_area, buf);
+            // The reason a sample call failed can be longer than one row.
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .render(body_area, buf);
         }
     }
 

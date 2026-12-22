@@ -16,6 +16,21 @@ before trusting anything else.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
 
+## Overloads are told apart, and a profile says when its call failed - 22 December 2026
+
+- **What was wrong**:
+  - `ignatius run-routine` and `profile-routine` called the first routine with the typed name. With several overloads the wrong one could run, and `--rollback false` kept its changes. `p` in the workbench did the same.
+  - A profile dropped the error of its sample call and showed `0.00ms` and `Rollback: YES`, as if the call had worked.
+- **What changed**:
+  - `Session::find_routine` turns the typed text into one routine or refuses it with exit `2`, listing the signatures, before anything is called. Calls and profiles now take that routine, so nothing looks one up by name again.
+  - Both commands accept a signature such as `public.f(integer, text)`. The server's `regprocedure` reads the types. The name keeps the meaning it has without a signature: no case folding, and `public` when no schema is typed.
+  - Without quotes, `f(integer)` can also be a routine's whole name, as before. Both readings are looked up, and the text is refused if both exist.
+  - The table, the JSON and the workbench profile screen give the reason a sample call failed. `elapsed_ms` is then `null`, and the new `sample_call_error` holds the message and SQLSTATE. The exit status stays `0`, because the rest of the report stands.
+- **Also fixed, because a chosen signature could not be called**: an unnamed parameter of a type such as `double precision` was read as a parameter named `double`.
+- **Behaviour change for the owner to accept**: a script that passes an overloaded name now fails with exit `2` until it passes a signature.
+- **Limits**: the sample call passes each default, or NULL, so a routine that needs a value can fail for that reason alone. `plpgsql_check` is now asked about the exact overload, but no test server has that extension, so only the SQL is checked.
+- **Verification**: recorded in the pull request.
+
 ## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
 
 - **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
@@ -42,7 +57,6 @@ before trusting anything else.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
 - **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
-  - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails.
   - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
   - `p` profiles with defaults or `NULL`, not with the values set.
   - The routine list does not scroll, so a routine below the last row can be selected but not seen.
@@ -64,8 +78,6 @@ before trusting anything else.
   - The workbench calls the overload it shows. It used to look the name up again and take the first match.
 - **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
 - **Known gaps**:
-  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
-  - A profile does not say when its sample call failed.
   - The workbench has no way to type an argument. A call uses each default, or NULL (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
