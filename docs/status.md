@@ -318,13 +318,38 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## `--read-only` holds behind a transaction pooler in `query` and `export` - 22 December 2026
+
+- **What was wrong**: the read-only setting is one request and the statement the next. A proxy that pools by transaction can send them to different server sessions, and then nothing refused the write. PR #436 had just let `--read-only` answer the production check, so the write reached production.
+- **Reproduced** with PgBouncer 1.25.2 (`pool_mode = transaction`, four server sessions) before PostgreSQL 18.7, `--environment production --read-only`, no `--allow-write`. Each run read the table back. Writes that got through, out of 10:
+
+  | Statement | Direct | Other clients busy | `server_round_robin = 1` |
+  | --- | --- | --- | --- |
+  | `query`: `DELETE` | 0 | 6 | 10 |
+  | `query`: `WITH ... DELETE` | 0 | 6 | 10 |
+  | `query`: `INSERT` | 0 | 8 | 10 |
+  | `query --output`: the same three | 0, 0, 0 | 8, 7, 6 | 10, 10, 10 |
+  | `export`: `WITH ... DELETE` | 0 | 8 | 0 |
+  | `export`: `WITH ... INSERT` | 0 | 7 | 0 |
+
+  `export` with a bare `DELETE` never runs: it is read as a table name and fails with a syntax error. The zeros for `export` in the last column are the order of its requests, not protection.
+- **What changed**: `query` and `export` send `BEGIN READ ONLY`, wait for it, then send the one statement and `COMMIT` (`Session::begin_read_only`). The same runs then let no write through. This applies with `--read-only` on any target, not only production, and costs two round trips.
+- **Unchanged against a direct server**, old and new binary side by side: output, exit codes and messages of 27 reads, refusals, timeouts and exports, `Ctrl+C`, a failed file write, and time, memory and bytes of a 118 MiB export.
+- **Known gaps, not fixed here**:
+  - Every other use of `--read-only`, a script included, still relies on the session setting, so a transaction pooler can defeat it.
+  - The setting stays on the pooled server session. After one `ignatius query --read-only`, inserts by another client of the same pool failed with SQLSTATE `25006`. `statement_timeout` stays there as well. The object tree of the client sets both on every connection.
+- **Verification**:
+  - Live, in CI too: `a_read_only_production_write_is_refused_behind_a_transaction_pooler` puts a relay before the server that forgets session settings between transactions. It fails without the fix. CI has no PgBouncer, so the runs above were by hand.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## `--read-only` answers the production check - 22 December 2026
 
 - **What was wrong**: the refusal in `query`, `export` and `bench` suggested `--read-only`, but the check ignored it, so following the advice gave the same refusal.
 - **What changed**: `query` and `export` accept it for one data statement (`query::read_only_session_binds`). The message says when it is not enough. `bench` stays strict and no longer suggests it.
 - **Why not for everything**: with `--read-only` on PostgreSQL 18.7, `BEGIN READ WRITE; DELETE ...`, `SET default_transaction_read_only = off; DELETE ...` and a `DO` block that commits first each deleted a row, and `VACUUM FULL` and `REINDEX` ran.
 - **Behaviour change**: with `--read-only`, or a profile that sets `read_only`, one write statement now reaches the server and fails with exit `7`, where it was refused with exit `2` before connecting.
-- **Limit**: through a proxy that pools by transaction, the setting and the statement can reach different server sessions. This was not tested.
+- **Limit**: through a proxy that pools by transaction, the setting and the statement can reach different server sessions. This was not tested (tested and fixed above).
 - **Verification**:
   - Focused: `read_only_answers_the_production_check_only_where_the_server_enforces_it` and `a_read_only_session_binds_only_a_single_data_statement`.
   - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` covers `export --read-only`.

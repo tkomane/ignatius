@@ -3329,11 +3329,16 @@ fn run_export(
         std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
     );
 
+    // An export is one `COPY`, so one transaction holds it to read-only.
+    let read_only = target.read_only;
     if let Some(destination) = &args.output {
         let mut export = None;
         let copied = runtime()?.block_on(async {
             let session = connect.await.value?;
-            session
+            if read_only {
+                session.begin_read_only().await?;
+            }
+            let bytes = session
                 .execute_export_to(&options, |chunk| {
                     let active = match &mut export {
                         Some(active) => active,
@@ -3344,7 +3349,11 @@ fn run_export(
                         .write_all(chunk)
                         .map_err(|error| active.write_failure(&error))
                 })
-                .await
+                .await?;
+            if read_only {
+                session.commit_read_only().await?;
+            }
+            Ok::<_, Diagnostic>(bytes)
         });
         let bytes = match copied {
             Ok(bytes) => bytes,
@@ -3380,7 +3389,14 @@ fn run_export(
     } else {
         let bytes = runtime()?.block_on(async {
             let session = connect.await.value?;
-            session.execute_export(&options).await
+            if read_only {
+                session.begin_read_only().await?;
+            }
+            let bytes = session.execute_export(&options).await?;
+            if read_only {
+                session.commit_read_only().await?;
+            }
+            Ok::<_, Diagnostic>(bytes)
         })?;
         out.write_all(&bytes).map_err(io_diagnostic)?;
     }
