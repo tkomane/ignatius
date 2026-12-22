@@ -22,6 +22,47 @@ use ratatui::style::Color;
 use std::time::Duration;
 
 #[test]
+fn the_untrimmed_row_count_is_what_a_wrapped_paragraph_draws() {
+    use super::{untrimmed_row_count, wrapped_line_count};
+    use ratatui::text::Line;
+    use ratatui::widgets::{Paragraph, Widget, Wrap};
+
+    let texts = [
+        String::new(),
+        "short".into(),
+        "exactly ten".into(),
+        "word ".repeat(12),
+        format!("{}{}", " ".repeat(14), "deep ".repeat(9)),
+        format!("{}x", " ".repeat(75)),
+        "x".repeat(95),
+        "a    b     ".repeat(8),
+        "\u{65e5}\u{672c}\u{8a9e} ".repeat(11),
+        format!("{}#", "# ".repeat(30)),
+    ];
+    for width in 1..=40 {
+        for text in &texts {
+            // Marks around the text show which rows it took.
+            let lines = [Line::from("^"), Line::from(text.as_str()), Line::from("$")];
+            let mut page = Buffer::empty(Rect::new(0, 0, width, 300));
+            Paragraph::new(lines.to_vec())
+                .wrap(Wrap { trim: false })
+                .render(page.area, &mut page);
+            let end = (0..300).rev().find(|row| page[(0, *row)].symbol() == "$");
+            assert_eq!(
+                untrimmed_row_count(&lines, width),
+                end.expect("the last line is drawn") + 1,
+                "{text:?} at {width}"
+            );
+        }
+    }
+    // The trimming count is why this one exists.
+    let deep = [Line::from(texts[4].as_str())];
+    assert!(
+        (1..=40).any(|width| wrapped_line_count(&deep, width) < untrimmed_row_count(&deep, width))
+    );
+}
+
+#[test]
 fn removal_review_preserves_every_printable_ascii_cell() {
     use super::wrap_review_text;
     use crate::query::value::sanitize_for_display;

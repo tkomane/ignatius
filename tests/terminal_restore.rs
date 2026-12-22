@@ -1104,7 +1104,9 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
         "CREATE SCHEMA {schema};
          CREATE TABLE {schema}.log (note text);
          CREATE PROCEDURE {schema}.record_write(note text) LANGUAGE sql
-             AS 'INSERT INTO {schema}.log VALUES (note)';"
+             AS 'INSERT INTO {schema}.log VALUES (note)';
+         CREATE FUNCTION {schema}.three() RETURNS TABLE (a text, b text, c text)
+             LANGUAGE sql AS $$ VALUES (NULL, '', 'NULL') $$;"
     ));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_live_workbench(&uri, |child, display| {
@@ -1144,6 +1146,11 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                     "ignatius profile-routine",
                 ],
             )?;
+            // The next routine, whose three values must not look the same.
+            send_pty_input(child, b"1j")?;
+            wait_for_pty_screen(child, display, &["> a0_rout", "Routines (2 of "])?;
+            send_pty_input(child, b"2r")?;
+            wait_for_pty_screen(child, display, &["ROW: NULL ", " '' ", " 'NULL'"])?;
             send_pty_input(child, b"\x05") // The isolated dismiss binding.
         });
     }));

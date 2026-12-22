@@ -91,6 +91,21 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## The routine list follows the selection, and returned `NULL` is told apart - 22 December 2026
+
+- **What was wrong**:
+  - The routine list skipped as many rows as the profile tab had been scrolled, and never followed the selection. With more routines than rows, the selected one was off screen.
+  - The profile tab counted its scroll keys but never used the count, so a long report could not be read to its end.
+  - `Session::call_routine` turned a returned `NULL` into an empty text. The screen, the `run-routine` table and its JSON showed both the same, against constitution principle VI.
+- **What changed**:
+  - The list is drawn from the selected routine, as the arguments tab already was, and shows its position and the total. `RoutineRunnerState::profile_scroll` belongs to the profile tab alone, and starts at the top for each new report.
+  - A profile row that wraps counts as the rows it takes. The renderer works out the last page and the reducer asks it, so a long report can be read to its end and no key past it is counted.
+  - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
+- **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
+- **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
+- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner takes argument values - 22 December 2026
 
 - **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
@@ -105,8 +120,8 @@ before trusting anything else.
 - **Known gaps**:
   - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
   - `p` profiles with defaults or `NULL`, not with the values set.
-  - The routine list does not scroll, so a routine below the last row can be selected but not seen.
-  - A returned `NULL` and a returned empty text look the same in the result rows.
+  - The routine list does not scroll, so a routine below the last row can be selected but not seen (addressed by the entry above).
+  - A returned `NULL` and a returned empty text look the same in the result rows (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner works with procedures and writes - 22 December 2026
@@ -168,6 +183,17 @@ before trusting anything else.
   - After a failed run, the Results pane still says `Failed` while the next statement runs (fixed above).
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
+
+## Export asks before a query changes production - 22 December 2026
+
+- **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
+- **What changed**: `export` uses the same classifier and the same refusal, exit `2` before authenticating or connecting, with `--allow-write` as the way through. `transfer::export_query` skips opening parentheses and comments first, because the classifier would read `(SELECT 1)` as a write. A table name is always a read.
+- **Behaviour change**: a script that exports such a query from production now needs `--allow-write`.
+- **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
+- **Verification**:
+  - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 
