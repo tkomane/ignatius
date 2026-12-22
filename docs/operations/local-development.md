@@ -83,7 +83,8 @@ cargo xtask db down      # removes that pair and nothing else
 - Run `db down` before you delete or move the worktree. Afterwards the name can
   no longer be derived, and `docker compose -p <project> down -v` is the way to
   remove the servers. `docker compose ls` lists the projects.
-- A `docker compose` command without `-p` always means the shared pair.
+- `docker compose -f docker/compose.yaml` without `-p` means the shared pair, even
+  when `IGNATIUS_DEV_PORT` is set.
 
 ### Credentials and readiness
 
