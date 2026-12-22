@@ -2999,6 +2999,11 @@ pub struct ExportArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
+    /// Allow a query that writes when the target is classified as production.
+    ///
+    /// Without it, a production target refuses anything that is not a read.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -3271,6 +3276,21 @@ fn run_export(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+
+    // As for `query`: a `WITH` can change data on its way to the file.
+    if target.environment.is_production()
+        && !args.allow_write
+        && let Some(sql) = crate::transfer::export_query(&query_or_table)
+    {
+        let impact = crate::query::classify_sql(sql);
+        if impact.needs_confirmation() {
+            return Err(production_write_refusal(
+                impact,
+                &target.environment,
+                &[sql],
+            ));
+        }
+    }
     let target = authenticate_target(target, &loaded.config)?;
 
     if let Some(destination) = &args.output {
@@ -4140,13 +4160,26 @@ fn parse_cli_routine_args(
         .iter()
         .enumerate()
         .map(|(idx, entry)| match entry.split_once('=') {
-            Some((name, value)) => (name.trim().to_owned(), parse_cli_routine_value(value)),
+            Some((name, value)) => (
+                parse_cli_parameter_name(name),
+                parse_cli_routine_value(value),
+            ),
             None => (
                 crate::routine::argument_key(idx),
                 parse_cli_routine_value(entry),
             ),
         })
         .collect()
+}
+
+/// Reads the name in `--param name=value`. In double quotes it is a quoted
+/// identifier, as in SQL, and anything else is the name itself.
+fn parse_cli_parameter_name(raw: &str) -> String {
+    let name = raw.trim();
+    match crate::query::identifiers::parse_object_name(name) {
+        Ok((None, unquoted)) if name.starts_with('"') => unquoted,
+        _ => name.to_owned(),
+    }
 }
 
 /// Reads one `--param` value: `null` in any case is SQL `NULL`, and a value

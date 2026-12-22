@@ -30,6 +30,10 @@ PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` w
 
 `run-routine` takes each argument as `-a name=value`, or as `-a value` by position. PostgreSQL reads the value as the parameter's type, exactly as given after outer spaces are removed. `null` in any case means `NULL`. To pass the text `null`, or to keep outer spaces, give one whole SQL string: `-a "note='null'"`. A `VARIADIC` parameter takes the whole array, such as `-a "tags={a,b}"`.
 
+A parameter name is used exactly as typed, or in double quotes as in SQL: `-a "my arg=5"` and `-a '"my arg"=5'` are the same. A parameter without a name is listed as `arg1`, `arg2` and so on, by its place among all the parameters. A parameter of a polymorphic type such as `anyelement` takes its type from the value, and a value given here has none, so the call is refused with exit `2` unless another parameter's default settles the type.
+
+In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
+
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
 
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.

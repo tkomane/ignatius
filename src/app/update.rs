@@ -1249,6 +1249,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(report) => {
                         runner.finish(None);
                         runner.last_profile = Some(report);
+                        runner.profile_scroll = 0;
                         runner.step = crate::app::model::RoutineRunnerStep::Profile;
                     }
                     Err(diagnostic) => {
@@ -6685,11 +6686,16 @@ fn run_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<Ef
         refuse_screen_operation(model, reason);
         return Vec::new();
     }
-    if let ScreenOperation::Routine(call) = &operation
-        && let Some(reason) = routine_refusal(model, call.options.rollback_savepoint)
-    {
-        refuse_screen_operation(model, reason);
-        return Vec::new();
+    if let ScreenOperation::Routine(call) = &operation {
+        if let Some(reason) = routine_refusal(model, call.options.rollback_savepoint) {
+            refuse_screen_operation(model, reason);
+            return Vec::new();
+        }
+        // Nobody should approve a call that cannot be sent.
+        if let Some(reason) = crate::routine::call_refusal(&call.routine, &call.options.args) {
+            refuse_screen_operation(model, &reason);
+            return Vec::new();
+        }
     }
     let needs_confirmation = match &operation {
         ScreenOperation::Maintenance(options) => options.kind.needs_production_confirmation(),
@@ -6917,6 +6923,27 @@ fn routine_values_are_held(runner: &mut crate::app::model::RoutineRunnerState) -
     held
 }
 
+/// The furthest row the routine profile can start at on this screen.
+///
+/// The renderer wraps the report, so it is asked, on a page that is thrown away.
+fn routine_profile_last_page(model: &Model) -> u16 {
+    let mut last_page = 0;
+    if let Some(runner) = &model.routine_runner
+        && runner.step == crate::app::model::RoutineRunnerStep::Profile
+    {
+        let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+        crate::ui::widgets::overlays::render_routine_runner(
+            runner,
+            model.environment().is_production(),
+            &model.presentation,
+            area,
+            &mut ratatui::buffer::Buffer::empty(area),
+            &mut last_page,
+        );
+    }
+    last_page
+}
+
 /// Handles input while the PL/pgSQL routine runner and profiler overlay is on screen.
 fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
     use crate::routine::RoutineArgument;
@@ -6965,6 +6992,7 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
             return vec![Effect::Quit];
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
+            let last_page = routine_profile_last_page(model);
             if let Some(runner) = &mut model.routine_runner {
                 match runner.step {
                     crate::app::model::RoutineRunnerStep::Routines => {
@@ -6976,12 +7004,13 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         runner.move_arg_selection(-1);
                     }
                     crate::app::model::RoutineRunnerStep::Profile => {
-                        runner.scroll_y = runner.scroll_y.saturating_sub(1);
+                        runner.scroll_profile(false, last_page);
                     }
                 }
             }
         }
         Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
+            let last_page = routine_profile_last_page(model);
             if let Some(runner) = &mut model.routine_runner {
                 match runner.step {
                     crate::app::model::RoutineRunnerStep::Routines => {
@@ -6993,7 +7022,7 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         runner.move_arg_selection(1);
                     }
                     crate::app::model::RoutineRunnerStep::Profile => {
-                        runner.scroll_y = runner.scroll_y.saturating_add(1);
+                        runner.scroll_profile(true, last_page);
                     }
                 }
             }

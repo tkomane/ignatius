@@ -316,3 +316,23 @@ fn transfer_result_json_rendering_is_deterministic() {
     assert!(json.contains("\"elapsed_ms\": 125"));
     assert!(json.contains("\"status\": \"Committed 4200 rows\""));
 }
+
+#[test]
+fn the_exported_query_starts_at_its_first_keyword() {
+    for (argument, expected) in [
+        ("SELECT 1", Some("SELECT 1")),
+        (" ((SELECT 1)) ", Some("SELECT 1))")),
+        (
+            "/* a /* ( */ b */ ( -- c\n(WITH d AS (SELECT 1) TABLE d))",
+            Some("WITH d AS (SELECT 1) TABLE d))"),
+        ),
+        ("/* \u{e9} */VALUES (1)", Some("VALUES (1)")),
+        ("orders", None),
+        ("withdrawals", None),
+        ("public.orders", None),
+        ("/* open", None),
+        ("-- only a comment", None),
+    ] {
+        assert_eq!(export_query(argument), expected, "{argument}");
+    }
+}

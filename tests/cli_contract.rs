@@ -4687,6 +4687,62 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn run_routine_tells_null_an_empty_text_and_the_text_null_apart() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_null_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.three() RETURNS TABLE (a text, b text, c text)
+                         LANGUAGE sql AS $$ VALUES (NULL, '', 'NULL'), ('NULL', NULL, '') $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let run = |format: &str| {
+            let output = binary()
+                .args([
+                    "run-routine",
+                    &uri,
+                    &format!("{schema}.three"),
+                    "--format",
+                    format,
+                ])
+                .output()
+                .expect("run-routine");
+            assert_eq!(code(&output), 0, "{format}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let table = run("table");
+        assert!(
+            table.contains("\n[null] |  | NULL\nNULL | [null] | \n(2 rows)\n"),
+            "{table}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&run("json")).expect("valid JSON");
+        assert_eq!(
+            json["rows"],
+            serde_json::json!([[null, "", "NULL"], ["NULL", null, ""]])
+        );
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()
@@ -5795,6 +5851,61 @@ fn an_unreadable_export_argument_is_refused_before_connecting() {
             "{argument}: {}",
             stderr(&output)
         );
+    }
+    assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
+}
+
+#[test]
+fn an_export_that_writes_to_production_is_refused_until_it_is_asked_for() {
+    // Nothing listens on port 1: exit 2 is the refusal, and exit 4 means the
+    // guard let the export through to a connection attempt.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic?connect_timeout=2";
+    let directory = tempfile::tempdir().expect("temp dir");
+    let kept = directory.path().join("kept.csv");
+    std::fs::write(&kept, "kept").expect("existing");
+    let path = kept.to_str().expect("utf-8 path");
+    let export = |argument: &str, extra: &[&str]| {
+        binary()
+            .args(["export", uri, argument, "--output", path, "--force"])
+            .args(extra)
+            .output()
+            .expect("run")
+    };
+    let production = ["--environment", "production"];
+
+    let writes = [
+        "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "/* note */ (with d as (update t set a = 1 returning *) table d)",
+        "WITH d AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM d",
+    ];
+    for argument in writes {
+        let refused = export(argument, &production);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{argument}: {message}");
+        assert!(stdout(&refused).is_empty(), "{argument}");
+        assert!(message.contains("classified as production"), "{message}");
+        assert!(message.contains("--allow-write"), "{message}");
+
+        let allowed = export(argument, &["--environment", "production", "--allow-write"]);
+        assert_eq!(code(&allowed), 4, "{argument}: {}", stderr(&allowed));
+        let elsewhere = export(argument, &["--environment", "staging"]);
+        assert_eq!(code(&elsewhere), 4, "{argument}: {}", stderr(&elsewhere));
+    }
+
+    // Reads and tables are never in the way, whatever they are called.
+    for argument in [
+        "SELECT 1",
+        "((SELECT 1))",
+        "/* note */ (VALUES (1))",
+        "TABLE orders",
+        "WITH d AS (SELECT 1) SELECT * FROM d",
+        "orders",
+        "delete",
+        "public.updates",
+        "\"drop\"",
+    ] {
+        let read = export(argument, &production);
+        assert_eq!(code(&read), 4, "{argument}: {}", stderr(&read));
     }
     assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
 }
