@@ -10,6 +10,40 @@ before trusting anything else.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
 - **Verification**: recorded in the pull request.
 
+## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
+
+- **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
+- **Why it was rare, and new**: with crossterm's default reader, the kernel clears the flag during the restore, because the terminal is registered with kqueue. The `use-dev-tty` reader, on since 22 December 2026, waits in `select` for up to 100 ms at a time on a thread that stops once the client is quitting. If a busy machine makes the quit outlast that wait, nothing clears the flag before the client exits.
+- **What changed**: tests only. `tests/support/tty_attributes.rs` ignores `PENDIN` and compares everything else exactly, for both `tests/guided_commands_contract.rs` and `tests/terminal_restore.rs`, which had the same comparison. A failure now prints the client's exit status, both readings and the transcript. The client is unchanged: a shell works normally with the flag set, and `/usr/bin/less` leaves it set too.
+- **Verification**, in owned macOS PTYs:
+  - Client built with a temporary 150 ms delay before the restore: the flag was left set in 200 of 200 quits with the `use-dev-tty` reader and 0 of 200 with the default reader.
+  - Unmodified client, paused for 120 ms just after Ctrl+Q: 5 of 2,660 quits with the `use-dev-tty` reader and 0 of 2,400 with the default reader. Without a pause, 0 of 1,500 with either.
+  - Every one of those 205 terminals matched its original attributes exactly after one ordinary line was read. With the flag set, `zsh`, `bash` and `sh` each ran the next typed command.
+  - With the delayed client, both tests that had failed did so again under the exact comparison and passed under the corrected one.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## The routine runner works with procedures and writes - 22 December 2026
+
+- **What was wrong**:
+  - One stored procedure in the database broke the runner. `pg_get_function_result` is NULL for a procedure and was read as text, so `ignatius run-routine` panicked and the workbench list stayed on "Loading routine signatures from pg_proc...".
+  - A failed list, call or profile showed nothing on the screen.
+  - With rollback off, the workbench sent the call on the object tree's read-only session, so no ordinary write could be kept.
+- **What changed**:
+  - A procedure has no return type, and `CALL` gets a placeholder for each `OUT` parameter, without which PostgreSQL does not find the procedure.
+  - The screen has a status line, and every request is answered once, even when no session is open.
+  - A call with rollback off runs on the user's own session. `routine_refusal` in `src/app/update.rs` refuses it beside a running statement, inside an open or failed transaction, and in a read-only session. The production review still comes first. `Ctrl+C` cancels it, and the screen stays open until it ends.
+  - `Session::call_routine` holds the SQL gate and asks the server whether a transaction is open, for both modes. With no object tree connection, a rolled back call uses the user's session, and its `ROLLBACK` would have ended the user's transaction.
+  - A failed call with rollback on no longer leaves its session in an aborted transaction, which refused everything after it.
+  - The workbench calls the overload it shows. It used to look the name up again and take the first match.
+- **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
+- **Known gaps**:
+  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
+  - A profile does not say when its sample call failed.
+  - The workbench has no way to type an argument. A call uses each default, or NULL.
+- **Verification**: recorded in the pull request.
+
 ## The maintenance screen and routine runner ask on production - 22 December 2026
 
 - **What was wrong**: the maintenance screen showed a `Production Guard` and `p` ticked it, but nothing read it. `Enter` sent `VACUUM FULL` or `CLUSTER` to a production connection at once. The routine runner did the same for a call with rollback off, which `ignatius run-routine` refuses.
@@ -19,8 +53,6 @@ before trusting anything else.
 - **Known gaps found on the way, not fixed here**:
   - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
   - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
-  - The routine runner sends calls on the object tree's read-only session when it is open. With rollback off, PostgreSQL refuses an ordinary write there, and the screen shows nothing, because `Message::RoutineExecuted` drops the error.
-  - One stored procedure in the database stops the routine list from loading, and `ignatius run-routine` panics on it. `pg_get_function_result` is NULL for a procedure, and `discover_routines` in `src/postgres/metadata.rs` reads it as text.
 - **Verification**: recorded in the pull request.
 
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026

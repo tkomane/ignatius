@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
+#[path = "support/tty_attributes.rs"]
+mod tty_attributes;
 
 /// A target that is refused immediately, so the client draws and then sits.
 const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
@@ -369,10 +371,13 @@ const SIGTERM_PROBE_ROOT: &str = "IGNATIUS_TEST_SIGTERM_PTY_ROOT";
 const SIGTERM_PROBE_TEST: &str = "sigterm_restores_after_the_client_draws";
 const COOKED_READY: &str = "SIGTERM_COOKED_INPUT_READY";
 const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
-const WORKBENCH_PTY_MODE_CHECK: &str = r#"stty sane rows 30 cols 100 &&
-before=$(stty -g) &&
-"$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET" &&
-[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
+
+fn workbench_pty_mode_check() -> String {
+    tty_attributes::script(
+        "stty sane rows 30 cols 100",
+        r#""$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET""#,
+    )
+}
 
 fn wait_for_pty_probe(
     child: &mut Child,
@@ -806,11 +811,12 @@ fn run_screen_pty(
     ready: &str,
     after_ready: impl FnOnce(&mut Child, &Path, &str) -> io::Result<()>,
 ) -> Option<()> {
+    let inner = workbench_pty_mode_check();
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
+        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "/bin/sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", &inner]);
     }
     configure_terminal_command(&mut command, root);
     let stdout = tempfile::NamedTempFile::new_in(root).expect("private PTY display");
@@ -851,7 +857,7 @@ fn run_screen_pty(
         "PTY drive failed: drive={drive:?}; timeout={timed_out}; status={status}; stderr={:?}; PTY={transcript:?}",
         String::from_utf8_lossy(&errors)
     );
-    assert!(transcript.contains("PTY-restored"), "{transcript}");
+    tty_attributes::check(&transcript).unwrap_or_else(|error| panic!("{error}\n{transcript}"));
     assert_clean_terminal_restoration(&transcript);
     Some(())
 }
@@ -1034,20 +1040,25 @@ fn live_postgres_pty_can_set_isolation_after_a_separate_begin() {
         eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
         return;
     };
+    run_live_workbench(&uri, drive_transaction_setup);
+}
+
+/// Runs the workbench under a PTY, drives it, quits, and checks the teardown.
+fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Result<()>) {
+    let inner = workbench_pty_mode_check();
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
+        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
+        command.args(["-q", "/dev/null", "sh", "-c", &inner]);
     }
     let state = isolate_terminal_command(&mut command);
     std::fs::write(
         state.path().join("config/config.toml"),
         "[ui]\ncompletion = false\nreduced-motion = true\nmouse = true\n[keys]\ndismiss = \"ctrl+e\"\n",
     )
-    .expect("write isolated transaction workbench config");
-    let display =
-        tempfile::NamedTempFile::new_in(state.path()).expect("private transaction display");
+    .expect("write isolated live workbench config");
+    let display = tempfile::NamedTempFile::new_in(state.path()).expect("private live display");
     let spawned = command
         .env("SHELL", "/bin/sh")
         .env("TERM", "xterm-256color")
@@ -1062,20 +1073,90 @@ fn live_postgres_pty_can_set_isolation_after_a_separate_begin() {
             eprintln!("skipping: `script` is not available to allocate a pty");
             return;
         }
-        Err(error) => panic!("spawn transaction workbench under a PTY: {error}"),
+        Err(error) => panic!("spawn live workbench under a PTY: {error}"),
     };
 
-    let drive = drive_transaction_setup(&mut child, display.path());
+    let drive = drive(&mut child, display.path());
     // Try the ordinary exit even when a SQL or screen assertion failed. This
     // also closes the session and rolls back any unfinished transaction.
     let quit = send_pty_input(&mut child, QUIT);
     let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
-    let bytes = std::fs::read(display.path()).expect("read owned transaction display");
+    let bytes = std::fs::read(display.path()).expect("read owned live display");
     let transcript = String::from_utf8_lossy(&bytes);
+    let attributes = tty_attributes::check(&transcript);
     assert!(
-        quit.is_ok() && !timed_out && status.success() && transcript.contains("PTY-restored"),
-        "transaction workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}; drive={drive:?}"
+        quit.is_ok() && !timed_out && status.success() && attributes.is_ok(),
+        "live workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}, attributes={attributes:?}; drive={drive:?}"
     );
     assert_clean_terminal_restoration(&transcript);
-    drive.expect("transaction setup and recovery in the workbench");
+    drive.expect("drive the live workbench");
+}
+
+#[test]
+fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
+    use ignatius::connection::{ConnectionArgs, EnvSnapshot, resolve};
+    use ignatius::query::result::{ExecutionStatus, JobId};
+
+    let Some(uri) = resolve_live_uri("IGNATIUS_TEST_PG_URI") else {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    };
+    let target = resolve(
+        Some(&uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::default(),
+        &ignatius::config::Config::default().connection,
+    )
+    .expect("synthetic target resolves");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let session = runtime
+        .block_on(ignatius::postgres::session::connect(
+            &target,
+            Duration::from_secs(5),
+        ))
+        .expect("fixture connects");
+    let sql = |sql: &str| {
+        let done = runtime.block_on(session.execute(sql, 10, JobId(9_960)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done
+    };
+    // The list is sorted by schema, so this procedure is the selected row.
+    let schema = format!("a0_routine_pty_{}", std::process::id());
+    sql(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.log (n int);
+         CREATE PROCEDURE {schema}.record_write() LANGUAGE sql
+             AS 'INSERT INTO {schema}.log VALUES (1)';"
+    ));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_live_workbench(&uri, |child, display| {
+            // The tree lists schemas only once both connections are up.
+            wait_for_pty_screen(child, display, &["a0_routine_pty", "> public", "Ready"])?;
+            send_pty_input(child, b"\x0b(")?; // Ctrl+K, then (
+            wait_for_pty_screen(child, display, &["> a0_rout", "record_write", "PROCEDURE"])?;
+            send_pty_input(child, b"2s")?;
+            wait_for_pty_screen(child, display, &["Live Commit", "record_write"])?;
+            send_pty_input(child, b"r")?;
+            wait_for_pty_screen(child, display, &["Execution Succeeded", "[Committed]"])?;
+            send_pty_input(child, b"s")?;
+            wait_for_pty_screen(child, display, &["Safe Rollback"])?;
+            send_pty_input(child, b"r")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &["Status: Routine call failed", "read-only transaction"],
+            )?;
+            send_pty_input(child, b"\x05") // The isolated dismiss binding.
+        });
+    }));
+    let written = sql(&format!("SELECT count(*) FROM {schema}.log"));
+    sql(&format!("DROP SCHEMA {schema} CASCADE"));
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+    assert_eq!(
+        written.statements[0].result_set.as_ref().unwrap().rows[0][0],
+        ignatius::query::Cell::Text("1".into()),
+        "the call with rollback off is kept, and the other one is not"
+    );
 }
