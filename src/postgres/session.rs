@@ -1839,7 +1839,10 @@ impl Session {
         crate::postgres::metadata::discover_routines(&self.client, schema, routine_name).await
     }
 
-    /// Executes a routine under the safe testing harness with optional savepoint rollback and notice capture.
+    /// Finds a routine by name and calls it, with its changes rolled back or
+    /// kept. With several overloads it calls the first one found.
+    ///
+    /// Refuses to start while the session is inside a transaction block.
     pub async fn execute_routine(
         &self,
         options: &crate::routine::RoutineExecutionOptions,
@@ -1861,22 +1864,74 @@ impl Session {
                 "verify the schema and routine name via ignatius run-routine or the object tree",
             )
         })?;
+        let call = crate::routine::RoutineCall {
+            routine,
+            options: options.clone(),
+        };
+        self.call_routine(&call, &StatementCancellation::new())
+            .await
+    }
 
-        let _gate = self.user_sql_gate.lock().await;
+    /// Calls one routine, with its changes rolled back or kept, and captures its notices.
+    ///
+    /// The call holds the session's SQL gate and refuses to start unless the
+    /// server reports the session outside a transaction block. Inside one, the
+    /// rollback would end the caller's transaction and discard its work, and a
+    /// call whose changes should be kept would only join it.
+    pub(crate) async fn call_routine(
+        &self,
+        call: &crate::routine::RoutineCall,
+        cancellation: &StatementCancellation,
+    ) -> Result<crate::routine::RoutineExecutionResult, Diagnostic> {
+        let crate::routine::RoutineCall { routine, options } = call;
+        let withdrawn = || {
+            Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "the routine call was cancelled before it was sent",
+                "executing routine",
+            )
+        };
+        let _gate = self
+            .wait_for_user_sql(cancellation)
+            .await
+            .ok_or_else(withdrawn)?;
+        self.require_autocommit("the routine call", "executing routine", "routine call")
+            .await?;
+        let _executing = cancellation
+            .admit(self.cancel_handle())
+            .ok_or_else(withdrawn)?;
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
         let sql = crate::routine::build_test_harness_sql(
-            &routine,
+            routine,
             &options.args,
             options.rollback_savepoint,
         );
 
         let start = std::time::Instant::now();
-        let query_messages = self
-            .client
-            .simple_query(&sql)
-            .await
-            .map_err(|e| from_query_error(&e, 1))?;
+        let query_messages = match self.client.simple_query(&sql).await {
+            Ok(messages) => messages,
+            Err(error) => {
+                let mut diagnostic = from_query_error(&error, 1);
+                if options.rollback_savepoint {
+                    // An error skips the harness's own ROLLBACK, which would
+                    // leave the session inside its failed transaction.
+                    if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err() {
+                        diagnostic
+                            .headline
+                            .push_str(". Rollback could not be confirmed");
+                        diagnostic = diagnostic.next_action(
+                            "check the connection and transaction state before continuing",
+                        );
+                    }
+                } else if diagnostic.kind == DiagnosticKind::Connection {
+                    diagnostic.headline = "the connection closed during the routine call, so \
+                                           whether its changes were kept is unknown"
+                        .to_owned();
+                }
+                return Err(diagnostic);
+            }
+        };
 
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         let captured_notices = operation.take_statement();

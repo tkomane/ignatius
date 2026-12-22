@@ -4871,6 +4871,40 @@ CREATE FUNCTION "{schema}"."add.one"(a int) RETURNS int LANGUAGE plpgsql AS 'BEG
     }
 
     #[test]
+    fn a_stored_procedure_can_be_run_and_profiled() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_proc_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {schema}.log (n int);
+CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.log VALUES (1)';"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let routine = format!("{schema}.record_write");
+        let succeeds = |args: &[&str]| {
+            let output = binary().args(args).output().expect("run");
+            assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let written = || {
+            let sql = format!("SELECT count(*) AS n FROM {schema}.log");
+            let output = succeeds(&["query", &uri, "--format", "csv", "-c", &sql]);
+            output.lines().last().unwrap_or_default().to_owned()
+        };
+
+        succeeds(&["run-routine", &uri, &routine]);
+        assert_eq!(written(), "0", "rollback is on by default");
+        let profile = succeeds(&["profile-routine", &uri, &routine, "--format", "json"]);
+        assert!(profile.contains(r#""return_type": null"#), "{profile}");
+        assert_eq!(written(), "0", "profiling rolls its call back");
+        succeeds(&["run-routine", &uri, &routine, "--rollback", "false"]);
+        assert_eq!(written(), "1");
+    }
+
+    #[test]
     fn reindex_database_names_the_connected_database() {
         let uri = uri_or_skip!();
         let run = |uri: &str, sql: &str| {
