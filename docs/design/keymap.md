@@ -276,12 +276,14 @@ safe test harness execution inside transactional savepoint rollback (`BEGIN; SAV
 multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 `plpgsql_check` / static analysis profiling. Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between `Routines` (`1`), `Arguments & Run` (`2`), and `Profiler` (`3`).
-- `Up` / `Down` or `k` / `j` navigates routines in Step 1, arguments in Step 2, or scrolls profiling findings in Step 3.
+- `Up` / `Down` or `k` / `j` navigates routines in Step 1, arguments in Step 2, or scrolls the profile report in Step 3. The routine list follows the selected routine and shows its position, such as `Routines (17 of 240)`. Scrolling the report does not move the list.
 - `v` types a value for the selected argument in Step 2, starting from the text it already has. Every printable key then goes into the value, and so does a paste. `Enter` keeps the value and `Esc` discards what was typed; neither runs the routine. The value is sent exactly as typed, so quotes are part of it, and an empty value is an empty text.
 - `n` sets the selected argument to `NULL`. `u` unsets it, so the parameter's default applies. An argument with neither a value nor a default reads `not set, sends NULL`.
+- When a parameter has a polymorphic type such as `anyelement` and nothing says which type is meant, Step 2 says that the call cannot run, and `r` sends nothing. `e` loads the call into the editor, where the value can be given a type, such as `5::integer`.
 - Selecting another routine clears the values. The routine and its values cannot change while a request is running.
 - `s` toggles savepoint rollback protection.
 - `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed. With rollback off it runs on your own session, so it is refused while a statement or transaction is open there, or when the session is read-only.
+- Returned rows are shown like the arguments: each value is in quotes and `NULL` is not, so `NULL`, `''` and `'NULL'` are three different results.
 - `Ctrl+C` cancels a running call that has rollback off. The overlay stays open until that call ends.
 - `p` runs the routine profiler on the selected overload. Its sample call runs with rollback on and uses defaults or `NULL`, not the values set in Step 2. When that call fails, the screen says so and why. `Engine` names the analyzer the findings came from, and a line below it says when `plpgsql_check` failed or found nothing.
 - `e` loads the routine invocation SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).

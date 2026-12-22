@@ -509,7 +509,9 @@ Deliberate differences:
 - **NULL rendering.** `psql` shows an empty cell by default. This shows `[null]`,
   because a NULL must be distinguishable from an empty string and from the text
   `NULL`. In CSV and TSV, NULL is an empty field by default, matching `psql`, and
-  `--null` changes it.
+  `--null` changes it. `ignatius run-routine` shows `[null]` in its table and
+  `null` in its JSON. The routine runner screen quotes each returned value and
+  leaves `NULL` without quotes.
 - **On error, execution stops.** Statements after a failure do not run, and the
   results produced before it are still returned.
 - **Backend loss.** A PostgreSQL FATAL or PANIC response during query execution
@@ -989,8 +991,8 @@ or retry is performed.
 
 A connection is classified only by `--environment`, never inferred from a host
 name. When it is classified as production, anything that is not a read is held
-back: refused in `query` unless `--allow-write` is given, and held for
-confirmation in the client, where a statement that destroys data also needs the
+back: refused in `query` and `export` unless `--allow-write` is given, and held
+for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
 The classification reads leading keywords. It handles comments and writes hidden
@@ -1033,6 +1035,19 @@ In both, and in the CLI, the server is asked first whether the session is inside
 a transaction, and the call does not start if it is. A procedure that commits as
 it goes keeps what it committed even if it then fails, and PostgreSQL does not
 let it commit at all with rollback on.
+
+A value given to the runner or to `run-routine` is text that PostgreSQL reads as
+the parameter's type. A polymorphic parameter takes its type from the call, so:
+
+- `anyelement`, `anyarray`, `anynonarray`, `anyenum` and the polymorphic ranges
+  take a value only when another parameter of the same family uses a default
+  that settles the type. Otherwise the call is refused before it is sent.
+- `anycompatible`, `anycompatiblearray` and `anycompatiblenonarray` take the
+  value as `text` when nothing else settles the type, as PostgreSQL does.
+- A `VARIADIC "any"` parameter, and one of type `internal`, take no value.
+
+PostgreSQL prefers an overload with an exact type over a polymorphic one, so a
+call shown for `f(anycompatible)` runs `f(text)` when both exist.
 
 Maintenance works on the table you choose, or on the whole database when you
 choose that. It never takes a missing name to mean the whole database. For the
@@ -1241,7 +1256,9 @@ parentheses, is a query. Anything else names a table. A name that opens with
 `"` or holds a dot is read by PostgreSQL as typed, with its case folding and an
 optional column list. Any other name is matched exactly, including its case. An
 unclosed quote or comment, or a second statement, is refused with exit `2`
-before a connection is made.
+before a connection is made. On a production-classified target, so is a query
+that does not read as a read, unless `--allow-write` is given
+([production safety](#production-safety)). A table is always a read.
 
 For production-classified targets, the wizard shows the database,
 destination and commit or rollback intent. Type the exact database name and

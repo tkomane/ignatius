@@ -2110,6 +2110,10 @@ pub async fn schema_diff(
 }
 
 /// Discovers routine signatures with parameter lists, data types, and default values.
+///
+/// The parameters come from the columns of `pg_proc`. The text that
+/// `pg_get_function_arguments` gives cannot be taken apart again, because in
+/// `double precision` nothing says whether the first word is a name.
 pub async fn discover_routines(
     client: &Client,
     schema_filter: Option<&str>,
@@ -2154,7 +2158,10 @@ async fn routines_matching(
             p.prokind::text AS prokind, \
             l.lanname::text AS language_name, \
             pg_catalog.pg_get_function_result(p.oid)::text AS return_type, \
-            pg_catalog.pg_get_function_arguments(p.oid)::text AS arguments, \
+            args.names AS argument_names, \
+            args.modes AS argument_modes, \
+            args.types AS argument_types, \
+            args.defaults AS argument_defaults, \
             p.prosrc::text AS source_code, \
             p.proretset AS is_set_returning, \
             p.prosecdef AS security_definer, \
@@ -2162,6 +2169,17 @@ async fn routines_matching(
         FROM pg_catalog.pg_proc p \
         JOIN pg_catalog.pg_namespace n ON p.pronamespace = n.oid \
         JOIN pg_catalog.pg_language l ON p.prolang = l.oid \
+        CROSS JOIN LATERAL ( \
+            SELECT \
+                pg_catalog.array_agg(coalesce(p.proargnames[a.n], '') ORDER BY a.n) AS names, \
+                pg_catalog.array_agg(coalesce(p.proargmodes[a.n]::text, 'i') ORDER BY a.n) AS modes, \
+                pg_catalog.array_agg(pg_catalog.format_type(a.type, NULL) ORDER BY a.n) AS types, \
+                pg_catalog.array_agg( \
+                    pg_catalog.pg_get_function_arg_default(p.oid, a.n::int) ORDER BY a.n \
+                ) AS defaults \
+            FROM pg_catalog.unnest(coalesce(p.proallargtypes, p.proargtypes::oid[])) \
+                WITH ORDINALITY AS a(type, n) \
+        ) args \
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') \
           AND ($1::text IS NULL OR n.nspname = $1::text) \
           AND ($2::text IS NULL OR p.proname = $2::text) \
@@ -2187,8 +2205,28 @@ async fn routines_matching(
         let language: String = row.get("language_name");
         // NULL for a procedure.
         let return_type: Option<String> = row.get("return_type");
-        let raw_args: String = row.get("arguments");
-        let params = crate::routine::parse_routine_arguments(&raw_args);
+        // All four are NULL for a routine without parameters.
+        let names: Option<Vec<String>> = row.get("argument_names");
+        let modes: Option<Vec<String>> = row.get("argument_modes");
+        let types: Option<Vec<String>> = row.get("argument_types");
+        let defaults: Option<Vec<Option<String>>> = row.get("argument_defaults");
+        let params = names
+            .into_iter()
+            .flatten()
+            .zip(modes.into_iter().flatten())
+            .zip(types.into_iter().flatten())
+            .zip(defaults.into_iter().flatten())
+            .enumerate()
+            .map(|(index, (((name, mode), data_type), default))| {
+                crate::routine::RoutineParam::from_catalog(
+                    index + 1,
+                    name,
+                    &mode,
+                    data_type,
+                    default,
+                )
+            })
+            .collect();
         let source: String = row.get("source_code");
         let is_set_returning: bool = row.get("is_set_returning");
         let security_definer: bool = row.get("security_definer");
