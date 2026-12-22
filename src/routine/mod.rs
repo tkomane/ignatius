@@ -9,7 +9,7 @@ mod tests;
 
 use crate::diagnostics::Diagnostic;
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
-use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
+use crate::query::value::{Cell, sanitize_for_display};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -134,20 +134,32 @@ impl RoutineParam {
         }
     }
 
-    /// The name as a signature shows it, quoted when it would not read as one
-    /// name otherwise.
+    /// The name as a signature shows it.
     fn shown_name(&self) -> String {
-        let bytes = self.name.as_bytes();
-        let one_word = bytes.first().is_some_and(|&byte| is_identifier_start(byte))
-            && unquoted_identifier_end(bytes, 0) == bytes.len()
-            && !bytes.iter().any(u8::is_ascii_uppercase);
-        // `out text` would read as an output without a name.
-        let mode_word = matches!(self.name.as_str(), "in" | "out" | "inout" | "variadic");
-        if one_word && !mode_word {
-            self.name.clone()
-        } else {
-            quote_identifier(&self.name)
-        }
+        shown_name(&self.name)
+    }
+
+    /// Whether the name reads as a position, so that only a position can give
+    /// this parameter its value.
+    fn is_named_like_a_position(&self) -> bool {
+        // A quoted name can be `$2` or `2`, which means another parameter here.
+        let digits = self.name.strip_prefix('$').unwrap_or(&self.name);
+        digits.bytes().all(|byte| byte.is_ascii_digit())
+    }
+}
+
+/// A parameter name, quoted when it would not read as one name otherwise.
+fn shown_name(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let one_word = bytes.first().is_some_and(|&byte| is_identifier_start(byte))
+        && unquoted_identifier_end(bytes, 0) == bytes.len()
+        && !bytes.iter().any(u8::is_ascii_uppercase);
+    // `out text` would read as an output without a name.
+    let mode_word = matches!(name, "in" | "out" | "inout" | "variadic");
+    if one_word && !mode_word {
+        name.to_owned()
+    } else {
+        quote_identifier(name)
     }
 }
 
@@ -441,7 +453,7 @@ impl std::fmt::Display for RoutineCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&sanitize_for_display(&self.message))?;
         match &self.sqlstate {
-            Some(state) => write!(f, " (SQLSTATE {state})"),
+            Some(state) => write!(f, " (SQLSTATE {})", sanitize_for_display(state)),
             None => Ok(()),
         }
     }
@@ -521,6 +533,19 @@ pub fn argument_key(position: usize) -> String {
     format!("${}", position + 1)
 }
 
+/// The entry of `args` that the input parameter at `position` takes, if one is
+/// there: by name, then by [`argument_key`], then by a number from zero.
+fn supplied_argument<'a>(
+    param: &RoutineParam,
+    position: usize,
+    args: &'a BTreeMap<String, RoutineArgument>,
+) -> Option<(&'a String, &'a RoutineArgument)> {
+    args.get_key_value(&param.name)
+        .filter(|_| !param.is_named_like_a_position())
+        .or_else(|| args.get_key_value(&argument_key(position)))
+        .or_else(|| args.get_key_value(&position.to_string()))
+}
+
 /// What a call sends for the input parameter at `position`, counting from zero.
 ///
 /// The SQL and the screen both read it, so they cannot disagree.
@@ -530,20 +555,103 @@ pub fn bound_argument<'a>(
     position: usize,
     args: &'a BTreeMap<String, RoutineArgument>,
 ) -> BoundArgument<'a> {
-    // A quoted name can be `$2` or `2`, which means another parameter here.
-    let digits = param.name.strip_prefix('$').unwrap_or(&param.name);
-    let reads_as_position = digits.bytes().all(|byte| byte.is_ascii_digit());
-    let supplied = args
-        .get(&param.name)
-        .filter(|_| !reads_as_position)
-        .or_else(|| args.get(&argument_key(position)))
-        .or_else(|| args.get(&position.to_string()));
+    let supplied = supplied_argument(param, position, args).map(|(_, value)| value);
     match (supplied, param.default_value.as_deref()) {
         (Some(RoutineArgument::Text(text)), _) => BoundArgument::Text(text),
         (Some(RoutineArgument::Null), _) => BoundArgument::Null,
         (None, Some(default)) => BoundArgument::Default(default),
         (None, None) => BoundArgument::Missing,
     }
+}
+
+/// The number in a key that [`argument_key`] writes. A value given without a
+/// name has such a key, which nobody typed.
+fn numbered_position(key: &str) -> Option<&str> {
+    key.strip_prefix('$')
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// How a message names the argument given under `key`.
+pub(crate) fn describe_argument_key(key: &str) -> String {
+    numbered_position(key).map_or_else(
+        || sanitize_for_display(&shown_name(key)),
+        |digits| format!("position {digits}"),
+    )
+}
+
+/// Why a supplied argument would be left out of the call, if one would be.
+///
+/// An argument is left out when no input parameter takes it. The parameter that
+/// was meant would then get its default or `NULL`, and a call whose changes are
+/// kept would keep what that wrote.
+pub(crate) fn unused_argument(
+    routine: &RoutineSignature,
+    args: &BTreeMap<String, RoutineArgument>,
+) -> Option<String> {
+    let inputs = routine.input_params();
+    let taken: Vec<_> = inputs
+        .iter()
+        .enumerate()
+        .map(|(position, param)| supplied_argument(param, position, args).map(|(key, _)| key))
+        .collect();
+    let unused = args.keys().find(|key| !taken.contains(&Some(key)))?;
+    let shown = describe_argument_key(unused);
+
+    // The entry for a position that exists is left out only when its parameter
+    // took another one.
+    let position = (0..inputs.len())
+        .find(|&position| *unused == argument_key(position) || *unused == position.to_string());
+    if let Some((position, used)) = position.and_then(|p| taken[p].map(|used| (p, used))) {
+        return Some(format!(
+            "parameter {} is given twice, as {} and as {shown}",
+            sanitize_for_display(&inputs[position].shown_name()),
+            describe_argument_key(used)
+        ));
+    }
+    if let Some(digits) = numbered_position(unused) {
+        return Some(format!("it has no input parameter at position {digits}"));
+    }
+    let is_output = |param: &RoutineParam| {
+        matches!(param.mode, ParamMode::Out | ParamMode::Table) && param.name == *unused
+    };
+    if routine.params.iter().any(is_output) {
+        return Some(format!("{shown} is an output, which takes no value"));
+    }
+    let same_but_for_case = inputs.iter().find(|param| {
+        !param.is_named_like_a_position() && param.name.to_lowercase() == unused.to_lowercase()
+    });
+    let hint = same_but_for_case.map_or_else(String::new, |param| {
+        format!(
+            ". {} differs only in upper and lower case",
+            sanitize_for_display(&param.shown_name())
+        )
+    });
+    Some(format!("it has no input parameter {shown}{hint}"))
+}
+
+/// What to give a routine instead of an argument it does not take.
+pub(crate) fn accepted_arguments(routine: &RoutineSignature) -> String {
+    let accepted: Vec<_> = routine
+        .input_params()
+        .into_iter()
+        .enumerate()
+        .map(|(position, param)| {
+            if param.is_named_like_a_position() {
+                argument_key(position)
+            } else {
+                param.shown_name()
+            }
+        })
+        .collect();
+    let name = format!("{}.{}", routine.schema, routine.name);
+    sanitize_for_display(&if accepted.is_empty() {
+        format!("give no arguments, because {name} takes none")
+    } else {
+        format!(
+            "give only arguments that {name} takes: {}",
+            accepted.join(", ")
+        )
+    })
 }
 
 /// Polymorphic types that share one real type within a call.
@@ -968,56 +1076,69 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
     findings
 }
 
+/// Adds one line to a table for the terminal.
+///
+/// The whole line is escaped, not each field, so a field added later cannot be
+/// missed: no text from the server can end the line or control the terminal.
+fn push_line(out: &mut String, line: &str) {
+    out.push_str(&sanitize_for_display(line));
+    out.push('\n');
+}
+
 /// Renders a tabular ASCII representation of routine execution results.
 #[must_use]
 pub fn render_routine_result_table(result: &RoutineExecutionResult) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "=== Routine Execution: {} ===\n",
-        result.routine_name
-    ));
-    out.push_str(&format!(
-        "Status: {} | Duration: {:.2}ms | Rollback: {}\n\n",
-        if result.success { "SUCCESS" } else { "FAILED" },
-        result.elapsed_ms,
-        if result.rolled_back {
-            "YES (safe savepoint)"
-        } else {
-            "NO"
-        }
-    ));
+    push_line(
+        &mut out,
+        &format!("=== Routine Execution: {} ===", result.routine_name),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Status: {} | Duration: {:.2}ms | Rollback: {}",
+            if result.success { "SUCCESS" } else { "FAILED" },
+            result.elapsed_ms,
+            if result.rolled_back {
+                "YES (safe savepoint)"
+            } else {
+                "NO"
+            }
+        ),
+    );
+    out.push('\n');
 
     if !result.notices.is_empty() {
-        out.push_str("--- Captured Notices ---\n");
+        push_line(&mut out, "--- Captured Notices ---");
         for notice in &result.notices {
-            out.push_str(&format!("[{}] {}\n", notice.severity, notice.message));
+            push_line(
+                &mut out,
+                &format!("[{}] {}", notice.severity, notice.message),
+            );
             if let Some(ref detail) = notice.detail {
-                out.push_str(&format!("  Detail: {detail}\n"));
+                push_line(&mut out, &format!("  Detail: {detail}"));
             }
             if let Some(ref hint) = notice.hint {
-                out.push_str(&format!("  Hint: {hint}\n"));
+                push_line(&mut out, &format!("  Hint: {hint}"));
             }
         }
         out.push('\n');
     }
 
     if !result.columns.is_empty() {
-        out.push_str("--- Return Records ---\n");
-        let header = result.columns.join(" | ");
-        out.push_str(&header);
-        out.push('\n');
-        out.push_str(&"-".repeat(header.len().max(20)));
-        out.push('\n');
+        push_line(&mut out, "--- Return Records ---");
+        let header = sanitize_for_display(&result.columns.join(" | "));
+        push_line(&mut out, &header);
+        push_line(&mut out, &"-".repeat(header.len().max(20)));
 
         for row in &result.rows {
             // The marker `ignatius query` prints. An empty text stays empty.
-            let values: Vec<_> = row.iter().map(|cell| cell.export(NULL_MARKER)).collect();
-            out.push_str(&values.join(" | "));
-            out.push('\n');
+            let values: Vec<_> = row.iter().map(Cell::display).collect();
+            push_line(&mut out, &values.join(" | "));
         }
-        out.push_str(&format!("({} rows)\n", result.rows.len()));
+        push_line(&mut out, &format!("({} rows)", result.rows.len()));
     } else {
-        out.push_str("No tabular data returned.\n");
+        push_line(&mut out, "No tabular data returned.");
     }
 
     out
@@ -1033,14 +1154,20 @@ pub fn render_routine_result_json(result: &RoutineExecutionResult) -> String {
 #[must_use]
 pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "=== PL/pgSQL Routine Profile: {} ===\n",
-        report.routine.display_signature()
-    ));
-    out.push_str(&format!(
-        "Language: {} | Volatility: {} | Security Definer: {}\n",
-        report.routine.language, report.routine.volatility, report.routine.security_definer
-    ));
+    push_line(
+        &mut out,
+        &format!(
+            "=== PL/pgSQL Routine Profile: {} ===",
+            report.routine.display_signature()
+        ),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Language: {} | Volatility: {} | Security Definer: {}",
+            report.routine.language, report.routine.volatility, report.routine.security_definer
+        ),
+    );
     let rollback = if report.rolled_back { "YES" } else { "NO" };
     let sample = if report.sample_call_skipped.is_some() {
         "Sample call: NOT MADE".to_owned()
@@ -1049,56 +1176,72 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     } else {
         format!("Sample call: FAILED | Rollback: {rollback}")
     };
-    out.push_str(&format!(
-        "Profiler: {} | {sample}\n",
-        report.analyzer.label()
-    ));
+    push_line(
+        &mut out,
+        &format!("Profiler: {} | {sample}", report.analyzer.label()),
+    );
     if let Some(note) = report.plpgsql_check_note() {
-        out.push_str(&format!("{note}\n"));
+        push_line(&mut out, &note);
     }
     if let Some(error) = &report.sample_call_error {
-        out.push_str(&format!("Sample call failed: {error}\n"));
+        push_line(&mut out, &format!("Sample call failed: {error}"));
     }
     if let Some(reason) = &report.sample_call_skipped {
-        out.push_str(&format!("Sample call not made: {reason}\n"));
+        push_line(&mut out, &format!("Sample call not made: {reason}"));
     }
     out.push('\n');
 
     if let Some(sql) = &report.invocation_sql {
-        out.push_str(&format!("Invocation SQL:\n  {sql}\n\n"));
+        push_line(&mut out, "Invocation SQL:");
+        // The line breaks are the SQL's own. The indent keeps every line of it
+        // apart from the lines of the report.
+        for line in sql.split('\n') {
+            push_line(&mut out, &format!("  {line}"));
+        }
+        out.push('\n');
     }
 
     if report.findings.is_empty() {
-        out.push_str("Diagnostics: No performance or logic warnings detected.\n");
+        push_line(
+            &mut out,
+            "Diagnostics: No performance or logic warnings detected.",
+        );
     } else {
-        out.push_str(&format!(
-            "--- Findings ({} issues) ---\n",
-            report.findings.len()
-        ));
+        push_line(
+            &mut out,
+            &format!("--- Findings ({} issues) ---", report.findings.len()),
+        );
         for finding in &report.findings {
             let line_info = finding
                 .line
                 .map_or(String::new(), |l| format!(" [line {l}]"));
-            out.push_str(&format!(
-                "[{}] {}{}: {}\n",
-                finding.severity.label(),
-                finding.code,
-                line_info,
-                finding.message
-            ));
+            push_line(
+                &mut out,
+                &format!(
+                    "[{}] {}{}: {}",
+                    finding.severity.label(),
+                    finding.code,
+                    line_info,
+                    finding.message
+                ),
+            );
             if let Some(ref stmt) = finding.statement {
-                out.push_str(&format!("  Statement: {stmt}\n"));
+                push_line(&mut out, &format!("  Statement: {stmt}"));
             }
             for remark in finding.remarks() {
-                out.push_str(&format!("  {remark}\n"));
+                push_line(&mut out, &format!("  {remark}"));
             }
         }
     }
 
     if !report.notices.is_empty() {
-        out.push_str("\n--- Captured Notices ---\n");
+        out.push('\n');
+        push_line(&mut out, "--- Captured Notices ---");
         for notice in &report.notices {
-            out.push_str(&format!("[{}] {}\n", notice.severity, notice.message));
+            push_line(
+                &mut out,
+                &format!("[{}] {}", notice.severity, notice.message),
+            );
         }
     }
 

@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The routine tables escape what the server sends - 22 December 2026
+
+- **What was wrong**: `ignatius run-routine` and `profile-routine` wrote server text into their tables as it came, so a returned value, a notice, a name or a line of the routine's source could control the terminal or forge output. `SECURITY.md` says no value can.
+- **What changed**: `push_line` in `src/routine/mod.rs` writes every line of both tables that holds text, and passes the whole line through `sanitize_for_display`. A field added later is covered without anyone having to remember it. `RoutineCallError` escapes its SQLSTATE as well as its message, for the routine runner screen too. What `plpgsql_check` says is covered, as a finding and as an error.
+- **Output change**: a line break inside a value or a notice shows as `\n` and a tab as `\t`, so each record is one line. The profile's invocation SQL keeps its own lines, now all indented. The JSON is unchanged and exact.
+- **`--output` with the table format**: the file holds the same escaped text as the terminal. `ignatius query` gives no file to match, because it refuses `--format table --output`: it streams, and a table needs every row first. These commands hold the whole result already, and a table file is read in a terminal too. `--format json` is the exact form.
+- **Known gaps found on the way, not fixed here**:
+  - Error messages: `Diagnostic::render_plain` prints the server's words as they came, for every command, so a routine that raises an exception still reaches the terminal unescaped.
+  - Other reports print names or text from the server unescaped. Seen live on PostgreSQL 18.7: `activity`, `wal-stats`, `audit`, `index-advisor`, `sync`, `replication`, `cluster`, `diff` (tree), `diagram`, `seed` (table) and the messages of `maintain ... --verbose`. By reading alone: `listen`, `maintain progress`, `mask-rules`, `growth`, `partition` and `profile-queries`.
+  - `ddl`, `diff` and `seed` write SQL that must stay exact, so a hostile name in it needs a decision, not only an escape.
+  - `ignatius listen` panics on every call: the sleep in `run_listen` is created outside the runtime.
+  - `ignatius growth` fails when a table has no TOAST table, because `toast_bytes` is NULL then.
+  - A notice's `DETAIL` and `HINT` never reach a routine's result. `Session::call_routine` leaves both empty.
+- **Verification**: recorded in the pull request.
+
 ## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
 
 - **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.
@@ -47,6 +62,18 @@ before trusting anything else.
   - `e` in the runner puts the call into the editor as it is shown. Run from there, it is ordinary SQL and PostgreSQL picks the overload.
 - **Verification**: recorded in the pull request.
 
+## `run-routine` refuses an argument that no parameter takes - 22 December 2026
+
+- **What was wrong**: `run-routine f -a typo=5` ignored the name, and the parameter that was meant got its default or `NULL`. With `--rollback false` the routine kept what it wrote with the wrong value, and the command reported success.
+- **What changed**: `unused_argument` in `src/routine/mod.rs` finds an argument that no input parameter takes, and `Session::call_routine` refuses the call before anything is sent. The message names the argument and lists what the routine takes, and the exit code is `2`. The rule and the SQL both read `supplied_argument`, so they cannot disagree about which argument a parameter takes.
+- **Decisions**, each refused with its own reason:
+  - A position past the last input parameter.
+  - The name of an `OUT` parameter or of a `RETURNS TABLE` column. A name shared with an input goes to the input.
+  - Two values for one parameter, by name and by position or twice the same way. The second kind is found before connecting.
+  - A name in the wrong case. The message shows the right spelling, but the call does not run: names are used exactly as typed, and `"MyArg"` and `myarg` can be two parameters of one routine.
+- **Known gap**: a parameter without a name is listed as `arg<N>`, and another parameter can really be called that. In `f(arg2 integer, integer)`, `-a arg2=5` gives both parameters the value. Positions tell them apart.
+- **Verification**: recorded in the pull request.
+
 ## Routine parameters are read from the catalog - 22 December 2026
 
 - **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
@@ -59,8 +86,8 @@ before trusting anything else.
   - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
   - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
 - **Known gaps**:
-  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first ran the second (refused by the entry above).
-  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first ran the second (refused since, see above).
+  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL` (refused since, see above).
 - **Verification**: recorded in the pull request.
 
 ## Each worktree can have its own test servers - 22 December 2026
@@ -210,7 +237,7 @@ before trusting anything else.
   - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
 - **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
 - **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
-- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them.
+- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them (addressed by "The routine tables escape what the server sends" above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner takes argument values - 22 December 2026

@@ -517,6 +517,161 @@ fn null_an_empty_text_and_the_text_null_differ_in_the_table_and_the_json() {
     assert_eq!(read, result);
 }
 
+/// Server text that would turn the terminal red, clear it, and add a line of its
+/// own that looks like output of this program.
+fn hostile(field: &str) -> String {
+    format!("{field}\u{1b}[31m\u{9b}2J\r\n({field} forged)\u{202e}")
+}
+
+/// Asserts that a table shows each field escaped, in one piece, and holds
+/// nothing else that can control a terminal.
+fn assert_shown_escaped(table: &str, fields: &[&str]) {
+    for field in fields {
+        let shown = format!("{field}\\x1B[31m\\u{{009B}}2J\\r\\n({field} forged)\\u{{202E}}");
+        assert!(table.contains(&shown), "{field} is not in:\n{table:?}");
+    }
+    assert!(
+        !table
+            .chars()
+            .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+        "{table:?}"
+    );
+}
+
+#[test]
+fn the_result_table_escapes_every_server_text_and_the_json_keeps_it() {
+    let result = RoutineExecutionResult {
+        routine_name: hostile("routine"),
+        success: true,
+        columns: vec![hostile("column"), "plain".to_owned()],
+        rows: vec![vec![Cell::Text(hostile("value")), Cell::Null]],
+        notices: vec![RoutineNotice {
+            severity: hostile("severity"),
+            message: hostile("message"),
+            detail: Some(hostile("detail")),
+            hint: Some(hostile("hint")),
+            context: None,
+        }],
+        elapsed_ms: 1.0,
+        rolled_back: true,
+        executed_sql: hostile("sql"),
+    };
+
+    let table = render_routine_result_table(&result);
+    assert_shown_escaped(
+        &table,
+        &[
+            "routine", "column", "value", "severity", "message", "detail", "hint",
+        ],
+    );
+    // Heading, status, blank, notices (4), blank, records (4), count.
+    assert_eq!(table.lines().count(), 13, "{table}");
+
+    let read: RoutineExecutionResult =
+        serde_json::from_str(&render_routine_result_json(&result)).expect("reads back");
+    assert_eq!(read, result);
+}
+
+#[test]
+fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
+    let mut routine = sample_function();
+    routine.schema = hostile("schema");
+    routine.name = hostile("name");
+    routine.language = hostile("language");
+    routine.volatility = hostile("volatility");
+    routine.return_type = Some(hostile("return"));
+    routine.params[0].name = hostile("parameter");
+    routine.params[0].data_type = hostile("type");
+    routine.params[0].default_value = Some(hostile("default"));
+    let report = RoutineProfileReport {
+        routine,
+        findings: vec![ProfileFinding {
+            code: "plpgsql_check".to_owned(),
+            severity: ProfileFindingSeverity::Warning,
+            message: hostile("finding"),
+            line: Some(3),
+            statement: Some(hostile("statement")),
+            detail: Some(hostile("detail")),
+            hint: Some(hostile("hint")),
+            tables: vec![CheckedTable {
+                name: hostile("table"),
+                triggers: vec![hostile("trigger")],
+            }],
+        }],
+        analyzer: RoutineAnalyzer::Builtin,
+        invocation_sql: Some("BEGIN;\nSELECT '\u{1b}[2J\r\n--- Findings ---';".to_owned()),
+        notices: vec![RoutineNotice {
+            severity: hostile("severity"),
+            message: hostile("message"),
+            detail: None,
+            hint: None,
+            context: None,
+        }],
+        elapsed_ms: None,
+        sample_call_skipped: Some(hostile("skipped")),
+        sample_call_error: Some(RoutineCallError {
+            message: hostile("error"),
+            sqlstate: Some(hostile("state")),
+        }),
+        rolled_back: true,
+        has_plpgsql_check: true,
+        plpgsql_check_error: Some(RoutineCallError {
+            message: hostile("check"),
+            sqlstate: Some(hostile("check state")),
+        }),
+    };
+
+    let table = render_routine_profile_table(&report);
+    assert_shown_escaped(
+        &table,
+        &[
+            "schema",
+            "name",
+            "language",
+            "volatility",
+            "return",
+            "parameter",
+            "type",
+            "default",
+            "check",
+            "check state",
+            "skipped",
+            "error",
+            "state",
+            "finding",
+            "statement",
+            "detail",
+            "hint",
+            "table",
+            "trigger",
+            "severity",
+            "message",
+        ],
+    );
+    // The SQL keeps its lines, indented so that none can pass for a heading.
+    assert!(
+        table.contains(
+            "\nInvocation SQL:\n  BEGIN;\n  SELECT '\\x1B[2J\\r\n  --- Findings ---';\n\n"
+        ),
+        "{table:?}"
+    );
+    // Heading (3), check, skipped call, failed call, blank, invocation (4), blank, findings (6), blank, notices (2).
+    assert_eq!(table.lines().count(), 21, "{table}");
+
+    let read: RoutineProfileReport =
+        serde_json::from_str(&render_routine_profile_json(&report)).expect("reads back");
+    assert_eq!(read, report);
+}
+
+#[test]
+fn a_call_error_is_escaped_wherever_it_is_shown() {
+    let error = RoutineCallError {
+        message: hostile("error"),
+        sqlstate: Some(hostile("state")),
+    };
+    assert_shown_escaped(&error.to_string(), &["error", "state"]);
+}
+
 #[test]
 fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
     let routine = RoutineSignature {
@@ -811,4 +966,151 @@ fn a_polymorphic_argument_is_written_without_a_cast() {
         call_with(arguments, &[("a", text("{1}")), ("e", text("{x}"))]),
         "'{1}', 5, NULL, NULL, VARIADIC '{x}'"
     );
+}
+
+/// Why an argument supplied for `f` would be left out, if one would be.
+fn unused(arguments: &[Declared<'_>], supplied: &[&str]) -> Option<String> {
+    let supplied: Vec<_> = supplied.iter().map(|key| (*key, text("5"))).collect();
+    let (routine, args) = declared(arguments, &supplied);
+    unused_argument(&routine, &args)
+}
+
+#[test]
+fn an_argument_that_no_parameter_takes_is_named() {
+    let arguments = &[
+        ("o", "total", "integer", None),
+        ("i", "MyArg", "integer", None),
+        ("b", "note", "text", Some("'x'::text")),
+        ("i", "", "integer", None),
+        ("t", "line", "text", None),
+    ];
+    for supplied in [
+        &[][..],
+        &["MyArg", "note", "arg4"],
+        &["$1", "$2", "$3"],
+        &["0", "1", "2"],
+        &["MyArg", "$2", "2"],
+    ] {
+        assert_eq!(unused(arguments, supplied), None, "{supplied:?}");
+    }
+    for (supplied, reason) in [
+        (&["typo"][..], "it has no input parameter typo"),
+        (&["MyArg", "typo"], "it has no input parameter typo"),
+        (&[""], "it has no input parameter \"\""),
+        // A name is used exactly as typed, so another case is another name.
+        (
+            &["myarg"],
+            "it has no input parameter myarg. \"MyArg\" differs only in upper and lower case",
+        ),
+        (
+            &["NOTE"],
+            "it has no input parameter \"NOTE\". note differs only in upper and lower case",
+        ),
+        // Positions count inputs, and only as they are written.
+        (&["$4"], "it has no input parameter at position 4"),
+        (&["$0"], "it has no input parameter at position 0"),
+        (&["$01"], "it has no input parameter at position 01"),
+        (&["3"], "it has no input parameter \"3\""),
+        (&["$"], "it has no input parameter \"$\""),
+        // Outputs have names, and take nothing.
+        (&["total"], "total is an output, which takes no value"),
+        (&["line"], "line is an output, which takes no value"),
+        // One of two values would be dropped.
+        (
+            &["MyArg", "$1"],
+            "parameter \"MyArg\" is given twice, as \"MyArg\" and as position 1",
+        ),
+        (
+            &["note", "1"],
+            "parameter note is given twice, as note and as \"1\"",
+        ),
+        (
+            &["$3", "2"],
+            "parameter arg4 is given twice, as position 3 and as \"2\"",
+        ),
+    ] {
+        assert_eq!(
+            unused(arguments, supplied).as_deref(),
+            Some(reason),
+            "{supplied:?}"
+        );
+    }
+    assert!(unused(&[], &["$1"]).is_some());
+
+    // An input may share its name with an output, and takes the value.
+    let shared = &[("i", "x", "integer", None), ("o", "x", "integer", None)];
+    assert_eq!(unused(shared, &["x"]), None);
+}
+
+#[test]
+fn an_argument_is_unused_exactly_when_the_call_leaves_it_out() {
+    let shapes: [&[Declared<'_>]; 5] = [
+        &[],
+        &[("i", "a", "text", None), ("i", "B", "text", Some("'d'"))],
+        &[("i", "$2", "text", None), ("i", "1", "text", None)],
+        &[("o", "a", "text", None), ("i", "", "text", None)],
+        &[("i", "$", "text", None), ("t", "a", "text", None)],
+    ];
+    let keys = [
+        "a", "b", "B", "arg1", "arg2", "$", "$0", "$1", "$2", "$3", "0", "1", "2", "01", "",
+    ];
+    for arguments in shapes {
+        for first in keys {
+            for second in keys {
+                let supplied = [(first, text("<first>")), (second, text("<second>"))];
+                let (routine, args) = declared(arguments, &supplied);
+                let sql = build_routine_call_sql(&routine, &args);
+                let all_sent = args.values().all(|value| match value {
+                    RoutineArgument::Text(value) => sql.contains(value.as_str()),
+                    RoutineArgument::Null => unreachable!("only texts are supplied"),
+                });
+                assert_eq!(
+                    unused_argument(&routine, &args).is_none(),
+                    all_sent,
+                    "{arguments:?} with {first:?} and {second:?}: {sql}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_arguments_a_routine_takes_are_listed_as_they_can_be_given() {
+    let listed = |arguments: &[Declared<'_>]| accepted_arguments(&declared(arguments, &[]).0);
+    assert_eq!(
+        listed(&[
+            ("i", "MyArg", "integer", None),
+            ("o", "total", "integer", None),
+            ("i", "", "integer", None),
+            // Only a position reaches a parameter that is named like one.
+            ("i", "$1", "integer", None),
+            ("v", "tags", "text[]", None),
+            ("t", "line", "text", None),
+        ]),
+        "give only arguments that public.f takes: \"MyArg\", arg3, $3, tags"
+    );
+    assert_eq!(
+        listed(&[("o", "total", "integer", None)]),
+        "give no arguments, because public.f takes none"
+    );
+}
+
+#[test]
+fn names_in_an_argument_refusal_cannot_control_the_terminal() {
+    let hostile = "A\u{1b}[31m\u{202e}\n";
+    let arguments = &[("i", hostile, "integer", None)];
+    let messages = [
+        unused(arguments, &[&hostile.to_lowercase()]).expect("another case"),
+        unused(arguments, &[hostile, "$1"]).expect("given twice"),
+        unused(&[("o", hostile, "integer", None)], &[hostile]).expect("an output"),
+        unused(&[], &[hostile]).expect("unknown"),
+        accepted_arguments(&declared(arguments, &[]).0),
+    ];
+    for message in messages {
+        assert!(
+            message.contains(r"\x1B[31m\u{202E}\n"),
+            "not shown escaped: {message:?}"
+        );
+        assert_eq!(message, sanitize_for_display(&message));
+    }
 }

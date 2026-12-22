@@ -2588,7 +2588,7 @@ fn routine_parameters_keep_null_and_quoted_literals_and_nothing_else_is_sql() {
 
     let args = parse_cli_routine_args(&["7".into(), "note=a=b".into(), "x".into()]);
     assert_eq!(
-        args,
+        args.expect("three arguments"),
         std::collections::BTreeMap::from([
             ("$1".to_owned(), text("7")),
             ("note".to_owned(), text("a=b")),
@@ -2608,9 +2608,27 @@ fn routine_parameters_keep_null_and_quoted_literals_and_nothing_else_is_sql() {
     ] {
         let args = parse_cli_routine_args(&[raw.into()]);
         assert_eq!(
-            args,
+            args.expect(raw),
             std::collections::BTreeMap::from([(name.to_owned(), text("1"))]),
             "{raw}"
+        );
+    }
+}
+
+#[test]
+fn a_routine_argument_given_twice_is_refused_even_with_the_same_value() {
+    for (params, given) in [
+        (["n=1", "n=1"], "n is given twice"),
+        (["MyArg=1", r#""MyArg"=2"#], r#""MyArg" is given twice"#),
+        (["1", "$1=2"], "position 1 is given twice"),
+        (["a\u{1b}=1", "a\u{1b}=2"], r#""a\x1B" is given twice"#),
+    ] {
+        let refusal = parse_cli_routine_args(&params.map(str::to_owned))
+            .expect_err("one of the values would be dropped");
+        assert_eq!(refusal.exit_code(), ExitCode::Usage, "{params:?}");
+        assert_eq!(
+            refusal.headline,
+            format!("the routine was not called: {given}")
         );
     }
 }

@@ -32,7 +32,18 @@ PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` w
 
 A parameter name is used exactly as typed, or in double quotes as in SQL: `-a "my arg=5"` and `-a '"my arg"=5'` are the same. A parameter without a name is listed as `arg1`, `arg2` and so on, by its place among all the parameters. A parameter of a polymorphic type such as `anyelement` takes its type from the value, and a value given here has none, so the call is refused with exit `2` unless another parameter's default settles the type.
 
+An argument that no parameter takes is refused with exit `2` before the routine is called, and the message lists the arguments the routine does take. That covers:
+
+- a name the routine does not have, or has in another case: `-a myarg=5` does not reach a parameter declared `"MyArg"`
+- a position past the last input parameter
+- an `OUT` parameter or a column of a `RETURNS TABLE`, which take no value
+- a second value for one parameter, whether by name or by position. A position counts every `-a` before it, so in `-a b=1 -a 5` the `5` is for the second parameter, not the first.
+
+A value that contains `=` needs the parameter's name or position in front of it, as in `-a "filter=a=b"` or `-a '$1=a=b'`. Without one, the text before the first `=` is read as a name.
+
 A signature chooses the routine, but PostgreSQL still picks what the SQL runs. If it would run another overload, such as `f(text)` for `f(anycompatible)`, `run-routine` calls nothing, exits `2` and names the other one. `profile-routine` reports the same reason for its sample call. Write such a call in SQL with a typed value, such as `5::integer`. The [compatibility notes](../support/compatibility.md) say how the server is asked.
+
+The tables of `run-routine` and `profile-routine` escape control characters in what the server sends, on the terminal and in an `--output` file alike: a line break in a value shows as `\n`. Use `--format json` for the exact values.
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
