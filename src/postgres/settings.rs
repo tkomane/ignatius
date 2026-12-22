@@ -21,6 +21,15 @@ pub(super) struct SessionSettings {
 }
 
 impl SessionSettings {
+    /// Read-only and nothing else.
+    pub(super) const READ_ONLY: Self = Self {
+        read_only: true,
+        statement_timeout: None,
+        lock_timeout: None,
+        idle_in_transaction_session_timeout: None,
+        search_path: None,
+    };
+
     pub(super) fn asked_by(target: &ConnectionTarget) -> Self {
         Self {
             read_only: target.read_only,
@@ -97,6 +106,12 @@ impl SessionSettings {
                 "try again when the pool is less busy. Otherwise ",
             )
         };
+        // Measured with 1.26.2. No version keeps a time limit for each client.
+        let upgrade = if *self == Self::READ_ONLY {
+            " PgBouncer 1.26 or later keeps read-only for each client."
+        } else {
+            ""
+        };
         Diagnostic::new(
             DiagnosticKind::Connection,
             headline,
@@ -105,7 +120,7 @@ impl SessionSettings {
         .likely_cause(cause)
         .next_action(format!(
             "{action}connect to PostgreSQL directly or through a pool in session mode, or leave \
-             the setting out. `query` and `export` can keep it for one data statement."
+             the setting out. `query` and `export` can keep it for one data statement.{upgrade}"
         ))
     }
 

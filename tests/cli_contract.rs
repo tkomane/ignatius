@@ -1693,6 +1693,40 @@ mod with_server {
         assert!(run(&["-c", LEFT_BEHIND]).contains("\nnothing,"));
     }
 
+    /// PgBouncer keeps read-only for each client from version 1.26, so it need not be
+    /// refused there. It keeps no time limit, on any version.
+    #[test]
+    fn read_only_is_accepted_where_the_pooler_keeps_it_for_each_client() {
+        let uri = uri_or_skip!();
+        for sessions in [1, 2] {
+            let pooled = pooled(&uri, sessions, pooler::Lends::PerTransactionKeepingReadOnly);
+            let run = |arguments: &[&str]| {
+                binary()
+                    .args(["query", &pooled, "--format", "csv", "-c"])
+                    .args(arguments)
+                    .output()
+                    .expect("run through the pooler")
+            };
+            let show = "SHOW default_transaction_read_only";
+            for (asked, value) in [(&["--read-only"][..], "on"), (&[], "off")] {
+                let shown = run(&[&[show], asked].concat());
+                assert_eq!(code(&shown), 0, "{sessions}: {}", stderr(&shown));
+                assert_eq!(
+                    stdout(&shown),
+                    format!("default_transaction_read_only\n{value}\n"),
+                    "{sessions} {asked:?}"
+                );
+            }
+            let refused = run(&[show, "--read-only", "--statement-timeout", "9s"]);
+            let said = stderr(&refused);
+            assert_eq!(code(&refused), 4, "{sessions}: {said}");
+            assert!(
+                said.contains("read-only, statement_timeout cannot be kept"),
+                "{sessions}: {said}"
+            );
+        }
+    }
+
     /// One transaction cannot carry the settings of a script, and the session is
     /// not Ignatius's to change.
     #[test]
