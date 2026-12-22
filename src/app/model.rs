@@ -716,6 +716,8 @@ pub struct SchemaDiffState {
     pub source_schema: String,
     /// Target schema name (e.g. "staging" or "public").
     pub target_schema: String,
+    /// Available schemas discovered from the connected object tree.
+    pub available_schemas: Vec<String>,
     /// Loaded structural difference between the two schemas.
     pub diff: Option<crate::migration::SchemaDiff>,
     /// Active tab in the overlay.
@@ -746,6 +748,13 @@ impl SchemaDiffState {
         unicode: bool,
     ) -> Self {
         let mut state = Self {
+            available_schemas: {
+                let mut schemas = vec![source_schema.clone()];
+                if target_schema != source_schema {
+                    schemas.push(target_schema.clone());
+                }
+                schemas
+            },
             source_schema,
             target_schema,
             diff,
@@ -832,12 +841,58 @@ impl SchemaDiffState {
         }
     }
 
+    /// Replaces the selectable schema list used by source/target cycling.
+    #[must_use]
+    pub fn with_available_schemas(mut self, schemas: Vec<String>) -> Self {
+        if !schemas.is_empty() {
+            self.available_schemas = schemas;
+        }
+        self
+    }
+
+    /// Advances the source schema through `available_schemas`.
+    pub fn cycle_source_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.source_schema, &self.available_schemas)
+    }
+
+    /// Advances the target schema through `available_schemas`.
+    pub fn cycle_target_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.target_schema, &self.available_schemas)
+    }
+
+    /// Swaps the selected source and target schemas.
+    pub fn swap_schemas(&mut self) -> bool {
+        if self.source_schema == self.target_schema {
+            return false;
+        }
+        std::mem::swap(&mut self.source_schema, &mut self.target_schema);
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+        true
+    }
+
     /// Moves focus to previous column in Table Designer.
     pub fn prev_column(&mut self) {
         if self.blueprint.focused_column > 0 {
             self.blueprint.focused_column -= 1;
         }
     }
+}
+
+fn cycle_schema_name(current: &mut String, available: &[String]) -> bool {
+    if available.len() < 2 {
+        return false;
+    }
+    let next_idx = available
+        .iter()
+        .position(|name| name == current)
+        .map_or(0, |idx| (idx + 1) % available.len());
+    let next = &available[next_idx];
+    if next == current {
+        return false;
+    }
+    current.clone_from(next);
+    true
 }
 
 /// Active step in the bulk data import wizard.
@@ -1388,6 +1443,7 @@ impl MaintenanceOpsState {
                 analyze: true,
             },
         };
+        self.status_message = None;
     }
 }
 
@@ -5472,7 +5528,12 @@ impl Model {
     /// the boot reveal and the mouse clock depend on.
     #[must_use]
     pub const fn is_busy_animating(&self) -> bool {
-        self.phase.is_busy() || matches!(self.connection, ConnectionState::Connecting { .. })
+        self.phase.is_busy()
+            || matches!(self.connection, ConnectionState::Connecting { .. })
+            || matches!(
+                self.query_bench,
+                Some(QueryBenchState { loading: true, .. })
+            )
     }
 
     /// Whether a statement, plan, or explicit transaction-control round trip is in flight.

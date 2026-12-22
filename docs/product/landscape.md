@@ -166,6 +166,12 @@ you would trust next to production, and the tool you trust next to production
 | Domains | `ignatius.io` is registered and in use. `ignatius.sh` did not resolve; `ignatius.dev` had no address record. Registration status was not confirmed with a registrar |
 | Trademark databases | **Not checked.** No search was run against any trademark register |
 
+**Technical re-check on 2026-12-22:** `crates.io` (`ignatius`) returned HTTP 404
+(unregistered), Homebrew core (`ignatius`) returned HTTP 404 (no formula), and
+DNS queries (`dig +short`) for `ignatius.dev` and `ignatius.sh` returned no
+A/AAAA records. Registrar availability, domain purchase, and formal legal
+trademark clearance in relevant jurisdictions remain owner-only actions.
+
 Against the rejection criteria: it does not collide with an existing PostgreSQL
 project, it is easy to type and to say, and it names nothing temporary about the
 product. It is a person's name, which carries no functional claim to outgrow.
