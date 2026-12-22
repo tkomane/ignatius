@@ -4146,6 +4146,12 @@ pub(crate) fn render_routine_runner(
                         )));
                     }
                 }
+                if let Some(reason) = &prof.sample_call_skipped {
+                    lines.push(Line::from(Span::styled(
+                        format!("Sample call not made: {reason}"),
+                        theme.style(Token::Muted),
+                    )));
+                }
                 lines.push(Line::from(Span::styled(
                     rule_line(usize::from(body_area.width).min(65)),
                     theme.style(Token::Border),
@@ -4154,7 +4160,7 @@ pub(crate) fn render_routine_runner(
                     let ok_prefix = if unicode { "\u{2713}" } else { "[ok]" };
                     let clean = if prof.plpgsql_check_error.is_some() {
                         "The built-in checks found no issues."
-                    } else if prof.sample_call_error.is_some() {
+                    } else if prof.elapsed_ms.is_none() {
                         "The code checks found no issues."
                     } else {
                         "No issues, warnings, or anti-patterns detected in routine."
