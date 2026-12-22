@@ -387,7 +387,7 @@ fn render_overlays(
     if let Some(runner) = &model.routine_runner {
         render_layer(false, &mut |b| {
             let production = model.environment().is_production();
-            render_routine_runner(runner, production, presentation, area, b);
+            render_routine_runner(runner, production, presentation, area, b, &mut 0);
         });
     }
     if let Some(ops) = &model.maintenance_ops {

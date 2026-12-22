@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::diagnostics::Diagnostic;
 use crate::query::identifiers::quote_identifier;
 use crate::query::value::{Cell, sanitize_for_display};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,9 @@ pub struct RoutineSignature {
     pub schema: String,
     /// Routine identifier.
     pub name: String,
+    /// The routine as `regprocedure` reads it, such as `public.f(integer, text)`.
+    /// This is what tells overloads apart.
+    pub identity: String,
     /// Specific routine kind (function, procedure, aggregate, window).
     pub kind: RoutineKind,
     /// Implementation language (e.g. `plpgsql`, `sql`, `c`, `internal`).
@@ -205,10 +209,6 @@ pub enum BoundArgument<'a> {
 /// Options configuring the execution of a routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineExecutionOptions {
-    /// Schema of the routine to execute.
-    pub schema: String,
-    /// Name of the routine to execute.
-    pub name: String,
     /// Arguments provided by parameter name or ordinal index (`$1`, `$2` or parameter name).
     pub args: BTreeMap<String, RoutineArgument>,
     /// Whether to run within a temporary `SAVEPOINT` and automatically roll back.
@@ -307,6 +307,38 @@ pub struct ProfileFinding {
     pub statement: Option<String>,
 }
 
+/// Why a routine call failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutineCallError {
+    /// The reason, in the server's words when it gave one.
+    pub message: String,
+    /// The server's SQLSTATE, when the server refused the call.
+    pub sqlstate: Option<String>,
+}
+
+impl From<Diagnostic> for RoutineCallError {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self {
+            message: diagnostic.headline,
+            sqlstate: diagnostic
+                .technical
+                .into_iter()
+                .find(|field| field.label == "SQLSTATE")
+                .map(|field| field.value),
+        }
+    }
+}
+
+impl std::fmt::Display for RoutineCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&sanitize_for_display(&self.message))?;
+        match &self.sqlstate {
+            Some(state) => write!(f, " (SQLSTATE {})", sanitize_for_display(state)),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Full diagnostic performance and static analysis profile of a routine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutineProfileReport {
@@ -318,9 +350,11 @@ pub struct RoutineProfileReport {
     pub invocation_sql: String,
     /// Notices captured during execution.
     pub notices: Vec<RoutineNotice>,
-    /// Execution timing in milliseconds.
-    pub elapsed_ms: f64,
-    /// Whether execution was rolled back.
+    /// How long the sample call took in milliseconds. `None` when it failed.
+    pub elapsed_ms: Option<f64>,
+    /// Why the sample call failed, if it did.
+    pub sample_call_error: Option<RoutineCallError>,
+    /// Whether the sample call was rolled back, which a failed one is too.
     pub rolled_back: bool,
     /// Whether the server has `plpgsql_check` extension active.
     pub has_plpgsql_check: bool,
@@ -403,7 +437,16 @@ pub fn parse_routine_arguments(args_str: &str) -> Vec<RoutineParam> {
             ParamMode::In
         };
 
-        let (name, data_type) = if words.len() >= 2 {
+        // PostgreSQL quotes a parameter name that could begin one of these types,
+        // so without quotes the words are the type of an unnamed parameter.
+        let unnamed = match words.as_slice() {
+            ["character" | "bit" | "time" | "timestamp", _, ..] => true,
+            ["double", second] => second.trim_end_matches("[]") == "precision",
+            _ => false,
+        };
+        let (name, data_type) = if unnamed {
+            (format!("arg{}", idx + 1), words.join(" "))
+        } else if words.len() >= 2 {
             (words[0].to_string(), words[1..].join(" "))
         } else if words.len() == 1 {
             (format!("arg{}", idx + 1), words[0].to_string())
@@ -476,6 +519,9 @@ fn argument_cast(data_type: &str) -> String {
 ///
 /// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
 /// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
+///
+/// The casts, and `VARIADIC` before a variadic array, also make the call match this
+/// routine and not another overload.
 #[must_use]
 pub fn build_routine_call_sql(
     routine: &RoutineSignature,
@@ -535,12 +581,12 @@ pub fn build_routine_call_sql(
     }
 }
 
-/// The `plpgsql_check` query for one routine.
-pub(crate) fn plpgsql_check_sql(schema: &str, name: &str) -> String {
-    let routine = format!("{}.{}", quote_identifier(schema), quote_identifier(name));
+/// The `plpgsql_check` query for one routine, given its
+/// [`identity`](RoutineSignature::identity). A name alone fails with overloads.
+pub(crate) fn plpgsql_check_sql(identity: &str) -> String {
     format!(
-        "SELECT * FROM plpgsql_check_function_tb({});",
-        crate::query::identifiers::quote_literal(&routine)
+        "SELECT * FROM plpgsql_check_function_tb({}::pg_catalog.regprocedure);",
+        crate::query::identifiers::quote_literal(identity)
     )
 }
 
@@ -741,16 +787,23 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     push_line(
         &mut out,
         &format!(
-            "Profiler: {} | Execution Elapsed: {:.2}ms | Rollback: {}",
+            "Profiler: {} | {} | Rollback: {}",
             if report.has_plpgsql_check {
                 "plpgsql_check"
             } else {
                 "builtin static analyzer"
             },
-            report.elapsed_ms,
+            report
+                .elapsed_ms
+                .map_or("Sample call: FAILED".to_owned(), |ms| format!(
+                    "Execution Elapsed: {ms:.2}ms"
+                )),
             if report.rolled_back { "YES" } else { "NO" }
         ),
     );
+    if let Some(error) = &report.sample_call_error {
+        push_line(&mut out, &format!("Sample call failed: {error}"));
+    }
     out.push('\n');
 
     push_line(&mut out, "Invocation SQL:");

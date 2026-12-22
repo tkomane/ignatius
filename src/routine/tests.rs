@@ -10,6 +10,7 @@ fn sample_function() -> RoutineSignature {
     RoutineSignature {
         schema: "public".to_string(),
         name: "calculate_tax".to_string(),
+        identity: "public.calculate_tax(numeric, numeric)".to_string(),
         kind: RoutineKind::Function,
         language: "plpgsql".to_string(),
         return_type: Some("numeric".to_string()),
@@ -40,6 +41,7 @@ fn sample_procedure() -> RoutineSignature {
     RoutineSignature {
         schema: "billing".to_string(),
         name: "archive_invoices".to_string(),
+        identity: "billing.archive_invoices(date)".to_string(),
         kind: RoutineKind::Procedure,
         language: "plpgsql".to_string(),
         return_type: None,
@@ -150,6 +152,54 @@ fn build_routine_call_sql_for_function_and_procedure() {
 }
 
 #[test]
+fn a_profile_report_says_whether_its_sample_call_failed() {
+    let mut report = RoutineProfileReport {
+        routine: sample_function(),
+        findings: Vec::new(),
+        invocation_sql: "SELECT 1;".to_string(),
+        notices: Vec::new(),
+        elapsed_ms: Some(1.5),
+        sample_call_error: None,
+        rolled_back: true,
+        has_plpgsql_check: false,
+    };
+    let table = render_routine_profile_table(&report);
+    assert!(
+        table.contains(
+            "Profiler: builtin static analyzer | Execution Elapsed: 1.50ms | Rollback: YES\n\n"
+        ),
+        "{table}"
+    );
+    assert!(!table.contains("Sample call"), "{table}");
+
+    // The reason is the server's text, so it must not control the terminal.
+    let failure = Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Query,
+        "bad \u{1b}[2Jvalue",
+        "fixture",
+    );
+    report.elapsed_ms = None;
+    report.sample_call_error = Some(failure.clone().technical("SQLSTATE", "22000").into());
+    let table = render_routine_profile_table(&report);
+    assert!(
+        table.contains(
+            "| Sample call: FAILED | Rollback: YES\n\
+             Sample call failed: bad \\x1B[2Jvalue (SQLSTATE 22000)\n\n"
+        ),
+        "{table}"
+    );
+    assert!(!table.contains("Elapsed"), "{table}");
+    let json: serde_json::Value =
+        serde_json::from_str(&render_routine_profile_json(&report)).unwrap();
+    assert!(json["elapsed_ms"].is_null());
+    assert_eq!(json["sample_call_error"]["sqlstate"], "22000");
+
+    // A failure the server did not report has no SQLSTATE to show.
+    report.sample_call_error = Some(failure.into());
+    assert!(!render_routine_profile_table(&report).contains("SQLSTATE"));
+}
+
+#[test]
 fn build_test_harness_sql_wraps_in_savepoint_rollback() {
     let func = sample_function();
     let mut args = BTreeMap::new();
@@ -206,6 +256,34 @@ fn parse_routine_arguments_extracts_names_modes_and_defaults() {
     assert_eq!(params[3].name, "flags");
     assert_eq!(params[3].data_type, "text[]");
     assert_eq!(params[3].mode, ParamMode::In);
+}
+
+#[test]
+fn an_unnamed_parameter_keeps_a_type_of_several_words() {
+    let types = [
+        "double precision",
+        "double precision[]",
+        "character varying",
+        "bit varying[]",
+        "timestamp with time zone",
+        "time without time zone",
+    ];
+    let params = parse_routine_arguments(&types.join(", "));
+    for (index, (param, data_type)) in params.iter().zip(types).enumerate() {
+        assert_eq!(param.data_type, data_type);
+        assert_eq!(param.name, format!("arg{}", index + 1));
+    }
+    assert_eq!(params.len(), types.len());
+
+    let named = parse_routine_arguments("double app.precise, at timestamp with time zone");
+    assert_eq!(
+        (named[0].name.as_str(), named[0].data_type.as_str()),
+        ("double", "app.precise")
+    );
+    assert_eq!(
+        (named[1].name.as_str(), named[1].data_type.as_str()),
+        ("at", "timestamp with time zone")
+    );
 }
 
 #[test]
@@ -352,7 +430,11 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             hint: None,
             context: None,
         }],
-        elapsed_ms: 1.0,
+        elapsed_ms: None,
+        sample_call_error: Some(RoutineCallError {
+            message: hostile("error"),
+            sqlstate: Some(hostile("state")),
+        }),
         rolled_back: true,
         has_plpgsql_check: true,
     };
@@ -369,6 +451,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             "parameter",
             "type",
             "default",
+            "error",
+            "state",
             "finding",
             "statement",
             "severity",
@@ -382,8 +466,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
         ),
         "{table:?}"
     );
-    // Heading (3), blank, invocation (4), blank, findings (3), blank, notices (2).
-    assert_eq!(table.lines().count(), 15, "{table}");
+    // Heading (3), failed call, blank, invocation (4), blank, findings (3), blank, notices (2).
+    assert_eq!(table.lines().count(), 16, "{table}");
 
     let read: RoutineProfileReport =
         serde_json::from_str(&render_routine_profile_json(&report)).expect("reads back");
@@ -391,10 +475,20 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
 }
 
 #[test]
+fn a_call_error_is_escaped_wherever_it_is_shown() {
+    let error = RoutineCallError {
+        message: hostile("error"),
+        sqlstate: Some(hostile("state")),
+    };
+    assert_shown_escaped(&error.to_string(), &["error", "state"]);
+}
+
+#[test]
 fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
     let routine = RoutineSignature {
         schema: "public".to_owned(),
         name: "f".to_owned(),
+        identity: "public.f(text)".to_owned(),
         kind: RoutineKind::Function,
         language: "sql".to_owned(),
         return_type: Some("text".to_owned()),

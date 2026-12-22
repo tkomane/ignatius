@@ -20,11 +20,21 @@ ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --outpu
 ignatius maintain "$DATABASE_URL" analyze '"my.schema".orders'
 ```
 
+A routine name can have several overloads. `run-routine` and `profile-routine` then call nothing, exit `2` and list each signature. Pass the one you mean, with its argument types:
+
+```bash
+ignatius run-routine "$DATABASE_URL" 'billing.close(integer, text)' -a 7 -a final
+```
+
+PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` work, and only input parameters count. The name before the parenthesis is read as above. If the same text is also the whole name of another routine, it is refused until you quote the name: `'billing."close"(integer)'` or `'billing."close(integer)"'`.
+
 `run-routine` takes each argument as `-a name=value`, or as `-a value` by position. PostgreSQL reads the value as the parameter's type, exactly as given after outer spaces are removed. `null` in any case means `NULL`. To pass the text `null`, or to keep outer spaces, give one whole SQL string: `-a "note='null'"`. A `VARIADIC` parameter takes the whole array, such as `-a "tags={a,b}"`.
 
 The tables of `run-routine` and `profile-routine` escape control characters in what the server sends, on the terminal and in an `--output` file alike: a line break in a value shows as `\n`. Use `--format json` for the exact values.
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
+
+`profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
 
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
