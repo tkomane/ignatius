@@ -27,6 +27,7 @@ fn params(declared: &[Declared<'_>]) -> Vec<RoutineParam> {
 
 fn sample_function() -> RoutineSignature {
     RoutineSignature {
+        oid: 0,
         schema: "public".to_string(),
         name: "calculate_tax".to_string(),
         identity: "public.calculate_tax(numeric, numeric)".to_string(),
@@ -58,6 +59,7 @@ fn sample_function() -> RoutineSignature {
 
 fn sample_procedure() -> RoutineSignature {
     RoutineSignature {
+        oid: 0,
         schema: "billing".to_string(),
         name: "archive_invoices".to_string(),
         identity: "billing.archive_invoices(date)".to_string(),
@@ -175,12 +177,14 @@ fn a_profile_report_says_whether_its_sample_call_failed() {
     let mut report = RoutineProfileReport {
         routine: sample_function(),
         findings: Vec::new(),
+        analyzer: RoutineAnalyzer::Builtin,
         invocation_sql: "SELECT 1;".to_string(),
         notices: Vec::new(),
         elapsed_ms: Some(1.5),
         sample_call_error: None,
         rolled_back: true,
         has_plpgsql_check: false,
+        plpgsql_check_error: None,
     };
     let table = render_routine_profile_table(&report);
     assert!(
@@ -216,6 +220,24 @@ fn a_profile_report_says_whether_its_sample_call_failed() {
     // A failure the server did not report has no SQLSTATE to show.
     report.sample_call_error = Some(failure.into());
     assert!(!render_routine_profile_table(&report).contains("SQLSTATE"));
+}
+
+#[test]
+fn a_plpgsql_check_finding_is_an_error_only_when_the_extension_says_so() {
+    // Every level in the extension's `error_level_str`, version 2.12.1.
+    for (level, severity) in [
+        (Some("error"), ProfileFindingSeverity::Error),
+        (Some("warning"), ProfileFindingSeverity::Warning),
+        (Some("warning extra"), ProfileFindingSeverity::Warning),
+        (Some("performance"), ProfileFindingSeverity::Warning),
+        (Some("security"), ProfileFindingSeverity::Warning),
+        (Some("security extra"), ProfileFindingSeverity::Warning),
+        (Some("compatibility"), ProfileFindingSeverity::Warning),
+        (None, ProfileFindingSeverity::Warning),
+    ] {
+        let finding = plpgsql_check_finding(Some(3), None, level, "m".to_owned());
+        assert_eq!(finding.severity, severity, "{level:?}");
+    }
 }
 
 #[test]
@@ -442,6 +464,7 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             line: Some(3),
             statement: Some(hostile("statement")),
         }],
+        analyzer: RoutineAnalyzer::Builtin,
         invocation_sql: "BEGIN;\nSELECT '\u{1b}[2J\r\n--- Findings ---';".to_owned(),
         notices: vec![RoutineNotice {
             severity: hostile("severity"),
@@ -457,6 +480,10 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
         }),
         rolled_back: true,
         has_plpgsql_check: true,
+        plpgsql_check_error: Some(RoutineCallError {
+            message: hostile("check"),
+            sqlstate: Some(hostile("check state")),
+        }),
     };
 
     let table = render_routine_profile_table(&report);
@@ -471,6 +498,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             "parameter",
             "type",
             "default",
+            "check",
+            "check state",
             "error",
             "state",
             "finding",
@@ -486,8 +515,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
         ),
         "{table:?}"
     );
-    // Heading (3), failed call, blank, invocation (4), blank, findings (3), blank, notices (2).
-    assert_eq!(table.lines().count(), 16, "{table}");
+    // Heading (3), failed check, failed call, blank, invocation (4), blank, findings (3), blank, notices (2).
+    assert_eq!(table.lines().count(), 17, "{table}");
 
     let read: RoutineProfileReport =
         serde_json::from_str(&render_routine_profile_json(&report)).expect("reads back");
@@ -506,6 +535,7 @@ fn a_call_error_is_escaped_wherever_it_is_shown() {
 #[test]
 fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
     let routine = RoutineSignature {
+        oid: 0,
         schema: "public".to_owned(),
         name: "f".to_owned(),
         identity: "public.f(text)".to_owned(),
@@ -750,6 +780,37 @@ fn a_default_says_which_type_its_own_family_means() {
     let arguments = &[("i", "v", "anyelement", Some("5"))];
     assert_eq!(refusal(arguments, &[]), None);
     assert!(refusal(arguments, &[("v", text("5"))]).is_some());
+}
+
+#[test]
+fn the_types_a_call_sends_are_known_unless_a_parameter_is_polymorphic() {
+    let param = |mode: &str, data_type: &str| {
+        RoutineParam::from_catalog(1, String::new(), mode, data_type.to_owned(), None)
+    };
+    let mut routine = sample_function();
+    routine.params = vec![
+        param("i", "character"),
+        param("o", "integer"),
+        param("v", "text[]"),
+        param("t", "integer"),
+    ];
+    let typed = |nulls: &[&str]| Some(nulls.iter().map(|null| (*null).to_owned()).collect());
+    assert_eq!(
+        typed_nulls(&routine),
+        typed(&["NULL::\"bpchar\"", "NULL::text[]"])
+    );
+    // `CALL` has a place for an `OUT` parameter as well.
+    routine.kind = RoutineKind::Procedure;
+    assert_eq!(
+        typed_nulls(&routine),
+        typed(&["NULL::\"bpchar\"", "NULL::integer", "NULL::text[]"])
+    );
+    for open in ["anyelement", "anycompatiblearray", "\"any\""] {
+        routine.params[0] = param("i", open);
+        assert_eq!(typed_nulls(&routine), None, "{open}");
+    }
+    routine.params.clear();
+    assert_eq!(typed_nulls(&routine), typed(&[]));
 }
 
 #[test]

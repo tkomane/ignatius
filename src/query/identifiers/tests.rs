@@ -302,6 +302,7 @@ fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
         parent_table: "p".to_owned(),
     };
     let routine = crate::routine::RoutineSignature {
+        oid: 0,
         schema: "s".to_owned(),
         name: name.clone(),
         identity: String::new(),

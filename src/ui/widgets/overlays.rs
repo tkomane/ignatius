@@ -4123,14 +4123,9 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Focus),
                 )));
             } else if let Some(prof) = &state.last_profile {
-                let engine_name = if prof.has_plpgsql_check {
-                    "plpgsql_check"
-                } else {
-                    "ignatius-static"
-                };
                 lines.push(Line::from(vec![
                     Span::styled(
-                        format!("Engine: {engine_name}  "),
+                        format!("Engine: {}  ", prof.analyzer.label()),
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
@@ -4142,6 +4137,14 @@ pub(crate) fn render_routine_runner(
                         },
                     ),
                 ]));
+                if let Some(note) = prof.plpgsql_check_note() {
+                    let token = if prof.plpgsql_check_error.is_some() {
+                        Token::Warning
+                    } else {
+                        Token::Muted
+                    };
+                    lines.push(Line::from(Span::styled(note, theme.style(token))));
+                }
                 if let Some(error) = &prof.sample_call_error {
                     lines.push(Line::from(Span::styled(
                         format!("Sample call failed: {error}"),
@@ -4160,7 +4163,9 @@ pub(crate) fn render_routine_runner(
                 )));
                 if prof.findings.is_empty() {
                     let ok_prefix = if unicode { "\u{2713}" } else { "[ok]" };
-                    let clean = if prof.sample_call_error.is_some() {
+                    let clean = if prof.plpgsql_check_error.is_some() {
+                        "The built-in checks found no issues."
+                    } else if prof.sample_call_error.is_some() {
                         "The code checks found no issues."
                     } else {
                         "No issues, warnings, or anti-patterns detected in routine."
